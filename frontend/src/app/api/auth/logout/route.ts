@@ -41,22 +41,22 @@ export async function POST(request: NextRequest) {
     // Forward Set-Cookie headers (clear cookies)
     const setCookieHeaders = backendResponse.headers.getSetCookie?.() || [];
     for (const cookie of setCookieHeaders) {
-      let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '');
+      let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '; Domain=.pubsystem.com.br');
       rewritten = rewritten.replace(/;\s*Path=\/auth\b/gi, '; Path=/api/auth');
       response.headers.append('Set-Cookie', rewritten);
     }
 
-    // Clear cookies on client side too
-    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');
-    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=0');
+    // Clear cookies on client side too (com domain para cobrir www e sem www)
+    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0; Domain=.pubsystem.com.br');
+    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=0; Domain=.pubsystem.com.br');
 
     return response;
   } catch (error: any) {
     console.error('[BFF /api/auth/logout] Proxy error:', error);
     // Still return success to client even if backend fails
     const response = NextResponse.json({ message: 'Logout realizado' });
-    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');
-    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=0');
+    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0; Domain=.pubsystem.com.br');
+    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=0; Domain=.pubsystem.com.br');
     return response;
   }
 }

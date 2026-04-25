@@ -63,8 +63,8 @@ export async function POST(request: NextRequest) {
     // adjust Path for refresh_token to match our BFF routes.
     const setCookieHeaders = backendResponse.headers.getSetCookie?.() || [];
     for (const cookie of setCookieHeaders) {
-      // Remove Domain= directive so cookie is set for current origin
-      let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '');
+      // Rewrite Domain para .pubsystem.com.br (funciona em www e sem www)
+      let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '; Domain=.pubsystem.com.br');
       // Rewrite Path=/auth to Path=/api/auth for refresh_token
       rewritten = rewritten.replace(/;\s*Path=\/auth\b/gi, '; Path=/api/auth');
       response.headers.append('Set-Cookie', rewritten);
@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
     // This is needed for the Edge middleware to validate the session
     if (data.access_token && !setCookieHeaders.some(c => c.includes('access_token'))) {
       // Backend didn't set the cookie, set it manually
-      response.headers.append('Set-Cookie', `access_token=${data.access_token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600`);
+      response.headers.append('Set-Cookie', `access_token=${data.access_token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600; Domain=.pubsystem.com.br`);
     }
 
     return response;
