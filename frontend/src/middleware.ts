@@ -1,50 +1,25 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { jwtVerify } from 'jose';
 
 /**
- * SECURITY: Valida o access_token JWT no Edge Runtime.
- * Retorna o payload se válido, null caso contrário.
+ * SECURITY: Proteção de rotas autenticadas via cookie presence.
+ * A validação real do JWT é feita pelo backend em cada request.
  */
-async function verifyAccessToken(token: string): Promise<any | null> {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) return null;
-  try {
-    const { payload } = await jwtVerify(
-      token,
-      new TextEncoder().encode(secret),
-    );
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
 export async function middleware(request: NextRequest) {
   const url = request.nextUrl;
 
-  // SECURITY: Proteção de rotas autenticadas via JWT real (não mais authSession=1)
+  // SECURITY: Proteção de rotas /dashboard - verifica apenas existência do cookie
+  // A validação real do JWT é feita pelo backend; aqui apenas evitamos flash de conteúdo
   if (url.pathname.startsWith('/dashboard')) {
     const accessToken = request.cookies.get('access_token')?.value;
-    // MIGRATION FALLBACK: Aceitar authSession legado enquanto frontend migra
     const legacySession = request.cookies.get('authSession')?.value;
 
-    if (accessToken) {
-      // Validar JWT real no Edge
-      const payload = await verifyAccessToken(accessToken);
-      if (!payload) {
-        // Token expirado ou inválido — redirecionar para login
-        const response = NextResponse.redirect(new URL('/login', request.url));
-        response.cookies.delete('access_token');
-        return response;
-      }
-      // Token válido — continuar
-    } else if (legacySession) {
-      // MIGRATION: Aceitar cookie legado temporariamente
-      // O AuthContext vai fazer refresh e migrar para o novo cookie
-    } else {
+    if (!accessToken && !legacySession) {
+      // Sem token - redirecionar para login
       return NextResponse.redirect(new URL('/login', request.url));
     }
+    // Com token (novo ou legado) - permitir passar
+    // A validação real é feita pelo backend nas chamadas de API
   }
 
   // Tentar pegar o host original do header X-Original-Host (enviado pelo Cloudflare Worker)
