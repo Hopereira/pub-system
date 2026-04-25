@@ -62,23 +62,38 @@ export const login = async (email: string, senha: string, explicitTenantSlug?: s
 
 /**
  * Renova o access_token usando o refresh_token httpOnly cookie.
- * O cookie é enviado automaticamente via withCredentials.
+ * Usa BFF proxy para evitar CORS.
  */
 export const refreshToken = async (): Promise<{ access_token: string; tenant_id?: string }> => {
-  const response = await publicApi.post('/auth/refresh', {}, { withCredentials: true });
-  return response.data;
+  const response = await fetch('/api/auth/refresh', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+  });
+  
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.message || 'Falha ao renovar token');
+  }
+  
+  return response.json();
 };
 
 /**
  * Faz logout no backend — revoga refresh token e limpa cookies httpOnly.
- * O access_token cookie é enviado automaticamente via withCredentials.
- * O parâmetro accessToken é opcional (fallback legado via Bearer header).
+ * Usa BFF proxy para evitar CORS.
  */
 export const logoutApi = async (accessToken?: string): Promise<void> => {
   try {
-    await publicApi.post('/auth/logout', {}, {
-      withCredentials: true,
-      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (accessToken) {
+      headers['Authorization'] = `Bearer ${accessToken}`;
+    }
+    
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
     });
   } catch {
     // Ignora erro no logout (token pode já estar expirado)
