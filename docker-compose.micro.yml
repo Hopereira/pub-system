@@ -128,5 +128,5 @@ volumes:
 
 networks:
   pub-network:
+    external: true
     name: pub-network
-    driver: bridge

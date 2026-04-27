@@ -134,6 +134,7 @@ restore_database() {
         # Tentar subir o postgres
         log_info "Container PostgreSQL nao encontrado, iniciando..."
         cd "$PROJECT_DIR"
+        docker network inspect pub-network &>/dev/null || docker network create pub-network
         docker compose -f "$COMPOSE_FILE" up -d 2>/dev/null || true
         sleep 10
         PG_CONTAINER=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E "pub-postgres|pub_system_db" | head -1 || true)
@@ -213,7 +214,11 @@ rebuild_container() {
 
     # Parar container atual
     log_info "Parando containers..."
-    docker compose -f "$COMPOSE_FILE" down 2>/dev/null || true
+    docker kill pub-backend 2>/dev/null; docker rm pub-backend 2>/dev/null || true
+
+    # Garantir rede existe
+    docker network inspect pub-network &>/dev/null || docker network create pub-network
+    docker network connect --alias postgres pub-network pub-postgres 2>/dev/null || true
 
     # Rebuild
     log_info "Reconstruindo imagem..."
@@ -221,7 +226,7 @@ rebuild_container() {
 
     # Subir
     log_info "Iniciando containers..."
-    docker compose -f "$COMPOSE_FILE" up -d 2>&1 | tail -3
+    docker compose -f "$COMPOSE_FILE" up --no-deps -d backend 2>&1 | tail -3
 }
 
 health_check() {
