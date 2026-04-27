@@ -301,7 +301,7 @@ Requer `DEFAULT_TENANT_ID` no .env para atribuir tenant aos dados seed.
 | docs/database/schema.md | Isolamento via empresaId | **tenant_id** |
 | docs/database/schema.md | Nomes no singular | **Nomes no plural** |
 | docs/current/ARQUITETURA.md | PostgreSQL 15 | **17 em producao** |
-| DEPLOY_HIBRIDO.md | Neon Cloud | **PostgreSQL Docker local** |
+| DEPLOY_HIBRIDO.md | PostgreSQL Docker local | **PostgreSQL Docker local** |
 
 **Nota:** `docs/database/schema.md` foi reescrito na auditoria anterior (716 linhas, 30 tabelas documentadas). A versao atualizada esta correta.
 

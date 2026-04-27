@@ -12,9 +12,9 @@
 A documentacao do projeto esta espalhada em multiplos locais com informacoes conflitantes.
 Existem pelo menos **3 versoes diferentes** da arquitetura documentada:
 
-## Versao 1: "Hibrida com Neon" (DEPLOY_HIBRIDO.md, GUIA_RAPIDO_SERVIDORES.md)
+## Versao 1: "Hibrida com PostgreSQL Docker" (DEPLOY_HIBRIDO.md, GUIA_RAPIDO_SERVIDORES.md)
 - Backend: Docker na VM Oracle (docker-compose.micro.yml)
-- Banco: Neon PostgreSQL (cloud, sa-east-1)
+- Banco: PostgreSQL Docker PostgreSQL (cloud, sa-east-1)
 - Frontend: Vercel
 - Tunnel: Cloudflare Quick Tunnel (URL muda a cada restart!)
 - Criada em: Dezembro 2025
@@ -26,9 +26,9 @@ Existem pelo menos **3 versoes diferentes** da arquitetura documentada:
 - DNS: Cloudflare com dominio proprio
 - Criada em: ~Janeiro 2026
 
-## Versao 3: "PM2 + Neon" (docs/current/DEPLOY.md)
+## Versao 3: "PM2 + PostgreSQL Docker" (docs/current/DEPLOY.md)
 - Backend: PM2 ou systemd na VM Oracle (sem Docker!)
-- Banco: Neon PostgreSQL (cloud)
+- Banco: PostgreSQL Docker PostgreSQL (cloud)
 - Frontend: Vercel
 - Criada em: Fevereiro 2026
 
@@ -80,7 +80,7 @@ Documentada em detalhe em `docs/architecture/current-system.md`.
 |---|------------|-------------|-------------|---------|
 | D7 | **Versao PostgreSQL inconsistente** | README: 17, docs/current: 15 | docker-compose.yml: 15, infra: 17, servidor: 17 | Confusao; dev e prod podem ter comportamento diferente |
 | D8 | **Redis em producao** | docs/current/ENV_VARS.md: "obrigatorio" | Nao existe container Redis em prod | Cache funciona in-memory apenas |
-| D9 | **Banco: Neon vs Local** | 3 docs dizem Neon, 2 dizem local | Servidor roda PostgreSQL local em Docker | app.module.ts tem config especifica para Neon que nao se aplica |
+| D9 | **Banco: PostgreSQL Docker vs Local** | 3 docs dizem PostgreSQL Docker, 2 dizem local | Servidor roda PostgreSQL local em Docker | app.module.ts tem config especifica para PostgreSQL Docker que nao se aplica |
 | D10 | **Rate limit values** | docs/current/SEGURANCA.md: 3/s, 20/10s, 100/min | app.module.ts: 30/s, 200/10s, 1000/min | Doc errada, limites reais sao 10x maiores |
 | D11 | **empresaId ainda no codigo** | multitenancy.md: "empresaId removido" | Funcionario.entity.ts ainda tem empresaId | Coluna legada confunde |
 | D12 | **6 docker-compose duplicados** | Cada doc referencia um diferente | 6 arquivos, 3 na raiz + 3 em infra/ | Impossivel saber qual usar |
@@ -93,7 +93,7 @@ Documentada em detalhe em `docs/architecture/current-system.md`.
 | D14 | banco-de-dados.md diz "empresaId" | docs/infra/banco-de-dados.md | Sistema usa tenant_id |
 | D15 | SEGURANCA.md: JWT payload com empresaId | docs/current/SEGURANCA.md | JWT tem tenantId |
 | D16 | DEPLOY.md: Frontend URL pub-system.vercel.app | docs/current/DEPLOY.md | URL real: pubsystem.com.br |
-| D17 | Diagrama prod mostra Neon | docs/current/ARQUITETURA.md | Banco e PostgreSQL local |
+| D17 | Diagrama prod mostra PostgreSQL Docker | docs/current/ARQUITETURA.md | Banco e PostgreSQL local |
 | D18 | 30+ arquivos .sql/.ps1 na raiz | Nao documentados | Lixo acumulado de sprints |
 | D19 | docs/historico/ com 118 arquivos | Referencia historica | Maioria obsoleta |
 
@@ -105,7 +105,7 @@ Documentada em detalhe em `docs/architecture/current-system.md`.
 
 | # | Risco | Detalhe | Acao |
 |---|-------|---------|------|
-| R1 | **Credenciais no repositorio** | Senhas Neon, JWT secret, admin password em markdown commitado | Remover arquivos, rotacionar TODAS as credenciais, limpar historico git |
+| R1 | **Credenciais no repositorio** | Senhas PostgreSQL Docker, JWT secret, admin password em markdown commitado | Remover arquivos, rotacionar TODAS as credenciais, limpar historico git |
 | R2 | **SSH key no historico git** | Pendente desde Dez/2025 | Executar BFG, revogar chave no servidor |
 | R3 | **JWT Secret previsivel** | "pub-system-jwt-secret-2024-production" — se for esse em prod | Gerar novo segredo aleatorio: `openssl rand -base64 64` |
 | R4 | **CI/CD deploy quebrado** | PM2 vs Docker, path errado | Alinhar ci.yml com deploy Docker real |

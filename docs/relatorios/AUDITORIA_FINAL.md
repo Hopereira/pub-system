@@ -11,7 +11,7 @@
 ### Maturidade do Sistema
 - **Backend:** Maduro. 20 módulos NestJS, 130+ endpoints, multi-tenancy funcional, WebSocket, cache Redis, auditoria, rate limiting.
 - **Frontend:** Funcional. Next.js 15, ~30 rotas, services espelham backend, WebSocket integrado.
-- **Infra:** Produção ativa. Vercel + Oracle VM + Neon + Cloudflare. Custo ~R$3/mês.
+- **Infra:** Produção ativa. Vercel + Oracle VM + PostgreSQL Docker + Cloudflare. Custo ~R$3/mês.
 - **Documentação (antes):** Caótica. 198 arquivos, 80%+ obsoletos, duplicados ou contraditórios.
 - **Documentação (depois):** 8 arquivos em `docs/current/`. Zero duplicata. Zero contradição.
 
@@ -151,7 +151,7 @@ Variáveis injetadas pelo docker-compose: REDIS_HOST, REDIS_PORT, DATABASE_URL, 
 | 6 | Swagger exposto se NODE_ENV não setado | MÉDIO | ✅ NODE_ENV agora required |
 | 7 | localStorage para tokens (XSS risk) | MÉDIO | ✅ httpOnly cookies implementados |
 | 8 | Sem testes automatizados | ALTO | ✅ auth.e2e-spec.ts criado |
-| 9 | Sem backup automatizado do Neon | MÉDIO | ✅ scripts/backup-db.sh criado |
+| 9 | Sem backup automatizado do PostgreSQL Docker | MÉDIO | ✅ scripts/backup-db.sh criado |
 | 10 | Sem CI/CD pipeline | MÉDIO | ✅ .github/workflows/ci.yml criado |
 
 ---

@@ -87,7 +87,7 @@ services:
     env_file: ./.env
     restart: unless-stopped
     ports: "3000:3000"
-    dns: [8.8.8.8, 1.1.1.1]  # Para resolver Neon (legado)
+    dns: [8.8.8.8, 1.1.1.1]  # Para resolver PostgreSQL Docker (legado)
     healthcheck: wget http://localhost:3000/health
 
   watchtower:
@@ -96,7 +96,7 @@ services:
     poll-interval: 86400  # 24h
 ```
 
-**Nota:** O compose micro foi criado para arquitetura com Neon Cloud. Hoje o banco e local (Docker PG 17 rodando separado ou no mesmo compose com override).
+**Nota:** O compose micro foi criado para arquitetura com PostgreSQL Docker local. Hoje o banco e local (Docker PG 17 rodando separado ou no mesmo compose com override).
 
 ---
 
@@ -333,7 +333,7 @@ Mudar para SSL **Full (Strict)** com certificado origin do Cloudflare:
 
 | Documento | Afirmacao | Realidade |
 |-----------|----------|-----------|
-| DEPLOY_HIBRIDO.md | Neon Cloud + Cloudflare Tunnel | PG Docker local + CF Flexivel |
+| DEPLOY_HIBRIDO.md | PostgreSQL Docker local + Cloudflare Tunnel | PG Docker local + CF Flexivel |
 | GUIA_RAPIDO_SERVIDORES.md | docker-compose.micro.yml (sem PG local) | PG roda em Docker separado |
 | docs/current/DEPLOY.md | PM2, systemd | Docker |
 | docs/current/SETUP_LOCAL.md | `infra/docker-compose.yml` | `docker-compose.yml` (raiz) |

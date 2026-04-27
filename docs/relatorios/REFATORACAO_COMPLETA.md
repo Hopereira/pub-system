@@ -23,7 +23,7 @@
 | WebSocket aceita tenant sem JWT | Sim (query param/header) | Apenas JWT verificado |
 | CI/CD deploy funciona | Nao (PM2, path errado) | Sim (Docker + scripts) |
 | Frontend Dockerfile Cypress deps | +500MB desnecessarios | Removido (Alpine) |
-| docker-compose.micro.yml com PG local | Nao (referencia Neon) | Sim (postgres:17-alpine) |
+| docker-compose.micro.yml com PG local | Nao (referencia PostgreSQL Docker) | Sim (postgres:17-alpine) |
 | `npm install --force` | Mascara erros | `--legacy-peer-deps` |
 | `start:prod` path | `dist/main` (errado) | `dist/src/main` (correto) |
 | env_file em compose.prod | `./backend/.env` (errado) | `./.env` (correto) |
@@ -43,7 +43,7 @@
 #### C02: synchronize:false hardcoded
 - **`backend/src/app.module.ts`**
   - `synchronize: process.env.DB_SYNC === 'true'` → `synchronize: false`
-  - Removidos comentarios Neon Cloud (sistema usa PG local)
+  - Removidos comentarios PostgreSQL Docker local (sistema usa PG local)
   - Pool otimizado para PG local (max: 10, min: 2, idle: 30s)
   - Retry reduzido (10 → 5 tentativas, 5s → 3s delay)
 
@@ -177,11 +177,11 @@ Todas as entidades operacionais agora herdam `TenantAwareEntity`, que fornece:
 - **`docker-compose.micro.yml`**
   - Adicionado servico `postgres` (postgres:17-alpine) com healthcheck
   - Backend depende de `postgres: condition: service_healthy`
-  - Removida config DNS Neon (8.8.8.8, 1.1.1.1)
+  - Removida config DNS PostgreSQL Docker (8.8.8.8, 1.1.1.1)
   - Adicionadas variaveis DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_DATABASE, DB_SSL
   - Removido IP hardcoded `134.65.248.235`
   - Adicionado volume `pub_postgres_data`
-  - Comentarios atualizados: "Neon PostgreSQL" → "PostgreSQL 17 local"
+  - Comentarios atualizados: "PostgreSQL Docker PostgreSQL" → "PostgreSQL 17 local"
 
 ---
 

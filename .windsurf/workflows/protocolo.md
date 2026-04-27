@@ -218,7 +218,7 @@ Quando mandar uma IA fazer algo no pub-system, use este template:
 - [ ] Compila sem erro
 - [ ] Testes passam (ou indicar skip)
 - [ ] Documentação atualizada se necessário
-- [ ] Sem warnings de linting
+- [ ] Sem warnings de lintingo banco de dado 
 - [ ] Código revisado contra checklist de riscos
 ```
 

@@ -73,7 +73,7 @@ Oracle VM + Vercel + Cloudflare = **~R$3,33/mes** (tudo gratuito exceto dominio)
 |----|-----|---------|------|
 | A01 | P0 | NestJS version mismatch: @nestjs/common@10 + @nestjs/core@11 | backend/package.json |
 | A02 | P1 | Sem Redis em producao — cache perde tudo a cada restart | docker-compose.micro.yml |
-| A03 | P2 | Comentarios no app.module.ts referenciam Neon Cloud (obsoleto) | app.module.ts:152-175 |
+| A03 | P2 | Comentarios no app.module.ts referenciam PostgreSQL Docker local (obsoleto) | app.module.ts:152-175 |
 | A04 | P3 | next.config.ts output: 'standalone' desnecessario (Vercel) | next.config.ts:5 |
 
 ---
@@ -172,7 +172,7 @@ Cria automaticamente na primeira inicializacao: 5 ambientes preparo, 3 atendimen
 | B07 | P1 | DB_SYNC env var pode ativar synchronize em prod | app.module.ts:151 |
 | B08 | P1 | Funcionario.@BeforeInsert hashPassword COMENTADO | funcionario.entity.ts:77-80 |
 | B09 | P2 | Rate limits hardcoded como "dev" values (30/s) em app.module | app.module.ts:127 |
-| B10 | P2 | Stale Neon Cloud comments/config in TypeORM setup | app.module.ts:152-175 |
+| B10 | P2 | Stale PostgreSQL Docker local comments/config in TypeORM setup | app.module.ts:152-175 |
 | B11 | P3 | Swagger tags nao cobrem todos os 19 modulos | main.ts:151-157 |
 | B12 | P3 | Funcionario.empresaId legado coexiste com tenant_id | funcionario.entity.ts:57-62 |
 
@@ -549,12 +549,12 @@ AuditLogRepository, EmpresaRepository
 |-----------|-----|-----------|
 | README.md | `docker compose -f infra/docker-compose.yml` | `docker compose up` (raiz) |
 | README.md | Next.js 15, NestJS 10 | Next.js 16.1.6, NestJS mix 10/11 |
-| docs/current/DEPLOY.md | PM2, Neon Cloud | Docker, PG 17 local |
+| docs/current/DEPLOY.md | PM2, PostgreSQL Docker local | Docker, PG 17 local |
 | docs/current/ARQUITETURA.md | PG 15, NestJS 10, Next.js 15 | PG 17, NestJS 10/11, Next.js 16 |
 | docs/current/SEGURANCA.md | Rate limit 3/s, 20/10s, 100/min | Codigo: 30/s, 200/10s, 1000/min |
 | docs/current/SETUP_LOCAL.md | `infra/docker-compose.yml` | `docker-compose.yml` (raiz) |
-| DEPLOY_HIBRIDO.md | Neon + Cloudflare Tunnel | PG Docker + CF Flexivel |
-| GUIA_RAPIDO_SERVIDORES.md | docker-compose.micro.yml (Neon) | PG Docker local |
+| DEPLOY_HIBRIDO.md | PostgreSQL Docker + Cloudflare Tunnel | PG Docker + CF Flexivel |
+| GUIA_RAPIDO_SERVIDORES.md | docker-compose.micro.yml (PostgreSQL Docker) | PG Docker local |
 | docs/current/TROUBLESHOOTING.md | `pm2 status` | `docker ps` |
 
 ### Documentos Corretos (conferidos com codigo)
@@ -609,9 +609,9 @@ docs/backend/rate-limit.md
 
 | ID | Area | Problema |
 |----|------|---------|
-| A03 | Backend | Comentarios Neon obsoletos |
+| A03 | Backend | Comentarios PostgreSQL Docker obsoletos |
 | B09 | Backend | Rate limits "dev" em prod |
-| B10 | Backend | Stale Neon config |
+| B10 | Backend | Stale PostgreSQL Docker config |
 | C05 | CI/CD | Sem backup pre-deploy |
 | C06 | CI/CD | Health check 1 tentativa |
 | D08 | Banco | empresaId legado |

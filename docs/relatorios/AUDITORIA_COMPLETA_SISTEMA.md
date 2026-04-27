@@ -192,7 +192,7 @@ O código REAL mostra GERENTE implementado em:
 | ID | Problema | Local | Status |
 |----|----------|-------|--------|
 | P2-1 | `output: 'standalone'` no next.config.ts | next.config.ts | ✅ Intencional — habilita build otimizado para Docker/Vercel |
-| P2-2 | Comentário obsoleto Neon Cloud | app.module.ts linha 213 | ⚠️ Pendente — `// útil para Neon Cloud` ainda presente, banco é PostgreSQL local |
+| P2-2 | Comentário obsoleto PostgreSQL Docker local | app.module.ts linha 213 | ⚠️ Pendente — `// útil para PostgreSQL Docker local` ainda presente, banco é PostgreSQL local |
 | P2-3 | Logs não estruturados em alguns módulos | Vários | ⚠️ Pendente — melhoria de observabilidade futura |
 
 ---
@@ -228,10 +228,10 @@ O código REAL mostra GERENTE implementado em:
    synchronize: false, // hardcoded — remover env var DB_SYNC
    ```
 
-2. **Limpar comentário Neon Cloud** — `app.module.ts` linha 213
+2. **Limpar comentário PostgreSQL Docker local** — `app.module.ts` linha 213
    ```typescript
    // Monitor de conexão com banco de dados
-   // (remover referência a Neon Cloud — banco é PostgreSQL local)
+   // (remover referência a PostgreSQL Docker local — banco é PostgreSQL local)
    ```
 
 3. **Fazer PR + deploy** da branch `teste-de-producao` com correções de throttle e multi-tenant
@@ -248,7 +248,7 @@ O código REAL mostra GERENTE implementado em:
 
 1. **Abrir PR** `teste-de-producao` → `main` com correções de throttle e multi-tenant (V1/V6/V7)
 2. **Remover `DB_SYNC`** env var do app.module.ts
-3. **Limpar comentário Neon Cloud** do app.module.ts
+3. **Limpar comentário PostgreSQL Docker local** do app.module.ts
 4. **Migration banco**: `tenant_id NOT NULL` nas 26 tabelas (planejado, sem urgência)
 5. **Executar testes E2E** em área de garçom, caixa e cozinha
 
@@ -266,7 +266,7 @@ O sistema está **funcional e em produção** com estado significativamente melh
 - ✅ **Hash de senha** — feito no service, nunca plaintext
 - ✅ **Documentação atualizada** — PERMISSOES.md, multi-tenant.md, ARQUITETURA.md corrigidos
 - ⚠️ **`DB_SYNC` env var** presente (baixo risco — não definida em prod)
-- ⚠️ **Comentário Neon Cloud** obsoleto no app.module.ts
+- ⚠️ **Comentário PostgreSQL Docker local** obsoleto no app.module.ts
 - ⚠️ **Migration banco** `tenant_id NOT NULL` pendente (sem urgência)
 
 **Estado atual:** Sistema estável. Pendências são de limpeza/infraestrutura, sem impacto em segurança ou funcionalidade.

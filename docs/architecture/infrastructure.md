@@ -174,7 +174,7 @@ O Pub System usa uma arquitetura hibrida 100% gratuita:
 | **Extensoes** | `uuid-ossp` |
 | **Tabelas** | 30 (ver `docs/database/schema.md`) |
 
-**IMPORTANTE:** O banco roda localmente na Oracle VM, NAO no Neon Cloud (apesar do que documentos antigos dizem).
+**IMPORTANTE:** O banco roda localmente na Oracle VM via Docker (container `pub-postgres`).
 
 ### 3.4 Nginx — Proxy Reverso
 
@@ -522,7 +522,7 @@ Para lista completa, ver `docs/current/ENV_VARS.md`.
 
 | Variavel | Descricao |
 |----------|-----------|
-| `DB_SSL` | `true` (se usar Neon/cloud DB) |
+| `DB_SSL` | `true` somente se usar banco externo com SSL |
 | `CLOUDFLARE_API_TOKEN` | DNS automatico multi-tenant |
 | `CLOUDFLARE_ZONE_ID` | Zone do dominio |
 | `CLOUDFLARE_BASE_DOMAIN` | `pubsystem.com.br` |

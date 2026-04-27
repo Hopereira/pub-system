@@ -17,7 +17,7 @@ export const dataSourceOptions: DataSourceOptions = {
   username: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_DATABASE,
-  // SSL para Neon e outros provedores cloud
+  // SSL para banco de dados cloud (DB_SSL=true)
   ssl: process.env.DB_SSL === 'true' 
     ? { rejectUnauthorized: false } 
     : false,

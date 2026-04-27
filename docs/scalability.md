@@ -10,7 +10,7 @@
 ```
 ┌──────────────┐     ┌─────────────┐     ┌──────────────┐
 │   Frontend   │────▶│  Backend    │────▶│  PostgreSQL  │
-│   Vercel     │     │  NestJS     │     │  Neon        │
+│   Vercel     │     │  NestJS     │     │  PostgreSQL Docker        │
 └──────────────┘     └──────┬──────┘     └──────────────┘
                             │
                      ┌──────┴──────┐

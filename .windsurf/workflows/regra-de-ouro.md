@@ -1,4 +1,4 @@
----
+e n---
 description: Regra de Ouro — consultar docs antes de qualquer ação no pub-system
 ---
 

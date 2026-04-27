@@ -115,7 +115,7 @@ Usuario → pubsystem.com.br → Vercel (frontend)
 |-----------|-------------|----------------------|---------------------------|-------------------|
 | Frontend | Vercel (Next.js 16) | Vercel (Next.js 15) | Vercel (Next.js 15) | Vercel (Next.js 15) |
 | Backend | Docker (NestJS mix v10/v11) | PM2 ou Docker | NestJS 10 | Docker micro |
-| Banco | PG 17 Docker local | Neon Cloud | PG 15 | Neon Cloud |
+| Banco | PG 17 Docker local | PostgreSQL Docker local | PG 15 | PostgreSQL Docker local |
 | Cache | In-memory (sem Redis prod) | Redis | Redis 7 | — |
 | Proxy | Nginx no host | Nginx | — | Cloudflare Tunnel |
 | SSL | Cloudflare Flexivel | Cloudflare Flexivel | Cloudflare | Cloudflare Tunnel |
@@ -132,9 +132,9 @@ Usuario → pubsystem.com.br → Vercel (frontend)
 
 Dados expostos:
 - **JWT Secret:** `pub-system-jwt-secret-2024-production`
-- **DB Password Neon:** `npg_AiCeM9ju7rLT`
-- **DB Host Neon:** `ep-nameless-sea-ac0mpy6p-pooler.sa-east-1.aws.neon.tech`
-- **DB User:** `neondb_owner`
+- **DB Password PostgreSQL Docker:** `[REMOVIDO]`
+- **DB Host PostgreSQL Docker:** `134.65.248.235
+- **DB User:** `pubuser`
 - **IP servidor:** `134.65.248.235`
 - **Admin credentials:** `admin@admin.com / admin123`
 - **SSH key path:** `~/.ssh/oracle_key`
@@ -323,7 +323,7 @@ O `|| true` faz o audit SEMPRE passar, mesmo com vulnerabilidades criticas. E um
 | Item | docs/current/DEPLOY.md | Real |
 |------|----------------------|------|
 | Deploy backend | PM2 | Docker |
-| Banco | Neon | PostgreSQL local Docker |
+| Banco | PostgreSQL Docker | PostgreSQL local Docker |
 | Update cmd | `pm2 restart pub-system-backend` | `docker compose -f docker-compose.micro.yml up -d --build` |
 | Node.js version | 18.x | 20 |
 | Frontend URL | pub-system.vercel.app | pubsystem.com.br |
@@ -347,7 +347,7 @@ O `|| true` faz o audit SEMPRE passar, mesmo com vulnerabilidades criticas. E um
 
 | Divergencia | DEPLOY_HIBRIDO.md | Real |
 |-------------|-------------------|------|
-| Banco | Neon Cloud | PostgreSQL 17 Docker local |
+| Banco | PostgreSQL Docker local | PostgreSQL 17 Docker local |
 | SSL | Cloudflare Tunnel (trycloudflare.com) | Cloudflare DNS modo Flexivel |
 | Frontend URL | pub-system.vercel.app | pubsystem.com.br |
 | NestJS | 10 | Mix 10/11 |
@@ -357,7 +357,7 @@ O `|| true` faz o audit SEMPRE passar, mesmo com vulnerabilidades criticas. E um
 
 | Divergencia | Guia | Real |
 |-------------|------|------|
-| Banco | Neon Cloud | PG Docker local |
+| Banco | PostgreSQL Docker local | PG Docker local |
 | Credenciais | Expostas em plaintext | — (CRITICO) |
 | Update cmd | `--no-cache --force-recreate` | Excessivo para updates normais |
 

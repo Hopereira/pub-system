@@ -66,10 +66,10 @@
 
 | O que a infra DIZ | O que a infra USA |
 |-------------------|-------------------|
-| `docker-compose.micro.yml` (raiz): referencia "Neon PostgreSQL (cloud)" | Banco local Docker PG 17 |
+| `docker-compose.micro.yml` (raiz): referencia "PostgreSQL Docker PostgreSQL (cloud)" | Banco local Docker PG 17 |
 | `docker-compose.micro.yml` (raiz): NAO tem servico postgres | `infra/docker-compose.micro.yml` tambem NAO tem postgres |
 | `infra/docker-compose.prod.yml`: tem postgres:17-alpine | Este compose provavelmente e o usado em prod |
-| Comentarios "Neon" em multiplos arquivos | Banco real e local (confirmado por docs operacionais) |
+| Comentarios "PostgreSQL Docker" em multiplos arquivos | Banco real e local (confirmado por docs operacionais) |
 
 **Conclusao:** O banco roda localmente via Docker na VM. Os compose micro.yml NAO incluem o servico PostgreSQL — o banco ou foi criado manualmente ou usa o compose.prod do infra/.
 
@@ -106,7 +106,7 @@
 | env_file | `./.env` | `./.env.micro` |
 | Cloudflare vars | Sim (CLOUDFLARE_*) | Nao |
 | DNS config | `8.8.8.8`, `1.1.1.1` | Nao |
-| Database comment | "Neon PostgreSQL" | "PostgreSQL 17 local" |
+| Database comment | "PostgreSQL Docker PostgreSQL" | "PostgreSQL 17 local" |
 | GCS credentials path | `./gcs-credentials.json` | `./gcs-credentials.json` |
 
 ### 2.3 Dockerfiles (5)
@@ -189,7 +189,7 @@ pm2 restart pub-backend || pm2 start dist/main.js --name pub-backend
 
 | Arquivo | O que expoe | Severidade |
 |---------|-----------|-----------|
-| `DEPLOY_HIBRIDO.md:36-41` | Neon DB: host, user, **password** (`npg_AiCeM9ju7rLT`) | **P0** |
+| `DEPLOY_HIBRIDO.md:36-41` | PostgreSQL Docker DB: host, user, **password** (`[REMOVIDO]`) | **P0** |
 | `DEPLOY_HIBRIDO.md:89` | JWT_SECRET: `pub-system-jwt-secret-2024-production` | **P0** |
 | `DEPLOY_HIBRIDO.md:92-93` | Admin: `admin@admin.com / admin123` | **P0** |
 | `DEPLOY_HIBRIDO.md:62` | SSH: `ubuntu@134.65.248.235` | P1 |
@@ -523,7 +523,7 @@ NAO E USADO — frontend vai para Vercel. Este Dockerfile esta la "por precaucao
 | DB_USER | data-source.ts | Sim |
 | DB_PASSWORD | data-source.ts | Sim |
 | DB_DATABASE | data-source.ts | Sim |
-| DATABASE_URL | docker-compose.micro.yml | Alternativo (Neon) |
+| DATABASE_URL | docker-compose.micro.yml | Alternativo (PostgreSQL Docker) |
 | JWT_SECRET | auth module | Sim (min 32 chars, Joi) |
 | FRONTEND_URL | CORS, cookies | Sim |
 | BACKEND_URL | Links, webhooks | Sim |
@@ -562,7 +562,7 @@ Se alguem setar `DB_SYNC=true` no .env, TypeORM vai alterar o schema automaticam
 | ID | Problema | Onde |
 |----|---------|------|
 | P0-01 | JWT_SECRET exposto em plaintext: `pub-system-jwt-secret-2024-production` | DEPLOY_HIBRIDO.md:89 |
-| P0-02 | DB Password Neon exposta: `npg_AiCeM9ju7rLT` | DEPLOY_HIBRIDO.md:39 |
+| P0-02 | DB Password PostgreSQL Docker exposta: `[REMOVIDO]` | DEPLOY_HIBRIDO.md:39 |
 | P0-03 | Admin credentials expostas: `admin@admin.com / admin123` | DEPLOY_HIBRIDO.md:92-93, GUIA_RAPIDO.md:17 |
 | P0-04 | CI/CD deploy usa PM2 — servidor usa Docker (deploy nunca funciona) | ci.yml:174 |
 | P0-05 | CI/CD path errado: `dist/main.js` vs real `dist/src/main.js` | ci.yml:174 |
@@ -599,7 +599,7 @@ Se alguem setar `DB_SYNC=true` no .env, TypeORM vai alterar o schema automaticam
 | P2-04 | 7 JSON test data duplicados (raiz vs scripts/tests/) | raiz/ |
 | P2-05 | Frontend Dockerfile instala Cypress deps, mas usa Playwright | frontend/Dockerfile:6-17 |
 | P2-06 | `npm install --force` no Dockerfile dev mascara erros | backend/Dockerfile:17 |
-| P2-07 | Comentarios "Neon PostgreSQL" obsoletos em micro.yml raiz | docker-compose.micro.yml:7 |
+| P2-07 | Comentarios "PostgreSQL Docker PostgreSQL" obsoletos em micro.yml raiz | docker-compose.micro.yml:7 |
 | P2-08 | `version: '3.8'` nos compose prod (obsoleto no Compose v2) | docker-compose.prod.yml:6 |
 | P2-09 | CI `--passWithNoTests` permite pipeline verde sem testes | ci.yml:82 |
 | P2-10 | debug-token.html na raiz | raiz/ |
@@ -641,7 +641,7 @@ Se alguem setar `DB_SYNC=true` no .env, TypeORM vai alterar o schema automaticam
 | 16 | Deletar debug-token.html, login.json |
 | 17 | Corrigir frontend/Dockerfile: remover Cypress deps, usar alpine |
 | 18 | Atualizar nginx.conf para refletir arquitetura real (sem upstream frontend) |
-| 19 | Remover comentarios "Neon" obsoletos |
+| 19 | Remover comentarios "PostgreSQL Docker" obsoletos |
 | 20 | Configurar Redis em producao (ou aceitar perdas de cache e documentar) |
 | 21 | Adicionar .dockerignore em backend/ e frontend/ |
 | 22 | Remover `--passWithNoTests` e `continue-on-error: true` do CI |

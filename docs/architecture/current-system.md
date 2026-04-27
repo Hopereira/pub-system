@@ -886,7 +886,7 @@ Cypress libs instaladas no Dockerfile dev mas projeto usa Playwright (+500MB des
 
 | Documento | Problema |
 |-----------|----------|
-| `DEPLOY_HIBRIDO.md` | Credenciais expostas + arquitetura obsoleta (Neon + Tunnel) |
+| `DEPLOY_HIBRIDO.md` | Credenciais expostas + arquitetura obsoleta (PostgreSQL Docker + Tunnel) |
 | `GUIA_RAPIDO_SERVIDORES.md` | Credenciais expostas + info contradictoria |
 | `docs/current/ARQUITETURA.md` | **Corrigido 2026-03-28** — versoes atualizadas |
 | `docs/current/SETUP_LOCAL.md` | Usa `docker compose -f infra/docker-compose.yml` (incorreto) |

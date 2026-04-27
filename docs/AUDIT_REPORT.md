@@ -314,7 +314,7 @@ O total é armazenado como coluna normal, sem trigger para recalcular quando ite
 - **Cloudflare** como CDN/proxy com SSL flexível.
 - **CI/CD GitHub Actions** com 4 jobs: backend, frontend, security, deploy.
 - **Rollback automático** no deploy (health check + restore de backup).
-- **Custo ~R$3.33/mês** usando Oracle Always Free + Vercel + Neon + Cloudflare free.
+- **Custo ~R$3.33/mês** usando Oracle Always Free + Vercel + PostgreSQL Docker + Cloudflare free.
 
 ### 6.2 Problemas
 

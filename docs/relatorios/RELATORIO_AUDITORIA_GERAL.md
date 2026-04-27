@@ -50,7 +50,7 @@ Oracle VM: Nginx :80 → Docker pub-backend :3000 → Docker PG 17 :5432
 |-----------|-------------------|-----------|
 | Frontend | Next.js 15 | **Next.js 16.1.6** |
 | Backend | NestJS 10 | **Mix @nestjs/common@10 + @nestjs/core@11** |
-| Banco | PostgreSQL 15 / Neon Cloud | **PostgreSQL 17 Docker local** |
+| Banco | PostgreSQL 15 / PostgreSQL Docker local | **PostgreSQL 17 Docker local** |
 | Deploy | PM2 / systemd | **Docker (docker-compose.micro.yml)** |
 | Cache prod | Redis | **In-memory (sem Redis)** |
 | SSL | Cloudflare Tunnel / Let's Encrypt | **Cloudflare modo Flexivel** |
@@ -65,7 +65,7 @@ Oracle VM: Nginx :80 → Docker pub-backend :3000 → Docker PG 17 :5432
 
 Dados expostos em plaintext no repositorio versionado:
 - JWT Secret: `pub-system-jwt-secret-2024-production`
-- DB Password Neon: `npg_AiCeM9ju7rLT`
+- DB Password PostgreSQL Docker: `[REMOVIDO]`
 - IP servidor: `134.65.248.235`
 - Admin: `admin@admin.com / admin123`
 - SSH key path
@@ -155,11 +155,11 @@ Se `tenantId` for undefined (nao enviado), a validacao e PULADA. Um token de ten
 |-----------|----------|-----------|
 | README.md | `docker compose -f infra/docker-compose.yml` | Deve ser `docker compose up` (raiz) |
 | README.md | Next.js 15, NestJS 10 | Next.js 16.1.6, NestJS mix 10/11 |
-| docs/current/DEPLOY.md | PM2, Neon Cloud | Docker, PG 17 local |
+| docs/current/DEPLOY.md | PM2, PostgreSQL Docker local | Docker, PG 17 local |
 | docs/current/ARQUITETURA.md | PG 15, NestJS 10 | PG 17, NestJS mix 10/11 |
 | docs/current/SEGURANCA.md | Rate limit 3/s | Codigo: 3 req/seg (correto mas doc confusa) |
 | docs/current/SETUP_LOCAL.md | `infra/docker-compose.yml` | Deve ser `docker-compose.yml` (raiz) |
-| DEPLOY_HIBRIDO.md | Neon + Cloudflare Tunnel | PG Docker + Cloudflare Flexivel |
+| DEPLOY_HIBRIDO.md | PostgreSQL Docker + Cloudflare Tunnel | PG Docker + Cloudflare Flexivel |
 | docs/current/TROUBLESHOOTING.md | `pm2 status` para verificar prod | Docker (`docker ps`) |
 
 ### Documentos Corretos (conferidos com codigo)

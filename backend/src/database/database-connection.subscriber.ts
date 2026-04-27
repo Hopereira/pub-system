@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 
 /**
  * Serviço para monitorar eventos de conexão com o banco de dados.
- * Útil para debugging de problemas de conexão com Neon Cloud.
+ * Útil para debugging de problemas de conexão com o banco de dados.
  */
 @Injectable()
 export class DatabaseConnectionMonitor implements OnModuleInit {

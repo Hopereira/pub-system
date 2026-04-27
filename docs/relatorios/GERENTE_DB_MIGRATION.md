@@ -5,9 +5,9 @@
 
 ---
 
-## SQL para Executar no Neon
+## SQL para Executar no Banco de Produção
 
-Conecte ao banco de produção via Neon Console ou psql e execute:
+Conecte ao banco de produção (PostgreSQL local na Oracle VM) via psql e execute:
 
 ```sql
 -- =====================================================
@@ -103,21 +103,9 @@ ALTER TYPE "public"."funcionarios_cargo_enum" ADD VALUE IF NOT EXISTS 'BARTENDER
 
 ---
 
-## Como Executar no Neon
+## Como Executar no Banco de Produção
 
-### Opção 1: Neon Console (Recomendado)
-1. Acesse https://console.neon.tech
-2. Selecione o projeto `pub-system`
-3. Clique em "SQL Editor"
-4. Cole o SQL acima
-5. Execute
-
-### Opção 2: psql
-```bash
-psql "postgresql://usuario:senha@ep-nameless-sea-ac0mpy6p-pooler.sa-east-1.aws.neon.tech/pub_system_db?sslmode=require"
-```
-
-### Opção 3: Via Oracle VM
+### Via Oracle VM (único método)
 ```bash
 ssh usuario@134.65.248.235
 cd pub-system/backend

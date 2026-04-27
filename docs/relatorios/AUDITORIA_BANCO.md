@@ -479,7 +479,7 @@ O banco de producao foi criado/mantido via **synchronize: true** (historico) e d
 {
   autoLoadEntities: true,
   synchronize: process.env.DB_SYNC === 'true',  // PERIGO: pode ser ativado via env
-  // Comentarios referenciam "Neon Cloud" — obsoletos
+  // Comentarios referenciam "PostgreSQL Docker local" — obsoletos
 }
 ```
 
@@ -488,7 +488,7 @@ O banco de producao foi criado/mantido via **synchronize: true** (historico) e d
 | ID | Sev | Problema |
 |----|-----|---------|
 | DS01 | P1 | `synchronize: process.env.DB_SYNC === 'true'` — pode ser ativado acidentalmente em prod |
-| DS02 | P2 | Comentarios referenciam Neon Cloud — banco real e PG 17 local |
+| DS02 | P2 | Comentarios referenciam PostgreSQL Docker local — banco real e PG 17 local |
 | DS03 | P2 | `rejectUnauthorized: false` em SSL — inseguro se SSL ativado |
 
 ---
@@ -625,7 +625,7 @@ Estes campos eram a forma antiga de isolamento (por empresa). Agora o isolamento
 | ID | Problema | Impacto |
 |----|---------|---------|
 | P2-01 | empresaId legado em Funcionario e PontoEntrega | Confusao com tenant_id |
-| P2-02 | Comentarios Neon Cloud obsoletos em data-source e app.module | Documentacao enganosa |
+| P2-02 | Comentarios PostgreSQL Docker local obsoletos em data-source e app.module | Documentacao enganosa |
 | P2-03 | rejectUnauthorized: false em SSL | Inseguro se SSL ativado |
 | P2-04 | create-admin.sql pode conter credenciais | Exposicao |
 | P2-05 | Pedido.comandaId camelCase como nome de coluna | Inconsistencia |

@@ -30,7 +30,7 @@
 **Arquivos a DELETAR:**
 
 ```
-DEPLOY_HIBRIDO.md                   ← JWT Secret, DB Password Neon, admin creds
+DEPLOY_HIBRIDO.md                   ← JWT Secret, DB Password PostgreSQL Docker, admin creds
 GUIA_RAPIDO_SERVIDORES.md           ← admin creds, SSH IP
 ```
 
@@ -70,12 +70,12 @@ Linha 151:
   DEPOIS: synchronize: false,
 ```
 
-Tambem remover comentarios obsoletos "Neon Cloud" (linhas 152-175):
+Tambem remover comentarios obsoletos "PostgreSQL Docker local" (linhas 152-175):
 
 ```
-Linha 152-171: Remover comentarios "Neon Cloud" e simplificar extra config:
-  ANTES:  // SSL obrigatório para Neon Cloud
-          // ✅ CORREÇÃO: Configurações otimizadas para Neon Cloud
+Linha 152-171: Remover comentarios "PostgreSQL Docker local" e simplificar extra config:
+  ANTES:  // SSL obrigatório para PostgreSQL Docker local
+          // ✅ CORREÇÃO: Configurações otimizadas para PostgreSQL Docker local
           extra: { max: 5, min: 1, idleTimeoutMillis: 10000, ... }
   DEPOIS: // Connection pool
           extra: {
@@ -671,7 +671,7 @@ infra/docker-compose.micro.yml       ← divergente (env_file) — mesclar no ra
 ```yaml
 # Atualizar comentario
 Linha 7:
-  ANTES:  # - Database: Neon PostgreSQL (cloud)
+  ANTES:  # - Database: PostgreSQL Docker PostgreSQL (cloud)
   DEPOIS: # - Database: PostgreSQL 17 local (Docker)
 ```
 
