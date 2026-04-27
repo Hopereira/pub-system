@@ -272,10 +272,10 @@ jobs:
           scp $SSH_OPTS /tmp/repo.bundle $SSH_USER@$SSH_HOST:/tmp/repo.bundle
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
             "cd ~/pub-system && \
-             git fetch /tmp/repo.bundle main:main 2>/dev/null || true && \
-             git reset --hard main && \
-             rm -f /tmp/repo.bundle && \
-             echo '✅ Código atualizado'"
+             git fetch /tmp/repo.bundle main:refs/remotes/bundle/main 2>&1 && \
+             git reset --hard refs/remotes/bundle/main && \
+             echo Codigo-atualizado-para: \$(git rev-parse HEAD) && \
+             rm -f /tmp/repo.bundle"
 
           # Enviar imagem via scp (mais robusto que pipe SSH para arquivos grandes)
           echo "📦 Enviando imagem Docker via scp..."
@@ -311,16 +311,38 @@ jobs:
         continue-on-error: false
 
       - name: Verify deployment health
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
         run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
+          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+
           echo "🔍 Checking deployment health (aguardando até 150s)..."
           for i in $(seq 1 15); do
             sleep 10
             echo "Tentativa $i/15..."
-            if curl -sf https://api.pubsystem.com.br/health; then
-              echo "✅ Health check OK"
+            # Verifica via SSH direto (localhost) — sem depender de Cloudflare
+            if ssh $SSH_OPTS $SSH_USER@$SSH_HOST "curl -sf http://localhost:3000/health" 2>/dev/null; then
+              echo "✅ Health check OK (localhost)"
+              rm -f ~/.ssh/deploy_key
               exit 0
             fi
+            # Mostra logs a cada 5 tentativas para diagnóstico
+            if [ $((i % 5)) -eq 0 ]; then
+              echo "--- Diagnóstico (tentativa $i) ---"
+              ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
+                "docker ps -a | grep pub-backend || true; docker logs pub-backend --tail 30 2>&1 || true" || true
+            fi
           done
+          echo "--- Logs finais do container ---"
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
+            "docker ps -a | grep pub-backend || true; docker logs pub-backend --tail 50 2>&1 || true" || true
+          rm -f ~/.ssh/deploy_key
           echo "❌ Health check falhou após 150s"
           exit 1
         continue-on-error: false
