@@ -284,8 +284,10 @@ jobs:
             "gunzip -c /tmp/pub-backend.tar.gz | docker load && rm -f /tmp/pub-backend.tar.gz && echo '✅ Imagem carregada'"
 
           # Reiniciar apenas o container backend (sem tocar no postgres)
+          # Source .env na VM para obter POSTGRES_* vars e mapear para DB_*
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
-            "docker kill pub-backend 2>/dev/null; docker rm pub-backend 2>/dev/null; \
+            "set -a; . ~/pub-system/.env 2>/dev/null; set +a; \
+             docker kill pub-backend 2>/dev/null; docker rm pub-backend 2>/dev/null; \
              docker network inspect pub-network &>/dev/null || docker network create pub-network; \
              docker network connect --alias postgres pub-network pub-postgres 2>/dev/null || true; \
              docker run -d --name pub-backend \
@@ -295,6 +297,10 @@ jobs:
                -e NODE_ENV=production \
                -e NODE_OPTIONS=--max-old-space-size=384 \
                -e DB_HOST=postgres \
+               -e DB_PORT=5432 \
+               -e DB_USER=\${POSTGRES_USER:-pubuser} \
+               -e DB_PASSWORD=\${POSTGRES_PASSWORD} \
+               -e DB_DATABASE=\${POSTGRES_DB:-pubsystem} \
                -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
                --restart unless-stopped \
                pub-backend:latest && \
@@ -306,16 +312,16 @@ jobs:
 
       - name: Verify deployment health
         run: |
-          echo "🔍 Checking deployment health (aguardando até 90s)..."
-          for i in $(seq 1 9); do
+          echo "🔍 Checking deployment health (aguardando até 150s)..."
+          for i in $(seq 1 15); do
             sleep 10
-            echo "Tentativa $i/9..."
+            echo "Tentativa $i/15..."
             if curl -sf https://api.pubsystem.com.br/health; then
               echo "✅ Health check OK"
               exit 0
             fi
           done
-          echo "❌ Health check falhou após 90s"
+          echo "❌ Health check falhou após 150s"
           exit 1
         continue-on-error: false
 

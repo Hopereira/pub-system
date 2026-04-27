@@ -212,21 +212,39 @@ rebuild_container() {
 
     cd "$PROJECT_DIR"
 
-    # Parar container atual
+    # Parar container atual (sem docker compose para nao ter problema de rede)
     log_info "Parando containers..."
     docker kill pub-backend 2>/dev/null; docker rm pub-backend 2>/dev/null || true
 
-    # Garantir rede existe
+    # Garantir rede e alias postgres
     docker network inspect pub-network &>/dev/null || docker network create pub-network
     docker network connect --alias postgres pub-network pub-postgres 2>/dev/null || true
 
-    # Rebuild
+    # Build da imagem sem docker compose (evita problema de labels de rede)
     log_info "Reconstruindo imagem..."
-    docker compose -f "$COMPOSE_FILE" build backend 2>&1 | tail -3
+    docker build -f backend/Dockerfile.micro -t pub-backend:rollback ./backend 2>&1 | tail -5
 
-    # Subir
-    log_info "Iniciando containers..."
-    docker compose -f "$COMPOSE_FILE" up --no-deps -d backend 2>&1 | tail -3
+    # Resolver variaveis DB (suporta POSTGRES_* e DB_*)
+    local DB_USER_VAL="${DB_USER:-${POSTGRES_USER:-pubuser}}"
+    local DB_PASS_VAL="${DB_PASSWORD:-${POSTGRES_PASSWORD:-}}"
+    local DB_NAME_VAL="${DB_DATABASE:-${POSTGRES_DB:-pubsystem}}"
+
+    # Iniciar container com docker run direto (sem docker compose)
+    log_info "Iniciando container..."
+    docker run -d --name pub-backend \
+        --network pub-network \
+        -p 3000:3000 \
+        --env-file "${PROJECT_DIR}/.env" \
+        -e NODE_ENV=production \
+        -e "NODE_OPTIONS=--max-old-space-size=384" \
+        -e DB_HOST=postgres \
+        -e DB_PORT=5432 \
+        -e "DB_USER=${DB_USER_VAL}" \
+        -e "DB_PASSWORD=${DB_PASS_VAL}" \
+        -e "DB_DATABASE=${DB_NAME_VAL}" \
+        -v "${PROJECT_DIR}/gcs-credentials.json:/app/gcs-credentials.json:ro" \
+        --restart unless-stopped \
+        pub-backend:rollback
 }
 
 health_check() {

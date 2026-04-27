@@ -2,21 +2,29 @@ import 'dotenv/config';
 import { DataSource, DataSourceOptions } from 'typeorm';
 import * as path from 'path';
 
-// ✅ CORREÇÃO: Validação de variáveis obrigatórias para migrations
-const requiredEnvVars = ['DB_HOST', 'DB_USER', 'DB_PASSWORD', 'DB_DATABASE'];
-for (const envVar of requiredEnvVars) {
-  if (!process.env[envVar]) {
-    throw new Error(`Variável de ambiente ${envVar} é obrigatória para executar migrations`);
-  }
+// Suporta tanto DB_* (docker run direto) quanto POSTGRES_* (docker-compose mapping)
+const DB_HOST = process.env.DB_HOST;
+const DB_USER = process.env.DB_USER || process.env.POSTGRES_USER;
+const DB_PASSWORD = process.env.DB_PASSWORD || process.env.POSTGRES_PASSWORD;
+const DB_DATABASE = process.env.DB_DATABASE || process.env.POSTGRES_DB;
+
+if (!DB_HOST || !DB_USER || !DB_PASSWORD || !DB_DATABASE) {
+  const missing = [
+    !DB_HOST     && 'DB_HOST',
+    !DB_USER     && 'DB_USER / POSTGRES_USER',
+    !DB_PASSWORD && 'DB_PASSWORD / POSTGRES_PASSWORD',
+    !DB_DATABASE && 'DB_DATABASE / POSTGRES_DB',
+  ].filter(Boolean);
+  throw new Error(`Variáveis obrigatórias faltando: ${missing.join(', ')}`);
 }
 
 export const dataSourceOptions: DataSourceOptions = {
   type: 'postgres',
-  host: process.env.DB_HOST,
+  host: DB_HOST,
   port: parseInt(process.env.DB_PORT || '5432', 10),
-  username: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_DATABASE,
+  username: DB_USER,
+  password: DB_PASSWORD,
+  database: DB_DATABASE,
   // SSL para banco de dados cloud (DB_SSL=true)
   ssl: process.env.DB_SSL === 'true' 
     ? { rejectUnauthorized: false } 
