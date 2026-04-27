@@ -36,10 +36,12 @@ export async function POST(request: NextRequest) {
     // Forward Set-Cookie headers from backend to browser
     const setCookieHeaders = backendResponse.headers.getSetCookie?.() || [];
     for (const cookie of setCookieHeaders) {
-      // Rewrite Domain para .pubsystem.com.br (funciona em www e sem www)
-      let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '; Domain=.pubsystem.com.br');
+      // Remove any existing Domain, then always add ours
+      let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '');
       // Rewrite Path=/auth to Path=/api/auth for refresh_token
       rewritten = rewritten.replace(/;\s*Path=\/auth\b/gi, '; Path=/api/auth');
+      // Always add Domain=.pubsystem.com.br (covers www and non-www)
+      rewritten += '; Domain=.pubsystem.com.br';
       response.headers.append('Set-Cookie', rewritten);
     }
 

@@ -6,25 +6,32 @@ const API_URL = 'http://134.65.248.235:3000';
 /**
  * BFF Proxy genérico para todas as chamadas de API
  * /api/proxy/funcionarios → http://backend/funcionarios
+ *
+ * Next.js 15: params is now a Promise — must be awaited.
  */
-export async function GET(request: NextRequest, { params }: { params: { path: string[] } }) {
-  return handleProxy(request, params.path, 'GET');
+export async function GET(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  const { path } = await context.params;
+  return handleProxy(request, path, 'GET');
 }
 
-export async function POST(request: NextRequest, { params }: { params: { path: string[] } }) {
-  return handleProxy(request, params.path, 'POST');
+export async function POST(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  const { path } = await context.params;
+  return handleProxy(request, path, 'POST');
 }
 
-export async function PUT(request: NextRequest, { params }: { params: { path: string[] } }) {
-  return handleProxy(request, params.path, 'PUT');
+export async function PUT(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  const { path } = await context.params;
+  return handleProxy(request, path, 'PUT');
 }
 
-export async function PATCH(request: NextRequest, { params }: { params: { path: string[] } }) {
-  return handleProxy(request, params.path, 'PATCH');
+export async function PATCH(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  const { path } = await context.params;
+  return handleProxy(request, path, 'PATCH');
 }
 
-export async function DELETE(request: NextRequest, { params }: { params: { path: string[] } }) {
-  return handleProxy(request, params.path, 'DELETE');
+export async function DELETE(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  const { path } = await context.params;
+  return handleProxy(request, path, 'DELETE');
 }
 
 async function handleProxy(request: NextRequest, pathSegments: string[], method: string) {
@@ -41,10 +48,23 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
       }
     });
 
-    // Forward cookies
+    // Forward cookies + extract access_token as Bearer for backend JWT auth
+    // The backend's JWT strategy reads Bearer header (fallback to cookie)
     const cookie = request.headers.get('cookie');
     if (cookie) {
       headers['cookie'] = cookie;
+
+      // Extract access_token from httpOnly cookie and forward as Bearer
+      // This ensures the backend can authenticate even if cookie-parser fails
+      const accessToken = cookie
+        .split(';')
+        .map((c) => c.trim())
+        .find((c) => c.startsWith('access_token='))
+        ?.slice('access_token='.length);
+
+      if (accessToken) {
+        headers['Authorization'] = `Bearer ${accessToken}`;
+      }
     }
 
     // Get body for non-GET requests

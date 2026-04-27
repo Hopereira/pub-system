@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useState, useContext, useEffect, useRef, useCallback, ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { login as apiLogin, logoutApi, refreshToken } from '@/services/authService';
 import { LoginCredentials, User } from '@/types/auth';
 import { jwtDecode } from 'jwt-decode';
@@ -104,7 +105,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const newEmpresaId = decodedUser.empresaId || null;
 
     // SECURITY: Token em memória apenas — o httpOnly cookie foi setado pelo backend
-    updateToken(access_token);
+    // flushSync: força commit síncrono do estado antes de retornar,
+    // evitando race condition onde AuthGuard vê user=null durante a navegação
+    flushSync(() => {
+      updateToken(access_token);
+      setUser(decodedUser);
+    });
     
     // Se mudou de tenant, força reload completo para limpar todo o cache/estado
     if (oldEmpresaId && newEmpresaId && oldEmpresaId !== newEmpresaId) {
@@ -112,8 +118,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       window.location.reload();
       return loginResponse;
     }
-    
-    setUser(decodedUser);
     
     // Dispara evento customizado para reconectar WebSocket na mesma aba
     window.dispatchEvent(new CustomEvent('authTokenChanged', { detail: { hasToken: true } }));
