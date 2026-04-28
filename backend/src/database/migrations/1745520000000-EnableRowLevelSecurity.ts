@@ -95,7 +95,11 @@ export class EnableRowLevelSecurity1745520000000 implements MigrationInterface {
       // NOTA: Comentado por segurança — ativar gradualmente
       // await queryRunner.query(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY`);
 
-      // 4. Policy: Permitir acesso quando tenant_id = current_tenant_id
+      // 4. Policy: Remover policy anterior se existir (idempotente) e recriar
+      await queryRunner.query(`
+        DROP POLICY IF EXISTS tenant_isolation_policy ON "${table}"
+      `);
+
       await queryRunner.query(`
         CREATE POLICY tenant_isolation_policy ON "${table}"
           AS PERMISSIVE
