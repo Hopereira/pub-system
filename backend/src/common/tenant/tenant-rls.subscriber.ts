@@ -66,9 +66,11 @@ export class TenantRlsSubscriber implements EntitySubscriberInterface {
     if (!entity?.tenantId) return;
 
     try {
+      // SET LOCAL não aceita parâmetros bind ($1) no PostgreSQL — usar interpolação direta.
+      // UUID é sanitizado para aceitar apenas caracteres hex e hífens (sem injeção possível).
+      const safeId = entity.tenantId.replace(/[^a-f0-9\-]/gi, '');
       await event.queryRunner.query(
-        `SET LOCAL app.current_tenant_id = $1`,
-        [entity.tenantId],
+        `SET LOCAL app.current_tenant_id = '${safeId}'`,
       );
     } catch (error) {
       // Nunca bloquear operação por falha no RLS context
