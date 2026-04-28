@@ -1,7 +1,7 @@
 leia ---
 description: protocolo
 ---
-
+leia
 # PROTOCOLO PRÉ-DESENVOLVIMENTO — pub-system
 
 ✅ CHECKLIST OBRIGATÓRIO (ANTES DE ESCREVER QUALQUER LINHA DE CÓDIGO)
