@@ -2,17 +2,17 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 
 /**
- * Migration: Cria/restaura o SUPER_ADMIN se estiver ausente ou corrompido.
+ * Migration: Restaura o SUPER_ADMIN corrompido pela migration MultiTenantFKsAndConstraints.
  *
- * Problemas que corrige:
- * 1. MultiTenantFKsAndConstraints fez UPDATE SET tenant_id = X WHERE tenant_id IS NULL,
- *    quebrando qualquer SUPER_ADMIN existente (cargo = SUPER_ADMIN agora tem tenant_id != NULL).
- * 2. SUPER_ADMIN nunca foi criado em produção (só existe via /setup/super-admin).
+ * Problema que corrige:
+ *   MultiTenantFKsAndConstraints fez UPDATE SET tenant_id = X WHERE tenant_id IS NULL,
+ *   quebrando SUPER_ADMIN existente (tenant_id deve ser NULL para o login funcionar).
  *
- * Estratégia:
- * - Se existir SUPER_ADMIN com tenant_id != NULL → reseta para NULL (restaura login)
- * - Se não existir nenhum SUPER_ADMIN → cria usando ADMIN_EMAIL + ADMIN_SENHA do .env
- * - Se ADMIN_EMAIL/ADMIN_SENHA não estiverem definidos → pula silenciosamente
+ * Para CRIAR um SUPER_ADMIN do zero use uma das opções documentadas em docs/current/ENV_VARS.md:
+ *   A) ENABLE_SETUP=true + SETUP_TOKEN → POST /setup/super-admin (recomendado)
+ *   B) Definir SUPER_ADMIN_EMAIL + SUPER_ADMIN_SENHA no .env da VM (esta migration os usa)
+ *
+ * NOTA: ADMIN_EMAIL/ADMIN_SENHA são credenciais do seeder — NÃO são usadas aqui.
  */
 export class CreateSuperAdminIfMissing1745700000000 implements MigrationInterface {
   name = 'CreateSuperAdminIfMissing1745700000000';
@@ -45,13 +45,15 @@ export class CreateSuperAdminIfMissing1745700000000 implements MigrationInterfac
       return;
     }
 
-    // 3. Criar SUPER_ADMIN a partir das env vars do container
-    const email = process.env.SUPER_ADMIN_EMAIL || process.env.ADMIN_EMAIL;
-    const senha = process.env.SUPER_ADMIN_SENHA || process.env.ADMIN_SENHA;
+    // 3. Criar SUPER_ADMIN a partir de vars dedicadas (SUPER_ADMIN_EMAIL + SUPER_ADMIN_SENHA)
+    // ADMIN_EMAIL/ADMIN_SENHA são do seeder — não confundir!
+    const email = process.env.SUPER_ADMIN_EMAIL;
+    const senha = process.env.SUPER_ADMIN_SENHA;
 
     if (!email || !senha) {
-      console.log('⏭️  SUPER_ADMIN_EMAIL/ADMIN_EMAIL não definido — pulando criação de SUPER_ADMIN');
-      console.log('    Para criar, defina ADMIN_EMAIL e ADMIN_SENHA no .env e reimplante.');
+      console.log('⏭️  SUPER_ADMIN_EMAIL/SUPER_ADMIN_SENHA não definidos — pulando criação');
+      console.log('    Opções: (A) ENABLE_SETUP=true + POST /setup/super-admin');
+      console.log('             (B) Adicionar SUPER_ADMIN_EMAIL + SUPER_ADMIN_SENHA no .env da VM');
       return;
     }
 
@@ -75,7 +77,7 @@ export class CreateSuperAdminIfMissing1745700000000 implements MigrationInterfac
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    const email = process.env.SUPER_ADMIN_EMAIL || process.env.ADMIN_EMAIL;
+    const email = process.env.SUPER_ADMIN_EMAIL;
     if (email) {
       await queryRunner.query(`
         DELETE FROM funcionarios
