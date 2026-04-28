@@ -46,17 +46,22 @@ export async function POST(request: NextRequest) {
       response.headers.append('Set-Cookie', rewritten);
     }
 
-    // Clear cookies on client side too (com domain para cobrir www e sem www)
-    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0; Domain=.pubsystem.com.br');
-    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=0; Domain=.pubsystem.com.br');
+    // Limpar cookies com Domain (cookies antigos setados com Domain=.pubsystem.com.br)
+    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0; Domain=.pubsystem.com.br');
+    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth; Max-Age=0; Domain=.pubsystem.com.br');
+    // Limpar cookies sem Domain (cookies novos scoped por subdomínio)
+    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth; Max-Age=0');
 
     return response;
   } catch (error: any) {
     console.error('[BFF /api/auth/logout] Proxy error:', error);
     // Still return success to client even if backend fails
     const response = NextResponse.json({ message: 'Logout realizado' });
-    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0; Domain=.pubsystem.com.br');
-    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=0; Domain=.pubsystem.com.br');
+    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0; Domain=.pubsystem.com.br');
+    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth; Max-Age=0; Domain=.pubsystem.com.br');
+    response.headers.append('Set-Cookie', 'access_token=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+    response.headers.append('Set-Cookie', 'refresh_token=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth; Max-Age=0');
     return response;
   }
 }
