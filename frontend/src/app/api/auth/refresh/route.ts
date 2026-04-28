@@ -33,21 +33,23 @@ export async function POST(request: NextRequest) {
     // Create response with the same status
     const response = NextResponse.json(data, { status: backendResponse.status });
 
-    // Forward Set-Cookie headers from backend to browser
+    // Forward Set-Cookie headers from backend to browser.
+    // IMPORTANTE: NÃO adicionar Domain=.pubsystem.com.br — isso causaria
+    // compartilhamento do cookie entre todos os subdomínios (*.pubsystem.com.br).
+    // O browser escopa automaticamente para o host atual.
     const setCookieHeaders = backendResponse.headers.getSetCookie?.() || [];
     for (const cookie of setCookieHeaders) {
-      // Remove any existing Domain, then always add ours
+      // Remove qualquer Domain existente
       let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '');
       // Rewrite Path=/auth to Path=/api/auth for refresh_token
       rewritten = rewritten.replace(/;\s*Path=\/auth\b/gi, '; Path=/api/auth');
-      // Always add Domain=.pubsystem.com.br (covers www and non-www)
-      rewritten += '; Domain=.pubsystem.com.br';
       response.headers.append('Set-Cookie', rewritten);
     }
 
     // SECURITY: Ensure access_token is set as httpOnly cookie for middleware
     if (data.access_token && !setCookieHeaders.some(c => c.includes('access_token'))) {
-      response.headers.append('Set-Cookie', `access_token=${data.access_token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600; Domain=.pubsystem.com.br`);
+      // Sem Domain — isola o cookie ao subdomínio atual
+      response.headers.append('Set-Cookie', `access_token=${data.access_token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=3600`);
     }
 
     return response;

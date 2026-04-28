@@ -59,24 +59,24 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json(data, { status: backendResponse.status });
 
     // Forward Set-Cookie headers from backend to browser.
-    // Rewrite: remove Domain (let browser use current origin) and
-    // adjust Path for refresh_token to match our BFF routes.
+    // IMPORTANTE: NÃO adicionar Domain=.pubsystem.com.br — isso causaria
+    // compartilhamento do cookie entre todos os subdomínios (*.pubsystem.com.br),
+    // fazendo com que login em qualquer tenant sobrescreva o token das outras abas.
+    // O browser escopa o cookie automaticamente para o host atual (subdomínio correto).
     const setCookieHeaders = backendResponse.headers.getSetCookie?.() || [];
     for (const cookie of setCookieHeaders) {
-      // Remove any existing Domain, then always add ours
+      // Remove qualquer Domain existente (backend seta Domain errado para nossa arquitetura)
       let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '');
       // Rewrite Path=/auth to Path=/api/auth for refresh_token
       rewritten = rewritten.replace(/;\s*Path=\/auth\b/gi, '; Path=/api/auth');
-      // Always add Domain=.pubsystem.com.br (covers www and non-www)
-      rewritten += '; Domain=.pubsystem.com.br';
       response.headers.append('Set-Cookie', rewritten);
     }
 
     // SECURITY: Ensure access_token is set as httpOnly cookie for middleware
     // This is needed for the Edge middleware to validate the session
     if (data.access_token && !setCookieHeaders.some(c => c.includes('access_token'))) {
-      // Backend didn't set the cookie, set it manually
-      response.headers.append('Set-Cookie', `access_token=${data.access_token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600; Domain=.pubsystem.com.br`);
+      // Backend didn't set the cookie, set it manually — sem Domain para isolar por subdomínio
+      response.headers.append('Set-Cookie', `access_token=${data.access_token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=3600`);
     }
 
     return response;
