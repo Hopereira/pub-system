@@ -20,6 +20,15 @@ export class MakeEmpresaIdNullableInPontosEntrega1743868800000
   name = 'MakeEmpresaIdNullableInPontosEntrega1743868800000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
+    const exists = await queryRunner.query(`
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = 'pontos_entrega'
+    `);
+    if (exists.length === 0) {
+      console.log('⏭️  Tabela pontos_entrega nao existe, pulando migration');
+      return;
+    }
+
     // 1. Remover FK constraint atual (ON DELETE CASCADE)
     await queryRunner.query(
       `ALTER TABLE "pontos_entrega" DROP CONSTRAINT IF EXISTS "FK_6ac1ee2694f3d444f34cb5c4f41"`,

@@ -72,8 +72,15 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
       defaultTenantId = tenantExists[0].id;
     }
 
+    // Compute which tables actually exist in this DB (idempotent guard)
+    const existingTablesResult = await queryRunner.query(`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = ANY($1)
+    `, [this.tables]);
+    const existingTables: string[] = existingTablesResult.map((r: { table_name: string }) => r.table_name);
+
     // ── Step 2: Backfill NULL tenant_id ──────────────────────────────
-    for (const table of this.tables) {
+    for (const table of existingTables) {
       const hasColumn = await queryRunner.query(`
         SELECT column_name FROM information_schema.columns
         WHERE table_name = '${table}' AND column_name = 'tenant_id'
@@ -98,7 +105,7 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
     }
 
     // ── Step 3: Add FK constraints ───────────────────────────────────
-    for (const table of this.tables) {
+    for (const table of existingTables) {
       const fkName = `fk_${table}_tenant_id`;
 
       // Drop existing FK if any (idempotent)
@@ -115,7 +122,7 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
     }
 
     // ── Step 4: Set NOT NULL ─────────────────────────────────────────
-    for (const table of this.tables) {
+    for (const table of existingTables) {
       await queryRunner.query(`
         ALTER TABLE "${table}"
         ALTER COLUMN tenant_id SET NOT NULL
@@ -129,7 +136,7 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
     }
 
     // ── Step 5: Add tenant_id indexes where missing ──────────────────
-    for (const table of this.tables) {
+    for (const table of existingTables) {
       const idxName = `idx_${table}_tenant_id`;
       await queryRunner.query(`
         CREATE INDEX IF NOT EXISTS "${idxName}" ON "${table}" (tenant_id)

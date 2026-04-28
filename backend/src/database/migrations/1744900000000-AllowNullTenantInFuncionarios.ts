@@ -22,6 +22,15 @@ export class AllowNullTenantInFuncionarios1744900000000 implements MigrationInte
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     for (const table of this.tables) {
+      const exists = await queryRunner.query(`
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = '${table}'
+      `);
+      if (exists.length === 0) {
+        console.log(`⏭️  Tabela ${table} nao existe, pulando`);
+        continue;
+      }
+
       // 1. Remover FK constraint existente
       await queryRunner.query(
         `ALTER TABLE "${table}" DROP CONSTRAINT IF EXISTS "fk_${table}_tenant_id"`,

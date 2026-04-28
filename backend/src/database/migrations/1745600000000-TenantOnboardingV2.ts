@@ -1,43 +1,22 @@
-import { MigrationInterface, QueryRunner, Table, TableColumn } from 'typeorm';
+import { MigrationInterface, QueryRunner, Table } from 'typeorm';
 
 export class TenantOnboardingV21745600000000 implements MigrationInterface {
   name = 'TenantOnboardingV21745600000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
-    // 1. Adicionar campos de onboarding no tenant (todos nullable — retrocompatível)
-    await queryRunner.addColumns('tenants', [
-      new TableColumn({
-        name: 'onboarding_step',
-        type: 'varchar',
-        length: '30',
-        isNullable: true,
-        comment: 'Etapa atual do onboarding: EMPRESA, ENDERECO, PLANO, PAGAMENTO, CONFIRMACAO, COMPLETO',
-      }),
-      new TableColumn({
-        name: 'email_status',
-        type: 'varchar',
-        length: '30',
-        isNullable: true,
-        default: "'PENDING'",
-        comment: 'Status do email de boas-vindas: PENDING, SENT, SKIPPED, FAILED',
-      }),
-      new TableColumn({
-        name: 'email_sent_at',
-        type: 'timestamp',
-        isNullable: true,
-      }),
-    ]);
+    // 1. Adicionar campos de onboarding no tenant (IF NOT EXISTS — idempotente)
+    await queryRunner.query(`
+      ALTER TABLE "tenants"
+      ADD COLUMN IF NOT EXISTS "onboarding_step" varchar(30),
+      ADD COLUMN IF NOT EXISTS "email_status" varchar(30) DEFAULT 'PENDING',
+      ADD COLUMN IF NOT EXISTS "email_sent_at" timestamp
+    `);
 
-    // 2. Adicionar email na tabela empresas (nullable — retrocompatível)
-    await queryRunner.addColumn(
-      'empresas',
-      new TableColumn({
-        name: 'email',
-        type: 'varchar',
-        length: '255',
-        isNullable: true,
-      }),
-    );
+    // 2. Adicionar email na tabela empresas (IF NOT EXISTS — idempotente)
+    await queryRunner.query(`
+      ALTER TABLE "empresas"
+      ADD COLUMN IF NOT EXISTS "email" varchar(255)
+    `);
 
     // 3. Criar tabela password_resets para fluxo de definição/recuperação de senha
     await queryRunner.createTable(
