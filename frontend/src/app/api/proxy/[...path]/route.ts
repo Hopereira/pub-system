@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+// Aumentar timeout da Vercel Serverless Function para 60s
+// Necessário para uploads de imagem via GCS (Oracle VM pode demorar ~20s)
+// Plano Pro da Vercel permite até 300s; Hobby permite até 60s
+export const maxDuration = 60;
+
 // HARDCODE: URL do backend em produção
 const API_URL = 'http://134.65.248.235:3000';
 
@@ -68,7 +73,7 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
     }
 
     // Get body for non-GET requests
-    let body: string | undefined;
+    let body: ArrayBuffer | string | undefined;
     if (method !== 'GET') {
       const contentType = request.headers.get('content-type');
       if (contentType?.includes('application/json')) {
@@ -76,36 +81,32 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
         body = JSON.stringify(jsonBody);
         headers['content-type'] = 'application/json';
       } else if (contentType?.includes('multipart/form-data')) {
-        // For multipart, we need to forward the FormData
-        const formData = await request.formData();
-        // Convert FormData to buffer for fetch
-        const entries = Array.from(formData.entries());
-        const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
-        const chunks: Buffer[] = [];
-        
-        for (const [key, value] of entries) {
-          chunks.push(Buffer.from(`--${boundary}\r\n`));
-          if (value instanceof Blob) {
-            chunks.push(Buffer.from(`Content-Disposition: form-data; name="${key}"; filename="${(value as File).name || 'file'}"\r\n`));
-            chunks.push(Buffer.from(`Content-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`));
-            chunks.push(Buffer.from(await value.arrayBuffer()));
-            chunks.push(Buffer.from('\r\n'));
-          } else {
-            chunks.push(Buffer.from(`Content-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`));
-          }
+        // Passar o body binário intacto — não converter para string (corromperia binários)
+        // O content-type com boundary já vem no header original
+        body = await request.arrayBuffer();
+        // Preservar o content-type original (inclui boundary correto)
+        const originalContentType = request.headers.get('content-type');
+        if (originalContentType) {
+          headers['content-type'] = originalContentType;
         }
-        chunks.push(Buffer.from(`--${boundary}--\r\n`));
-        
-        body = Buffer.concat(chunks).toString();
-        headers['content-type'] = `multipart/form-data; boundary=${boundary}`;
       }
     }
 
-    const response = await fetch(targetUrl, {
-      method,
-      headers,
-      body,
-    });
+    // Timeout explícito de 55s (abaixo do limite da Vercel de 60s para Pro, ou 10s no Hobby)
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 55000);
+
+    let response: Response;
+    try {
+      response = await fetch(targetUrl, {
+        method,
+        headers,
+        body,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     // Create response
     const responseData = await response.text();

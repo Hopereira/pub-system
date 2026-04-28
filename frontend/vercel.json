@@ -5,6 +5,11 @@
   "installCommand": "npm install --force",
   "outputDirectory": ".next",
   "regions": ["gru1"],
+  "functions": {
+    "src/app/api/proxy/[...path]/route.ts": {
+      "maxDuration": 60
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",
