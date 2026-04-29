@@ -10,6 +10,8 @@ import * as bcrypt from 'bcrypt';
 import { PlanFeaturesService } from './plan-features.service';
 import { EmailService, EmailStatus } from '../../../common/email/email.service';
 import { ConfigService } from '@nestjs/config';
+import { PasswordResetService } from '../../../auth/password-reset.service';
+import { PasswordResetType } from '../../../auth/entities/password-reset.entity';
 
 /**
  * DTO para criação de novo tenant
@@ -90,6 +92,7 @@ export class TenantProvisioningService {
     private readonly planFeaturesService: PlanFeaturesService,
     private readonly emailService: EmailService,
     private readonly configService: ConfigService,
+    private readonly passwordResetService: PasswordResetService,
   ) {}
 
   /**
@@ -244,14 +247,26 @@ export class TenantProvisioningService {
       await queryRunner.commitTransaction();
       this.logger.log(`🎉 Provisionamento concluído com sucesso para: ${dto.slug}`);
 
-      // 7. Enviar email de boas-vindas (pós-commit, não bloqueia cadastro)
+      // 7. Gerar token de setup de senha + enviar email de boas-vindas (pós-commit, não bloqueia cadastro)
       let emailStatus = EmailStatus.PENDING;
       try {
+        // Gerar link de definição de senha (válido por 24h)
+        let passwordSetupUrl: string | undefined;
+        try {
+          const { url } = await this.passwordResetService.createToken(admin.id, PasswordResetType.SETUP);
+          passwordSetupUrl = url;
+          this.logger.log(`🔐 Token de setup de senha gerado para: ${admin.email}`);
+        } catch (tokenError: any) {
+          this.logger.warn(`⚠️ Falha ao gerar token de senha (não bloqueia): ${tokenError.message}`);
+        }
+
         const emailResult = await this.emailService.sendWelcomeEmail({
           to: dto.adminEmail,
           nomeEstabelecimento: dto.nomeFantasia,
           slug: dto.slug,
           nomeAdmin: dto.adminNome,
+          plano,
+          passwordSetupUrl,
         });
         emailStatus = emailResult.status as EmailStatus;
       } catch (emailError: any) {

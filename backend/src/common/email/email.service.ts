@@ -83,10 +83,20 @@ export class EmailService {
     nomeEstabelecimento: string;
     slug: string;
     nomeAdmin: string;
+    plano?: string;
+    senhaTemporaria?: string;
     passwordSetupUrl?: string;
   }): Promise<SendEmailResult> {
     const loginUrl = `https://${params.slug}.pubsystem.com.br`;
     const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
+
+    const planoLabel: Record<string, string> = {
+      FREE: 'Gratuito',
+      BASIC: 'Básico',
+      PRO: 'Profissional',
+      ENTERPRISE: 'Enterprise',
+    };
+    const planoNome = planoLabel[params.plano || ''] || params.plano || 'Gratuito';
 
     const html = `
 <!DOCTYPE html>
@@ -97,43 +107,67 @@ export class EmailService {
     <div style="text-align: center; margin-bottom: 24px;">
       <h1 style="color: #f59e0b; margin: 0;">🍺 Pub System</h1>
     </div>
-    
+
     <h2 style="color: #1f2937;">Bem-vindo ao Pub System, ${params.nomeAdmin}!</h2>
-    
+
     <p style="color: #4b5563; line-height: 1.6;">
-      Seu estabelecimento <strong>${params.nomeEstabelecimento}</strong> foi criado com sucesso!
+      Seu estabelecimento <strong>${params.nomeEstabelecimento}</strong> foi criado com sucesso na plataforma!
     </p>
-    
-    <div style="background: #fef3c7; border: 1px solid #fcd34d; border-radius: 8px; padding: 16px; margin: 20px 0;">
-      <p style="margin: 0; color: #92400e;">
-        <strong>🔗 Sua URL de acesso:</strong><br>
-        <a href="${loginUrl}" style="color: #d97706; font-size: 18px;">${loginUrl}</a>
-      </p>
+
+    <div style="background: #fef3c7; border: 1px solid #fcd34d; border-radius: 8px; padding: 20px; margin: 20px 0;">
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr>
+          <td style="padding: 6px 0; color: #92400e; font-size: 14px; width: 140px;"><strong>🏪 Estabelecimento:</strong></td>
+          <td style="padding: 6px 0; color: #1f2937; font-size: 14px;">${params.nomeEstabelecimento}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 0; color: #92400e; font-size: 14px;"><strong>📧 E-mail de acesso:</strong></td>
+          <td style="padding: 6px 0; color: #1f2937; font-size: 14px;">${params.to}</td>
+        </tr>
+        ${params.senhaTemporaria ? `
+        <tr>
+          <td style="padding: 6px 0; color: #92400e; font-size: 14px;"><strong>� Senha temporária:</strong></td>
+          <td style="padding: 6px 0; color: #1f2937; font-size: 14px; font-family: monospace; font-weight: bold;">${params.senhaTemporaria}</td>
+        </tr>` : ''}
+        <tr>
+          <td style="padding: 6px 0; color: #92400e; font-size: 14px;"><strong>📦 Plano contratado:</strong></td>
+          <td style="padding: 6px 0; color: #1f2937; font-size: 14px;">${planoNome}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 0; color: #92400e; font-size: 14px;"><strong>🔗 Seu endereço:</strong></td>
+          <td style="padding: 6px 0; font-size: 14px;">
+            <a href="${loginUrl}" style="color: #d97706; font-weight: bold;">${loginUrl}</a>
+          </td>
+        </tr>
+      </table>
     </div>
-    
+
     ${params.passwordSetupUrl ? `
     <div style="text-align: center; margin: 24px 0;">
-      <a href="${params.passwordSetupUrl}" style="display: inline-block; background: #f59e0b; color: #000; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px;">
-        Definir Minha Senha
+      <p style="color: #4b5563; margin-bottom: 12px;">Clique no botão abaixo para definir sua senha de acesso:</p>
+      <a href="${params.passwordSetupUrl}" style="display: inline-block; background: #f59e0b; color: #000; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px;">
+        🔐 Definir Minha Senha
       </a>
-      <p style="color: #6b7280; font-size: 12px; margin-top: 8px;">
-        Este link expira em 24 horas.
-      </p>
+      <p style="color: #9ca3af; font-size: 12px; margin-top: 8px;">Este link expira em 24 horas.</p>
     </div>
-    ` : ''}
-    
+    ` : `
+    <div style="text-align: center; margin: 24px 0;">
+      <a href="${loginUrl}" style="display: inline-block; background: #f59e0b; color: #000; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px;">
+        🚀 Acessar o Painel
+      </a>
+    </div>
+    `}
+
     <div style="border-top: 1px solid #e5e7eb; padding-top: 16px; margin-top: 24px;">
-      <p style="color: #6b7280; font-size: 14px;">
-        <strong>Próximos passos:</strong>
-      </p>
-      <ol style="color: #4b5563; font-size: 14px; line-height: 1.8;">
-        <li>Acesse o painel administrativo</li>
-        <li>Configure seu cardápio e ambientes</li>
+      <p style="color: #6b7280; font-size: 14px; margin: 0 0 8px;"><strong>Próximos passos:</strong></p>
+      <ol style="color: #4b5563; font-size: 14px; line-height: 1.8; margin: 0; padding-left: 20px;">
+        <li>Acesse o painel com seu e-mail e senha</li>
+        <li>Configure o cardápio e os ambientes do seu bar</li>
         <li>Cadastre seus funcionários</li>
         <li>Comece a atender!</li>
       </ol>
     </div>
-    
+
     <div style="text-align: center; margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb;">
       <p style="color: #9ca3af; font-size: 12px;">
         ${params.nomeEstabelecimento} · Powered by <a href="${frontendUrl}" style="color: #f59e0b;">Pub System</a>
@@ -143,11 +177,17 @@ export class EmailService {
 </body>
 </html>`;
 
-    const text = `Bem-vindo ao Pub System, ${params.nomeAdmin}!\n\nSeu estabelecimento "${params.nomeEstabelecimento}" foi criado com sucesso.\n\nURL de acesso: ${loginUrl}\n${params.passwordSetupUrl ? `\nDefina sua senha: ${params.passwordSetupUrl}\n` : ''}\nEquipe Pub System`;
+    const senhaInfo = params.senhaTemporaria
+      ? `\nSenha temporária: ${params.senhaTemporaria}`
+      : params.passwordSetupUrl
+      ? `\nDefina sua senha: ${params.passwordSetupUrl}`
+      : '';
+
+    const text = `Bem-vindo ao Pub System, ${params.nomeAdmin}!\n\nSeu estabelecimento "${params.nomeEstabelecimento}" foi criado com sucesso.\n\nE-mail de acesso: ${params.to}${senhaInfo}\nPlano: ${planoNome}\nURL de acesso: ${loginUrl}\n\nEquipe Pub System`;
 
     return this.send({
       to: params.to,
-      subject: `🍺 Bem-vindo ao Pub System — ${params.nomeEstabelecimento}`,
+      subject: `🍺 Sua conta no Pub System foi criada — ${params.nomeEstabelecimento}`,
       html,
       text,
     });
