@@ -54,6 +54,7 @@ function PrimeiroAcessoForm() {
 
   const [currentStep, setCurrentStep] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [cepLoading, setCepLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formData, setFormData] = useState<FormData>({
     nomeEstabelecimento: '',
@@ -80,6 +81,35 @@ function PrimeiroAcessoForm() {
       setErrors(prev => ({ ...prev, [field]: '' }));
     }
   }, [errors]);
+
+  const buscarCep = useCallback(async (cep: string) => {
+    const cepLimpo = cep.replace(/\D/g, '');
+    if (cepLimpo.length !== 8) return;
+
+    setCepLoading(true);
+    try {
+      const res = await fetch(`https://viacep.com.br/ws/${cepLimpo}/json/`);
+      const data = await res.json();
+
+      if (data.erro) {
+        setErrors(prev => ({ ...prev, cep: 'CEP não encontrado' }));
+        return;
+      }
+
+      setFormData(prev => ({
+        ...prev,
+        rua: data.logradouro || prev.rua,
+        bairro: data.bairro || prev.bairro,
+        cidade: data.localidade || prev.cidade,
+        estado: data.uf || prev.estado,
+      }));
+      setErrors(prev => ({ ...prev, cep: '' }));
+    } catch {
+      setErrors(prev => ({ ...prev, cep: 'Erro ao buscar CEP' }));
+    } finally {
+      setCepLoading(false);
+    }
+  }, []);
 
   const validateStep = (step: number): boolean => {
     const newErrors: Record<string, string> = {};
@@ -220,7 +250,36 @@ function PrimeiroAcessoForm() {
         <p className="text-sm text-gray-500">Opcional — pode preencher depois</p>
       </div>
       <div className="grid grid-cols-3 gap-3">
-        <div className="col-span-1">{renderField('cep', 'CEP', 'text', '00000-000')}</div>
+        <div className="col-span-1 space-y-1.5">
+          <Label htmlFor="cep" className="text-sm font-medium">CEP</Label>
+          <div className="relative">
+            <Input
+              id="cep"
+              type="text"
+              value={formData.cep}
+              onChange={(e) => {
+                const val = e.target.value;
+                handleInputChange('cep', val);
+                buscarCep(val);
+              }}
+              placeholder="00000-000"
+              maxLength={9}
+              className={errors.cep ? 'border-red-500 pr-8' : 'pr-8'}
+              disabled={loading}
+            />
+            {cepLoading && (
+              <Loader2 className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-amber-500" />
+            )}
+            {!cepLoading && formData.rua && (
+              <CheckCircle2 className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-green-500" />
+            )}
+          </div>
+          {errors.cep && (
+            <p className="text-xs text-red-500 flex items-center gap-1">
+              <AlertCircle className="h-3 w-3" />{errors.cep}
+            </p>
+          )}
+        </div>
         <div className="col-span-2">{renderField('rua', 'Rua / Logradouro', 'text', 'Rua das Flores')}</div>
       </div>
       <div className="grid grid-cols-3 gap-3">
