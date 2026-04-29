@@ -9,6 +9,7 @@ import { Comanda } from '../../../modulos/comanda/entities/comanda.entity';
 import { Plan } from '../../../modulos/plan/entities/plan.entity';
 import { Mesa } from '../../../modulos/mesa/entities/mesa.entity';
 import { Empresa } from '../../../modulos/empresa/entities/empresa.entity';
+import { CloudflareDnsService } from './cloudflare-dns.service';
 
 /**
  * Métricas globais da plataforma
@@ -73,6 +74,7 @@ export class SuperAdminService {
     @InjectRepository(Empresa)
     private readonly empresaRepository: Repository<Empresa>,
     private readonly dataSource: DataSource,
+    private readonly cloudflareDnsService: CloudflareDnsService,
   ) {}
 
   /**
@@ -571,6 +573,13 @@ export class SuperAdminService {
     await this.tenantRepository.save(tenant);
     this.logger.log(`🗑️ Tenant ${tenant.slug} marcado como INATIVO`);
 
+    const dnsRemoved = await this.cloudflareDnsService.deleteSubdomain(tenant.slug);
+    if (dnsRemoved) {
+      this.logger.log(`🌐 DNS removido: ${tenant.slug}.pubsystem.com.br`);
+    } else {
+      this.logger.warn(`⚠️ DNS não removido para ${tenant.slug} (Cloudflare não configurado)`);
+    }
+
     return { success: true, message: `Tenant ${tenant.nome} deletado com sucesso` };
   }
 
@@ -672,6 +681,15 @@ export class SuperAdminService {
 
     // 9. Tenant
     await this.tenantRepository.delete({ id: tenantId });
+
+    // 10. Remover DNS no Cloudflare (best effort)
+    const dnsRemoved = await this.cloudflareDnsService.deleteSubdomain(tenant.slug);
+    deletedData['dns'] = dnsRemoved;
+    if (dnsRemoved) {
+      this.logger.log(`🌐 DNS removido: ${tenant.slug}.pubsystem.com.br`);
+    } else {
+      this.logger.warn(`⚠️ DNS não removido para ${tenant.slug} (Cloudflare não configurado)`);
+    }
 
     this.logger.log(`🗑️ HARD DELETE concluído para ${tenant.slug}`);
     this.logger.log(`   Dados removidos: ${JSON.stringify(deletedData)}`);
