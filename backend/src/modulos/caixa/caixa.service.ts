@@ -601,7 +601,7 @@ export class CaixaService {
       .createQueryBuilder('mov')
       .leftJoinAndSelect('mov.funcionario', 'funcionario')
       .leftJoinAndSelect('mov.aberturaCaixa', 'abertura')
-      .where('mov.tipo = :tipo', { tipo: TipoMovimentacao.VENDA })
+      .andWhere('mov.tipo = :tipo', { tipo: TipoMovimentacao.VENDA })
       .andWhere('mov.data >= :dataInicio', { dataInicio })
       .andWhere('mov.data <= :dataFim', { dataFim });
 

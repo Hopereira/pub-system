@@ -105,7 +105,7 @@ export class AvaliacaoService {
       .orderBy('avaliacao.criadoEm', 'DESC');
 
     if (dataInicio && dataFim) {
-      queryBuilder.where(
+      queryBuilder.andWhere(
         'avaliacao.criadoEm BETWEEN :dataInicio AND :dataFim',
         {
           dataInicio,
@@ -138,7 +138,7 @@ export class AvaliacaoService {
       this.avaliacaoRepository.createQueryBuilder('avaliacao');
 
     if (dataInicio && dataFim) {
-      queryBuilder.where(
+      queryBuilder.andWhere(
         'avaliacao.criadoEm BETWEEN :dataInicio AND :dataFim',
         {
           dataInicio,
