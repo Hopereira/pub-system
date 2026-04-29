@@ -27,7 +27,9 @@ export interface TenantSummary {
   pedidosHoje: number;
   pedidos24h: number;
   comandasAbertas: number;
+  totalFuncionarios: number;
   funcionariosAtivos: number;
+  mesasTotal: number;
   pagamentoEmDia: boolean;
   gatewaysAtivos: string[];
 }

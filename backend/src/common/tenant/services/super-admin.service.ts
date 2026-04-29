@@ -7,6 +7,7 @@ import { Funcionario } from '../../../modulos/funcionario/entities/funcionario.e
 import { Pedido } from '../../../modulos/pedido/entities/pedido.entity';
 import { Comanda } from '../../../modulos/comanda/entities/comanda.entity';
 import { Plan } from '../../../modulos/plan/entities/plan.entity';
+import { Mesa } from '../../../modulos/mesa/entities/mesa.entity';
 
 /**
  * Métricas globais da plataforma
@@ -38,7 +39,9 @@ export interface TenantSummary {
   pedidosHoje: number;
   pedidos24h: number;
   comandasAbertas: number;
+  totalFuncionarios: number;
   funcionariosAtivos: number;
+  mesasTotal: number;
   pagamentoEmDia: boolean;
   gatewaysAtivos: string[];
 }
@@ -64,6 +67,8 @@ export class SuperAdminService {
     private readonly comandaRepository: Repository<Comanda>,
     @InjectRepository(Plan)
     private readonly planRepository: Repository<Plan>,
+    @InjectRepository(Mesa)
+    private readonly mesaRepository: Repository<Mesa>,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -204,11 +209,23 @@ export class SuperAdminService {
         .andWhere('comanda.status = :status', { status: 'ABERTA' })
         .getCount();
 
+      // Total de funcionários deste tenant
+      const totalFuncionarios = await this.funcionarioRepository
+        .createQueryBuilder('funcionario')
+        .where('(funcionario.tenantId = :tenantId OR funcionario.empresaId = :tenantId)', { tenantId: tenant.id })
+        .getCount();
+
       // Funcionários ativos deste tenant
       const funcionariosAtivos = await this.funcionarioRepository
         .createQueryBuilder('funcionario')
         .where('(funcionario.tenantId = :tenantId OR funcionario.empresaId = :tenantId)', { tenantId: tenant.id })
         .andWhere('funcionario.status = :status', { status: 'ATIVO' })
+        .getCount();
+
+      // Total de mesas deste tenant
+      const mesasTotal = await this.mesaRepository
+        .createQueryBuilder('mesa')
+        .where('mesa.tenant_id = :tenantId', { tenantId: tenant.id })
         .getCount();
 
       // Verificar gateways ativos (do config do tenant)
@@ -238,7 +255,9 @@ export class SuperAdminService {
         pedidosHoje,
         pedidos24h,
         comandasAbertas,
+        totalFuncionarios,
         funcionariosAtivos,
+        mesasTotal,
         pagamentoEmDia: true, // TODO: Verificar status real de pagamento
         gatewaysAtivos,
       });

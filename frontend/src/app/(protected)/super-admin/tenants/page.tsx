@@ -279,8 +279,8 @@ export default function TenantsPage() {
                       {tenant.plano}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-sm">{tenant.funcionariosAtivos}</td>
-                  <td className="px-4 py-3 text-sm">-</td>
+                  <td className="px-4 py-3 text-sm">{tenant.totalFuncionarios}</td>
+                  <td className="px-4 py-3 text-sm">{tenant.mesasTotal}</td>
                   <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-400">
                     {new Date(tenant.createdAt).toLocaleDateString('pt-BR')}
                   </td>
