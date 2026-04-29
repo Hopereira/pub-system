@@ -1,6 +1,6 @@
 # Variáveis de Ambiente — Pub System
 
-**Última atualização:** 2026-02-11  
+**Última atualização:** 2026-04-29  
 **Fonte da verdade:** `.env.example`, `backend/src/app.module.ts` (Joi schema), `docker-compose.yml`  
 **Status:** Ativo
 
@@ -106,14 +106,41 @@ Sem GCS configurado, uploads de imagens falham mas o sistema funciona normalment
 
 ---
 
-## Cloudflare (DNS Automático para Multi-Tenancy)
+## Email / SMTP (Nodemailer)
+
+> Configurado via **GitHub Secrets** e injetado automaticamente no `.env` da VM pelo CI a cada deploy.
 
 | Variável | Obrigatória | Padrão | Descrição |
 |----------|-------------|--------|-----------|
-| `CLOUDFLARE_API_TOKEN` | Prod | — | API Token com permissão DNS Edit |
-| `CLOUDFLARE_ZONE_ID` | Prod | — | Zone ID do domínio |
+| `EMAIL_ENABLED` | Prod | `false` | Habilita envio real de email. `false` → status `SKIPPED` (não bloqueia boot) |
+| `SMTP_HOST` | Prod | — | Host SMTP. Resend: `smtp.resend.com` |
+| `SMTP_PORT` | Prod | — | Porta SMTP. Resend: `587` |
+| `SMTP_USER` | Prod | — | Usuário SMTP. Resend: `resend` |
+| `SMTP_PASS` | Prod | — | Senha SMTP / API Key. Resend: `re_...` |
+| `SMTP_FROM` | Prod | — | Remetente. Ex: `Pub System <noreply@pubsystem.com.br>` |
+
+**Provedor recomendado:** [Resend](https://resend.com) — 3.000 emails/mês grátis, SMTP via `smtp.resend.com:587`.
+
+**Uso:** `EmailService` (`common/email/email.service.ts`) — chamado por `TenantProvisioningService.provisionTenant()` após commit. Envia welcome email com: nome do estabelecimento, plano, URL do slug e botão "Definir Minha Senha" (token válido 24h gerado por `PasswordResetService`).
+
+---
+
+## Cloudflare (DNS Automático para Multi-Tenancy)
+
+> Configurado via **GitHub Secrets** e injetado automaticamente no `.env` da VM pelo CI a cada deploy.
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `CLOUDFLARE_API_TOKEN` | Prod | — | API Token com permissão "Edit zone DNS" |
+| `CLOUDFLARE_ZONE_ID` | Prod | — | Zone ID do domínio `pubsystem.com.br` |
 | `CLOUDFLARE_BASE_DOMAIN` | Prod | `pubsystem.com.br` | Domínio base para subdomínios |
-| `CLOUDFLARE_TARGET_IP` | Prod | — | IP do servidor backend |
+| `CLOUDFLARE_TARGET_IP` | Prod | `134.65.248.235` | IP da Oracle VM |
+
+**Comportamento sem credenciais:** `CloudflareDnsService` fica **disabled** — operações de DNS registram `warn` nos logs mas não bloqueiam nenhuma operação.
+
+**Criação automática:** `TenantProvisioningService` chama `createSubdomain(slug)` após provisionamento.
+
+**Remoção automática:** `SuperAdminService.deleteTenant()` e `hardDeleteTenant()` chamam `deleteSubdomain(slug)` — corrigido em 2026-04-29 (antes o DNS ficava órfão após deleção do tenant).
 
 ---
 
@@ -191,4 +218,20 @@ PGADMIN_DEFAULT_PASSWORD=admin
 # GCS (opcional)
 GCS_BUCKET_NAME=pub-system-media-storage
 GOOGLE_APPLICATION_CREDENTIALS=/usr/src/app/gcs-credentials.json
+
+# Email / SMTP (Resend — produção)
+EMAIL_ENABLED=true
+SMTP_HOST=smtp.resend.com
+SMTP_PORT=587
+SMTP_USER=resend
+SMTP_PASS=re_sua_api_key_aqui
+SMTP_FROM=Pub System <noreply@pubsystem.com.br>
+
+# Cloudflare DNS (Multi-tenancy — produção)
+CLOUDFLARE_API_TOKEN=seu_token_aqui
+CLOUDFLARE_ZONE_ID=seu_zone_id_aqui
+CLOUDFLARE_BASE_DOMAIN=pubsystem.com.br
+CLOUDFLARE_TARGET_IP=134.65.248.235
 ```
+
+> **Produção:** Nunca edite o `.env` da VM manualmente para essas variáveis. Elas são gerenciadas via **GitHub Secrets** e injetadas pelo CI a cada deploy (step "Deploy Backend to Oracle VM" em `.github/workflows/ci.yml`).

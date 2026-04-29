@@ -96,11 +96,48 @@ sudo certbot --nginx -d api.pubsystem.com.br -d pubsystem.com.br
 
 Renovacao automatica via timer do certbot (verificar com `sudo certbot renew --dry-run`).
 
-## Multi-tenancy com Subdomains
+## Multi-tenancy com Subdomains (DNS Automático)
 
-O repositorio inclui um arquivo `nginx/nginx.conf` com configuracao para wildcard subdomains (`*.pubsystem.com.br`). Essa configuracao e usada quando o frontend tambem roda em container Docker (nao no Vercel).
+Cada tenant recebe um subdomínio próprio criado automaticamente via API Cloudflare:
 
-Na arquitetura atual com Vercel, o isolamento de tenant e feito via JWT no backend, sem necessidade de subdomains separados.
+```
+slug-do-bar.pubsystem.com.br  →  A record  →  134.65.248.235 (Oracle VM)
+```
+
+### Serviço responsável
+
+`CloudflareDnsService` (`backend/src/common/tenant/services/cloudflare-dns.service.ts`)
+
+| Método | Chamado por | Quando |
+|--------|------------|--------|
+| `createSubdomain(slug)` | `TenantProvisioningService.provisionTenant()` | Após commit do provisionamento |
+| `deleteSubdomain(slug)` | `SuperAdminService.deleteTenant()` | Soft delete (status → INATIVO) |
+| `deleteSubdomain(slug)` | `SuperAdminService.hardDeleteTenant()` | Hard delete completo |
+
+> **Bug corrigido em 2026-04-29:** `SuperAdminService` não tinha `CloudflareDnsService` injetado, portanto DNS nunca era removido ao deletar tenant. Corrigido injetando o serviço e chamando `deleteSubdomain()` em ambos os métodos de deleção.
+
+### Variáveis necessárias
+
+```env
+CLOUDFLARE_API_TOKEN=<token com permissão "Edit zone DNS">
+CLOUDFLARE_ZONE_ID=<Zone ID de pubsystem.com.br>
+CLOUDFLARE_BASE_DOMAIN=pubsystem.com.br
+CLOUDFLARE_TARGET_IP=134.65.248.235
+```
+
+Sem essas vars, `CloudflareDnsService.enabled = false` — todas operações de DNS são no-op com `warn` no log.
+
+### Configuração no Cloudflare
+
+1. **dash.cloudflare.com** → domínio `pubsystem.com.br`
+2. **API Tokens** → Create Token → template "Edit zone DNS" → selecionar zone `pubsystem.com.br`
+3. **Zone ID** → sidebar da overview do domínio → seção "API"
+
+Os registros criados automaticamente são do tipo `A`, com proxy Cloudflare **ativado** (orange cloud — SSL + CDN).
+
+### CI/CD
+
+As vars `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ZONE_ID` são armazenadas como **GitHub Secrets** e injetadas no `~/pub-system/.env` da Oracle VM a cada deploy pelo pipeline `.github/workflows/ci.yml`.
 
 ## Verificacao
 

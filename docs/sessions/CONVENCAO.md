@@ -1,6 +1,6 @@
 # Convenção de Sessões — Pub System
 
-**Última atualização:** 2026-04-24
+**Última atualização:** 2026-04-29
 
 ---
 
@@ -82,3 +82,4 @@ O que ainda está pendente.
 | 2026-04-24 | `docs/production-readiness.md` | Sprint 5 Production Readiness: RLS DRY-RUN mode + risk logging; RequestId global middleware; event catalog observabilidade; Sentry enhanced (requestId, role, 409); health checks BullMQ+RLS; Socket.IO Redis adapter multi-node; load tests k6/queue/WS; rls:readiness script; CI gates; docs observability/load-testing/db-checklist |
 | 2026-04-24 | `docs/operations.md` | Sprint 6 Operations Hardening: AlertService com threshold rules (500s, queue, RLS, WS, DB, auth, rate-limit) + webhook Slack/Discord; SlowQueryLogger TypeORM (auto-log >200ms + sugestão de índice); GET /internal/status dashboard operacional (DB pool, RLS, tenants, WS metrics, slow queries, alertas, features); WebSocket metrics (connections, auth failures, events); smoke tests pós-deploy (login + endpoints + WS); incident playbook (8 cenários P0-P3); docs operations/performance-monitoring/scale-plan/incidents; CI smoke test pós-deploy |
 | 2026-04-24 | `docs/tenant-onboarding-refactor.md` | Sprint 7 Tenant Onboarding Refactor: Wizard multi-step /primeiro-acesso (Empresa→Endereço→Plano→Pagamento→Confirmação); EmailService global com Nodemailer + fallback SKIPPED; PasswordResetService + controller /senha (validar-token, definir, recuperar); PasswordReset entity + migration (nullable, retrocompatível); tenant-provisioning aceita campos V2 (razaoSocial, endereço detalhado) + envia welcome email pós-commit; Super Admin: reenviar email + gerar link senha; /definir-senha frontend com validação de token; env vars EMAIL_ENABLED, SMTP_*, TENANT_ONBOARDING_V2_ENABLED; 17 novos testes (344 total) |
+| 2026-04-29 | `docs/sessions/2026-04-29/RELATORIO_SESSAO.md` | Email welcome + DNS Cloudflare: injeção de SMTP_*/EMAIL_ENABLED/FRONTEND_URL via GitHub Secrets no .env da VM (CI); fix bug DNS órfão ao deletar tenant (SuperAdminService não chamava deleteSubdomain); injeção de CLOUDFLARE_API_TOKEN/ZONE_ID via GitHub Secrets no CI; documentação ENV_VARS.md e cloudflare.md atualizadas |
