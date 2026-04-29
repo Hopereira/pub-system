@@ -56,8 +56,24 @@ export default function PerfilPage() {
       setIsLoadingPerfil(true);
       const response = await api.get('/funcionarios/meu-perfil');
       const perfil = response.data;
-      setTelefone(perfil.telefone || '');
-      setEndereco(perfil.endereco || '');
+
+      let telefoneFinal = perfil.telefone || '';
+      let enderecoFinal = perfil.endereco || '';
+
+      // Para ADMIN: se os campos estiverem vazios, usar os dados da empresa como fallback
+      if (user?.cargo === 'ADMIN' && (!telefoneFinal || !enderecoFinal)) {
+        try {
+          const empresaResponse = await api.get('/empresa');
+          const empresa = empresaResponse.data;
+          if (!telefoneFinal) telefoneFinal = empresa.telefone || '';
+          if (!enderecoFinal) enderecoFinal = empresa.endereco || '';
+        } catch {
+          // empresa pode não existir, ignorar
+        }
+      }
+
+      setTelefone(telefoneFinal);
+      setEndereco(enderecoFinal);
       setFotoUrl(perfil.fotoUrl || '');
     } catch (error) {
       console.error('Erro ao carregar perfil:', error);
