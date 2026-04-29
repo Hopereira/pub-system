@@ -88,6 +88,18 @@ export interface TenantFuncionario {
   status: string;
 }
 
+export interface TenantEmpresa {
+  id: string;
+  nomeFantasia: string;
+  razaoSocial: string;
+  cnpj?: string;
+  telefone?: string;
+  email?: string;
+  endereco?: string;
+  slug: string;
+  ativo: boolean;
+}
+
 export interface TenantDetails {
   id: string;
   nome: string;
@@ -216,6 +228,32 @@ const superAdminService = {
 
   async hardDeleteTenant(tenantId: string): Promise<{ success: boolean; message: string; deletedData: any }> {
     const response = await api.delete(`/super-admin/tenants/${tenantId}/hard`);
+    return response.data;
+  },
+
+  /**
+   * Obtém dados da empresa de um tenant
+   */
+  async getEmpresaByTenant(tenantId: string): Promise<TenantEmpresa | null> {
+    const response = await api.get(`/super-admin/tenants/${tenantId}/empresa`);
+    return response.data;
+  },
+
+  /**
+   * Atualiza dados da empresa de um tenant
+   */
+  async updateEmpresaByTenant(
+    tenantId: string,
+    data: {
+      nomeFantasia?: string;
+      razaoSocial?: string;
+      cnpj?: string;
+      telefone?: string;
+      email?: string;
+      endereco?: string;
+    },
+  ): Promise<TenantEmpresa> {
+    const response = await api.patch(`/super-admin/tenants/${tenantId}/empresa`, data);
     return response.data;
   },
 };

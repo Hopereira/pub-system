@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import superAdminService, { TenantFuncionario, TenantDetails } from '@/services/superAdminService';
+import superAdminService, { TenantFuncionario, TenantDetails, TenantEmpresa } from '@/services/superAdminService';
 import {
   X,
   Building2,
@@ -35,7 +35,11 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   const [saving, setSaving] = useState(false);
   const [tenant, setTenant] = useState<TenantDetails | null>(null);
   const [funcionarios, setFuncionarios] = useState<TenantFuncionario[]>([]);
-  const [activeTab, setActiveTab] = useState<'info' | 'funcionarios' | 'senha'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'empresa' | 'funcionarios' | 'senha'>('info');
+  const [empresa, setEmpresa] = useState<TenantEmpresa | null>(null);
+  const [empresaForm, setEmpresaForm] = useState({ nomeFantasia: '', razaoSocial: '', cnpj: '', telefone: '', email: '', endereco: '' });
+  const [savingEmpresa, setSavingEmpresa] = useState(false);
+  const [cepLoading, setCepLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   
   // Form states
@@ -58,15 +62,27 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
       setLoading(true);
       setError(null);
       
-      const [tenantData, funcionariosData] = await Promise.all([
+      const [tenantData, funcionariosData, empresaData] = await Promise.all([
         superAdminService.getTenantDetails(tenantId),
         superAdminService.listTenantFuncionarios(tenantId),
+        superAdminService.getEmpresaByTenant(tenantId).catch(() => null),
       ]);
       
       setTenant(tenantData);
       setFuncionarios(funcionariosData);
       setNome(tenantData.nome);
       setCnpj(tenantData.cnpj || '');
+      if (empresaData) {
+        setEmpresa(empresaData);
+        setEmpresaForm({
+          nomeFantasia: empresaData.nomeFantasia || '',
+          razaoSocial: empresaData.razaoSocial || '',
+          cnpj: empresaData.cnpj || '',
+          telefone: empresaData.telefone || '',
+          email: empresaData.email || '',
+          endereco: empresaData.endereco || '',
+        });
+      }
     } catch (err: any) {
       setError(err.response?.data?.message || 'Erro ao carregar dados');
     } finally {
@@ -159,6 +175,35 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     } catch (err: any) {
       setError(err.response?.data?.message || 'Erro ao deletar permanentemente');
       setSaving(false);
+    }
+  };
+
+  const buscarCep = async (cep: string) => {
+    const cepLimpo = cep.replace(/\D/g, '');
+    if (cepLimpo.length !== 8) return;
+    setCepLoading(true);
+    try {
+      const res = await fetch(`https://viacep.com.br/ws/${cepLimpo}/json/`);
+      const data = await res.json();
+      if (!data.erro) {
+        const endereco = `${data.logradouro}, ${data.bairro}, ${data.localidade} - ${data.uf}`;
+        setEmpresaForm(prev => ({ ...prev, endereco }));
+      }
+    } catch {}
+    finally { setCepLoading(false); }
+  };
+
+  const handleSaveEmpresa = async () => {
+    try {
+      setSavingEmpresa(true);
+      setError(null);
+      await superAdminService.updateEmpresaByTenant(tenantId, empresaForm);
+      setResetSuccess('Dados da empresa atualizados com sucesso!');
+      setTimeout(() => setResetSuccess(null), 3000);
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erro ao salvar empresa');
+    } finally {
+      setSavingEmpresa(false);
     }
   };
 
@@ -266,6 +311,17 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
           >
             <Users className="h-4 w-4 inline mr-2" />
             Funcionários ({funcionarios.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('empresa')}
+            className={`px-4 py-3 font-medium ${
+              activeTab === 'empresa'
+                ? 'border-b-2 border-primary text-primary'
+                : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <Building2 className="h-4 w-4 inline mr-2" />
+            Empresa
           </button>
           <button
             onClick={() => setActiveTab('senha')}
@@ -451,6 +507,104 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                   Salvar Alterações
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Tab: Empresa */}
+          {activeTab === 'empresa' && (
+            <div className="space-y-4">
+              {!empresa ? (
+                <div className="p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg text-yellow-800 dark:text-yellow-200">
+                  Nenhuma empresa vinculada encontrada para este tenant.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1">
+                      <label className="block text-sm font-medium">Nome Fantasia</label>
+                      <input
+                        type="text"
+                        value={empresaForm.nomeFantasia}
+                        onChange={(e) => setEmpresaForm(p => ({ ...p, nomeFantasia: e.target.value }))}
+                        className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-sm font-medium">Razão Social</label>
+                      <input
+                        type="text"
+                        value={empresaForm.razaoSocial}
+                        onChange={(e) => setEmpresaForm(p => ({ ...p, razaoSocial: e.target.value }))}
+                        className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-sm font-medium">CNPJ</label>
+                      <input
+                        type="text"
+                        value={empresaForm.cnpj}
+                        onChange={(e) => setEmpresaForm(p => ({ ...p, cnpj: e.target.value }))}
+                        placeholder="00.000.000/0000-00"
+                        className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-sm font-medium">Telefone</label>
+                      <input
+                        type="text"
+                        value={empresaForm.telefone}
+                        onChange={(e) => setEmpresaForm(p => ({ ...p, telefone: e.target.value }))}
+                        placeholder="(XX) XXXXX-XXXX"
+                        className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-sm font-medium">E-mail</label>
+                      <input
+                        type="email"
+                        value={empresaForm.email}
+                        onChange={(e) => setEmpresaForm(p => ({ ...p, email: e.target.value }))}
+                        placeholder="contato@empresa.com"
+                        className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-sm font-medium">CEP (busca automática)</label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          placeholder="00000-000"
+                          maxLength={9}
+                          className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 pr-8"
+                          onChange={(e) => buscarCep(e.target.value)}
+                        />
+                        {cepLoading && (
+                          <Loader2 className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-amber-500" />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-sm font-medium">Endereço completo</label>
+                    <input
+                      type="text"
+                      value={empresaForm.endereco}
+                      onChange={(e) => setEmpresaForm(p => ({ ...p, endereco: e.target.value }))}
+                      placeholder="Rua, Número, Bairro, Cidade - UF"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                    />
+                    <p className="text-xs text-gray-400">Preenchido automaticamente pelo CEP ou edite manualmente</p>
+                  </div>
+                  <button
+                    onClick={handleSaveEmpresa}
+                    disabled={savingEmpresa}
+                    className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {savingEmpresa ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    Salvar Dados da Empresa
+                  </button>
+                </>
+              )}
             </div>
           )}
 

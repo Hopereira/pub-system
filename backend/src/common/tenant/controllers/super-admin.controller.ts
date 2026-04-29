@@ -278,6 +278,43 @@ export class SuperAdminController {
   }
 
   /**
+   * Obtém dados da empresa de um tenant
+   */
+  @Get('tenants/:id/empresa')
+  @ApiOperation({ summary: 'Obtém dados da empresa de um tenant' })
+  @ApiResponse({ status: 200, description: 'Dados da empresa' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  @ApiResponse({ status: 404, description: 'Tenant ou empresa não encontrada' })
+  async getTenantEmpresa(@CurrentUser() user: any, @Param('id') id: string) {
+    this.checkSuperAdmin(user);
+    return this.superAdminService.getEmpresaByTenantId(id);
+  }
+
+  /**
+   * Atualiza dados da empresa de um tenant
+   */
+  @Patch('tenants/:id/empresa')
+  @ApiOperation({ summary: 'Atualiza dados da empresa de um tenant' })
+  @ApiResponse({ status: 200, description: 'Empresa atualizada' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  @ApiResponse({ status: 404, description: 'Tenant ou empresa não encontrada' })
+  async updateTenantEmpresa(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body() data: {
+      nomeFantasia?: string;
+      razaoSocial?: string;
+      cnpj?: string;
+      telefone?: string;
+      email?: string;
+      endereco?: string;
+    },
+  ) {
+    this.checkSuperAdmin(user);
+    return this.superAdminService.updateEmpresaByTenantId(id, data);
+  }
+
+  /**
    * Hard delete - Remove completamente um tenant e todos os dados
    * CUIDADO: Esta ação é irreversível!
    */

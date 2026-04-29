@@ -8,6 +8,7 @@ import { Pedido } from '../../../modulos/pedido/entities/pedido.entity';
 import { Comanda } from '../../../modulos/comanda/entities/comanda.entity';
 import { Plan } from '../../../modulos/plan/entities/plan.entity';
 import { Mesa } from '../../../modulos/mesa/entities/mesa.entity';
+import { Empresa } from '../../../modulos/empresa/entities/empresa.entity';
 
 /**
  * Métricas globais da plataforma
@@ -69,6 +70,8 @@ export class SuperAdminService {
     private readonly planRepository: Repository<Plan>,
     @InjectRepository(Mesa)
     private readonly mesaRepository: Repository<Mesa>,
+    @InjectRepository(Empresa)
+    private readonly empresaRepository: Repository<Empresa>,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -678,5 +681,52 @@ export class SuperAdminService {
       message: `Tenant ${tenant.nome} (${tenant.slug}) removido permanentemente`,
       deletedData,
     };
+  }
+
+  /**
+   * Obtém dados da empresa de um tenant
+   */
+  async getEmpresaByTenantId(tenantId: string): Promise<Empresa | null> {
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    const empresa = await this.empresaRepository.findOne({
+      where: { slug: tenant.slug },
+    });
+    return empresa || null;
+  }
+
+  /**
+   * Atualiza dados da empresa de um tenant
+   */
+  async updateEmpresaByTenantId(
+    tenantId: string,
+    data: {
+      nomeFantasia?: string;
+      razaoSocial?: string;
+      cnpj?: string;
+      telefone?: string;
+      email?: string;
+      endereco?: string;
+    },
+  ): Promise<Empresa> {
+    this.logger.log(`✏️ Atualizando empresa do tenant ${tenantId}`);
+
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    const empresa = await this.empresaRepository.findOne({ where: { slug: tenant.slug } });
+    if (!empresa) throw new NotFoundException('Empresa não encontrada para este tenant');
+
+    if (data.nomeFantasia !== undefined) empresa.nomeFantasia = data.nomeFantasia;
+    if (data.razaoSocial !== undefined) empresa.razaoSocial = data.razaoSocial;
+    if (data.cnpj !== undefined) empresa.cnpj = data.cnpj;
+    if (data.telefone !== undefined) empresa.telefone = data.telefone;
+    if (data.email !== undefined) empresa.email = data.email;
+    if (data.endereco !== undefined) empresa.endereco = data.endereco;
+
+    await this.empresaRepository.save(empresa);
+    this.logger.log(`✅ Empresa do tenant ${tenant.slug} atualizada`);
+    return empresa;
   }
 }
