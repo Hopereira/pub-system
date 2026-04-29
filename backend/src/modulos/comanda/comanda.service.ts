@@ -391,7 +391,7 @@ export class ComandaService {
       .leftJoinAndSelect('comanda.pedidos', 'pedidos')
       .leftJoinAndSelect('pedidos.itens', 'itens')
       .leftJoinAndSelect('itens.produto', 'produto')
-      .where('comanda.status = :status', { status: ComandaStatus.ABERTA });
+      .andWhere('comanda.status = :status', { status: ComandaStatus.ABERTA });
 
     if (term) {
       const searchTerm = term.trim();
