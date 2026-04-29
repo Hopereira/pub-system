@@ -253,6 +253,13 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          EMAIL_ENABLED: ${{ secrets.EMAIL_ENABLED }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
         run: |
           echo "🚀 Deploying backend to staging..."
           mkdir -p ~/.ssh
@@ -278,6 +285,26 @@ jobs:
              git reset --hard refs/remotes/bundle/main && \
              echo Codigo-atualizado-para: \$(git rev-parse HEAD) && \
              rm -f /tmp/repo.bundle"
+
+          # Injetar variáveis de email no .env da VM (adiciona ou atualiza sem apagar outras vars)
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST "
+            set_env() {
+              local key=\$1 val=\$2 file=~/pub-system/.env
+              if grep -q \"^\${key}=\" \"\$file\" 2>/dev/null; then
+                sed -i \"s|^\${key}=.*|\${key}=\${val}|\" \"\$file\"
+              else
+                echo \"\${key}=\${val}\" >> \"\$file\"
+              fi
+            }
+            [ -n '$EMAIL_ENABLED' ] && set_env EMAIL_ENABLED '$EMAIL_ENABLED'
+            [ -n '$SMTP_HOST' ]     && set_env SMTP_HOST     '$SMTP_HOST'
+            [ -n '$SMTP_PORT' ]     && set_env SMTP_PORT     '$SMTP_PORT'
+            [ -n '$SMTP_USER' ]     && set_env SMTP_USER     '$SMTP_USER'
+            [ -n '$SMTP_PASS' ]     && set_env SMTP_PASS     '$SMTP_PASS'
+            [ -n '$SMTP_FROM' ]     && set_env SMTP_FROM     '$SMTP_FROM'
+            [ -n '$FRONTEND_URL' ]  && set_env FRONTEND_URL  '$FRONTEND_URL'
+            echo '✅ Variáveis de email atualizadas no .env'
+          "
 
           # Enviar imagem via scp (mais robusto que pipe SSH para arquivos grandes)
           echo "📦 Enviando imagem Docker via scp..."
