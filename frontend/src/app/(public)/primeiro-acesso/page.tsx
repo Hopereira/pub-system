@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, Suspense, useCallback } from 'react';
+import { useState, Suspense, useCallback, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,12 +21,32 @@ const STEPS = [
   { id: 'confirmacao', label: 'Confirmação', icon: Check },
 ] as const;
 
-const PLANOS = [
-  { code: 'FREE', name: 'Free', price: 0, desc: 'Para começar', features: ['1 ambiente', '5 mesas', '1 usuário'] },
-  { code: 'BASIC', name: 'Basic', price: 49, desc: 'Pequenos bares', features: ['3 ambientes', '20 mesas', '5 usuários', 'Suporte email'] },
-  { code: 'PRO', name: 'Pro', price: 99, desc: 'Bares em crescimento', popular: true, features: ['10 ambientes', '50 mesas', '20 usuários', 'Suporte prioritário', 'Analytics'] },
-  { code: 'ENTERPRISE', name: 'Enterprise', price: 199, desc: 'Grandes operações', features: ['Ilimitado', 'Ilimitado', 'Ilimitado', 'Suporte 24/7', 'API dedicada'] },
-];
+interface PlanoPublico {
+  code: string;
+  name: string;
+  description: string;
+  priceMonthly: number;
+  priceYearly: number;
+  features: string[];
+  limits: { maxMesas: number; maxFuncionarios: number; maxProdutos: number; maxAmbientes: number; maxEventos: number; storageGB: number };
+  isPopular: boolean;
+}
+
+function formatLimit(val: number, label: string): string {
+  return val === -1 ? `Ilimitado (${label})` : `${val} ${label}`;
+}
+
+function buildDisplayFeatures(p: PlanoPublico): string[] {
+  const items: string[] = [];
+  if (p.limits.maxAmbientes) items.push(formatLimit(p.limits.maxAmbientes, 'ambientes'));
+  if (p.limits.maxMesas) items.push(formatLimit(p.limits.maxMesas, 'mesas'));
+  if (p.limits.maxFuncionarios) items.push(formatLimit(p.limits.maxFuncionarios, 'usuarios'));
+  if (p.features.includes('analytics')) items.push('Analytics');
+  if (p.features.includes('suporte_prioritario')) items.push('Suporte prioritario');
+  if (p.features.includes('api_externa')) items.push('API dedicada');
+  if (p.features.includes('white_label')) items.push('White Label');
+  return items;
+}
 
 interface FormData {
   nomeEstabelecimento: string;
@@ -55,7 +75,18 @@ function PrimeiroAcessoForm() {
   const [currentStep, setCurrentStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [cepLoading, setCepLoading] = useState(false);
+  const [planos, setPlanos] = useState<PlanoPublico[]>([]);
+  const [planosLoading, setPlanosLoading] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+    fetch(`${apiUrl}/plans/public`)
+      .then(r => r.json())
+      .then((data: PlanoPublico[]) => setPlanos(Array.isArray(data) ? data : []))
+      .catch(() => setPlanos([]))
+      .finally(() => setPlanosLoading(false));
+  }, []);
   const [formData, setFormData] = useState<FormData>({
     nomeEstabelecimento: '',
     cnpj: '',
@@ -300,58 +331,63 @@ function PrimeiroAcessoForm() {
         <h3 className="text-lg font-semibold">Escolha seu Plano</h3>
         <p className="text-sm text-gray-500">Comece grátis e faça upgrade quando quiser</p>
       </div>
-      <div className="grid grid-cols-2 gap-3">
-        {PLANOS.map(plan => (
-          <button
-            key={plan.code}
-            type="button"
-            onClick={() => handleInputChange('plano', plan.code)}
-            className={`relative p-4 rounded-xl border-2 text-left transition-all ${
-              formData.plano === plan.code
-                ? 'border-amber-500 bg-amber-50 shadow-md'
-                : 'border-gray-200 hover:border-gray-300'
-            }`}
-          >
-            {plan.popular && (
-              <span className="absolute -top-2 right-2 text-[10px] bg-amber-500 text-black px-2 py-0.5 rounded-full font-bold">
-                POPULAR
-              </span>
-            )}
-            <p className="font-semibold text-sm">{plan.name}</p>
-            <p className="text-lg font-bold mt-1">
-              {plan.price === 0 ? 'Grátis' : `R$ ${plan.price}`}
-              {plan.price > 0 && <span className="text-xs font-normal text-gray-500">/mês</span>}
-            </p>
-            <p className="text-xs text-gray-500 mt-1">{plan.desc}</p>
-            <ul className="mt-2 space-y-1">
-              {plan.features.map(f => (
-                <li key={f} className="text-xs text-gray-600 flex items-center gap-1">
-                  <Check className="h-3 w-3 text-green-500 flex-shrink-0" />
-                  {f}
-                </li>
-              ))}
-            </ul>
-          </button>
-        ))}
-      </div>
+      {planosLoading ? (
+        <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-amber-500" /></div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          {planos.map((plan: PlanoPublico) => (
+            <button
+              key={plan.code}
+              type="button"
+              onClick={() => handleInputChange('plano', plan.code)}
+              className={`relative p-4 rounded-xl border-2 text-left transition-all ${
+                formData.plano === plan.code
+                  ? 'border-amber-500 bg-amber-50 shadow-md'
+                  : 'border-gray-200 hover:border-gray-300'
+              }`}
+            >
+              {plan.isPopular && (
+                <span className="absolute -top-2 right-2 text-[10px] bg-amber-500 text-black px-2 py-0.5 rounded-full font-bold">
+                  POPULAR
+                </span>
+              )}
+              <p className="font-semibold text-sm">{plan.name}</p>
+              <p className="text-lg font-bold mt-1">
+                {Number(plan.priceMonthly) === 0 ? 'Grátis' : `R$ ${Number(plan.priceMonthly).toFixed(0)}`}
+                {Number(plan.priceMonthly) > 0 && <span className="text-xs font-normal text-gray-500">/mês</span>}
+              </p>
+              <p className="text-xs text-gray-500 mt-1">{plan.description}</p>
+              <ul className="mt-2 space-y-1">
+                {buildDisplayFeatures(plan).map((f: string) => (
+                  <li key={f} className="text-xs text-gray-600 flex items-center gap-1">
+                    <Check className="h-3 w-3 text-green-500 flex-shrink-0" />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 
   const renderStepPagamento = () => {
-    const selected = PLANOS.find(p => p.code === formData.plano);
+    const selected = planos.find((p: PlanoPublico) => p.code === formData.plano);
+    const isFree = !selected || Number(selected.priceMonthly) === 0;
     return (
       <div className="space-y-4">
         <div className="text-center mb-2">
           <h3 className="text-lg font-semibold">Pagamento</h3>
           <p className="text-sm text-gray-500">
-            {selected?.price === 0
+            {isFree
               ? 'Plano gratuito — nenhum pagamento necessário'
               : 'Integração de pagamento em breve'}
           </p>
         </div>
         <div className="bg-gray-50 rounded-xl p-6 text-center">
           <CreditCard className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-          {selected?.price === 0 ? (
+          {isFree ? (
             <>
               <p className="text-lg font-semibold text-green-600">Plano Free Selecionado</p>
               <p className="text-sm text-gray-500 mt-1">Não é necessário informar dados de pagamento.</p>
@@ -361,7 +397,7 @@ function PrimeiroAcessoForm() {
             <>
               <p className="text-lg font-semibold text-gray-600">Em breve</p>
               <p className="text-sm text-gray-500 mt-1">
-                O pagamento do plano <strong>{selected?.name}</strong> (R$ {selected?.price}/mês) 
+                O pagamento do plano <strong>{selected?.name}</strong> (R$ {Number(selected?.priceMonthly).toFixed(0)}/mês)
                 será configurado após o cadastro.
               </p>
               <p className="text-sm text-gray-500 mt-2">
@@ -375,7 +411,7 @@ function PrimeiroAcessoForm() {
   };
 
   const renderStepConfirmacao = () => {
-    const selected = PLANOS.find(p => p.code === formData.plano);
+    const selected = planos.find((p: PlanoPublico) => p.code === formData.plano);
     return (
       <div className="space-y-4">
         <div className="text-center mb-2">
@@ -400,7 +436,7 @@ function PrimeiroAcessoForm() {
           )}
           <div className="bg-gray-50 rounded-lg p-3">
             <p className="font-medium text-gray-700 mb-1 flex items-center gap-1.5"><Sparkles className="h-4 w-4 text-amber-500" /> Plano</p>
-            <p>{selected?.name} — {selected?.price === 0 ? 'Grátis' : `R$ ${selected?.price}/mês`}</p>
+            <p>{selected?.name} — {Number(selected?.priceMonthly) === 0 ? 'Grátis' : `R$ ${Number(selected?.priceMonthly).toFixed(0)}/mês`}</p>
           </div>
           <div className="bg-gray-50 rounded-lg p-3">
             <p className="font-medium text-gray-700 mb-1">Administrador</p>
