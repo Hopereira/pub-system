@@ -23,11 +23,14 @@ import { io, Socket } from 'socket.io-client';
 import { Funcionario } from '@/types/funcionario';
 import { getFuncionarios, deleteFuncionario } from '@/services/funcionarioService';
 import { turnoService } from '@/services/turnoService';
+import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { PlanUsageBanner } from '@/components/plan/PlanUsageBanner';
 import FuncionariosTable from './FuncionariosTable';
 import FuncionarioFormDialog from './FuncionarioFormDialog';
 import FuncionarioDetailsDrawer from './FuncionarioDetailsDrawer';
 
 export default function FuncionarioPageClient() {
+  const { getLimit, loading: planLoading } = usePlanFeatures();
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -192,11 +195,22 @@ export default function FuncionarioPageClient() {
             Adicione, edite e remova os funcionários do seu estabelecimento.
           </p>
         </div>
-        <Button onClick={handleOpenCreateDialog}>
+        <Button
+          onClick={handleOpenCreateDialog}
+          disabled={!planLoading && getLimit('maxFuncionarios') !== -1 && funcionarios.length >= getLimit('maxFuncionarios')}
+        >
           <PlusCircle className="mr-2 h-4 w-4" />
           Adicionar Novo
         </Button>
       </div>
+
+      <PlanUsageBanner
+        limitType="maxFuncionarios"
+        current={funcionarios.length}
+        max={getLimit('maxFuncionarios')}
+        label="funcionário"
+        labelPlural="funcionários"
+      />
 
       {renderContent()}
 

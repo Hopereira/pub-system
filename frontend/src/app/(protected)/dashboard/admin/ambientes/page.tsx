@@ -9,6 +9,8 @@ import { toast } from 'sonner';
 
 import { createAmbiente, deleteAmbiente, getAmbientes, updateAmbiente, clearAmbientesCache } from '@/services/ambienteService';
 import { AmbienteData } from '@/services/ambienteService';
+import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { PlanUsageBanner } from '@/components/plan/PlanUsageBanner';
 
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -38,6 +40,7 @@ type FormValues = z.infer<typeof formSchema>;
 
 const AmbientesPage = () => {
   const router = useRouter();
+  const { getLimit, loading: planLoading } = usePlanFeatures();
   const [ambientes, setAmbientes] = useState<AmbienteData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isFormDialogOpen, setIsFormDialogOpen] = useState(false);
@@ -108,8 +111,17 @@ const AmbientesPage = () => {
       setIsFormDialogOpen(false);
       clearAmbientesCache(); // Limpar cache para forçar atualização
       await carregarAmbientes();
-    } catch (err) {
-      toast.error(editingAmbiente ? 'Falha ao atualizar o ambiente.' : 'Falha ao criar o ambiente.');
+    } catch (err: any) {
+      const serverMsg = err.response?.data?.message;
+      const isPlanLimit = err.response?.data?.error === 'PLAN_LIMIT_REACHED';
+      if (isPlanLimit && serverMsg) {
+        toast.error(serverMsg, {
+          duration: 8000,
+          action: { label: 'Ver planos', onClick: () => router.push('/dashboard/configuracoes/plano') },
+        });
+      } else {
+        toast.error(editingAmbiente ? 'Falha ao atualizar o ambiente.' : 'Falha ao criar o ambiente.');
+      }
     }
   };
   
@@ -131,9 +143,22 @@ const AmbientesPage = () => {
     <div className="p-4 sm:p-6 lg:p-8">
       <div className="flex justify-between items-center mb-4">
         <h1 className="text-2xl font-bold">Gestão de Ambientes</h1>
-        <Button onClick={handleOpenNewDialog}>Adicionar Novo Ambiente</Button>
+        <Button
+          onClick={handleOpenNewDialog}
+          disabled={!planLoading && getLimit('maxAmbientes') !== -1 && ambientes.length >= getLimit('maxAmbientes')}
+        >
+          Adicionar Novo Ambiente
+        </Button>
       </div>
       
+      <PlanUsageBanner
+        limitType="maxAmbientes"
+        current={ambientes.length}
+        max={getLimit('maxAmbientes')}
+        label="ambiente"
+        labelPlural="ambientes"
+      />
+
       <Dialog open={isFormDialogOpen} onOpenChange={setIsFormDialogOpen}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
