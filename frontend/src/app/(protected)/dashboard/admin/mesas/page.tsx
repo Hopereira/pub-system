@@ -10,6 +10,8 @@ import { Pencil, Trash2, Settings } from 'lucide-react';
 import { Mesa } from '@/types/mesa';
 import { AmbienteData, getAmbientes } from '@/services/ambienteService';
 import { getMesas, createMesa, updateMesa, deleteMesa } from '@/services/mesaService';
+import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { PlanUsageBanner } from '@/components/plan/PlanUsageBanner';
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -29,6 +31,7 @@ type FormValues = z.infer<typeof formSchema>;
 
 const GestaoMesasPage = () => {
   const router = useRouter();
+  const { getLimit, loading: planLoading } = usePlanFeatures();
   const [mesas, setMesas] = useState<Mesa[]>([]);
   const [ambientes, setAmbientes] = useState<AmbienteData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -126,10 +129,23 @@ const GestaoMesasPage = () => {
             <Settings className="h-4 w-4 mr-2" />
             Configurar Layout
           </Button>
-          <Button onClick={handleOpenNewDialog}>Adicionar Nova Mesa</Button>
+          <Button
+            onClick={handleOpenNewDialog}
+            disabled={!planLoading && getLimit('maxMesas') !== -1 && mesas.length >= getLimit('maxMesas')}
+          >
+            Adicionar Nova Mesa
+          </Button>
         </div>
       </div>
       
+      <PlanUsageBanner
+        limitType="maxMesas"
+        current={mesas.length}
+        max={getLimit('maxMesas')}
+        label="mesa"
+        labelPlural="mesas"
+      />
+
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>

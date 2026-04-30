@@ -26,6 +26,8 @@ import { createFuncionario, updateFuncionario } from '@/services/funcionarioServ
 import { CreateFuncionarioDto, UpdateFuncionarioDto } from '@/types/funcionario.dto';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { Terminal } from 'lucide-react';
+import { toast } from 'sonner';
+import { useRouter } from 'next/navigation';
 
 // Cargos disponíveis para seleção (GERENTE incluído)
 const CARGOS_DISPONIVEIS: CargoType[] = ['ADMIN', 'GERENTE', 'CAIXA', 'GARCOM', 'COZINHEIRO', 'COZINHA', 'BARTENDER'];
@@ -45,6 +47,7 @@ export default function FuncionarioFormDialog({
   onSuccess,
   funcionarioToEdit,
 }: FuncionarioFormDialogProps) {
+  const router = useRouter();
   const [formData, setFormData] = useState<CreateFuncionarioDto | UpdateFuncionarioDto>(initialFormData);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,7 +108,13 @@ export default function FuncionarioFormDialog({
       }
       onSuccess(result); // Notifica o componente pai sobre o sucesso
     } catch (err: any) {
-      if (err.response?.status === 409) {
+      if (err.response?.data?.error === 'PLAN_LIMIT_REACHED') {
+        onOpenChange(false);
+        toast.error(err.response.data.message, {
+          duration: 8000,
+          action: { label: 'Ver planos', onClick: () => router.push('/dashboard/configuracoes/plano') },
+        });
+      } else if (err.response?.status === 409) {
         setError("Este e-mail já está cadastrado. Por favor, utilize outro.");
       } else {
         const apiError = err.response?.data?.message || `Falha ao ${isEditMode ? 'atualizar' : 'criar'} funcionário.`;

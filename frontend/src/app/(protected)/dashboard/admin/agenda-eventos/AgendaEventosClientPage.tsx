@@ -9,6 +9,8 @@ import { PlusCircle, Download, Printer } from "lucide-react";
 import { DataTable } from "@/components/shared/DataTable";
 import { createColumns } from "./columns"; 
 import { getAllEventos } from "@/services/eventoService";
+import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { PlanUsageBanner } from '@/components/plan/PlanUsageBanner';
 import { toast } from "sonner";
 import EventoDeleteAlert from "@/components/eventos/EventoDeleteAlert";
 import EventoUploadDialog from "@/components/eventos/EventoUploadDialog";
@@ -17,6 +19,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 
 export default function AgendaEventosClientPage() {
   const router = useRouter();
+  const { getLimit, loading: planLoading } = usePlanFeatures();
   const [eventos, setEventos] = useState<Evento[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [eventoToDelete, setEventoToDelete] = useState<Evento | null>(null);
@@ -134,8 +137,20 @@ export default function AgendaEventosClientPage() {
       </Dialog>
       
       <div className="rounded-md border bg-card">
-        <div className="p-4 flex justify-end items-center">
-          <Button onClick={() => router.push('/dashboard/admin/agenda-eventos/novo')}>
+        <div className="p-4 flex justify-between items-center">
+          <div className="flex-1 mr-4">
+            <PlanUsageBanner
+              limitType="maxEventos"
+              current={eventos.length}
+              max={getLimit('maxEventos')}
+              label="evento"
+              labelPlural="eventos"
+            />
+          </div>
+          <Button
+            onClick={() => router.push('/dashboard/admin/agenda-eventos/novo')}
+            disabled={!planLoading && getLimit('maxEventos') !== -1 && getLimit('maxEventos') !== 0 && eventos.length >= getLimit('maxEventos')}
+          >
             <PlusCircle className="h-4 w-4 mr-2" />
             Adicionar Novo Evento
           </Button>

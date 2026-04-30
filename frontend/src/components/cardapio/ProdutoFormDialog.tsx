@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Terminal } from 'lucide-react';
 import { toast } from 'sonner';
+import { useRouter } from 'next/navigation';
 import { Produto } from '@/types/produto';
 import { createProduto, updateProduto } from '@/services/produtoService';
 import { AmbienteData } from '@/services/ambienteService';
@@ -36,6 +37,7 @@ const formSchema = z.object({
 type FormValues = z.infer<typeof formSchema>;
 
 export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produtoToEdit, ambientesDePreparo }: ProdutoFormDialogProps) {
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [imagemFile, setImagemFile] = useState<File | null>(null);
   const isEditMode = !!produtoToEdit;
@@ -103,7 +105,16 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
       }
       onSuccess();
     } catch (err: any) {
+      const isPlanLimit = err.response?.data?.error === 'PLAN_LIMIT_REACHED';
       const apiErrorMessages = err.response?.data?.message;
+      if (isPlanLimit && apiErrorMessages) {
+        onOpenChange(false);
+        toast.error(apiErrorMessages, {
+          duration: 8000,
+          action: { label: 'Ver planos', onClick: () => router.push('/dashboard/configuracoes/plano') },
+        });
+        return;
+      }
       const displayError = Array.isArray(apiErrorMessages) 
         ? apiErrorMessages.join('. ') 
         : apiErrorMessages || `Falha ao ${isEditMode ? 'atualizar' : 'criar'} o produto.`;
