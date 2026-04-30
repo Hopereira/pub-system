@@ -39,8 +39,14 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
       
       const dados = await mapaService.getMapa(ambienteId);
       
-      // Buscar pontos de entrega do ambiente
-      const pontos = await getPontosByAmbiente(ambienteId);
+      // Buscar pontos de entrega do ambiente — opcional (requer plano BASIC+)
+      // Se o tenant não tem a feature PONTOS_ENTREGA, a API retorna 403 → tratar como lista vazia
+      let pontos: Awaited<ReturnType<typeof getPontosByAmbiente>> = [];
+      try {
+        pontos = await getPontosByAmbiente(ambienteId);
+      } catch {
+        // Plano não inclui PONTOS_ENTREGA ou outro erro — mapa funciona sem pontos
+      }
       
       // Mesclar pontos com dados do mapa
       setMapa({
