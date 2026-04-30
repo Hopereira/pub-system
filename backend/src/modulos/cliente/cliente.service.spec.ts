@@ -8,6 +8,11 @@ describe('ClienteService', () => {
   let service: ClienteService;
   let clienteRepository: any;
 
+  const mockRawRepository = {
+    findOne: jest.fn(),
+    createQueryBuilder: jest.fn(),
+  };
+
   const mockClienteRepository = {
     create: jest.fn(),
     createPublic: jest.fn(),
@@ -21,6 +26,7 @@ describe('ClienteService', () => {
     findByCpf: jest.fn(),
     findByCpfPublic: jest.fn(),
     findByTelefone: jest.fn(),
+    rawRepository: mockRawRepository,
   };
 
   // Mock data
@@ -57,6 +63,8 @@ describe('ClienteService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+    mockRawRepository.findOne.mockReset();
+    mockRawRepository.createQueryBuilder.mockReset();
   });
 
   it('deve estar definido', () => {
@@ -217,7 +225,7 @@ describe('ClienteService', () => {
   // ============================================
   describe('buscar', () => {
     it('deve buscar por CPF (11 dígitos)', async () => {
-      mockClienteRepository.findOne.mockResolvedValue(mockCliente);
+      mockRawRepository.findOne.mockResolvedValue(mockCliente);
 
       const result = await service.buscar('12345678901');
 
@@ -226,7 +234,7 @@ describe('ClienteService', () => {
     });
 
     it('deve retornar array vazio se CPF não encontrado', async () => {
-      mockClienteRepository.findOne.mockResolvedValue(null);
+      mockRawRepository.findOne.mockResolvedValue(null);
 
       const result = await service.buscar('00000000000');
 
@@ -240,7 +248,7 @@ describe('ClienteService', () => {
         limit: jest.fn().mockReturnThis(),
         getMany: jest.fn().mockResolvedValue([mockCliente, mockCliente2]),
       };
-      mockClienteRepository.createQueryBuilder.mockReturnValue(
+      mockRawRepository.createQueryBuilder.mockReturnValue(
         mockQueryBuilder as any,
       );
 
@@ -260,7 +268,7 @@ describe('ClienteService', () => {
         limit: jest.fn().mockReturnThis(),
         getMany: jest.fn().mockResolvedValue([]),
       };
-      mockClienteRepository.createQueryBuilder.mockReturnValue(
+      mockRawRepository.createQueryBuilder.mockReturnValue(
         mockQueryBuilder as any,
       );
 
@@ -270,12 +278,12 @@ describe('ClienteService', () => {
     });
 
     it('deve remover formatação do CPF antes de buscar', async () => {
-      mockClienteRepository.findOne.mockResolvedValue(mockCliente);
+      mockRawRepository.findOne.mockResolvedValue(mockCliente);
 
       const result = await service.buscar('123.456.789-01');
 
       expect(result).toHaveLength(1);
-      expect(mockClienteRepository.findOne).toHaveBeenCalledWith({
+      expect(mockRawRepository.findOne).toHaveBeenCalledWith({
         where: { cpf: '12345678901' },
       });
     });
