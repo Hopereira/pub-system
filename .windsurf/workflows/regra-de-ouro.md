@@ -122,6 +122,38 @@ Extraídas de `docs/sessions/2026-04-04/` e `docs/architecture/infrastructure.md
 12. **`.env` na VM:** O arquivo `~/pub-system/.env` **não está no git** e deve existir na VM. Se sumir, recriar a partir das variáveis do container: `docker inspect pub-backend --format '{{range .Config.Env}}{{println .}}{{end}}'`.
 13. **Disco da VM:** Monitorar uso. Build cache Docker cresce sem limite. Limpar periodicamente: `docker builder prune -af`. Logs journald limitados a 200MB: `journalctl --vacuum-size=200M`.
 
+## ⚠️ Regras de Sessão Multi-Usuário (Frontend) — NÃO QUEBRAR
+
+> **Bug já causado 2x. Leia antes de tocar em `AuthContext.tsx`, `api.ts` ou qualquer rota BFF de auth.**
+
+### Invariante crítica
+
+O `access_token` DEVE ser mantido no `sessionStorage['access_token']` em paralelo com o estado React.
+
+**Por quê:** o `refresh_token` httpOnly cookie é compartilhado entre todas as abas do mesmo subdomínio.
+Se `restoreSession()` chamar `/auth/refresh` automaticamente, **todas as abas recebem o JWT do último login**,
+independente de qual usuário estava naquela aba.
+
+### Regras
+
+| Evento | Ação obrigatória |
+|--------|-----------------|
+| Login bem-sucedido | `sessionStorage.setItem('access_token', token)` |
+| Refresh transparente (interceptor 401) | `sessionStorage.setItem('access_token', novoToken)` |
+| Logout | `sessionStorage.removeItem('access_token')` |
+| `restoreSession()` no boot | Ler `sessionStorage['access_token']` → se válido, usar → se ausente/expirado → **NÃO chamar `/auth/refresh`** → pedir login |
+| Interceptor 401 em `api.ts` | Se `sessionStorage['access_token']` existe → redirecionar `/login` (NÃO refresh global) |
+
+### O que NÃO fazer
+
+- ❌ Remover o `sessionStorage.setItem` do `AuthContext` por "segurança" ou "hardening"
+- ❌ Chamar `refreshToken()` automaticamente no `restoreSession()` sem verificar `sessionStorage` primeiro
+- ❌ Usar `localStorage` (persiste entre abas, não resolve o isolamento)
+
+**Histório:** remoção feita em sprint de hardening (cookies httpOnly) → quebrou multi-sessão → revertido em `9272727` (2026-04-30).
+
+---
+
 ## Regras de Multi-Tenant
 
 Extraídas de `docs/current/`, `docs/architecture/multi-tenant.md`, `docs/2026-04-01/`, `docs/2026-04-02/`:

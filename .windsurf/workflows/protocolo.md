@@ -90,6 +90,15 @@ Antes de tocar em código, verifique se a mudança afeta estas áreas de RISCO:
 
 ### 🔴 P0 — CRÍTICOS (se tocar, TESTE MUITO)
 
+- [ ] **Autenticação / Sessão / Cookies** (`AuthContext.tsx`, `api.ts`, `login/route.ts`, `refresh/route.ts`)
+  - ⚠️ **INVARIANTE OBRIGATÓRIA — NÃO REMOVER:** o `access_token` DEVE ser salvo no `sessionStorage['access_token']` após login, refresh e restore.
+  - O `sessionStorage` é o único mecanismo de isolamento por aba no browser. Sem ele, múltiplas abas com usuários diferentes (admin, cozinheiro, caixa) ficam todas com o identidade do ÚLTIMO login.
+  - O `refresh_token` httpOnly cookie é COMPARTILHADO entre abas do mesmo subdomínio — chamar `/auth/refresh` automaticamente no `restoreSession` retorna o JWT do último login, não o da aba.
+  - Regra: `restoreSession()` → lê `sessionStorage['access_token']` → se ausente ou expirado → pede login explícito (NÃO chama `/auth/refresh` automaticamente).
+  - Regra: interceptor 401 em `api.ts` → se `sessionStorage['access_token']` existe → redireciona para `/login` (NÃO faz refresh global).
+  - O httpOnly cookie continua sendo a fonte para as chamadas de API (`withCredentials: true`). O `sessionStorage` é APENAS para identificar o usuário da aba no restore.
+  - **Bug que JÁ aconteceu (2026-04-30):** remoção do sessionStorage em sprint de hardening quebrou multi-sessão. Corrigido no commit `9272727`.
+
 - [ ] **Schedulers** (`QuaseProntoScheduler`, `MedalhaScheduler`)
   - SEMPRE validar `tenant_id` em WHERE
 
@@ -110,7 +119,7 @@ Antes de tocar em código, verifique se a mudança afeta estas áreas de RISCO:
 
 ### 🟠 P1 — ALTOS (se tocar, REVIEW EXTRA)
 
-- [ ] Authentication (login, JWT, refresh token)
+- [ ] Authentication (login, JWT, refresh token) — ver P0 acima sobre sessionStorage
 - [ ] Authorization (`@Roles`)
 - [ ] Multi-tenant data isolation (`WHERE tenant_id`)
 - [ ] API endpoints públicos
