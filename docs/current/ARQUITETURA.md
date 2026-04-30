@@ -1,6 +1,6 @@
 # Arquitetura do Pub System
 
-**Última atualização:** 2026-04-14  
+**Última atualização:** 2026-04-30  
 **Fonte da verdade:** `backend/src/app.module.ts`, `docker-compose.yml`, `frontend/src/app/`  
 **Status:** Ativo
 
@@ -183,12 +183,32 @@ O sistema é composto por 20 módulos NestJS organizados em `src/modulos/` e `sr
 
 | Plano | Features incluídas |
 |-------|-------------------|
-| FREE | Módulos base (empresa, ambiente, mesa, funcionario, comanda, pedido, produto) |
-| BASIC | FREE + CLIENTES, EVENTOS, PONTOS_ENTREGA, AVALIACOES |
-| PRO | BASIC + ANALYTICS, TURNOS, MEDALHAS |
-| ENTERPRISE | PRO + todas features, limites expandidos |
+| FREE | pedidos, comandas, mesas, produtos, funcionarios, cardapio_digital, **turnos**, **avaliacoes** |
+| BASIC | FREE + clientes, eventos, **pontos_entrega**, **analytics** |
+| PRO | BASIC + relatorios_avancados, medalhas, caixa_avancado |
+| ENTERPRISE | PRO + api_externa, webhooks, white_label, multi_unidade, suporte_prioritario |
 
-O `FeatureGuard` bloqueia endpoints de módulos que requerem plano superior ao do tenant.
+### Camadas de Feature Gating
+
+O sistema usa **4 camadas** para garantir que features fora do plano sejam bloqueadas sem gerar erros inesperados:
+
+1. **Backend — `@RequireFeature(Feature.X)` + `FeatureGuard`** — bloqueia rotas inteiras com HTTP 403
+2. **Backend — `requireLimitForTenant()`** — bloqueia criação quando limite numérico do plano é atingido (403 com `error: PLAN_LIMIT_REACHED`)
+3. **Frontend — `<FeatureGate feature={Feature.X}>`** — bloqueia renderização de páginas com prompt de upgrade
+4. **Frontend — chamadas defensivas** — APIs de features opcionais são ignoradas silenciosamente se retornarem 403 (ex: `ConfiguradorMapa` ao buscar pontos de entrega)
+
+### Feature Gating no Frontend
+
+| Rota | Feature | Plano mínimo |
+|------|---------|--------------|
+| `/dashboard/relatorios` | `analytics` | BASIC |
+| `/dashboard/admin/pontos-entrega` | `pontos_entrega` | BASIC |
+| `/dashboard/admin/agenda-eventos` | `eventos` | BASIC |
+| `/dashboard/admin/paginas-evento` | `cardapio_digital` | FREE |
+
+Sidebar: links de features bloqueadas renderizam como `LockedNavLink` (opaco + tooltip + link para `/dashboard/configuracoes/plano`).
+
+**Degradação graciosa:** `ConfiguradorMapa` chama `GET /pontos-entrega/ambiente/:id` dentro de try/catch — se retornar 403 (plano FREE), o mapa carrega normalmente sem pontos de entrega.
 
 ---
 
@@ -240,10 +260,10 @@ O `FeatureGuard` bloqueia endpoints de módulos que requerem plano superior ao d
 ### Planos e Features
 | Plano | Features |
 |-------|----------|
-| FREE | empresa, ambiente, mesa, funcionario, comanda, pedido, produto |
-| BASIC | FREE + CLIENTES, EVENTOS, PONTOS_ENTREGA, AVALIACOES |
-| PRO | BASIC + ANALYTICS, TURNOS, MEDALHAS |
-| ENTERPRISE | PRO + tudo, limites expandidos |
+| FREE | pedidos, comandas, mesas, produtos, funcionarios, cardapio_digital, turnos, avaliacoes |
+| BASIC | FREE + clientes, eventos, pontos_entrega, analytics |
+| PRO | BASIC + relatorios_avancados, medalhas, caixa_avancado |
+| ENTERPRISE | PRO + api_externa, webhooks, white_label, multi_unidade, suporte_prioritario |
 
 `FeatureGuard` + `@RequireFeature(Feature.X)` bloqueia endpoints de módulos fora do plano.
 
