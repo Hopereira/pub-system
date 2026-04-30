@@ -183,19 +183,27 @@ export class ProdutoService {
     return removedProduto;
   }
 
-  // ✅ Rota pública: sem filtro de tenant, usa rawRepository
+  // ✅ Rota pública: filtrada pelo tenant resolvido via X-Tenant-ID (subdomínio ou header)
   async findAllPublic(paginationDto?: PaginationDto): Promise<PaginatedResponse<Produto>> {
     const { page = 1, limit = 20, sortBy = 'nome', sortOrder = 'ASC' } = paginationDto || {};
 
-    const [data, total] = await this.produtoRepository.rawRepository.findAndCount({
-      where: { ativo: true },
+    // Segurança: exige tenant no contexto — o TenantInterceptor já o resolveu via
+    // X-Tenant-ID header (slug do subdomínio). Sem tenant = retorna vazio (nunca vazar dados).
+    const tenantId = this.getTenantId();
+    if (!tenantId) {
+      this.logger.warn('⚠️ [PUBLIC] Cardápio solicitado sem tenant identificado — retornando vazio');
+      return createPaginatedResponse([], 0, page, limit);
+    }
+
+    const [data, total] = await this.produtoRepository.findAndCount({
+      where: { ativo: true } as any,
       relations: ['ambiente'],
       order: { [sortBy]: sortOrder } as any,
       skip: (page - 1) * limit,
       take: limit,
     });
 
-    this.logger.log(`📋 [PUBLIC] Listando produtos | Página: ${page}/${Math.ceil(total / limit)} | Total: ${total}`);
+    this.logger.log(`📋 [PUBLIC] tenant:${tenantId} | Página: ${page}/${Math.ceil(total / limit)} | Total: ${total}`);
     return createPaginatedResponse(data, total, page, limit);
   }
 
