@@ -275,6 +275,51 @@ Ver `docs/sessions/2026-04-11/11-04-2026RELATORIO.md` Bug #5.
 
 ---
 
+---
+
+## Módulo Garçom
+
+### GARCOM recebe 403 ao buscar pontos de entrega ativos
+
+**Sintoma:** `GET /pontos-entrega/ativos` → 403 para usuário com cargo GARCOM.  
+**Causa:** `PontoEntregaController` tem `@RequireFeature(Feature.PONTOS_ENTREGA)` no nível do controller. Plano FREE não inclui `PONTOS_ENTREGA`.  
+**Solução (frontend):** usar `getPontosEntregaAtivosPublic` (chama `/pontos-entrega/publicos/ativos`, rota `@Public`) em vez de `getPontosEntregaAtivos` (chama `/pontos-entrega/ativos`, bloqueado pelo `FeatureGuard`).  
+**Regra:** O frontend do garçom **nunca** deve chamar endpoints protegidos por `@RequireFeature` para dados que são necessários na operação básica. Usar sempre a rota pública equivalente com `X-Tenant-ID` no header.
+
+### GET /clientes/buscar retorna 403
+
+**Sintoma:** Busca de clientes no `novo-pedido` do garçom retorna 403 mesmo sendo rota `@Public()`.  
+**Causa:** `ClienteService.buscar()` usava `this.clienteRepository.createQueryBuilder()` que em `BaseTenantRepository` chama `getTenantId()` → lança `ForbiddenException` quando não há tenant (rota pública, JWT não populado).  
+**Solução (backend):** `cliente.service.ts` método `buscar()` deve usar `this.clienteRepository.rawRepository.createQueryBuilder()` e `rawRepository.findOne()`. Clientes são globais por design (CPF único no sistema).  
+**Diagnóstico:** Se a rota é `@Public()` e retorna 403, verificar se o service usa `BaseTenantRepository` diretamente. Trocar para `rawRepository`.
+
+### Mapa Visual do garçom mostra "Ambiente não encontrado"
+
+**Sintoma:** Garçom vê tela de erro no mapa visual mesmo com ambientes cadastrados.  
+**Causa:** `user.ambienteId` é `nullable: true` na entidade `Funcionario`. Garçons cadastrados sem ambiente associado têm `ambienteId = undefined` no JWT.  
+**Solução (frontend):** `garcom/mapa-visual/page.tsx` usa `useEffect` que chama `getAmbientes()` como fallback e seleciona o primeiro ambiente de tipo `ATENDIMENTO`.  
+**Solução definitiva:** Ao criar um funcionário GARCOM, sempre associar um `ambienteId` de atendimento no cadastro.
+
+### TypeError: A.filter is not a function na página QR Code Comanda
+
+**Sintoma:** Página `/garcom/qrcode-comanda` quebra com `TypeError: A.filter is not a function`.  
+**Causa:** A API pode retornar um objeto paginado `{ data: [...], total: N }` ou `null` em vez de array puro. `setComandas(data)` armazena um objeto, e `comandas.filter(...)` falha.  
+**Solução:** `setComandas(Array.isArray(data) ? data : (data?.data ?? []))`.  
+**Regra:** sempre usar guard defensivo ao chamar `setState` com dados de API — nunca assumir que a resposta é sempre o tipo esperado.
+
+### Links do garçom redirecionam para 404
+
+**Sintoma:** Cards "Mapa Visual" e "Gestão de Pedidos" na área do garçom levam a páginas inexistentes.  
+**Causa:** Rotas `/dashboard/mapa/visualizar` e `/dashboard/gestaopedidos` não existem no sistema.  
+**Rotas corretas do garçom:**
+- Área principal → `/garcom`
+- Mapa Visual → `/garcom/mapa-visual`
+- Novo Pedido → `/garcom/novo-pedido`
+- Pedidos Prontos → `/dashboard/operacional/pedidos-prontos`
+- QR Code → `/garcom/qrcode-comanda`
+
+---
+
 ### Backend conecta mas banco parece vazio ("relation X does not exist")
 **Sintoma:** `QueryFailedError: relation "ambientes" does not exist` nos logs  
 **Causa:** Container postgres foi recriado apontando para volume errado (`pub_postgres_data` vazio).  

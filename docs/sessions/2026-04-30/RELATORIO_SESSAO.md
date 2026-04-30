@@ -226,3 +226,96 @@ return this.repository.rawRepository.find({
 - **Verificação manual em produção:** Acessar `hebert-de-oliveira-pereira.pubsystem.com.br/cardapio/[id]` sem estar logado e confirmar que produtos do tenant correto aparecem.
 - **Teste com sessão expirada:** Fazer logout, limpar cookies, acessar cardápio → deve mostrar produtos normalmente.
 - **Outros módulos públicos** (`/comandas/:id/public`, `/paginas-evento/:id/public`) já usam `rawRepository` com filtro manual por ID específico — risco de listagem cross-tenant é baixo (busca por ID).
+
+---
+
+## 11. Bug Adicional — HTTP 403 em GET /paginas-evento (admin)
+
+**Reportado em:** segunda parte da sessão 2026-04-30  
+**PR:** branch `fix/paginas-evento-403-tenant-header` | commit `f545623`
+
+### Root Cause (3 vetores)
+
+1. **`PaginaEventoService` singleton** — `BaseTenantRepository.getTenantId()` lança `ForbiddenException` quando `TenantInterceptor` não consegue resolver o tenant
+2. **`TenantRateLimitGuard` bug latente** — linha 106 usava `getTenantId()` (lança `TenantNotSetError`) em vez de `getTenantIdOrNull()` — potencial 500 em qualquer rota sem tenant
+3. **Header errado em `api.ts`** — enviava `X-Tenant-Slug` mas `TenantInterceptor` passo 4 só lê `X-Tenant-ID`
+
+### Correções
+
+| Arquivo | Mudança |
+|---------|---------|
+| `backend/src/modulos/pagina-evento/pagina-evento.service.ts` | `Scope.REQUEST` + `REQUEST` injetado + `getTenantIdSafe()` sem exceção + `rawRepository` em `findAll()` e `findOne()` |
+| `backend/src/common/tenant/guards/tenant-rate-limit.guard.ts` | `getTenantId()` → `getTenantIdOrNull()` na linha 106 |
+| `frontend/src/services/api.ts` | `X-Tenant-Slug` → `X-Tenant-ID` para que TenantInterceptor processe no passo 4 |
+
+### Testes
+
+| Execução | Resultado |
+|----------|-----------|
+| `npm run build` | ✅ 0 erros TypeScript |
+| `npm test` — 29 suites | ✅ 344/344 passando |
+
+---
+
+## 12. Módulo Garçom — 5 Bugs Corrigidos
+
+**Sessão:** 2026-04-30 (continuação)  
+**Severidade:** P1 — Erros 403 bloqueando fluxo operacional do garçom
+
+### Situação Inicial
+
+Garçom não conseguia executar as tarefas básicas do dia-a-dia:
+1. `/pontos-entrega/ativos` → **HTTP 403** (FeatureGuard bloqueava plano FREE)
+2. `/clientes/buscar` → **HTTP 403** (BaseTenantRepository lançava ForbiddenException sem tenant em rota `@Public`)
+3. Mapa Visual → **tela de erro** ("Ambiente não encontrado") quando `user.ambienteId` não estava cadastrado no banco
+4. QR Code Comanda → **TypeError: A.filter is not a function** (API retornava objeto paginado ou null, não array)
+5. Sidebar + página principal → **links quebrados** (`/dashboard/gestaopedidos`, `/dashboard/mapa/visualizar` inexistentes)
+
+### Diagnóstico e Correções
+
+#### Bug 12.1 — 403 em `/pontos-entrega/ativos`
+
+**Root cause:** O `PontoEntregaController` aplica `@UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)` + `@RequireFeature(Feature.PONTOS_ENTREGA)` no nível do controller. GARCOM com plano FREE não tem essa feature → `FeatureGuard` bloqueia.
+
+**Fix (frontend):** `garcom/novo-pedido/page.tsx` — trocou `getPontosEntregaAtivos` (chama `/pontos-entrega/ativos`, protegido) por `getPontosEntregaAtivosPublic` (chama `/pontos-entrega/publicos/ativos`, rota `@Public` que já filtra por tenant via `X-Tenant-ID`).
+
+#### Bug 12.2 — 403 em `/clientes/buscar`
+
+**Root cause:** `ClienteService.buscar()` usava `this.clienteRepository.createQueryBuilder()` — que em `BaseTenantRepository` chama `getTenantId()` e lança `ForbiddenException` sem tenant (rota é `@Public()`, JWT não é populado).
+
+**Fix (backend):** `cliente.service.ts` → método `buscar()` passou a usar `this.clienteRepository.rawRepository.createQueryBuilder()` e `this.clienteRepository.rawRepository.findOne()`. Correto por design: clientes são globais por CPF, sem isolamento de tenant.
+
+#### Bug 12.3 — Mapa Visual com ambienteId vazio
+
+**Root cause:** `user.ambienteId` é `nullable: true` na entidade `Funcionario`. Garçons cadastrados sem ambiente associado recebem `ambienteId = undefined` no JWT → mapa não carrega.
+
+**Fix (frontend):** `garcom/mapa-visual/page.tsx` — adicionou `useEffect` que tenta usar `user.ambienteId` e, quando ausente, chama `getAmbientes()` e usa o primeiro ambiente de tipo `ATENDIMENTO` como fallback. Mantém mensagem de erro apenas se nenhum ambiente for encontrado.
+
+#### Bug 12.4 — TypeError: A.filter is not a function
+
+**Root cause:** `qrcode-comanda/page.tsx` chamava `setComandas(data)` assumindo que a API retornaria sempre um array puro. Se a resposta fosse paginada (`{ data: [...], total: N }`) ou `null` (erro de rede), `comandas.filter(...)` exploderia com TypeError.
+
+**Fix (frontend):** `setComandas(Array.isArray(data) ? data : (data?.data ?? []))` — guard defensivo.
+
+#### Bug 12.5 — Rotas quebradas no Sidebar e página do garçom
+
+**Root cause:** Links apontavam para rotas inexistentes (`/dashboard/gestaopedidos`, `/dashboard/mapa/visualizar`).
+
+**Fix (frontend):**
+- `Sidebar.tsx`: entrada GARCOM `'/dashboard/gestaopedidos'` → `'/dashboard/operacional/pedidos-prontos'` com label "Pedidos Prontos"
+- `garcom/page.tsx`: card "Mapa Visual" → `/garcom/mapa-visual`; card "Gestão de Pedidos" → `/dashboard/operacional/pedidos-prontos`
+
+### Arquivos Modificados
+
+| Arquivo | Camada | Mudança |
+|---------|--------|---------|
+| `frontend/src/app/(protected)/garcom/novo-pedido/page.tsx` | Frontend | `getPontosEntregaAtivos` → `getPontosEntregaAtivosPublic` |
+| `backend/src/modulos/cliente/cliente.service.ts` | Backend | `buscar()`: `createQueryBuilder` e `findOne` via `rawRepository` |
+| `frontend/src/app/(protected)/garcom/mapa-visual/page.tsx` | Frontend | Fallback de ambienteId via `getAmbientes()` |
+| `frontend/src/app/(protected)/garcom/qrcode-comanda/page.tsx` | Frontend | Guard `Array.isArray` em `setComandas` |
+| `frontend/src/app/(protected)/garcom/page.tsx` | Frontend | Rotas corrigidas nas Ações Rápidas |
+| `frontend/src/components/layout/Sidebar.tsx` | Frontend | Rota GARCOM corrigida para `pedidos-prontos` |
+
+### Regra Documentada
+
+> **Rotas `@Public()` no backend nunca devem chamar métodos de `BaseTenantRepository` que invocam `getTenantId()` (ex: `find`, `findOne`, `createQueryBuilder`, `findAndCount`). Usar sempre `rawRepository` com filtro explícito ou aceitar resultado global quando a entidade é de domínio global (ex: `Cliente`).**

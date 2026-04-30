@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { MapaVisual } from '@/components/mapa/MapaVisual';
 import { RoleGuard } from '@/components/guards/RoleGuard';
 import { useAuth } from '@/context/AuthContext';
+import { getAmbientes } from '@/services/ambienteService';
 import { MesaMapa, PontoEntregaMapa } from '@/types/mapa';
 import {
   Dialog,
@@ -21,9 +22,30 @@ export default function MapaVisualGarcomPage() {
   const { user, isLoading } = useAuth();
   const [mesaSelecionada, setMesaSelecionada] = useState<MesaMapa | null>(null);
   const [pontoSelecionado, setPontoSelecionado] = useState<PontoEntregaMapa | null>(null);
+  const [ambienteIdResolvido, setAmbienteIdResolvido] = useState<string>('');
+  const [ambienteLoading, setAmbienteLoading] = useState(true);
 
-  // Pegar ambienteId do usuário autenticado
-  const ambienteId = user?.ambienteId || '';
+  useEffect(() => {
+    const resolverAmbiente = async () => {
+      if (user?.ambienteId) {
+        setAmbienteIdResolvido(user.ambienteId);
+        setAmbienteLoading(false);
+        return;
+      }
+      try {
+        const ambientes = await getAmbientes();
+        const primeiro = ambientes.find(a => a.tipo === 'ATENDIMENTO') || ambientes[0];
+        setAmbienteIdResolvido(primeiro?.id || '');
+      } catch {
+        setAmbienteIdResolvido('');
+      } finally {
+        setAmbienteLoading(false);
+      }
+    };
+    if (!isLoading) resolverAmbiente();
+  }, [user, isLoading]);
+
+  const ambienteId = ambienteIdResolvido;
 
   const handleMesaClick = (mesa: MesaMapa) => {
     setMesaSelecionada(mesa);
@@ -42,8 +64,8 @@ export default function MapaVisualGarcomPage() {
     setMesaSelecionada(null);
   };
 
-  // Mostrar loading enquanto carrega usuário
-  if (isLoading) {
+  // Mostrar loading enquanto carrega usuário ou ambiente
+  if (isLoading || ambienteLoading) {
     return (
       <div className="flex items-center justify-center h-screen">
         <p>Carregando...</p>

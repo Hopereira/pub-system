@@ -210,6 +210,10 @@ Sidebar: links de features bloqueadas renderizam como `LockedNavLink` (opaco + t
 
 **Degradação graciosa:** `ConfiguradorMapa` chama `GET /pontos-entrega/ambiente/:id` dentro de try/catch — se retornar 403 (plano FREE), o mapa carrega normalmente sem pontos de entrega.
 
+**Regra para módulo GARCOM:** O frontend do garçom nunca deve chamar endpoints protegidos por `@RequireFeature` para dados operacionais básicos (pontos de entrega, clientes). Usar as rotas públicas equivalentes:
+- Pontos de entrega ativos → `GET /pontos-entrega/publicos/ativos` (não `/pontos-entrega/ativos`)
+- Busca de clientes → `GET /clientes/buscar` (rota `@Public`, usa `rawRepository` globalmente)
+
 ---
 
 ## Fluxo de Pedido (end-to-end)
@@ -324,7 +328,10 @@ Next.js 16 (App Router + Turbopack), React 19, Tailwind CSS 4, shadcn/ui, Socket
 | `/recuperar-comanda` | Pública | Recuperar comanda por código/CPF |
 | `/dashboard` | JWT | Dashboard principal (ADMIN/GERENTE) |
 | `/caixa` | CAIXA | Terminal de caixa |
-| `/garcom` | GARCOM | Interface do garçom |
+| `/garcom` | GARCOM | Dashboard do garçom |
+| `/garcom/mapa-visual` | GARCOM | Mapa visual de mesas e pontos de entrega |
+| `/garcom/novo-pedido` | GARCOM | Criação de pedido com busca de cliente |
+| `/garcom/qrcode-comanda` | GARCOM | Geração de QR Codes para comandas |
 | `/dashboard/operacional/[ambienteId]` | COZINHEIRO/BARTENDER | Painel Kanban preparo |
 | `/dashboard/comandas` | ADMIN/CAIXA | Gestão comandas |
 | `/dashboard/cardapio` | ADMIN | Gestão produtos |

@@ -13,7 +13,7 @@ import { criarPedidoGarcom } from '@/services/pedidoService';
 import { getProdutos } from '@/services/produtoService';
 import { getMesas } from '@/services/mesaService';
 import { getAmbientes } from '@/services/ambienteService';
-import { getPontosEntregaAtivos } from '@/services/pontoEntregaService';
+import { getPontosEntregaAtivosPublic } from '@/services/pontoEntregaService';
 import { Cliente } from '@/types/cliente';
 import { Produto } from '@/types/produto';
 import { Mesa } from '@/types/mesa';
@@ -101,7 +101,7 @@ export default function NovoPedidoPage() {
         getProdutos(),
         getMesas(),
         getAmbientes(),
-        getPontosEntregaAtivos(),
+        getPontosEntregaAtivosPublic(),
       ]);
       setProdutos(produtosData);
       setMesas(mesasData.filter(m => m.status === 'LIVRE' || m.status === 'OCUPADA'));

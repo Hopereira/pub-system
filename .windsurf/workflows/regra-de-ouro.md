@@ -163,6 +163,20 @@ Extraídas de `docs/current/`, `docs/architecture/multi-tenant.md`, `docs/2026-0
 3. **Queries globais:** Usar `rawRepository` para operações sem filtro de tenant (ex: `isFirstAccess`).
 4. **Resolução de slug:** Usar `createQueryBuilder` com `addSelect('empresa.tenant_id')` — não `findOne` com `select` restritivo.
 5. **Subdomínios reservados:** `www`, `api`, `app`, `admin`, `mail`, `smtp` não são slugs de tenant.
+6. **Rotas `@Public()` nunca usam `BaseTenantRepository` diretamente:** Qualquer chamada a `find`, `findOne`, `createQueryBuilder`, `findAndCount` de um `BaseTenantRepository` em rota pública lança `ForbiddenException`. Usar sempre `rawRepository` com filtro explícito ou retornar resultado global (para entidades de domínio global como `Cliente`). Ver `docs/sessions/2026-04-30/RELATORIO_SESSAO.md` §12.
+
+## Regras do Módulo Garçom (atualizado 2026-04-30)
+
+1. **Pontos de entrega:** GARCOM usa `getPontosEntregaAtivosPublic` → `GET /pontos-entrega/publicos/ativos`. NUNCA `getPontosEntregaAtivos` → `GET /pontos-entrega/ativos` (bloqueado por `FeatureGuard` em plano FREE).
+2. **Busca de clientes:** `GET /clientes/buscar` é `@Public()` e usa `rawRepository` (clientes são globais por CPF). Se retornar 403, verificar se `ClienteService.buscar()` usa `rawRepository` e não `createQueryBuilder` do `BaseTenantRepository`.
+3. **ambienteId do GARCOM:** Campo `nullable: true`. Sempre associar `ambienteId` ao criar funcionário GARCOM. O frontend usa `getAmbientes()` como fallback se o campo estiver vazio.
+4. **Rotas corretas do garçom:**
+   - Dashboard → `/garcom`
+   - Mapa Visual → `/garcom/mapa-visual`
+   - Novo Pedido → `/garcom/novo-pedido`
+   - Pedidos Prontos → `/dashboard/operacional/pedidos-prontos`
+   - QR Code → `/garcom/qrcode-comanda`
+5. **Respostas de API → setState:** Sempre usar guard `Array.isArray(data) ? data : (data?.data ?? [])` ao armazenar respostas de lista em estado React.
 
 ## Regras de Plan Features & Limits (atualizado 2026-04-19)
 

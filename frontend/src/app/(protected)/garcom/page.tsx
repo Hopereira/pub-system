@@ -256,7 +256,7 @@ export default function GarcomPage() {
             </a>
 
             <a
-              href="/dashboard/mapa/visualizar"
+              href="/garcom/mapa-visual"
               className="p-4 border-2 rounded-lg hover:border-primary hover:shadow-md transition-all text-center group"
             >
               <Package className="h-8 w-8 mx-auto mb-2 text-muted-foreground group-hover:text-primary" />
@@ -296,7 +296,7 @@ export default function GarcomPage() {
             </a>
 
             <a
-              href="/dashboard/gestaopedidos"
+              href="/dashboard/operacional/pedidos-prontos"
               className="p-4 border-2 rounded-lg hover:border-primary hover:shadow-md transition-all text-center group"
             >
               <ClipboardList className="h-8 w-8 mx-auto mb-2 text-muted-foreground group-hover:text-primary" />

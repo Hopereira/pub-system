@@ -133,16 +133,16 @@ export class ClienteService {
     // Remove formatação do CPF se for número
     const termoLimpo = termo.replace(/[^\d]/g, '');
 
-    // Se for um CPF (11 dígitos), busca por CPF
+    // Se for um CPF (11 dígitos), busca por CPF (sem filtro de tenant — clientes são globais)
     if (termoLimpo.length === 11) {
-      const cliente = await this.clienteRepository.findOne({
+      const cliente = await this.clienteRepository.rawRepository.findOne({
         where: { cpf: termoLimpo },
       });
       return cliente ? [cliente] : [];
     }
 
     // Caso contrário, busca por nome (case-insensitive, parcial)
-    const clientes = await this.clienteRepository
+    const clientes = await this.clienteRepository.rawRepository
       .createQueryBuilder('cliente')
       .where('LOWER(cliente.nome) LIKE LOWER(:termo)', {
         termo: `%${termo}%`,

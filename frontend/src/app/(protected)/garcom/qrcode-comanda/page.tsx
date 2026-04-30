@@ -77,7 +77,7 @@ export default function QRCodeComandaPage() {
       }
 
       const data = await response.json();
-      setComandas(data);
+      setComandas(Array.isArray(data) ? data : (data?.data ?? []));
     } catch (error) {
       toast.error('Erro ao buscar comandas');
       console.error(error);
