@@ -11,6 +11,7 @@ import { EventoRepository } from './evento.repository';
 import { PaginaEventoRepository } from '../pagina-evento/pagina-evento.repository';
 import { PlanFeaturesService } from '../../common/tenant/services/plan-features.service';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
+import { TenantResolverService } from '../../common/tenant/tenant-resolver.service';
 
 @Injectable({ scope: Scope.REQUEST })
 export class EventoService {
@@ -23,6 +24,7 @@ export class EventoService {
     @Optional() private readonly planFeaturesService?: PlanFeaturesService,
     @Optional() private readonly tenantContext?: TenantContextService,
     @Optional() @Inject(REQUEST) private readonly request?: any,
+    @Optional() private readonly tenantResolver?: TenantResolverService,
   ) {}
 
   async create(createEventoDto: CreateEventoDto): Promise<Evento> {
@@ -61,15 +63,34 @@ export class EventoService {
     });
   }
 
-  findAllPublic(): Promise<Evento[]> {
-    const tenantId =
+  private async resolveTenantId(): Promise<string | null> {
+    let tenantId: string | null =
       this.request?.tenant?.id ||
       this.request?.user?.tenantId ||
       this.tenantContext?.getTenantIdOrNull?.() ||
       null;
+    if (!tenantId && this.tenantResolver) {
+      const headerValue = this.request?.headers?.['x-tenant-id'];
+      if (headerValue) {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(headerValue);
+        try {
+          const resolved = isUuid
+            ? await this.tenantResolver.resolveById(headerValue)
+            : await this.tenantResolver.resolveBySlug(headerValue);
+          tenantId = resolved?.id ?? null;
+        } catch {
+          this.logger.warn(`⚠️ [PUBLIC] Slug "${headerValue}" não encontrado`);
+        }
+      }
+    }
+    return tenantId;
+  }
+
+  async findAllPublic(): Promise<Evento[]> {
+    const tenantId = await this.resolveTenantId();
     if (!tenantId) {
       this.logger.warn('⚠️ [PUBLIC] Eventos solicitados sem tenant — retornando vazio');
-      return Promise.resolve([]);
+      return [];
     }
     return this.eventoRepository.rawRepository.find({
       where: { tenantId, ativo: true } as any,
@@ -79,17 +100,13 @@ export class EventoService {
   }
 
   async findOne(id: string): Promise<Evento> {
-    const tenantId =
-      this.request?.tenant?.id ||
-      this.request?.user?.tenantId ||
-      this.tenantContext?.getTenantIdOrNull?.() ||
-      null;
+    const tenantId = await this.resolveTenantId();
     const evento = tenantId
       ? await this.eventoRepository.rawRepository.findOne({
           where: { id, tenantId } as any,
           relations: ['paginaEvento'],
         })
-      : await this.eventoRepository.findByIdComPaginaEvento(id);
+      : null;
     if (!evento) {
       throw new NotFoundException(`Evento com ID "${id}" não encontrado.`);
     }
