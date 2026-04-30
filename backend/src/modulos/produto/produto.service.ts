@@ -13,6 +13,7 @@ import { PaginationDto, PaginatedResponse, createPaginatedResponse } from 'src/c
 import { ProdutoRepository } from './produto.repository';
 import { AmbienteRepository } from '../ambiente/ambiente.repository';
 import { PlanFeaturesService } from '../../common/tenant/services/plan-features.service';
+import { TenantResolverService } from '../../common/tenant/tenant-resolver.service';
 
 @Injectable({ scope: Scope.REQUEST })
 export class ProdutoService {
@@ -28,6 +29,7 @@ export class ProdutoService {
     @Optional() private readonly tenantContext?: TenantContextService,
     @Optional() @Inject(REQUEST) private readonly request?: any,
     @Optional() private readonly planFeaturesService?: PlanFeaturesService,
+    @Optional() private readonly tenantResolver?: TenantResolverService,
   ) {}
 
   /**
@@ -188,12 +190,29 @@ export class ProdutoService {
     const { page = 1, limit = 20, sortBy = 'nome', sortOrder = 'ASC' } = paginationDto || {};
 
     // Resolver tenantId de todas as fontes disponíveis no request (sem lançar exceção).
-    // Prioridade: tenant resolvido pelo interceptor > user JWT > tenantContext > header UUID
-    const tenantId =
+    // Prioridade: tenant resolvido pelo interceptor > user JWT > tenantContext > slug do header
+    let tenantId: string | null =
       this.request?.tenant?.id ||
       this.request?.user?.tenantId ||
       this.tenantContext?.getTenantIdOrNull?.() ||
       null;
+
+    // Fallback: se interceptor falhou, tentar resolver slug do header manualmente
+    if (!tenantId && this.tenantResolver) {
+      const headerValue = this.request?.headers?.['x-tenant-id'];
+      if (headerValue) {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(headerValue);
+        try {
+          const resolved = isUuid
+            ? await this.tenantResolver.resolveById(headerValue)
+            : await this.tenantResolver.resolveBySlug(headerValue);
+          tenantId = resolved?.id ?? null;
+          this.logger.debug(`🔄 [PUBLIC] Slug "${headerValue}" resolvido para UUID: ${tenantId}`);
+        } catch {
+          this.logger.warn(`⚠️ [PUBLIC] Slug "${headerValue}" não encontrado no banco`);
+        }
+      }
+    }
 
     if (!tenantId) {
       this.logger.warn('⚠️ [PUBLIC] Cardápio solicitado sem tenant identificado — retornando vazio');
