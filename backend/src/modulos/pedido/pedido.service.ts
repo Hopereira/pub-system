@@ -35,6 +35,7 @@ import { ProdutoRepository } from '../produto/produto.repository';
 import { AmbienteRepository } from '../ambiente/ambiente.repository';
 import { FuncionarioRepository } from '../funcionario/funcionario.repository';
 import { TurnoRepository } from '../turno/turno.repository';
+import { In } from 'typeorm';
 
 @Injectable({ scope: Scope.REQUEST })
 export class PedidoService {
@@ -81,6 +82,81 @@ export class PedidoService {
     const tenantId = this.getTenantId();
     if (!tenantId) return null;
     return `pedidos:${tenantId}:${params}`;
+  }
+
+  /**
+   * Cria pedido a partir do fluxo público do cliente (cardápio via QR Code).
+   * Usa SEMPRE rawRepository para evitar ForbiddenException de getTenantId()
+   * em contexto sem usuário autenticado.
+   */
+  async createFromCliente(createPedidoDto: CreatePedidoDto): Promise<Pedido> {
+    const { comandaId, itens } = createPedidoDto;
+
+    this.logger.log(
+      `📝 [Público] Criando pedido do cliente | Comanda: ${comandaId} | ${itens.length} itens`,
+    );
+
+    const comanda = await this.comandaRepository.rawRepository.findOne({
+      where: { id: comandaId },
+      relations: ['mesa', 'cliente', 'paginaEvento'],
+    });
+
+    this.logger.debug(`📋 Comanda | id: ${comanda?.id} | tenantId: ${comanda?.tenantId || 'NULL'}`);
+
+    if (!comanda) {
+      throw new NotFoundException(`Comanda com ID "${comandaId}" não encontrada.`);
+    }
+    if (!itens || itens.length === 0) {
+      throw new BadRequestException('Um pedido não pode ser criado sem itens.');
+    }
+
+    const produtoIds = itens.map(item => item.produtoId);
+    const produtos = await this.produtoRepository.rawRepository.find({
+      where: { id: In(produtoIds) } as any,
+    });
+    const produtoMap = new Map(produtos.map(p => [p.id, p]));
+
+    const itensPedido = itens.map(itemDto => {
+      const produto = produtoMap.get(itemDto.produtoId);
+      if (!produto) {
+        throw new NotFoundException(`Produto com ID "${itemDto.produtoId}" não encontrado.`);
+      }
+      return this.itemPedidoRepository.rawRepository.create({
+        produto,
+        quantidade: itemDto.quantidade,
+        precoUnitario: produto.preco,
+        observacao: itemDto.observacao,
+        status: PedidoStatus.FEITO,
+        tenantId: comanda.tenantId,
+      });
+    });
+
+    const total = itensPedido.reduce((sum, item) => {
+      return sum.plus(new Decimal(item.quantidade).times(new Decimal(item.precoUnitario)));
+    }, new Decimal(0));
+
+    const pedido = this.pedidoRepository.rawRepository.create({
+      comanda,
+      itens: itensPedido,
+      total: total.toNumber(),
+      status: PedidoStatus.FEITO,
+      tenantId: comanda.tenantId,
+    });
+
+    const novoPedido = await this.pedidoRepository.rawRepository.save(pedido);
+    const pedidoCompleto = await this.findOnePublic(novoPedido.id);
+
+    this.logger.log(
+      `✅ [Público] Pedido criado | ID: ${pedidoCompleto.id} | Total: R$ ${total.toFixed(2)}`,
+    );
+
+    await this.cacheInvalidationService.invalidatePedidos();
+    if (comanda.tenantId) {
+      await this.cacheInvalidationService.invalidatePattern(`pedidos:${comanda.tenantId}:*`);
+    }
+
+    this.pedidosGateway.emitNovoPedido(pedidoCompleto);
+    return pedidoCompleto;
   }
 
   async create(createPedidoDto: CreatePedidoDto): Promise<Pedido> {

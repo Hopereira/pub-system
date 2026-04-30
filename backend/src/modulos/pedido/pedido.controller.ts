@@ -78,7 +78,7 @@ export class PedidoController {
     description: 'Comanda ou produto não encontrado.',
   })
   createFromCliente(@Body() createPedidoDto: CreatePedidoDto) {
-    return this.pedidoService.create(createPedidoDto);
+    return this.pedidoService.createFromCliente(createPedidoDto);
   }
 
   // ✅ NOVO: Endpoint para pedido pelo garçom
