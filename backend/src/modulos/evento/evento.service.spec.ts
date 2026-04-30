@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { REQUEST } from '@nestjs/core';
 import { EventoService } from './evento.service';
 import { EventoRepository } from './evento.repository';
 import { PaginaEventoRepository } from '../pagina-evento/pagina-evento.repository';
@@ -69,6 +70,7 @@ describe('EventoService', () => {
   };
 
   beforeEach(async () => {
+    const mockRequest = { tenant: { id: 'tenant-uuid-1' }, user: undefined, headers: {} };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EventoService,
@@ -83,6 +85,10 @@ describe('EventoService', () => {
         {
           provide: GcsStorageService,
           useValue: mockStorageService,
+        },
+        {
+          provide: REQUEST,
+          useValue: mockRequest,
         },
       ],
     }).compile();
@@ -183,12 +189,14 @@ describe('EventoService', () => {
   // ============================================
   describe('findAllPublic', () => {
     it('deve retornar apenas eventos ativos do tenant', async () => {
-      mockEventoRepository.findAtivosComPaginaEvento.mockResolvedValue([mockEvento]);
+      mockEventoRepository.rawRepository.find.mockResolvedValue([mockEvento]);
 
       const result = await service.findAllPublic();
 
       expect(result).toHaveLength(1);
-      expect(mockEventoRepository.findAtivosComPaginaEvento).toHaveBeenCalled();
+      expect(mockEventoRepository.rawRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ ativo: true }) }),
+      );
     });
   });
 
@@ -197,17 +205,19 @@ describe('EventoService', () => {
   // ============================================
   describe('findOne', () => {
     it('deve retornar evento por ID com filtro de tenant', async () => {
-      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(mockEvento);
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue(mockEvento);
 
       const result = await service.findOne(mockEvento.id);
 
       expect(result).toBeDefined();
       expect(result.id).toBe(mockEvento.id);
-      expect(mockEventoRepository.findByIdComPaginaEvento).toHaveBeenCalledWith(mockEvento.id);
+      expect(mockEventoRepository.rawRepository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ id: mockEvento.id }) }),
+      );
     });
 
     it('deve lançar NotFoundException se evento não existir', async () => {
-      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(null);
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue(null);
 
       await expect(service.findOne('id-invalido')).rejects.toThrow(
         NotFoundException,
@@ -303,7 +313,7 @@ describe('EventoService', () => {
     } as Express.Multer.File;
 
     it('deve fazer upload de imagem', async () => {
-      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue({ ...mockEvento, urlImagem: null });
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue({ ...mockEvento, urlImagem: null });
       mockStorageService.uploadFile.mockResolvedValue('https://storage.com/eventos/nova-imagem.jpg');
       mockEventoRepository.save.mockResolvedValue({
         ...mockEvento,
@@ -321,7 +331,7 @@ describe('EventoService', () => {
         ...mockEvento,
         urlImagem: 'https://storage.com/eventos/imagem-antiga.jpg',
       };
-      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(eventoComImagem);
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue(eventoComImagem);
       mockStorageService.deleteFile.mockResolvedValue(undefined);
       mockStorageService.uploadFile.mockResolvedValue('https://storage.com/eventos/nova-imagem.jpg');
       mockEventoRepository.save.mockResolvedValue({
@@ -341,7 +351,7 @@ describe('EventoService', () => {
         ...mockEvento,
         urlImagem: 'https://storage.com/eventos/imagem-antiga.jpg',
       };
-      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(eventoComImagem);
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue(eventoComImagem);
       mockStorageService.deleteFile.mockRejectedValue(new Error('Falha ao apagar'));
       mockStorageService.uploadFile.mockResolvedValue('https://storage.com/eventos/nova-imagem.jpg');
       mockEventoRepository.save.mockResolvedValue({
@@ -360,7 +370,7 @@ describe('EventoService', () => {
   // ============================================
   describe('remove', () => {
     it('deve remover evento', async () => {
-      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(mockEvento);
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue(mockEvento);
       mockEventoRepository.remove.mockResolvedValue(mockEvento);
 
       await service.remove(mockEvento.id);
@@ -369,7 +379,7 @@ describe('EventoService', () => {
     });
 
     it('deve lançar NotFoundException se evento não existir', async () => {
-      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(null);
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue(null);
 
       await expect(service.remove('id-invalido')).rejects.toThrow(
         NotFoundException,
