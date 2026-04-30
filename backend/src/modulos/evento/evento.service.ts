@@ -60,18 +60,11 @@ export class EventoService {
   }
 
   findAllPublic(): Promise<Evento[]> {
-    return this.eventoRepository.rawRepository.find({
-      where: { ativo: true },
-      relations: ['paginaEvento'],
-      order: { dataEvento: 'ASC' },
-    });
+    return this.eventoRepository.findAtivosComPaginaEvento();
   }
 
   async findOne(id: string): Promise<Evento> {
-    const evento = await this.eventoRepository.rawRepository.findOne({
-      where: { id },
-      relations: ['paginaEvento'],
-    });
+    const evento = await this.eventoRepository.findByIdComPaginaEvento(id);
     if (!evento) {
       throw new NotFoundException(`Evento com ID "${id}" não encontrado.`);
     }

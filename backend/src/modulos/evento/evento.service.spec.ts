@@ -182,17 +182,13 @@ describe('EventoService', () => {
   // TESTES: findAllPublic()
   // ============================================
   describe('findAllPublic', () => {
-    it('deve retornar apenas eventos ativos', async () => {
-      mockEventoRepository.rawRepository.find.mockResolvedValue([mockEvento]);
+    it('deve retornar apenas eventos ativos do tenant', async () => {
+      mockEventoRepository.findAtivosComPaginaEvento.mockResolvedValue([mockEvento]);
 
       const result = await service.findAllPublic();
 
       expect(result).toHaveLength(1);
-      expect(mockEventoRepository.rawRepository.find).toHaveBeenCalledWith({
-        where: { ativo: true },
-        relations: ['paginaEvento'],
-        order: { dataEvento: 'ASC' },
-      });
+      expect(mockEventoRepository.findAtivosComPaginaEvento).toHaveBeenCalled();
     });
   });
 
@@ -200,17 +196,18 @@ describe('EventoService', () => {
   // TESTES: findOne()
   // ============================================
   describe('findOne', () => {
-    it('deve retornar evento por ID', async () => {
-      mockEventoRepository.rawRepository.findOne.mockResolvedValue(mockEvento);
+    it('deve retornar evento por ID com filtro de tenant', async () => {
+      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(mockEvento);
 
       const result = await service.findOne(mockEvento.id);
 
       expect(result).toBeDefined();
       expect(result.id).toBe(mockEvento.id);
+      expect(mockEventoRepository.findByIdComPaginaEvento).toHaveBeenCalledWith(mockEvento.id);
     });
 
     it('deve lançar NotFoundException se evento não existir', async () => {
-      mockEventoRepository.rawRepository.findOne.mockResolvedValue(null);
+      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(null);
 
       await expect(service.findOne('id-invalido')).rejects.toThrow(
         NotFoundException,
@@ -306,7 +303,7 @@ describe('EventoService', () => {
     } as Express.Multer.File;
 
     it('deve fazer upload de imagem', async () => {
-      mockEventoRepository.rawRepository.findOne.mockResolvedValue({ ...mockEvento, urlImagem: null });
+      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue({ ...mockEvento, urlImagem: null });
       mockStorageService.uploadFile.mockResolvedValue('https://storage.com/eventos/nova-imagem.jpg');
       mockEventoRepository.save.mockResolvedValue({
         ...mockEvento,
@@ -324,7 +321,7 @@ describe('EventoService', () => {
         ...mockEvento,
         urlImagem: 'https://storage.com/eventos/imagem-antiga.jpg',
       };
-      mockEventoRepository.rawRepository.findOne.mockResolvedValue(eventoComImagem);
+      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(eventoComImagem);
       mockStorageService.deleteFile.mockResolvedValue(undefined);
       mockStorageService.uploadFile.mockResolvedValue('https://storage.com/eventos/nova-imagem.jpg');
       mockEventoRepository.save.mockResolvedValue({
@@ -344,7 +341,7 @@ describe('EventoService', () => {
         ...mockEvento,
         urlImagem: 'https://storage.com/eventos/imagem-antiga.jpg',
       };
-      mockEventoRepository.rawRepository.findOne.mockResolvedValue(eventoComImagem);
+      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(eventoComImagem);
       mockStorageService.deleteFile.mockRejectedValue(new Error('Falha ao apagar'));
       mockStorageService.uploadFile.mockResolvedValue('https://storage.com/eventos/nova-imagem.jpg');
       mockEventoRepository.save.mockResolvedValue({
@@ -363,7 +360,7 @@ describe('EventoService', () => {
   // ============================================
   describe('remove', () => {
     it('deve remover evento', async () => {
-      mockEventoRepository.rawRepository.findOne.mockResolvedValue(mockEvento);
+      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(mockEvento);
       mockEventoRepository.remove.mockResolvedValue(mockEvento);
 
       await service.remove(mockEvento.id);
@@ -372,7 +369,7 @@ describe('EventoService', () => {
     });
 
     it('deve lançar NotFoundException se evento não existir', async () => {
-      mockEventoRepository.rawRepository.findOne.mockResolvedValue(null);
+      mockEventoRepository.findByIdComPaginaEvento.mockResolvedValue(null);
 
       await expect(service.remove('id-invalido')).rejects.toThrow(
         NotFoundException,
