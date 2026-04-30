@@ -60,7 +60,7 @@ export class ComandaController {
 
   @Get('search')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA, Cargo.GARCOM, Cargo.COZINHEIRO, Cargo.COZINHA, Cargo.BARTENDER)
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Busca comandas abertas por número da mesa ou nome/CPF do cliente',

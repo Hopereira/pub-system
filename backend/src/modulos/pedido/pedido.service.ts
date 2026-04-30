@@ -590,11 +590,16 @@ export class PedidoService {
     itemPedidoId: string,
     updateDto: UpdateItemPedidoStatusDto,
   ): Promise<ItemPedido> {
-    // Primeiro tenta com filtro de tenant
-    let itemPedido = await this.itemPedidoRepository.findOne({
-      where: { id: itemPedidoId },
-      relations: ['pedido', 'produto'],
-    });
+    // Primeiro tenta com filtro de tenant (pode lançar ForbiddenException se tenant não disponível)
+    let itemPedido: ItemPedido | null = null;
+    try {
+      itemPedido = await this.itemPedidoRepository.findOne({
+        where: { id: itemPedidoId },
+        relations: ['pedido', 'produto'],
+      });
+    } catch {
+      // getTenantId() lançou ForbiddenException — usar rawRepository diretamente
+    }
 
     // Se não encontrou com filtro de tenant, busca sem filtro (pode ter tenantId null)
     if (!itemPedido) {

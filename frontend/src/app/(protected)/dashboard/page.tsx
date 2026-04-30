@@ -81,6 +81,10 @@ export default function DashboardPage() {
 
   // Carrega dados reais da API
   useEffect(() => {
+    // Não carregar dados se o usuário será redirecionado
+    const cargosRedirecionados = ['COZINHEIRO', 'COZINHA', 'BARTENDER', 'GARCOM', 'CAIXA', 'SUPER_ADMIN'];
+    if (!user || cargosRedirecionados.includes(user.cargo)) return;
+
     const loadDashboardData = async () => {
       try {
         // Busca dados do dia atual
@@ -193,7 +197,7 @@ export default function DashboardPage() {
       socket.off('comanda_aberta');
       socket.off('comanda_fechada');
     };
-  }, [planLoading, hasFeature]);
+  }, [planLoading, hasFeature, user]);
 
   const mesasPercentual = ((metricas.mesasOcupadas / metricas.totalMesas) * 100).toFixed(0);
   const mesasStatus = 
