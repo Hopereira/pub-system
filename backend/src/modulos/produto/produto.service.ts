@@ -187,16 +187,24 @@ export class ProdutoService {
   async findAllPublic(paginationDto?: PaginationDto): Promise<PaginatedResponse<Produto>> {
     const { page = 1, limit = 20, sortBy = 'nome', sortOrder = 'ASC' } = paginationDto || {};
 
-    // Segurança: exige tenant no contexto — o TenantInterceptor já o resolveu via
-    // X-Tenant-ID header (slug do subdomínio). Sem tenant = retorna vazio (nunca vazar dados).
-    const tenantId = this.getTenantId();
+    // Resolver tenantId de todas as fontes disponíveis no request (sem lançar exceção).
+    // Prioridade: tenant resolvido pelo interceptor > user JWT > tenantContext > header UUID
+    const tenantId =
+      this.request?.tenant?.id ||
+      this.request?.user?.tenantId ||
+      this.tenantContext?.getTenantIdOrNull?.() ||
+      null;
+
     if (!tenantId) {
       this.logger.warn('⚠️ [PUBLIC] Cardápio solicitado sem tenant identificado — retornando vazio');
       return createPaginatedResponse([], 0, page, limit);
     }
 
-    const [data, total] = await this.produtoRepository.findAndCount({
-      where: { ativo: true } as any,
+    // Usa rawRepository com filtro explícito — evita que BaseTenantRepository
+    // lance ForbiddenException quando o TenantContextService não está setado
+    // (ex: rota pública com cookie de admin de outro tenant no browser)
+    const [data, total] = await this.produtoRepository.rawRepository.findAndCount({
+      where: { tenantId, ativo: true } as any,
       relations: ['ambiente'],
       order: { [sortBy]: sortOrder } as any,
       skip: (page - 1) * limit,
