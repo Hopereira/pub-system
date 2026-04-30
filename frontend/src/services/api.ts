@@ -171,8 +171,20 @@ api.interceptors.response.use(
           isRefreshing = true;
 
           try {
+            // Se esta aba tem token isolado no sessionStorage, NÃO usar refresh global.
+            // O refresh_token cookie pertence ao último login (pode ser outro usuário).
+            // Nesse caso, redirecionar para login para preservar isolamento multi-sessão.
+            const sessionToken = typeof window !== 'undefined' ? sessionStorage.getItem('access_token') : null;
+            if (sessionToken) {
+              processQueue(null, null);
+              logger.warn('Token desta aba expirado — redirecionando para login (sessão isolada)', { module: 'API' });
+              sessionStorage.removeItem('access_token');
+              window.location.href = '/login';
+              return Promise.reject(new Error('Sessão expirada'));
+            }
+
+            // Sem token isolado: é uma aba nova/única — refresh global é seguro
             // BFF Proxy: chama mesma-origem (/api/auth/refresh) que faz proxy para backend
-            // Isso evita CORS/Cloudflare issues
             const refreshRes = await axios.post(
               '/api/auth/refresh',
               {},
@@ -180,8 +192,7 @@ api.interceptors.response.use(
             );
             const newToken = refreshRes.data.access_token || refreshRes.data.accessToken;
 
-            // SECURITY: Notifica AuthContext para sincronizar estado em memória.
-            // O novo access_token já foi setado como httpOnly cookie pelo backend.
+            // Notifica AuthContext para sincronizar estado em memória + sessionStorage.
             window.dispatchEvent(new CustomEvent('authTokenRefreshed', { detail: { token: newToken } }));
 
             processQueue(null, newToken);

@@ -34,12 +34,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setToken(newToken);
   }, []);
 
-  // Na inicialização, tenta recuperar sessão via cookie httpOnly (chamando /auth/me ou /auth/refresh)
+  // Na inicialização, restaura sessão isolada por aba via sessionStorage.
+  // O sessionStorage é específico por aba — garante que múltiplos usuários
+  // (admin, cozinheiro, caixa) possam estar logados em abas diferentes sem
+  // que o último login sobrescreva os demais via cookie compartilhado.
   useEffect(() => {
     const restoreSession = async () => {
       try {
-        // MIGRATION FALLBACK: Se ainda houver token no sessionStorage (deploy anterior),
-        // usa-lo para a transição e removê-lo
+        // 1. Tentar token desta aba no sessionStorage (isolado por aba)
+        const sessionToken = sessionStorage.getItem('access_token');
+        if (sessionToken) {
+          try {
+            const decoded = jwtDecode<User & { exp?: number }>(sessionToken);
+            const isExpired = decoded.exp ? Date.now() / 1000 > decoded.exp : false;
+            if (!isExpired) {
+              setUser(decoded);
+              updateToken(sessionToken);
+              logger.log('� Sessão restaurada do sessionStorage (aba)', { module: 'Auth' });
+              return;
+            }
+            // Token expirado — tentar refresh para esta aba
+            sessionStorage.removeItem('access_token');
+          } catch {
+            sessionStorage.removeItem('access_token');
+          }
+        }
+
+        // 2. MIGRATION FALLBACK: token legado (authToken)
         const legacyToken = sessionStorage.getItem('authToken');
         if (legacyToken) {
           try {
@@ -48,28 +69,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             if (!isExpired) {
               setUser(decoded);
               updateToken(legacyToken);
-              logger.log('🔄 Sessão restaurada do sessionStorage (legado)', { module: 'Auth' });
+              sessionStorage.setItem('access_token', legacyToken);
+              logger.log('� Sessão migrada do legado (authToken)', { module: 'Auth' });
+              sessionStorage.removeItem('authToken');
+              document.cookie = 'authSession=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+              return;
             }
-          } catch {
-            // Token inválido
-          }
-          // Remove o token legado — a partir de agora usa apenas cookie
+          } catch { /* token inválido */ }
           sessionStorage.removeItem('authToken');
           document.cookie = 'authSession=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
-          return;
         }
 
-        // NORMAL FLOW: Tenta refresh via httpOnly cookie para restaurar sessão
-        // Se o cookie access_token existir e for válido, o backend retorna user info
-        const result = await refreshToken();
-        if (result.access_token) {
-          const decoded: User = jwtDecode(result.access_token);
-          setUser(decoded);
-          updateToken(result.access_token);
-          logger.log('🔑 Sessão restaurada via refresh cookie', { module: 'Auth' });
-        }
+        // 3. Sem token na aba — não chamar refresh automaticamente
+        // (o refresh_token cookie é compartilhado e retornaria o último usuário logado)
+        // O usuário precisará fazer login explicitamente nesta aba.
       } catch {
-        // Sem sessão válida — usuário não logado
         logger.debug('Sem sessão ativa (normal para visitantes)', { module: 'Auth' });
       } finally {
         setIsLoading(false);
@@ -88,6 +102,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           const decoded: User = jwtDecode(newToken);
           setUser(decoded);
           updateToken(newToken);
+          // Persistir na aba para sobreviver a reload
+          sessionStorage.setItem('access_token', newToken);
         } catch { /* token inválido, ignora */ }
       }
     };
@@ -104,7 +120,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const decodedUser: User = jwtDecode(access_token);
     const newEmpresaId = decodedUser.empresaId || null;
 
-    // SECURITY: Token em memória apenas — o httpOnly cookie foi setado pelo backend
+    // SECURITY: Token em memória + sessionStorage (isolamento por aba).
+    // O httpOnly cookie é usado pelas chamadas de API (withCredentials).
+    // O sessionStorage permite restaurar a sessão desta aba após reload,
+    // sem depender do refresh_token global (que pertence ao último login).
+    sessionStorage.setItem('access_token', access_token);
     // flushSync: força commit síncrono do estado antes de retornar,
     // evitando race condition onde AuthGuard vê user=null durante a navegação
     flushSync(() => {
@@ -137,7 +157,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(null);
     updateToken(null);
     
-    // Limpa legado (se existir)
+    // Limpa token desta aba e legados
+    sessionStorage.removeItem('access_token');
     sessionStorage.removeItem('authToken');
     document.cookie = 'authSession=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
     
