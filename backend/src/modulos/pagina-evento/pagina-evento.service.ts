@@ -1,17 +1,23 @@
 // Caminho: backend/src/modulos/pagina-evento/pagina-evento.service.ts
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Inject, Optional, Scope, Logger } from '@nestjs/common';
+import { REQUEST } from '@nestjs/core';
 import { CreatePaginaEventoDto } from './dto/create-pagina-evento.dto';
 import { UpdatePaginaEventoDto } from './dto/update-pagina-evento.dto';
 import { PaginaEvento } from './entities/pagina-evento.entity';
 import { GcsStorageService } from 'src/shared/storage/gcs-storage.service';
 import { PaginaEventoRepository } from './pagina-evento.repository';
+import { TenantContextService } from '../../common/tenant/tenant-context.service';
 
-@Injectable()
+@Injectable({ scope: Scope.REQUEST })
 export class PaginaEventoService {
+  private readonly logger = new Logger(PaginaEventoService.name);
+
   constructor(
     private readonly paginaEventoRepository: PaginaEventoRepository,
     private readonly gcsStorageService: GcsStorageService,
+    @Optional() private readonly tenantContext: TenantContextService,
+    @Optional() @Inject(REQUEST) private readonly request?: any,
   ) {}
 
   // --- Criar (Create) ---
@@ -22,16 +28,34 @@ export class PaginaEventoService {
     return this.paginaEventoRepository.save(paginaEvento);
   }
 
+  // --- Resolução segura de tenantId (sem lançar exceção) ---
+  private getTenantIdSafe(): string | null {
+    return (
+      this.request?.tenant?.id ||
+      this.request?.user?.tenantId ||
+      this.tenantContext?.getTenantIdOrNull?.() ||
+      null
+    );
+  }
+
   // --- Ler Todos (Read All) ---
-  findAll(): Promise<PaginaEvento[]> {
-    return this.paginaEventoRepository.find({ order: { criadoEm: 'DESC' } });
+  async findAll(): Promise<PaginaEvento[]> {
+    const tenantId = this.getTenantIdSafe();
+    if (!tenantId) {
+      this.logger.warn('⚠️ [PaginaEvento] findAll sem tenant — retornando vazio');
+      return [];
+    }
+    return this.paginaEventoRepository.rawRepository.find({
+      where: { tenantId } as any,
+      order: { criadoEm: 'DESC' },
+    });
   }
 
   // --- Ler Um (Read One) ---
   async findOne(id: string): Promise<PaginaEvento> {
-    const paginaEvento = await this.paginaEventoRepository.findOne({
-      where: { id },
-    });
+    const tenantId = this.getTenantIdSafe();
+    const where: any = tenantId ? { id, tenantId } : { id };
+    const paginaEvento = await this.paginaEventoRepository.rawRepository.findOne({ where });
     if (!paginaEvento) {
       throw new NotFoundException(
         `Página de Evento com ID "${id}" não encontrada.`,

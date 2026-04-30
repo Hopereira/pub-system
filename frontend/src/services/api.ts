@@ -92,11 +92,12 @@ api.interceptors.request.use(
       // SECURITY: O access_token é enviado automaticamente como httpOnly cookie
       // via withCredentials:true — NÃO lemos mais do sessionStorage.
 
-      // Envia o slug do tenant via header para garantir resolução correta no backend
-      // (necessário porque api.pubsystem.com.br não tem subdomínio de tenant)
+      // Envia o slug do tenant via X-Tenant-ID para garantir resolução correta no backend
+      // (necessário porque o BFF proxy usa IP direto, sem subdomínio de tenant)
+      // O TenantInterceptor detecta automaticamente se o valor é UUID ou slug (passo 4)
       const tenantSlug = getTenantSlugFromHostname();
       if (tenantSlug) {
-        config.headers['X-Tenant-Slug'] = tenantSlug;
+        config.headers['X-Tenant-ID'] = tenantSlug;
       }
     }
     

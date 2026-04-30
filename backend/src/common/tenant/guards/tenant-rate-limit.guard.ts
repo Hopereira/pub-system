@@ -102,8 +102,8 @@ export class TenantRateLimitGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const response = context.switchToHttp().getResponse();
 
-    // Obter tenantId do contexto (com proteção contra undefined)
-    const tenantId = this.tenantContext?.getTenantId?.() ?? null;
+    // Obter tenantId do contexto — usar getTenantIdOrNull() para evitar TenantNotSetError
+    const tenantId = this.tenantContext?.getTenantIdOrNull?.() ?? null;
 
     if (!tenantId) {
       // Sem tenant, aplicar limite global por IP
