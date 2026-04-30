@@ -80,17 +80,14 @@ export class PontoEntregaService {
       }
     }
     
-    // Construir where clause com filtro de tenant
-    const whereClause: any = { ativo: true };
-    if (tenantId) {
-      whereClause.tenantId = tenantId;
-      this.logger.log(`🔒 Pontos de entrega públicos filtrando por tenantId: ${tenantId}`);
-    } else {
-      this.logger.warn(`⚠️ Pontos de entrega públicos SEM tenantId - retornando TODOS!`);
+    if (!tenantId) {
+      this.logger.warn('⚠️ Pontos de entrega públicos SEM tenantId — retornando vazio');
+      return [];
     }
-    
+    this.logger.log(`🔒 Pontos de entrega públicos filtrando por tenantId: ${tenantId}`);
+
     return this.pontoEntregaRepository.rawRepository.find({
-      where: whereClause,
+      where: { tenantId, ativo: true } as any,
       relations: ['mesaProxima', 'ambienteAtendimento', 'ambientePreparo'],
       order: { nome: 'ASC' },
     });

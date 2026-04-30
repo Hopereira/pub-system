@@ -219,17 +219,14 @@ export class MesaService {
       }
     }
     
-    // Buscar mesas usando rawRepository com filtro de tenant
-    const whereClause: any = {};
-    if (tenantId) {
-      whereClause.tenantId = tenantId;
-      this.logger.log(`🔒 Mesas públicas filtrando por tenantId: ${tenantId}`);
-    } else {
-      this.logger.warn(`⚠️ Mesas públicas SEM tenantId - retornando TODAS!`);
+    if (!tenantId) {
+      this.logger.warn('⚠️ Mesas públicas SEM tenantId — retornando vazio');
+      return [];
     }
-    
+    this.logger.log(`🔒 Mesas públicas filtrando por tenantId: ${tenantId}`);
+
     const mesas = await this.mesaRepository.rawRepository.find({
-      where: whereClause,
+      where: { tenantId } as any,
       relations: ['ambiente', 'comandas'],
       order: { numero: 'ASC' },
     });
