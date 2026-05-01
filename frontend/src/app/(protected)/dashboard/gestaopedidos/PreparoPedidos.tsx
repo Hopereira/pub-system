@@ -116,7 +116,7 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
     };
   }, [ambienteSelecionado, subscribe, unsubscribe]);
   
-  // ✅ Atualiza lista quando receber notificação do hook
+  // ✅ Trata apenas NOVOS pedidos do hook (status updates já são tratados no useEffect acima via subscribe)
   useEffect(() => {
     if (novoPedidoRecebido) {
       logger.log('📨 novoPedidoRecebido do hook', {
@@ -126,7 +126,8 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
       setPedidos((prev) => {
         const existe = prev.find(p => p.id === novoPedidoRecebido.id);
         if (existe) {
-          return prev.map(p => p.id === novoPedidoRecebido.id ? novoPedidoRecebido : p);
+          // Já tratado pelo subscribe direto — não duplicar
+          return prev;
         } else {
           return [novoPedidoRecebido, ...prev];
         }
@@ -240,14 +241,20 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
         i.status === PedidoStatus.PRONTO
       )
     ),
+    retirado: pedidosFiltrados.filter((p) =>
+      p.itens.some((i) => 
+        i.produto?.ambiente?.id === ambienteSelecionado && 
+        i.status === PedidoStatus.RETIRADO
+      )
+    ),
   };
 
   if (isLoading) {
     return (
       <div className="space-y-4 animate-pulse">
         <div className="h-12 bg-gray-200 rounded"></div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+          {[1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="h-64 bg-gray-200 rounded"></div>
           ))}
         </div>
@@ -338,7 +345,7 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
           <AlertDescription>Selecione um ambiente para visualizar os pedidos.</AlertDescription>
         </Alert>
       ) : isRefreshing ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 animate-pulse">
           {[1, 2, 3, 4].map((i) => (
             <div key={i} className="space-y-3">
               <div className="h-16 bg-gray-200 rounded-lg"></div>
@@ -355,7 +362,7 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
           </AlertDescription>
         </Alert>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4" data-kanban>
           {/* Coluna: Aguardando */}
           <div className="space-y-3">
             <div className="bg-gray-100 p-3 rounded-lg">
@@ -436,6 +443,27 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
             </div>
             <div className="space-y-3">
               {colunas.pronto.map((pedido) => (
+                <PedidoCard
+                  key={pedido.id}
+                  pedido={pedido}
+                  onItemStatusChange={handleItemStatusChange}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Coluna: Retirado pelo Garçom */}
+          <div className="space-y-3">
+            <div className="bg-blue-100 p-3 rounded-lg">
+              <h3 className="font-semibold text-blue-700 flex items-center justify-between">
+                Retirado
+                <span className="text-sm bg-blue-200 px-2 py-1 rounded-full">
+                  {colunas.retirado.length}
+                </span>
+              </h3>
+            </div>
+            <div className="space-y-3">
+              {colunas.retirado.map((pedido) => (
                 <PedidoCard
                   key={pedido.id}
                   pedido={pedido}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { RefreshCw, Package, Filter, Clock, Flame, CheckCircle, AlertCircle, Ban, MapPin, ShoppingBag, CheckCheck, WifiOff } from 'lucide-react';
+import { RefreshCw, Package, Filter, Clock, Flame, CheckCircle, AlertCircle, Ban, MapPin, ShoppingBag, CheckCheck, WifiOff, Truck } from 'lucide-react';
 import { getPedidos, retirarItem, marcarComoEntregue } from '@/services/pedidoService';
 import { getAmbientes } from '@/services/ambienteService';
 import { Ambiente } from '@/types/ambiente';
@@ -21,7 +21,6 @@ import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
-import Link from 'next/link';
 import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
 
 /**
@@ -197,7 +196,7 @@ export default function MapaPedidos() {
     }
 
     try {
-      await retirarItem(itemId, user.id); // user.id É o funcionarioId
+      await retirarItem(itemId, user.id);
       toast.success('Item retirado com sucesso!');
       await loadPedidos();
     } catch (error) {
@@ -205,8 +204,12 @@ export default function MapaPedidos() {
         module: 'MapaPedidos',
         error: error as Error 
       });
-      const errorMessage = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      toast.error(errorMessage || 'Erro ao retirar item');
+      const errorMessage = (error as { response?: { data?: { message?: string } } })?.response?.data?.message || '';
+      if (errorMessage.toLowerCase().includes('turno') || errorMessage.toLowerCase().includes('check-in')) {
+        toast.error('⏰ Faça check-in antes de retirar pedidos. Acesse a Área do Garçom para iniciar seu turno.');
+      } else {
+        toast.error(errorMessage || 'Erro ao retirar item');
+      }
     }
   };
 
@@ -224,16 +227,20 @@ export default function MapaPedidos() {
     }
 
     try {
-      await marcarComoEntregue(itemId, user.id); // user.id É o funcionarioId
-      toast.success('Item marcado como entregue!');
+      await marcarComoEntregue(itemId, user.id);
+      toast.success('✅ Item marcado como entregue!');
       await loadPedidos();
     } catch (error) {
       logger.error('Erro ao marcar item como entregue', { 
         module: 'MapaPedidos',
         error: error as Error 
       });
-      const errorMessage = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      toast.error(errorMessage || 'Erro ao marcar como entregue');
+      const errorMessage = (error as { response?: { data?: { message?: string } } })?.response?.data?.message || '';
+      if (errorMessage.toLowerCase().includes('turno') || errorMessage.toLowerCase().includes('check-in')) {
+        toast.error('⏰ Faça check-in antes de entregar pedidos. Acesse a Área do Garçom para iniciar seu turno.');
+      } else {
+        toast.error(errorMessage || 'Erro ao marcar como entregue');
+      }
     }
   };
 
@@ -280,6 +287,7 @@ export default function MapaPedidos() {
     emPreparo: pedidosFiltrados.filter((p) => p.itens.some((i) => i.status === PedidoStatus.EM_PREPARO)).length,
     quasePronto: pedidosFiltrados.filter((p) => p.itens.some((i) => i.status === PedidoStatus.QUASE_PRONTO)).length,
     pronto: pedidosFiltrados.filter((p) => p.itens.some((i) => i.status === PedidoStatus.PRONTO)).length,
+    retirado: pedidosFiltrados.filter((p) => p.itens.some((i) => i.status === PedidoStatus.RETIRADO)).length,
     entregue: pedidosFiltrados.filter((p) => p.itens.some((i) => 
       i.status === PedidoStatus.ENTREGUE || i.status === PedidoStatus.DEIXADO_NO_AMBIENTE
     )).length,
@@ -295,6 +303,8 @@ export default function MapaPedidos() {
         return <Clock className="h-4 w-4" />;
       case PedidoStatus.PRONTO:
         return <CheckCircle className="h-4 w-4" />;
+      case PedidoStatus.RETIRADO:
+        return <ShoppingBag className="h-4 w-4" />;
       case PedidoStatus.ENTREGUE:
         return <Package className="h-4 w-4" />;
       case PedidoStatus.DEIXADO_NO_AMBIENTE:
@@ -316,6 +326,8 @@ export default function MapaPedidos() {
         return 'bg-yellow-100 text-yellow-800 border-yellow-300';
       case PedidoStatus.PRONTO:
         return 'bg-green-100 text-green-800 border-green-300';
+      case PedidoStatus.RETIRADO:
+        return 'bg-purple-100 text-purple-800 border-purple-300';
       case PedidoStatus.ENTREGUE:
         return 'bg-blue-100 text-blue-800 border-blue-300';
       case PedidoStatus.DEIXADO_NO_AMBIENTE:
@@ -432,6 +444,7 @@ export default function MapaPedidos() {
                 <SelectItem value={PedidoStatus.EM_PREPARO}>Em Preparo</SelectItem>
                 <SelectItem value={PedidoStatus.QUASE_PRONTO}>Quase Pronto</SelectItem>
                 <SelectItem value={PedidoStatus.PRONTO}>Pronto</SelectItem>
+                <SelectItem value={PedidoStatus.RETIRADO}>Retirado (a caminho)</SelectItem>
                 <SelectItem value="ENTREGUES">Entregues (Todos)</SelectItem>
                 <SelectItem value={PedidoStatus.ENTREGUE}>Entregue (Garçom)</SelectItem>
                 <SelectItem value={PedidoStatus.DEIXADO_NO_AMBIENTE}>Retirado (Cliente)</SelectItem>
@@ -442,7 +455,7 @@ export default function MapaPedidos() {
       </Card>
 
       {/* Métricas - Clicáveis como Filtros */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
         <Card 
           className={`cursor-pointer transition-all hover:shadow-md ${
             statusFiltro === 'todos' ? 'ring-2 ring-primary' : ''
@@ -518,6 +531,22 @@ export default function MapaPedidos() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-green-600">{metricas.pronto}</div>
+          </CardContent>
+        </Card>
+
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md ${
+            statusFiltro === PedidoStatus.RETIRADO ? 'ring-2 ring-purple-500' : ''
+          }`}
+          onClick={() => setStatusFiltro(PedidoStatus.RETIRADO)}
+        >
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1">
+              <Truck className="h-3 w-3" /> A caminho
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-purple-600">{metricas.retirado}</div>
           </CardContent>
         </Card>
 
@@ -647,12 +676,6 @@ export default function MapaPedidos() {
                   </div>
                 ))}
 
-                <Button asChild variant="outline" size="sm" className="w-full mt-4">
-                  <Link href="/dashboard/mapa/visualizar">
-                    <MapPin className="h-4 w-4 mr-2" />
-                    Localizar Cliente
-                  </Link>
-                </Button>
               </CardContent>
             </Card>
           ))}

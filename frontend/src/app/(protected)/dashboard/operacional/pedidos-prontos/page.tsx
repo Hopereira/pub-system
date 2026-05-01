@@ -1,8 +1,7 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
-import { RefreshCw, Package, Filter } from 'lucide-react';
-import { io, Socket } from 'socket.io-client';
+import { useEffect, useState, useRef, useCallback } from 'react';
+import { RefreshCw, Package, Filter, WifiOff, Wifi } from 'lucide-react';
 import { getPedidosProntos, marcarComoEntregue, retirarItem } from '@/services/pedidoService';
 import { getAmbientes } from '@/services/ambienteService';
 import { useAuth } from '@/context/AuthContext';
@@ -18,8 +17,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
+import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
 
 interface PedidoPronto {
   pedidoId: string;
@@ -49,8 +50,10 @@ const PedidosProntosPage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [comandasDestacadas, setComandasDestacadas] = useState<Set<string>>(new Set());
-  const socketRef = useRef<Socket | null>(null);
   const timeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
+
+  // ✅ CORREÇÃO: Usa SocketContext autenticado (com JWT) ao invés de io() manual sem auth
+  const { pedidoAtualizado, novoPedido, isConnected } = usePedidosSubscription();
 
   // Estado do modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -60,64 +63,50 @@ const PedidosProntosPage = () => {
     localEntrega: string;
   } | null>(null);
 
+  const loadPedidos = useCallback(async () => {
+    try {
+      setIsRefreshing(true);
+      const ambienteId = ambienteSelecionado === 'todos' ? undefined : ambienteSelecionado;
+      const data = await getPedidosProntos(ambienteId);
+      setPedidos((data as unknown as PedidoPronto[]) || []);
+      logger.log(`✅ ${data.length} pedidos prontos carregados`, {
+        module: 'PedidosProntosPage',
+      });
+    } catch (error) {
+      logger.error('❌ Erro ao atualizar pedidos', {
+        module: 'PedidosProntosPage',
+        error: error as Error,
+      });
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [ambienteSelecionado]);
+
   useEffect(() => {
     loadInitialData();
-    
-    // Conectar ao WebSocket
-    const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
-    socketRef.current = io(SOCKET_URL);
-    
-    socketRef.current.on('connect', () => {
-      logger.log('🔌 WebSocket conectado', { module: 'PedidosProntosPage' });
-    });
-    
-    // Escuta mudanças de ponto de entrega
-    socketRef.current.on('comanda_atualizada', (comanda: any) => {
-      logger.log('📍 Comanda atualizada - local mudou', { 
-        module: 'PedidosProntosPage',
-        data: { comandaId: comanda.id }
-      });
-      
-      // Destaca o card por 5 segundos
-      setComandasDestacadas(prev => new Set(prev).add(comanda.id));
-      
-      // Remove destaque anterior se existir
-      const timeoutAnterior = timeoutsRef.current.get(comanda.id);
-      if (timeoutAnterior) {
-        clearTimeout(timeoutAnterior);
-      }
-      
-      // Remove destaque após 5 segundos
-      const novoTimeout = setTimeout(() => {
-        setComandasDestacadas(prev => {
-          const novo = new Set(prev);
-          novo.delete(comanda.id);
-          return novo;
-        });
-        timeoutsRef.current.delete(comanda.id);
-      }, 5000);
-      
-      timeoutsRef.current.set(comanda.id, novoTimeout);
-      
-      // Recarrega pedidos para mostrar novo local
-      loadPedidos();
-    });
-    
-    return () => {
-      // Limpa todos os timeouts
-      timeoutsRef.current.forEach(timeout => clearTimeout(timeout));
-      timeoutsRef.current.clear();
-      
-      // Desconecta WebSocket
-      if (socketRef.current) {
-        socketRef.current.disconnect();
-      }
-    };
   }, []);
 
   useEffect(() => {
     loadPedidos();
-  }, [ambienteSelecionado]);
+  }, [ambienteSelecionado, loadPedidos]);
+
+  // ✅ CORREÇÃO: Recarrega lista quando status de qualquer pedido é atualizado via WebSocket
+  useEffect(() => {
+    if (pedidoAtualizado) {
+      logger.log('🔄 Status atualizado via WS — recarregando pedidos prontos', {
+        module: 'PedidosProntosPage',
+        data: { pedidoId: pedidoAtualizado.id },
+      });
+      loadPedidos();
+    }
+  }, [pedidoAtualizado, loadPedidos]);
+
+  // ✅ Recarrega quando novo pedido chega (pode ser novo pedido já pronto)
+  useEffect(() => {
+    if (novoPedido) {
+      loadPedidos();
+    }
+  }, [novoPedido, loadPedidos]);
 
   const loadInitialData = async () => {
     try {
@@ -141,24 +130,6 @@ const PedidosProntosPage = () => {
     }
   };
 
-  const loadPedidos = async () => {
-    try {
-      setIsRefreshing(true);
-      const ambienteId = ambienteSelecionado === 'todos' ? undefined : ambienteSelecionado;
-      const data = await getPedidosProntos(ambienteId);
-      setPedidos((data as unknown as PedidoPronto[]) || []);
-      logger.log(`✅ ${data.length} pedidos prontos carregados`, {
-        module: 'PedidosProntosPage',
-      });
-    } catch (error) {
-      logger.error('❌ Erro ao atualizar pedidos', {
-        module: 'PedidosProntosPage',
-        error: error as Error,
-      });
-    } finally {
-      setIsRefreshing(false);
-    }
-  };
 
   const handleDeixarNoAmbiente = (itemId: string, pedido: PedidoPronto) => {
     const item = pedido.itens.find((i) => i.id === itemId);
@@ -197,7 +168,6 @@ const PedidosProntosPage = () => {
 
     try {
       // 1º Passo: RETIRAR (PRONTO → RETIRADO)
-      // Backend valida se item está PRONTO, se não estiver retorna erro específico
       logger.log('🛍️ Retirando item...', {
         module: 'PedidosProntosPage',
         data: { itemId }
@@ -206,15 +176,21 @@ const PedidosProntosPage = () => {
       try {
         await retirarItem(itemId, user.id);
       } catch (retirarError: any) {
-        // Se erro for "já retirado", continua para entrega
         const mensagem = retirarError.response?.data?.message || '';
+        // Se já foi retirado, segue para entrega
         if (mensagem.includes('Status atual: RETIRADO')) {
-          logger.log('⏭️ Item já foi retirado, pulando para entrega...', {
+          logger.log('⏭️ Item já retirado, seguindo para entrega', {
             module: 'PedidosProntosPage',
             data: { itemId }
           });
+        } else if (
+          mensagem.toLowerCase().includes('turno') ||
+          mensagem.toLowerCase().includes('check-in')
+        ) {
+          // ✅ CORREÇÃO: Mensagem clara para garçom sem turno ativo
+          toast.error('⏰ Faça check-in antes de retirar pedidos. Acesse a Área do Garçom para iniciar seu turno.');
+          return;
         } else {
-          // Outro erro, propaga
           throw retirarError;
         }
       }
@@ -224,16 +200,30 @@ const PedidosProntosPage = () => {
         module: 'PedidosProntosPage',
         data: { itemId }
       });
-      await marcarComoEntregue(itemId, user.id);
       
-      toast.success('Item entregue com sucesso!');
-      loadPedidos(); // Recarregar lista
+      try {
+        await marcarComoEntregue(itemId, user.id);
+      } catch (entregarError: any) {
+        const mensagem = entregarError.response?.data?.message || '';
+        if (
+          mensagem.toLowerCase().includes('turno') ||
+          mensagem.toLowerCase().includes('check-in')
+        ) {
+          toast.error('⏰ Faça check-in antes de entregar pedidos. Acesse a Área do Garçom para iniciar seu turno.');
+          return;
+        }
+        throw entregarError;
+      }
+      
+      toast.success('✅ Item entregue com sucesso!');
+      loadPedidos();
     } catch (error: any) {
       logger.error('Erro ao entregar item', {
         module: 'PedidosProntosPage',
         error: error as Error,
       });
-      toast.error(error.response?.data?.message || 'Erro ao entregar item');
+      const mensagemErro = error.response?.data?.message || 'Erro ao entregar item';
+      toast.error(mensagemErro);
     }
   };
 
@@ -254,10 +244,21 @@ const PedidosProntosPage = () => {
             <Package className="w-8 h-8" />
             Pedidos Prontos
           </h1>
-          <p className="text-muted-foreground mt-1">
-            {pedidos.length} {pedidos.length === 1 ? 'pedido aguardando' : 'pedidos aguardando'}{' '}
-            entrega
-          </p>
+          <div className="flex items-center gap-2 mt-1">
+            <p className="text-muted-foreground">
+              {pedidos.length} {pedidos.length === 1 ? 'pedido aguardando' : 'pedidos aguardando'}{' '}
+              entrega
+            </p>
+            {isConnected ? (
+              <Badge variant="outline" className="text-xs text-green-600 border-green-400 flex items-center gap-1">
+                <Wifi className="h-3 w-3" /> Ao vivo
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-xs text-red-600 border-red-400 flex items-center gap-1">
+                <WifiOff className="h-3 w-3" /> Desconectado
+              </Badge>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
