@@ -128,27 +128,27 @@ export class ClienteService {
     return cliente;
   }
 
-  // ✅ NOVO: Busca flexível por nome ou CPF
+  // Busca flexível por nome ou CPF — filtrada por tenant
   async buscar(termo: string): Promise<Cliente[]> {
     // Remove formatação do CPF se for número
     const termoLimpo = termo.replace(/[^\d]/g, '');
 
-    // Se for um CPF (11 dígitos), busca por CPF (sem filtro de tenant — clientes são globais)
+    // Se for um CPF (11 dígitos), busca por CPF com filtro de tenant
     if (termoLimpo.length === 11) {
-      const cliente = await this.clienteRepository.rawRepository.findOne({
-        where: { cpf: termoLimpo },
+      const cliente = await this.clienteRepository.findOne({
+        where: { cpf: termoLimpo } as any,
       });
       return cliente ? [cliente] : [];
     }
 
-    // Caso contrário, busca por nome (case-insensitive, parcial)
-    const clientes = await this.clienteRepository.rawRepository
+    // Caso contrário, busca por nome com filtro de tenant via QueryBuilder
+    const clientes = await this.clienteRepository
       .createQueryBuilder('cliente')
-      .where('LOWER(cliente.nome) LIKE LOWER(:termo)', {
+      .andWhere('LOWER(cliente.nome) LIKE LOWER(:termo)', {
         termo: `%${termo}%`,
       })
       .orderBy('cliente.nome', 'ASC')
-      .limit(10) // Limita a 10 resultados
+      .limit(10)
       .getMany();
 
     return clientes;

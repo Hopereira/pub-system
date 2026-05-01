@@ -128,12 +128,12 @@ describe('clienteService', () => {
   });
 
   describe('buscarClientes', () => {
-    it('deve buscar clientes por termo', async () => {
-      (publicApi.get as jest.Mock).mockResolvedValue({ data: [mockCliente] });
+    it('deve buscar clientes por termo usando api autenticada (filtro de tenant)', async () => {
+      (api.get as jest.Mock).mockResolvedValue({ data: [mockCliente] });
 
       const result = await buscarClientes('João');
 
-      expect(publicApi.get).toHaveBeenCalledWith('/clientes/buscar', {
+      expect(api.get).toHaveBeenCalledWith('/clientes/buscar', {
         params: { q: 'João' },
       });
       expect(result).toHaveLength(1);

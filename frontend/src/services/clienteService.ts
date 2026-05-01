@@ -74,12 +74,12 @@ export const getAllClientes = async (): Promise<Cliente[]> => {
 };
 
 /**
- * ✅ NOVO: Busca clientes por nome ou CPF
+ * Busca clientes por nome ou CPF — filtrado por tenant (requer autenticação)
  * Rota: GET /clientes/buscar?q=termo
  */
 export const buscarClientes = async (termo: string): Promise<Cliente[]> => {
   try {
-    const response = await publicApi.get<Cliente[]>('/clientes/buscar', {
+    const response = await api.get<Cliente[]>('/clientes/buscar', {
       params: { q: termo }
     });
     return response.data;

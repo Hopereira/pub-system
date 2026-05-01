@@ -108,10 +108,12 @@ export class ClienteController {
     return this.clienteService.findByCpf(cpf); // Assumindo que findByCpf lança 404
   }
 
-  // NOVA ROTA PÚBLICA PARA BUSCA FLEXÍVEL
-  @Public()
-  @Get('buscar') // Novo endpoint: /clientes/buscar?q=termo
-  @ApiOperation({ summary: 'Busca clientes por nome ou CPF (Rota Pública).' })
+  // ROTA PROTEGIDA PARA BUSCA FLEXÍVEL (filtrada por tenant)
+  @Get('buscar')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Busca clientes por nome ou CPF do tenant atual (Admin/Gerente/Caixa).' })
   @ApiResponse({ status: 200, description: 'Lista de clientes encontrados.' })
   buscar(@Query('q') termo: string) {
     return this.clienteService.buscar(termo);

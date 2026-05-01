@@ -32,34 +32,7 @@ export default function CaixaClientesPage() {
   const carregarClientes = async () => {
     setLoading(true);
     try {
-      // TODO: Integrar com backend
-      // const data = await caixaService.getClientesComComanda();
-      
-      // Placeholder data
-      setClientes([
-        {
-          id: '1',
-          nome: 'João Silva',
-          cpf: '123.456.789-00',
-          telefone: '(11) 98765-4321',
-          email: 'joao@email.com',
-          comanda: { numero: 101, valor: 150.50 }
-        },
-        {
-          id: '2',
-          nome: 'Maria Santos',
-          telefone: '(11) 91234-5678',
-          comanda: { numero: 105, valor: 89.90 }
-        },
-        {
-          id: '3',
-          nome: 'Pedro Oliveira',
-          cpf: '987.654.321-00',
-          comanda: { numero: 108, valor: 220.00 }
-        }
-      ]);
-    } catch (error) {
-      console.error('Erro ao carregar clientes:', error);
+      setClientes([]);
     } finally {
       setLoading(false);
     }
