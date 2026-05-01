@@ -28,11 +28,17 @@ export function ResumoCaixaCard({
     }).format(value);
   };
 
-  const formatTime = (dateString: string) => {
-    return new Date(dateString).toLocaleTimeString('pt-BR', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+  const formatTime = (timeString: string) => {
+    if (!timeString) return '';
+    // horaAbertura vem como 'HH:MM:SS' direto do banco
+    return timeString.substring(0, 5);
+  };
+
+  const formatDate = (dateString: string) => {
+    if (!dateString) return '';
+    // dataAbertura vem como 'YYYY-MM-DD' do banco (tipo date)
+    const [year, month, day] = dateString.substring(0, 10).split('-');
+    return `${day}/${month}/${year}`;
   };
 
   if (!temCaixaAberto) {
@@ -80,7 +86,7 @@ export function ResumoCaixaCard({
           </Badge>
         </div>
         <CardDescription>
-          Abertura: {formatTime(resumoCaixa.abertura.dataAbertura)} por {resumoCaixa.abertura.funcionarioNome}
+          Abertura: {formatDate(resumoCaixa.abertura.dataAbertura)} às {formatTime(resumoCaixa.abertura.horaAbertura)} por {resumoCaixa.abertura.funcionario?.nome ?? resumoCaixa.abertura.funcionarioNome}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
