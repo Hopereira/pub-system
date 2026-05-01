@@ -168,7 +168,7 @@ Extraídas de `docs/current/`, `docs/architecture/multi-tenant.md`, `docs/2026-0
 ## Regras do Módulo Garçom (atualizado 2026-04-30)
 
 1. **Pontos de entrega:** GARCOM usa `getPontosEntregaAtivosPublic` → `GET /pontos-entrega/publicos/ativos`. NUNCA `getPontosEntregaAtivos` → `GET /pontos-entrega/ativos` (bloqueado por `FeatureGuard` em plano FREE).
-2. **Busca de clientes:** `GET /clientes/buscar` é `@Public()` e usa `rawRepository` (clientes são globais por CPF). Se retornar 403, verificar se `ClienteService.buscar()` usa `rawRepository` e não `createQueryBuilder` do `BaseTenantRepository`.
+2. **Busca de clientes:** `GET /clientes/buscar` é **protegido** (requer JWT — ADMIN/GERENTE/CAIXA) e usa `clienteRepository.createQueryBuilder` com filtro de tenant automático. **NÃO usar `@Public()` nem `rawRepository` nesta rota** — causaria vazamento de dados cross-tenant. Rota `GET /clientes/by-cpf` é pública pois CPF é único globalmente (para criação de comanda pública).
 3. **ambienteId do GARCOM:** Campo `nullable: true`. Sempre associar `ambienteId` ao criar funcionário GARCOM. O frontend usa `getAmbientes()` como fallback se o campo estiver vazio.
 4. **Rotas corretas do garçom:**
    - Dashboard → `/garcom`
@@ -177,6 +177,43 @@ Extraídas de `docs/current/`, `docs/architecture/multi-tenant.md`, `docs/2026-0
    - Pedidos Prontos → `/dashboard/operacional/pedidos-prontos`
    - QR Code → `/garcom/qrcode-comanda`
 5. **Respostas de API → setState:** Sempre usar guard `Array.isArray(data) ? data : (data?.data ?? [])` ao armazenar respostas de lista em estado React.
+
+## 🚨 Regras Anti-Vazamento de Dados (adicionado 2026-05-01 — P0)
+
+> **Dois incidentes reais em produção. NÃO repetir.**
+
+### Incidente 1 — Dados placeholder hardcoded em páginas frontend
+
+**O que aconteceu:** A página `/caixa/clientes/page.tsx` foi criada com dados fictivos hardcoded (`João Silva`, `Maria Santos`, `Pedro Oliveira`) que sempre apareciam, simulando vazamento de dados reais de outros tenants.
+
+**Regra:** **NUNCA** usar dados hardcoded em páginas que exibem informações de clientes, comandas, pedidos ou qualquer entidade tenant-scoped. Se a integração ainda não existe, use estado vazio (`[]`) ou skeleton de loading — nunca mock data.
+
+### Incidente 2 — Rota `@Public()` usando `BaseTenantRepository` sem filtro
+
+**O que aconteceu:** `GET /clientes/buscar` estava marcado `@Public()` e o service usava `rawRepository.createQueryBuilder` sem `WHERE tenantId`. Resultado: qualquer requisição (sem auth) retornava clientes de **todos os tenants**.
+
+**Regra:** Ao criar ou revisar qualquer rota:
+
+| Tipo de rota | Repositório permitido | Obrigatório |
+|---|---|---|
+| `@Public()` | `rawRepository` com filtro explícito de `tenantId` | OU retorno global justificado (ex: by-cpf) |
+| Autenticada sem `@Public` | `BaseTenantRepository` (filtro automático) | `JwtAuthGuard` + `RolesGuard` |
+| SUPER_ADMIN | Qualquer (bypasssa guards) | N/A |
+
+**Nunca combinar:** `@Public()` + `BaseTenantRepository.createQueryBuilder()` (lança ForbiddenException) nem `@Public()` + `rawRepository` sem filtro de tenant (vaza dados).
+
+### Incidente 3 — Tabela `plans` no banco desincronizada com `PLAN_FEATURES` hardcoded
+
+**O que aconteceu:** A tabela `plans` no banco de produção tinha `eventos` e `clientes` no plano FREE, contrariando o `PLAN_FEATURES` em `plan-features.service.ts`. O frontend mostrava features desbloqueadas que deveriam estar bloqueadas.
+
+**Regra:** A **fonte da verdade de features é a tabela `plans` no banco**. O hardcoded `PLAN_FEATURES` é apenas fallback. Após qualquer mudança no `plan-features.service.ts`, executar:
+```sql
+-- Verificar consistência:
+SELECT code, features FROM plans ORDER BY code;
+```
+Se divergente, o seed deve ser re-executado ou o banco atualizado manualmente. O `DatabaseSeedService` deve sempre refletir o `PLAN_FEATURES` atual.
+
+---
 
 ## Regras de Plan Features & Limits (atualizado 2026-04-19)
 

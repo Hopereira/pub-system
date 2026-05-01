@@ -117,6 +117,13 @@ Antes de tocar em código, verifique se a mudança afeta estas áreas de RISCO:
   - Nunca drope coluna sem backup
   - Sempre crie migration reversa
 
+- [ ] **🚨 ANTI-VAZAMENTO (obrigatório em TODO código novo ou editado)**
+  - Página frontend exibe dados de entidade tenant-scoped? → **ZERO dados hardcoded** (usar `[]` ou skeleton)
+  - Rota `@Public()` acessa repositório? → **Apenas `rawRepository` com `WHERE tenantId` explícito** (ou global justificado)
+  - Rota autenticada busca lista? → **`BaseTenantRepository`** (filtro automático), nunca `rawRepository`
+  - Tabela `plans` no banco bate com `PLAN_FEATURES` hardcoded? → Verificar com `SELECT code, features FROM plans ORDER BY code`
+  - `buscarClientes()` no frontend usa `api` (autenticada)? → **Nunca `publicApi`** para rotas de busca tenant-scoped
+
 ### 🟠 P1 — ALTOS (se tocar, REVIEW EXTRA)
 
 - [ ] Authentication (login, JWT, refresh token) — ver P0 acima sobre sessionStorage
