@@ -1,9 +1,47 @@
 'use client';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { LucideIcon } from 'lucide-react';
+import { LucideIcon, Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
+
+const planLabels: Record<string, string> = {
+  BASIC: 'Basic',
+  PRO: 'Pro',
+  ENTERPRISE: 'Enterprise',
+};
+
+interface LockedCardProps {
+  title: string;
+  icon: LucideIcon;
+  requiredPlan: 'BASIC' | 'PRO' | 'ENTERPRISE';
+  className?: string;
+}
+
+export function LockedCard({ title, icon: Icon, requiredPlan, className }: LockedCardProps) {
+  return (
+    <Link href="/meu-plano" className="block group relative">
+      <Card className={cn('border-2 border-gray-200 opacity-50 select-none', className)}>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+          <CardTitle className="text-sm font-medium text-muted-foreground">{title}</CardTitle>
+          <Icon className="h-5 w-5 text-gray-400" />
+        </CardHeader>
+        <CardContent>
+          <div className="text-3xl font-bold tracking-tight text-gray-300">—</div>
+          <p className="text-xs text-muted-foreground mt-1">Recurso bloqueado</p>
+        </CardContent>
+      </Card>
+      {/* Tooltip de upgrade */}
+      <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
+        <div className="bg-gray-900 text-white text-xs rounded-lg px-3 py-2 shadow-xl max-w-[180px] text-center z-10">
+          <Lock className="h-4 w-4 mx-auto mb-1 text-yellow-400" />
+          <p className="font-semibold">Plano {planLabels[requiredPlan]} necessário</p>
+          <p className="text-gray-300 mt-0.5">Clique para fazer upgrade</p>
+        </div>
+      </div>
+    </Link>
+  );
+}
 
 export type MetricStatus = 'success' | 'warning' | 'danger' | 'neutral';
 

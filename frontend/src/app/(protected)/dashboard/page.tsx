@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BentoGrid, BentoGridItem } from "@/components/dashboard/BentoGrid";
-import { MetricCard } from "@/components/dashboard/MetricCard";
-import { ChartCard, MiniBarChart } from "@/components/dashboard/ChartCard";
+import { MetricCard, LockedCard } from "@/components/dashboard/MetricCard";
+import { ChartCard, LockedChartCard, MiniBarChart } from "@/components/dashboard/ChartCard";
 import { RoleGuard } from "@/components/guards/RoleGuard";
 import { useAuth } from "@/context/AuthContext";
 import { 
@@ -287,23 +287,39 @@ export default function DashboardPage() {
         </BentoGridItem>
 
         <BentoGridItem>
-          <MetricCard
-            title="Taxa de Satisfação"
-            value={metricas.totalAvaliacoes > 0 ? `${metricas.taxaSatisfacao}%` : '-'}
-            subtitle={metricas.totalAvaliacoes > 0 ? `${metricas.totalAvaliacoes} avaliações (⭐ ${metricas.mediaSatisfacao.toFixed(1)}/5)` : 'Nenhuma avaliação hoje'}
-            icon={CheckCircle2}
-            status={satisfacaoStatus}
-          />
+          {hasFeature(Feature.AVALIACOES) ? (
+            <MetricCard
+              title="Taxa de Satisfação"
+              value={metricas.totalAvaliacoes > 0 ? `${metricas.taxaSatisfacao}%` : '-'}
+              subtitle={metricas.totalAvaliacoes > 0 ? `${metricas.totalAvaliacoes} avaliações (⭐ ${metricas.mediaSatisfacao.toFixed(1)}/5)` : 'Nenhuma avaliação hoje'}
+              icon={CheckCircle2}
+              status={satisfacaoStatus}
+            />
+          ) : (
+            <LockedCard
+              title="Taxa de Satisfação"
+              icon={CheckCircle2}
+              requiredPlan="BASIC"
+            />
+          )}
         </BentoGridItem>
 
         {/* Gráfico de Produtos Mais Vendidos - 2 colunas */}
         <BentoGridItem span={{ tablet: 2, desktop: 2 }}>
-          <ChartCard
-            title="Produtos Mais Vendidos"
-            description="Top 5 do dia"
-          >
-            <MiniBarChart data={produtosMaisVendidos} />
-          </ChartCard>
+          {hasFeature(Feature.ANALYTICS) ? (
+            <ChartCard
+              title="Produtos Mais Vendidos"
+              description="Top 5 do dia"
+            >
+              <MiniBarChart data={produtosMaisVendidos} />
+            </ChartCard>
+          ) : (
+            <LockedChartCard
+              title="Produtos Mais Vendidos"
+              description="Top 5 do dia"
+              requiredPlan="PRO"
+            />
+          )}
         </BentoGridItem>
       </BentoGrid>
 
