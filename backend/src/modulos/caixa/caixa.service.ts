@@ -44,6 +44,7 @@ export class CaixaService {
     // Verifica se turno existe e está ativo
     const turno = await this.turnoRepository.findOne({
       where: { id: dto.turnoFuncionarioId },
+      relations: ['funcionario'],
     });
 
     if (!turno) {
@@ -91,7 +92,7 @@ export class CaixaService {
     });
 
     this.logger.log(
-      `💰 Caixa aberto | Funcionário: ${turno.funcionario.nome} | Valor inicial: R$ ${dto.valorInicial.toFixed(2)}`,
+      `💰 Caixa aberto | Funcionário: ${turno.funcionario?.nome ?? turno.funcionarioId} | Valor inicial: R$ ${dto.valorInicial.toFixed(2)}`,
     );
 
     return aberturaSalva;
