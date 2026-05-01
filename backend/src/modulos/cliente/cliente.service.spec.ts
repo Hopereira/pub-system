@@ -225,7 +225,7 @@ describe('ClienteService', () => {
   // ============================================
   describe('buscar', () => {
     it('deve buscar por CPF (11 dígitos)', async () => {
-      mockRawRepository.findOne.mockResolvedValue(mockCliente);
+      mockClienteRepository.findOne.mockResolvedValue(mockCliente);
 
       const result = await service.buscar('12345678901');
 
@@ -234,7 +234,7 @@ describe('ClienteService', () => {
     });
 
     it('deve retornar array vazio se CPF não encontrado', async () => {
-      mockRawRepository.findOne.mockResolvedValue(null);
+      mockClienteRepository.findOne.mockResolvedValue(null);
 
       const result = await service.buscar('00000000000');
 
@@ -243,19 +243,19 @@ describe('ClienteService', () => {
 
     it('deve buscar por nome (menos de 11 dígitos)', async () => {
       const mockQueryBuilder = {
-        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
         orderBy: jest.fn().mockReturnThis(),
         limit: jest.fn().mockReturnThis(),
         getMany: jest.fn().mockResolvedValue([mockCliente, mockCliente2]),
       };
-      mockRawRepository.createQueryBuilder.mockReturnValue(
+      mockClienteRepository.createQueryBuilder.mockReturnValue(
         mockQueryBuilder as any,
       );
 
       const result = await service.buscar('Maria');
 
       expect(result).toHaveLength(2);
-      expect(mockQueryBuilder.where).toHaveBeenCalledWith(
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
         'LOWER(cliente.nome) LIKE LOWER(:termo)',
         { termo: '%Maria%' },
       );
@@ -263,12 +263,12 @@ describe('ClienteService', () => {
 
     it('deve limitar resultados a 10', async () => {
       const mockQueryBuilder = {
-        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
         orderBy: jest.fn().mockReturnThis(),
         limit: jest.fn().mockReturnThis(),
         getMany: jest.fn().mockResolvedValue([]),
       };
-      mockRawRepository.createQueryBuilder.mockReturnValue(
+      mockClienteRepository.createQueryBuilder.mockReturnValue(
         mockQueryBuilder as any,
       );
 
@@ -277,13 +277,13 @@ describe('ClienteService', () => {
       expect(mockQueryBuilder.limit).toHaveBeenCalledWith(10);
     });
 
-    it('deve remover formatação do CPF antes de buscar', async () => {
-      mockRawRepository.findOne.mockResolvedValue(mockCliente);
+    it('deve remover formatação do CPF antes de buscar (com filtro de tenant)', async () => {
+      mockClienteRepository.findOne.mockResolvedValue(mockCliente);
 
       const result = await service.buscar('123.456.789-01');
 
       expect(result).toHaveLength(1);
-      expect(mockRawRepository.findOne).toHaveBeenCalledWith({
+      expect(mockClienteRepository.findOne).toHaveBeenCalledWith({
         where: { cpf: '12345678901' },
       });
     });
