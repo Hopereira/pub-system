@@ -339,6 +339,14 @@ export default function MapaPedidos() {
     }
   };
 
+  const formatarMinutos = (minutos: number | null | undefined): string => {
+    if (!minutos || minutos <= 0) return '';
+    if (minutos < 60) return `${minutos}min`;
+    const h = Math.floor(minutos / 60);
+    const m = minutos % 60;
+    return m > 0 ? `${h}h ${m}min` : `${h}h`;
+  };
+
   const getTempoDecorrido = (dataPedido: string) => {
     const agora = new Date();
     const pedidoData = new Date(dataPedido);
@@ -621,18 +629,31 @@ export default function MapaPedidos() {
                         <p className="text-xs text-muted-foreground">
                           Qtd: {item.quantidade} | {item.produto?.ambiente?.nome || 'N/A'}
                         </p>
-                        {/* ✅ EXIBIR GARÇOM QUE ENTREGOU (apenas para admin/gerente) */}
-                        {isAdmin && item.garcomEntrega && (
+                        {/* Garçom que retirou (A caminho) */}
+                        {item.retiradoPorGarcom && item.status === PedidoStatus.RETIRADO && (
+                          <p className="text-xs text-purple-600 font-medium mt-1">
+                            🛍️ A caminho — {item.retiradoPorGarcom.nome}
+                          </p>
+                        )}
+                        {/* Quem entregou (ENTREGUE) */}
+                        {item.status === PedidoStatus.ENTREGUE && (
                           <p className="text-xs text-blue-600 font-medium mt-1">
-                            🚶 Entregue por: {item.garcomEntrega.nome}
+                            ✅ Entregue por: {item.garcomEntrega?.nome || 'Garçom'}
                           </p>
                         )}
-                        {/* ✅ EXIBIR GARÇOM QUE RETIROU (apenas para admin/gerente) */}
-                        {isAdmin && item.retiradoPorGarcom && item.status === PedidoStatus.RETIRADO && (
-                          <p className="text-xs text-green-600 font-medium mt-1">
-                            📦 Retirado por: {item.retiradoPorGarcom.nome}
-                          </p>
-                        )}
+                        {/* Tempos de preparo e entrega */}
+                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1">
+                          {item.tempoPreparoMinutos != null && item.tempoPreparoMinutos > 0 && (
+                            <span className="text-xs text-muted-foreground">
+                              🍳 Preparo: {formatarMinutos(item.tempoPreparoMinutos)}
+                            </span>
+                          )}
+                          {item.tempoEntregaMinutos != null && item.tempoEntregaMinutos > 0 && (
+                            <span className="text-xs text-muted-foreground">
+                              � Entrega: {formatarMinutos(item.tempoEntregaMinutos)}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <Badge
                         variant="outline"

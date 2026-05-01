@@ -435,6 +435,8 @@ export class PedidoService {
       .leftJoinAndSelect('itemPedido.produto', 'produto')
       .leftJoinAndSelect('produto.ambiente', 'ambiente')
       .leftJoinAndSelect('itemPedido.ambienteRetirada', 'ambienteRetirada')
+      .leftJoinAndSelect('itemPedido.retiradoPorGarcom', 'retiradoPorGarcom')
+      .leftJoinAndSelect('itemPedido.garcomEntrega', 'garcomEntrega')
       .select([
         'pedido',
         'comanda',
@@ -445,6 +447,10 @@ export class PedidoService {
         'produto',
         'ambiente',
         'ambienteRetirada',
+        'retiradoPorGarcom.id',
+        'retiradoPorGarcom.nome',
+        'garcomEntrega.id',
+        'garcomEntrega.nome',
       ]);
 
     // 🔒 CORREÇÃO: Usar andWhere ao invés de where para NÃO sobrescrever o filtro de tenant
