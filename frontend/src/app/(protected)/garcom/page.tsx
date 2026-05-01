@@ -296,7 +296,7 @@ export default function GarcomPage() {
             </a>
 
             <a
-              href="/dashboard/operacional/pedidos-prontos"
+              href="/dashboard/gestaopedidos"
               className="p-4 border-2 rounded-lg hover:border-primary hover:shadow-md transition-all text-center group"
             >
               <ClipboardList className="h-8 w-8 mx-auto mb-2 text-muted-foreground group-hover:text-primary" />
