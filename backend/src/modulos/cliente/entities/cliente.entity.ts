@@ -16,12 +16,13 @@ import {
 import { TenantAwareEntity } from '../../../common/tenant/entities/tenant-aware.entity';
 
 @Entity('clientes')
-@Index('idx_cliente_cpf_tenant', ['cpf', 'tenantId'], { unique: true })
+// ✅ CORREÇÃO: CPF é único GLOBALMENTE (não por tenant)
+// Clientes são entidades globais - um CPF = um cliente no sistema inteiro
+@Index('idx_cliente_cpf', ['cpf'], { unique: true })
 export class Cliente extends TenantAwareEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Index('idx_cliente_cpf')
   @Column({ length: 14 })
   cpf: string;
 
