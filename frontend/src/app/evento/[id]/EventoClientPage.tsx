@@ -142,14 +142,16 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
 
         {/* Título do Evento no Hero - com tema personalizado */}
-        <div className="absolute inset-0 flex items-end justify-center pb-16 z-10">
+        <div className="absolute inset-0 flex items-end justify-center pb-20 z-10">
           <h1
-            className="font-bold text-center drop-shadow-lg px-4"
+            className="font-bold text-center px-4 py-2 rounded-lg"
             style={{
               fontSize: `${tamanhoFonte}px`,
               fontFamily: fonte,
-              color: corPrimaria,
-              textShadow: '2px 2px 4px rgba(0,0,0,0.5)',
+              color: '#ffffff',
+              backgroundColor: `${corPrimaria}99`,
+              textShadow: '2px 2px 4px rgba(0,0,0,0.8)',
+              boxShadow: '0 4px 6px rgba(0,0,0,0.3)',
             }}
           >
             {paginaEvento.titulo}
@@ -241,11 +243,11 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
                   )}
                 />
 
-              <Button 
-                type="submit" 
-                className="w-full text-white" 
+              <Button
+                type="submit"
+                className="w-full text-white border-0"
                 disabled={isSubmitting}
-                style={{ backgroundColor: corPrimaria }}
+                style={{ backgroundColor: corPrimaria, background: corPrimaria }}
               >
                 {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 {isSubmitting ? 'Aguarde...' : 'Criar Acesso e Entrar'}
