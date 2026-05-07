@@ -139,14 +139,16 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
             priority
           />
           <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-transparent" />
-          
+          <div className="absolute inset-0 bg-black/30" />
+
           {/* Título do Evento no Hero - com tema personalizado */}
           <div className="absolute bottom-0 left-0 right-0 p-6">
-            <h1 
-              className="font-bold text-white drop-shadow-lg"
-              style={{ 
+            <h1
+              className="font-bold text-center drop-shadow-lg"
+              style={{
                 fontSize: `${tamanhoFonte}px`,
                 fontFamily: fonte,
+                color: corPrimaria,
               }}
             >
               {paginaEvento.titulo}
