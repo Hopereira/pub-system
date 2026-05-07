@@ -1,9 +1,14 @@
 export interface CreatePaginaEventoDto {
   titulo: string;
+  corPrimaria?: string;
+  fonte?: string;
+  tamanhoFonte?: number;
 }
 
-// ADICIONAR ESTA INTERFACE
 export interface UpdatePaginaEventoDto {
   titulo?: string;
   ativa?: boolean;
+  corPrimaria?: string;
+  fonte?: string;
+  tamanhoFonte?: number;
 }
