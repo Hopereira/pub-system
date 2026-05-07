@@ -63,6 +63,7 @@ interface PaginaEventoFormDialogProps {
 export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, paginaToEdit }: PaginaEventoFormDialogProps) {
   const isEditMode = !!paginaToEdit;
   const [activeTab, setActiveTab] = useState('editar');
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -76,6 +77,11 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
 
   // Watch para preview em tempo real
   const watchedValues = form.watch();
+
+  // Função para atualizar título do preview
+  const handleTitleChange = (newTitle: string) => {
+    form.setValue('titulo', newTitle, { shouldValidate: true, shouldDirty: true });
+  };
 
   useEffect(() => {
     if (open) {
@@ -140,16 +146,38 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
             <div className="absolute bottom-0 left-0 right-0 p-4">
-              <h1
-                className="font-bold text-white drop-shadow-lg leading-tight"
-                style={{
-                  fontFamily: watchedValues.fonte || 'Inter',
-                  fontSize: `${Math.min((watchedValues.tamanhoFonte || 24) * 0.6, 28)}px`,
-                  color: 'white',
-                }}
-              >
-                {watchedValues.titulo || 'Título do Evento'}
-              </h1>
+              {isEditingTitle ? (
+                <input
+                  type="text"
+                  value={watchedValues.titulo || ''}
+                  onChange={(e) => handleTitleChange(e.target.value)}
+                  onBlur={() => setIsEditingTitle(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') setIsEditingTitle(false);
+                  }}
+                  autoFocus
+                  className="w-full font-bold bg-transparent text-white border-b-2 border-white/50 focus:border-white outline-none placeholder-white/50"
+                  style={{
+                    fontFamily: watchedValues.fonte || 'Inter',
+                    fontSize: `${Math.min((watchedValues.tamanhoFonte || 24) * 0.6, 28)}px`,
+                  }}
+                  placeholder="Título do Evento"
+                />
+              ) : (
+                <h1
+                  className="font-bold text-white drop-shadow-lg leading-tight cursor-pointer hover:opacity-80 transition-opacity"
+                  onClick={() => setIsEditingTitle(true)}
+                  style={{
+                    fontFamily: watchedValues.fonte || 'Inter',
+                    fontSize: `${Math.min((watchedValues.tamanhoFonte || 24) * 0.6, 28)}px`,
+                    color: 'white',
+                  }}
+                  title="Clique para editar"
+                >
+                  {watchedValues.titulo || 'Título do Evento'}
+                  <span className="ml-2 text-xs opacity-50">✎</span>
+                </h1>
+              )}
             </div>
           </div>
           {/* Conteúdo */}
@@ -212,15 +240,37 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
           <div className="absolute bottom-0 left-0 right-0 p-6">
-            <h1
-              className="font-bold text-white drop-shadow-lg"
-              style={{
-                fontFamily: watchedValues.fonte || 'Inter',
-                fontSize: `${watchedValues.tamanhoFonte || 24}px`,
-              }}
-            >
-              {watchedValues.titulo || 'Título do Evento'}
-            </h1>
+            {isEditingTitle ? (
+              <input
+                type="text"
+                value={watchedValues.titulo || ''}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                onBlur={() => setIsEditingTitle(false)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') setIsEditingTitle(false);
+                }}
+                autoFocus
+                className="w-full font-bold bg-transparent text-white border-b-2 border-white/50 focus:border-white outline-none placeholder-white/50 drop-shadow-lg"
+                style={{
+                  fontFamily: watchedValues.fonte || 'Inter',
+                  fontSize: `${watchedValues.tamanhoFonte || 24}px`,
+                }}
+                placeholder="Título do Evento"
+              />
+            ) : (
+              <h1
+                className="font-bold text-white drop-shadow-lg cursor-pointer hover:opacity-80 transition-opacity"
+                onClick={() => setIsEditingTitle(true)}
+                style={{
+                  fontFamily: watchedValues.fonte || 'Inter',
+                  fontSize: `${watchedValues.tamanhoFonte || 24}px`,
+                }}
+                title="Clique para editar"
+              >
+                {watchedValues.titulo || 'Título do Evento'}
+                <span className="ml-2 text-sm opacity-50">✎</span>
+              </h1>
+            )}
             <p className="text-white/80 mt-2 text-sm">Para começar, por favor, preencha os seus dados abaixo.</p>
           </div>
         </div>
