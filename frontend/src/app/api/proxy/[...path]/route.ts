@@ -59,16 +59,23 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
     if (cookie) {
       headers['cookie'] = cookie;
 
-      // Extract access_token from httpOnly cookie and forward as Bearer
-      // This ensures the backend can authenticate even if cookie-parser fails
-      const accessToken = cookie
-        .split(';')
-        .map((c) => c.trim())
-        .find((c) => c.startsWith('access_token='))
-        ?.slice('access_token='.length);
+      // SECURITY: Só extrai token do cookie se o frontend NÃO enviou Authorization.
+      // O frontend envia Authorization header com token do sessionStorage (isolado por aba).
+      // Se sobrescrevermos com o cookie, quebramos o isolamento multi-sessão —
+      // o cookie é compartilhado entre abas, então o último login vence.
+      const existingAuth = request.headers.get('authorization');
+      if (!existingAuth) {
+        // Extract access_token from httpOnly cookie and forward as Bearer
+        // This ensures the backend can authenticate even if cookie-parser fails
+        const accessToken = cookie
+          .split(';')
+          .map((c) => c.trim())
+          .find((c) => c.startsWith('access_token='))
+          ?.slice('access_token='.length);
 
-      if (accessToken) {
-        headers['Authorization'] = `Bearer ${accessToken}`;
+        if (accessToken) {
+          headers['Authorization'] = `Bearer ${accessToken}`;
+        }
       }
     }
 

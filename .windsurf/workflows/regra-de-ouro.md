@@ -154,6 +154,39 @@ independente de qual usuário estava naquela aba.
 
 ---
 
+## 🚨 Invariante Crítica — Bearer Header vs Cookie (adicionado 2026-05-07)
+
+### O Problema
+O cookie httpOnly `access_token` é **compartilhado entre todas as abas** do mesmo domínio.
+Se o sistema depender apenas do cookie para autenticação, o último login sobrescreve
+a identidade de todas as abas anteriores (ex: cozinheiro loga → admin perde acesso).
+
+### A Solução (3 camadas obrigatórias)
+
+| Camada | Implementação |
+|--------|--------------|
+| **Frontend `api.ts`** | Ler `sessionStorage['access_token']` e enviar como `Authorization: Bearer` header |
+| **BFF Proxy** | Verificar `request.headers.get('authorization')` primeiro — só extrair do cookie se NÃO existir |
+| **Backend `jwt.strategy.ts`** | Priorizar `ExtractJwt.fromAuthHeaderAsBearerToken()` sobre `req.cookies['access_token']` |
+
+### Checklist de Code Review (para qualquer mudança em auth)
+
+- [ ] `api.ts` interceptor envia `Authorization` header com token do `sessionStorage`?
+- [ ] BFF proxy NÃO sobrescreve header `Authorization` existente?
+- [ ] Backend `jwt.strategy` extrai Bearer ANTES de olhar o cookie?
+- [ ] O cookie só é usado como **fallback** (requisições sem header, ex: SSR, WebSocket)?
+
+### O que NUNCA fazer
+
+- ❌ Depender apenas de `withCredentials: true` (cookie compartilhado entre abas)
+- ❌ Extrair token do cookie no BFF proxy sem verificar header Authorization primeiro
+- ❌ Priorizar cookie sobre Bearer no backend (`jwtFromRequest` ordem errada)
+- ❌ Remover o `Authorization` header do `api.ts` por "hardening" ou "simplificação"
+
+**Histório:** regressão em 2026-05-07 — código removido do `api.ts` por "segurança", quebrou isolamento multi-aba → corrigido nesta sessão.
+
+---
+
 ## Regras de Multi-Tenant
 
 Extraídas de `docs/current/`, `docs/architecture/multi-tenant.md`, `docs/2026-04-01/`, `docs/2026-04-02/`:

@@ -89,8 +89,13 @@ api.interceptors.request.use(
     (config as any).metadata = { startTime: Date.now() };
     
     if (!isServer) {
-      // SECURITY: O access_token é enviado automaticamente como httpOnly cookie
-      // via withCredentials:true — NÃO lemos mais do sessionStorage.
+      // SECURITY: Token do sessionStorage (isolado por aba) tem prioridade sobre cookie.
+      // O cookie httpOnly é compartilhado entre abas — se usarmos apenas ele,
+      // o último login (ex: cozinheiro) sobrescreve a sessão do admin em outra aba.
+      const accessToken = sessionStorage.getItem('access_token');
+      if (accessToken) {
+        config.headers['Authorization'] = `Bearer ${accessToken}`;
+      }
 
       // Envia o slug do tenant via X-Tenant-ID para garantir resolução correta no backend
       // (necessário porque o BFF proxy usa IP direto, sem subdomínio de tenant)

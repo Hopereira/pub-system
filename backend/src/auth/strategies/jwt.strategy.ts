@@ -5,25 +5,30 @@ import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 
 /**
- * Extrai JWT do cookie httpOnly 'access_token' com fallback para Bearer header.
- * Prioridade: Cookie > Bearer (cookie é mais seguro, Bearer mantém compatibilidade).
+ * Extrai JWT do Bearer header com fallback para cookie httpOnly.
+ * Prioridade: Bearer > Cookie.
+ * 
+ * Rationale: O Bearer header vem do sessionStorage do frontend (isolado por aba).
+ * O cookie é compartilhado entre abas do mesmo domínio — se priorizarmos o cookie,
+ * o último login (ex: cozinheiro) sobrescreve a sessão do admin em outra aba.
+ * Bearer header = identidade desta aba | Cookie = identidade do último login global.
  */
-function extractJwtFromCookieOrBearer(req: Request): string | null {
-  // 1. Tentar cookie httpOnly (mais seguro — imune a XSS)
-  const cookieToken = req?.cookies?.['access_token'];
-  if (cookieToken) {
-    return cookieToken;
+function extractJwtFromBearerOrCookie(req: Request): string | null {
+  // 1. Tentar Bearer header primeiro (sessionStorage isolado por aba)
+  const bearerToken = ExtractJwt.fromAuthHeaderAsBearerToken()(req);
+  if (bearerToken) {
+    return bearerToken;
   }
 
-  // 2. Fallback: Bearer header (para Swagger, mobile, WebSocket handshake, etc.)
-  return ExtractJwt.fromAuthHeaderAsBearerToken()(req);
+  // 2. Fallback: cookie httpOnly (para requisições que não enviam header)
+  return req?.cookies?.['access_token'] || null;
 }
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(private readonly configService: ConfigService) {
     super({
-      jwtFromRequest: extractJwtFromCookieOrBearer,
+      jwtFromRequest: extractJwtFromBearerOrCookie,
       ignoreExpiration: false,
       secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
     });
