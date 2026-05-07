@@ -134,15 +134,18 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
       <div className="w-[280px] h-[500px] border-8 border-gray-800 rounded-[32px] overflow-hidden bg-white shadow-2xl">
         <div className="h-full overflow-y-auto">
           {/* Hero Section com Imagem de Fundo */}
-          <div className="relative h-[150px] bg-gradient-to-t from-black/60 to-transparent">
+          <div className="relative h-[150px]">
             {paginaToEdit?.urlImagem ? (
-              <img
-                src={paginaToEdit.urlImagem}
-                alt="Imagem do evento"
-                className="absolute inset-0 w-full h-full object-cover"
-              />
+              <>
+                <img
+                  src={paginaToEdit.urlImagem}
+                  alt="Imagem do evento"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-black/50" />
+              </>
             ) : (
-              <div className="absolute inset-0 bg-gray-200" />
+              <div className="absolute inset-0 bg-gradient-to-r from-blue-600 to-purple-600" />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
             <div className="absolute bottom-0 left-0 right-0 p-4">
@@ -156,21 +159,22 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
                     if (e.key === 'Enter') setIsEditingTitle(false);
                   }}
                   autoFocus
-                  className="w-full font-bold bg-transparent text-white border-b-2 border-white/50 focus:border-white outline-none placeholder-white/50"
+                  className="w-full font-bold bg-transparent border-b-2 border-white/50 focus:border-white outline-none placeholder-white/50"
                   style={{
                     fontFamily: watchedValues.fonte || 'Inter',
                     fontSize: `${Math.min((watchedValues.tamanhoFonte || 24) * 0.6, 28)}px`,
+                    color: watchedValues.corPrimaria || '#7c3aed',
                   }}
                   placeholder="Título do Evento"
                 />
               ) : (
                 <h1
-                  className="font-bold text-white drop-shadow-lg leading-tight cursor-pointer hover:opacity-80 transition-opacity"
+                  className="font-bold drop-shadow-lg leading-tight cursor-pointer hover:opacity-80 transition-opacity"
                   onClick={() => setIsEditingTitle(true)}
                   style={{
                     fontFamily: watchedValues.fonte || 'Inter',
                     fontSize: `${Math.min((watchedValues.tamanhoFonte || 24) * 0.6, 28)}px`,
-                    color: 'white',
+                    color: watchedValues.corPrimaria || '#7c3aed',
                   }}
                   title="Clique para editar"
                 >
@@ -230,15 +234,18 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
         {/* Hero Section Web com Imagem de Fundo */}
         <div className="relative h-[200px]">
           {paginaToEdit?.urlImagem ? (
-            <img
-              src={paginaToEdit.urlImagem}
-              alt="Imagem do evento"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
+            <>
+              <img
+                src={paginaToEdit.urlImagem}
+                alt="Imagem do evento"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-black/50" />
+            </>
           ) : (
-            <div className="absolute inset-0 bg-gradient-to-r from-gray-100 to-gray-200" />
+            <div className="absolute inset-0 bg-gradient-to-r from-blue-600 to-purple-600" />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
           <div className="absolute bottom-0 left-0 right-0 p-6">
             {isEditingTitle ? (
               <input
@@ -250,20 +257,22 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
                   if (e.key === 'Enter') setIsEditingTitle(false);
                 }}
                 autoFocus
-                className="w-full font-bold bg-transparent text-white border-b-2 border-white/50 focus:border-white outline-none placeholder-white/50 drop-shadow-lg"
+                className="w-full font-bold bg-transparent border-b-2 border-white/50 focus:border-white outline-none placeholder-white/50 drop-shadow-lg"
                 style={{
                   fontFamily: watchedValues.fonte || 'Inter',
                   fontSize: `${watchedValues.tamanhoFonte || 24}px`,
+                  color: watchedValues.corPrimaria || '#7c3aed',
                 }}
                 placeholder="Título do Evento"
               />
             ) : (
               <h1
-                className="font-bold text-white drop-shadow-lg cursor-pointer hover:opacity-80 transition-opacity"
+                className="font-bold drop-shadow-lg cursor-pointer hover:opacity-80 transition-opacity"
                 onClick={() => setIsEditingTitle(true)}
                 style={{
                   fontFamily: watchedValues.fonte || 'Inter',
                   fontSize: `${watchedValues.tamanhoFonte || 24}px`,
+                  color: watchedValues.corPrimaria || '#7c3aed',
                 }}
                 title="Clique para editar"
               >
