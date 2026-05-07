@@ -129,44 +129,44 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
   return (
     <div className="min-h-screen bg-background" style={{ fontFamily: fonte }}>
       {/* Hero Section Moderna com Tema */}
-      <div className="mb-8">
-        <div className="relative w-full h-[50vh] min-h-[300px]">
-          <Image
-            src={paginaEvento.urlImagem || '/placeholder.png'}
-            alt={paginaEvento.titulo}
-            fill
-            className="object-cover"
-            priority
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-transparent" />
-          <div className="absolute inset-0 bg-black/30" />
+      <div className="relative w-full h-[50vh] min-h-[300px]">
+        <Image
+          src={paginaEvento.urlImagem || '/placeholder.png'}
+          alt={paginaEvento.titulo}
+          fill
+          className="object-cover"
+          priority
+        />
+        {/* Overlay escuro para contraste */}
+        <div className="absolute inset-0 bg-black/40" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
 
-          {/* Título do Evento no Hero - com tema personalizado */}
-          <div className="absolute bottom-0 left-0 right-0 p-6">
-            <h1
-              className="font-bold text-center drop-shadow-lg"
-              style={{
-                fontSize: `${tamanhoFonte}px`,
-                fontFamily: fonte,
-                color: corPrimaria,
-              }}
-            >
-              {paginaEvento.titulo}
-            </h1>
-          </div>
-          
-          {valorEntrada > 0 && (
-            <div className="absolute top-6 right-6">
-              <div 
-                className="text-white px-4 py-2 rounded-full shadow-lg backdrop-blur-sm font-bold"
-                style={{ backgroundColor: corPrimaria }}
-              >
-                Entrada: R$ {valorEntrada.toFixed(2).replace('.', ',')}
-              </div>
-            </div>
-          )}
+        {/* Título do Evento no Hero - com tema personalizado */}
+        <div className="absolute inset-0 flex items-end justify-center pb-16 z-10">
+          <h1
+            className="font-bold text-center drop-shadow-lg px-4"
+            style={{
+              fontSize: `${tamanhoFonte}px`,
+              fontFamily: fonte,
+              color: corPrimaria,
+              textShadow: '2px 2px 4px rgba(0,0,0,0.5)',
+            }}
+          >
+            {paginaEvento.titulo}
+          </h1>
         </div>
-      </div>
+          
+        {valorEntrada > 0 && (
+          <div className="absolute top-6 right-6 z-20">
+            <div
+              className="text-white px-4 py-2 rounded-full shadow-lg backdrop-blur-sm font-bold"
+              style={{ backgroundColor: corPrimaria }}
+            >
+              Entrada: R$ {valorEntrada.toFixed(2).replace('.', ',')}
+            </div>
+          </div>
+        )}
+        </div>
 
       {/* Formulário */}
       <div className="container max-w-md mx-auto px-4 -mt-24 relative z-10">
