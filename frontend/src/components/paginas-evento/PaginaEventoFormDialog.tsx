@@ -127,9 +127,18 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
     <div className="flex justify-center">
       <div className="w-[280px] h-[500px] border-8 border-gray-800 rounded-[32px] overflow-hidden bg-white shadow-2xl">
         <div className="h-full overflow-y-auto">
-          {/* Hero Section */}
+          {/* Hero Section com Imagem de Fundo */}
           <div className="relative h-[150px] bg-gradient-to-t from-black/60 to-transparent">
-            <div className="absolute inset-0 bg-gray-200" />
+            {paginaToEdit?.urlImagem ? (
+              <img
+                src={paginaToEdit.urlImagem}
+                alt="Imagem do evento"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            ) : (
+              <div className="absolute inset-0 bg-gray-200" />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
             <div className="absolute bottom-0 left-0 right-0 p-4">
               <h1
                 className="font-bold text-white drop-shadow-lg leading-tight"
@@ -190,9 +199,17 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
   const PreviewWeb = () => (
     <div className="w-full h-[400px] border rounded-lg overflow-hidden bg-white shadow-lg">
       <div className="h-full overflow-y-auto">
-        {/* Hero Section Web */}
+        {/* Hero Section Web com Imagem de Fundo */}
         <div className="relative h-[200px]">
-          <div className="absolute inset-0 bg-gradient-to-r from-gray-100 to-gray-200" />
+          {paginaToEdit?.urlImagem ? (
+            <img
+              src={paginaToEdit.urlImagem}
+              alt="Imagem do evento"
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+          ) : (
+            <div className="absolute inset-0 bg-gradient-to-r from-gray-100 to-gray-200" />
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
           <div className="absolute bottom-0 left-0 right-0 p-6">
             <h1
