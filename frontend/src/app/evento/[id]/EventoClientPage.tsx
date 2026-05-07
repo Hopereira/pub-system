@@ -121,9 +121,14 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
 
   const valorEntrada = evento?.valor || 0; // Pega o valor se o objeto evento existir
 
+  // Aplicar tema personalizado da página
+  const corPrimaria = paginaEvento.corPrimaria || '#7c3aed';
+  const fonte = paginaEvento.fonte || 'Inter';
+  const tamanhoFonte = paginaEvento.tamanhoFonte || 24;
+
   return (
-    <div className="min-h-screen bg-background">
-      {/* Hero Section Moderna */}
+    <div className="min-h-screen bg-background" style={{ fontFamily: fonte }}>
+      {/* Hero Section Moderna com Tema */}
       <div className="mb-8">
         <div className="relative w-full h-[50vh] min-h-[300px]">
           <Image
@@ -135,9 +140,25 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
           />
           <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-transparent" />
           
+          {/* Título do Evento no Hero - com tema personalizado */}
+          <div className="absolute bottom-0 left-0 right-0 p-6">
+            <h1 
+              className="font-bold text-white drop-shadow-lg"
+              style={{ 
+                fontSize: `${tamanhoFonte}px`,
+                fontFamily: fonte,
+              }}
+            >
+              {paginaEvento.titulo}
+            </h1>
+          </div>
+          
           {valorEntrada > 0 && (
             <div className="absolute top-6 right-6">
-              <div className="bg-red-500 text-white px-4 py-2 rounded-full shadow-lg backdrop-blur-sm font-bold">
+              <div 
+                className="text-white px-4 py-2 rounded-full shadow-lg backdrop-blur-sm font-bold"
+                style={{ backgroundColor: corPrimaria }}
+              >
                 Entrada: R$ {valorEntrada.toFixed(2).replace('.', ',')}
               </div>
             </div>
@@ -149,7 +170,15 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
       <div className="container max-w-md mx-auto px-4 -mt-24 relative z-10">
         <Card className="shadow-2xl border-2">
           <CardHeader>
-            <CardTitle className="text-2xl">{paginaEvento.titulo}</CardTitle>
+            <CardTitle 
+              className="font-bold"
+              style={{ 
+                fontSize: `${tamanhoFonte * 0.8}px`,
+                fontFamily: fonte,
+              }}
+            >
+              {paginaEvento.titulo}
+            </CardTitle>
             <CardDescription>
               Para começar, por favor, preencha os seus dados abaixo.
             </CardDescription>
@@ -210,7 +239,12 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
                   )}
                 />
 
-              <Button type="submit" className="w-full" disabled={isSubmitting}>
+              <Button 
+                type="submit" 
+                className="w-full text-white" 
+                disabled={isSubmitting}
+                style={{ backgroundColor: corPrimaria }}
+              >
                 {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 {isSubmitting ? 'Aguarde...' : 'Criar Acesso e Entrar'}
               </Button>

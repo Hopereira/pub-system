@@ -25,6 +25,31 @@ export class PaginaEvento extends TenantAwareEntity {
   @Column({ type: 'boolean', default: true })
   ativa: boolean;
 
+  // Campos de tema para customização visual da landing page
+  @Column({ 
+    name: 'cor_primaria', 
+    length: 7, 
+    nullable: true,
+    default: '#7c3aed' // violet-600 padrão
+  })
+  corPrimaria: string;
+
+  @Column({ 
+    name: 'fonte', 
+    length: 50, 
+    nullable: true,
+    default: 'Inter'
+  })
+  fonte: string;
+
+  @Column({ 
+    name: 'tamanho_fonte', 
+    type: 'int', 
+    nullable: true,
+    default: 24 // 24px padrão para o título
+  })
+  tamanhoFonte: number;
+
   @CreateDateColumn({ name: 'criado_em' })
   criadoEm: Date;
 

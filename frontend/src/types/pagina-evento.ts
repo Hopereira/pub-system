@@ -6,6 +6,10 @@ export interface PaginaEvento {
   titulo: string;
   urlImagem?: string | null;
   ativa: boolean;
+  // Campos de tema para customização visual
+  corPrimaria?: string;
+  fonte?: string;
+  tamanhoFonte?: number;
   criadoEm: string; // ISO date string do backend
   atualizadoEm: string; // ISO date string do backend
 }
