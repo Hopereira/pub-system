@@ -173,10 +173,16 @@ export default function LoginPage() {
               />
             </div>
           </CardContent>
-          <CardFooter>
+          <CardFooter className="flex-col gap-3">
             <Button type="submit" className="w-full" disabled={isLoading}>
               {isLoading ? 'Acessando...' : 'Acessar'}
             </Button>
+            <p className="text-xs text-center text-muted-foreground">
+              Ao acessar, você concorda com os{' '}
+              <a href="/termos-de-uso" target="_blank" className="underline hover:text-foreground">Termos de Uso</a>
+              {' '}e a{' '}
+              <a href="/politica-de-privacidade" target="_blank" className="underline hover:text-foreground">Política de Privacidade</a>.
+            </p>
           </CardFooter>
         </form>
       </Card>

@@ -187,6 +187,7 @@ jobs:
 
     env:
       NEXT_PUBLIC_API_URL: http://localhost:3000
+      NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED: "false"
 
     steps:
       - uses: actions/checkout@v5

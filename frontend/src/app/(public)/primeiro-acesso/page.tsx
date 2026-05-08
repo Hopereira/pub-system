@@ -65,7 +65,11 @@ interface FormData {
   cidade: string;
   estado: string;
   plano: string;
+  acceptedTerms: boolean;
+  acceptedPrivacy: boolean;
 }
+
+const LEGAL_V2_ENABLED = process.env.NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED === 'true';
 
 function PrimeiroAcessoForm() {
   const router = useRouter();
@@ -104,6 +108,8 @@ function PrimeiroAcessoForm() {
     cidade: '',
     estado: '',
     plano: planoQuery,
+    acceptedTerms: false,
+    acceptedPrivacy: false,
   });
 
   const handleInputChange = useCallback((field: string, value: string) => {
@@ -154,6 +160,11 @@ function PrimeiroAcessoForm() {
       if (!formData.senha) newErrors.senha = 'Senha é obrigatória';
       else if (formData.senha.length < 6) newErrors.senha = 'Mínimo 6 caracteres';
       if (formData.senha !== formData.confirmarSenha) newErrors.confirmarSenha = 'As senhas não coincidem';
+    }
+
+    if (step === STEPS.length - 1 && LEGAL_V2_ENABLED) {
+      if (!formData.acceptedTerms) newErrors.acceptedTerms = 'Você deve aceitar os Termos de Uso';
+      if (!formData.acceptedPrivacy) newErrors.acceptedPrivacy = 'Você deve aceitar a Política de Privacidade';
     }
 
     setErrors(newErrors);
@@ -449,6 +460,46 @@ function PrimeiroAcessoForm() {
             Ao finalizar, seu pub será criado com ambientes e mesas padrão.
           </AlertDescription>
         </Alert>
+
+        {LEGAL_V2_ENABLED && (
+          <div className="space-y-2 mt-2">
+            <div className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                id="acceptedTerms"
+                checked={formData.acceptedTerms}
+                onChange={e => setFormData(prev => ({ ...prev, acceptedTerms: e.target.checked }))}
+                className="mt-1 h-4 w-4 accent-amber-500"
+              />
+              <label htmlFor="acceptedTerms" className="text-xs text-gray-700 cursor-pointer">
+                Li e aceito os{' '}
+                <a href="/termos-de-uso" target="_blank" rel="noopener noreferrer" className="text-amber-600 underline">
+                  Termos de Uso
+                </a>
+                {' '}*
+              </label>
+            </div>
+            {errors.acceptedTerms && <p className="text-xs text-red-500 pl-6">{errors.acceptedTerms}</p>}
+
+            <div className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                id="acceptedPrivacy"
+                checked={formData.acceptedPrivacy}
+                onChange={e => setFormData(prev => ({ ...prev, acceptedPrivacy: e.target.checked }))}
+                className="mt-1 h-4 w-4 accent-amber-500"
+              />
+              <label htmlFor="acceptedPrivacy" className="text-xs text-gray-700 cursor-pointer">
+                Li e aceito a{' '}
+                <a href="/politica-de-privacidade" target="_blank" rel="noopener noreferrer" className="text-amber-600 underline">
+                  Política de Privacidade
+                </a>
+                {' '}e o tratamento de dados conforme a LGPD *
+              </label>
+            </div>
+            {errors.acceptedPrivacy && <p className="text-xs text-red-500 pl-6">{errors.acceptedPrivacy}</p>}
+          </div>
+        )}
       </div>
     );
   };

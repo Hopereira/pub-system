@@ -8,6 +8,7 @@ import { CaixaProvider } from "@/context/CaixaContext";
 import { SocketProvider } from "@/context/SocketContext";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "next-themes";
+import { CookieBanner } from "@/components/legal/CookieBanner";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -34,6 +35,7 @@ export default function RootLayout({
               </CaixaProvider>
             </TurnoProvider>
           </AuthProvider>
+          <CookieBanner />
           <Toaster richColors />
         </ThemeProvider>
       </body>
