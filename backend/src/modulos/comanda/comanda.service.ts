@@ -155,6 +155,19 @@ export class ComandaService {
       }
     }
 
+    // Fallback terciário: resolver tenantId via mesaId
+    // Cobre o caso do funcionário/admin abrindo mesa pelo painel (rota @Public sem JWT obrigatório)
+    if (!tenantId && mesaId) {
+      const mesaRaw = await this.mesaRepository.rawRepository.findOne({
+        where: { id: mesaId },
+        select: ['tenantId'],
+      });
+      if (mesaRaw?.tenantId) {
+        tenantId = mesaRaw.tenantId;
+        this.logger.debug(`🏢 tenantId resolvido via mesaId: ${tenantId}`);
+      }
+    }
+
     if (!tenantId) {
       throw new BadRequestException('Tenant não identificado. Impossível criar comanda.');
     }
