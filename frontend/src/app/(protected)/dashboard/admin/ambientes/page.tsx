@@ -22,7 +22,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Settings } from 'lucide-react';
+import { Settings, Info } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 // Enum para o Tipo de Ambiente, para garantir consistência
@@ -201,18 +201,34 @@ const AmbientesPage = () => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Tipo de Ambiente</FormLabel>
-                    <Select onValueChange={field.onChange} defaultValue={field.value}>
+                    <Select onValueChange={field.onChange} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Selecione o tipo" />
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        <SelectItem value="ATENDIMENTO">Atendimento (Salão, Varanda)</SelectItem>
                         <SelectItem value="PREPARO">Preparo (Cozinha, Bar)</SelectItem>
+                        <SelectItem value="ATENDIMENTO">Atendimento (Salão, Varanda)</SelectItem>
                       </SelectContent>
                     </Select>
                     <FormMessage />
+                    {field.value === 'PREPARO' && (
+                      <div className="flex gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          <strong>Ambiente de Preparo</strong> (Cozinha, Bar, etc.) — os produtos do cardápio são vinculados a este tipo. Para que um produto apareça no cardápio, ele precisa estar associado a um ambiente de <strong>Preparo</strong>.
+                        </span>
+                      </div>
+                    )}
+                    {field.value === 'ATENDIMENTO' && (
+                      <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          <strong>Ambiente de Atendimento</strong> (Salão, Varanda, etc.) — recebe mesas e pedidos dos clientes. <strong>Não é possível vincular produtos do cardápio a este tipo.</strong> Para cadastrar produtos, crie um ambiente do tipo <strong>Preparo</strong>.
+                        </span>
+                      </div>
+                    )}
                   </FormItem>
                 )}
               />
