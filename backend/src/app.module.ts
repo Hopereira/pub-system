@@ -42,6 +42,7 @@ import { TenantRlsMiddleware } from './common/tenant/tenant-rls.middleware';
 import { getSlowQueryLogger } from './common/monitoring/slow-query.logger';
 import { AlertService } from './common/monitoring/alert.service';
 import { EmailModule } from './common/email/email.module';
+import { LegalModule } from './modulos/legal/legal.module';
 
 @Module({
   imports: [
@@ -146,6 +147,9 @@ import { EmailModule } from './common/email/email.module';
 
         // Tenant Onboarding V2 (feature flag)
         TENANT_ONBOARDING_V2_ENABLED: Joi.string().valid('true', 'false').default('false'),
+
+        // LGPD Legal Acceptance V2 (feature flag)
+        LEGAL_ACCEPTANCE_V2_ENABLED: Joi.string().valid('true', 'false').default('false'),
       }),
       validationOptions: {
         abortEarly: false, // Mostra todos os erros de uma vez
@@ -239,6 +243,7 @@ import { EmailModule } from './common/email/email.module';
     QueuesModule, // 📬 Filas BullMQ (audit, notifications)
     SentryModule, // 🔍 Error tracking (Sentry)
     EmailModule, // 📧 Email service (Nodemailer)
+    LegalModule, // ⚖️ LGPD — aceites jurídicos e solicitações de privacidade
   ],
   controllers: [],
   providers: [

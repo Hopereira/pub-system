@@ -315,7 +315,6 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
               id: novaMesa.id,
             };
             
-            console.log(`✅ Mesa ${mesa.numero} criada com ID: ${novaMesa.id}`);
           } catch (error) {
             // Se der erro de mesa duplicada, permitir ao usuário escolher outro número
             const axiosError = error as { response?: { status?: number; data?: { message?: string } } };
@@ -354,7 +353,6 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
                       id: novaMesa.id,
                     };
                     
-                    console.log(`✅ Mesa ${numeroInt} criada com ID: ${novaMesa.id}`);
                   } catch (error2) {
                     toast.error(`Erro ao criar mesa ${numeroInt}. Tente novamente.`);
                     throw error2;

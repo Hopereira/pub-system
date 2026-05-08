@@ -7,8 +7,6 @@ const API_URL = 'http://134.65.248.235:3000';
  */
 export async function GET() {
   try {
-    console.log('[Health] Testing connection to:', `${API_URL}/health`);
-    
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
     

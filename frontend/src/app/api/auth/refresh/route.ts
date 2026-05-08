@@ -15,8 +15,6 @@ export async function POST(request: NextRequest) {
     // Get cookies from the browser request
     const cookieHeader = request.headers.get('cookie') || '';
 
-    console.log('[BFF Refresh] Calling backend:', `${API_URL}/auth/refresh`);
-    
     const backendResponse = await fetch(`${API_URL}/auth/refresh`, {
       method: 'POST',
       headers: {
@@ -26,8 +24,6 @@ export async function POST(request: NextRequest) {
       body: JSON.stringify({}),
     });
 
-    console.log('[BFF Refresh] Backend status:', backendResponse.status);
-    
     const data = await backendResponse.json();
 
     // Create response with the same status

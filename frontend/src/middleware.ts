@@ -76,8 +76,6 @@ export async function middleware(request: NextRequest) {
     // (login, página inicial, etc)
     const newPath = `/t/${subdomain}${url.pathname === '/' ? '' : url.pathname}`;
     
-    console.log(`[Middleware] Rewriting ${originalHost}${url.pathname} -> ${newPath}`);
-    
     return NextResponse.rewrite(new URL(newPath, request.url));
   }
 

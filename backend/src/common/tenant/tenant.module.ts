@@ -29,6 +29,7 @@ import { Comanda } from '../../modulos/comanda/entities/comanda.entity';
 import { Plan } from '../../modulos/plan/entities/plan.entity';
 import { PasswordReset } from '../../auth/entities/password-reset.entity';
 import { PasswordResetService } from '../../auth/password-reset.service';
+import { LegalModule } from '../../modulos/legal/legal.module';
 
 /**
  * TenantModule - Módulo global para Multi-tenancy
@@ -47,6 +48,7 @@ import { PasswordResetService } from '../../auth/password-reset.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([Empresa, Tenant, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, PasswordReset]),
+    LegalModule,
     // JwtModule para decodificar tokens no TenantInterceptor
     JwtModule.registerAsync({
       imports: [ConfigModule],

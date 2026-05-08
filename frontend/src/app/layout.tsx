@@ -9,6 +9,7 @@ import { SocketProvider } from "@/context/SocketContext";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "next-themes";
 import { CookieBanner } from "@/components/legal/CookieBanner";
+import { CookieConsentProvider } from "@/components/legal/CookieConsentProvider";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -26,17 +27,19 @@ export default function RootLayout({
     <html lang="pt-br" suppressHydrationWarning>
       <body className={inter.className} suppressHydrationWarning>
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
-          <AuthProvider>
-            <TurnoProvider>
-              <CaixaProvider>
-                <SocketProvider>
-                  {children}
-                </SocketProvider>
-              </CaixaProvider>
-            </TurnoProvider>
-          </AuthProvider>
-          <CookieBanner />
-          <Toaster richColors />
+          <CookieConsentProvider>
+            <AuthProvider>
+              <TurnoProvider>
+                <CaixaProvider>
+                  <SocketProvider>
+                    {children}
+                  </SocketProvider>
+                </CaixaProvider>
+              </TurnoProvider>
+            </AuthProvider>
+            <CookieBanner />
+            <Toaster richColors />
+          </CookieConsentProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -7,14 +7,29 @@ import {
   Param,
   Logger,
   NotFoundException,
+  Req,
+  BadRequestException,
 } from '@nestjs/common';
+import { Request } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiParam } from '@nestjs/swagger';
-import { IsString, IsEmail, MinLength, IsOptional, Matches, IsEnum, MaxLength } from 'class-validator';
+import {
+  IsString,
+  IsEmail,
+  MinLength,
+  IsOptional,
+  Matches,
+  IsEnum,
+  MaxLength,
+  IsBoolean,
+  IsISO8601,
+} from 'class-validator';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { TenantProvisioningService } from '../services/tenant-provisioning.service';
 import { SkipTenantGuard } from '../guards/tenant.guard';
 import { Tenant, TenantPlano } from '../entities/tenant.entity';
+import { ConfigService } from '@nestjs/config';
+import { LegalService } from '../../../modulos/legal/legal.service';
 
 /**
  * DTO para registro público de novo pub
@@ -91,6 +106,31 @@ export class PublicRegistrationDto {
   @IsString()
   @IsOptional()
   endereco?: string;
+
+  // Aceite jurídico LGPD (controlado por feature flag LEGAL_ACCEPTANCE_V2_ENABLED)
+  @IsBoolean()
+  @IsOptional()
+  acceptedTerms?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  acceptedPrivacy?: boolean;
+
+  @IsString()
+  @IsOptional()
+  acceptedTermsVersion?: string;
+
+  @IsString()
+  @IsOptional()
+  acceptedPrivacyVersion?: string;
+
+  @IsISO8601()
+  @IsOptional()
+  acceptedAt?: string;
+
+  @IsString()
+  @IsOptional()
+  cookieConsentVersion?: string;
 }
 
 /**
@@ -107,6 +147,8 @@ export class PublicRegistrationController {
 
   constructor(
     private readonly provisioningService: TenantProvisioningService,
+    private readonly legalService: LegalService,
+    private readonly configService: ConfigService,
     @InjectRepository(Tenant)
     private readonly tenantRepository: Repository<Tenant>,
   ) {}
@@ -156,10 +198,22 @@ export class PublicRegistrationController {
     description: 'Cria tenant, empresa, ambientes padrão, mesas e usuário admin em uma única operação.',
   })
   @ApiResponse({ status: 201, description: 'Pub registrado com sucesso' })
-  @ApiResponse({ status: 400, description: 'Dados inválidos' })
+  @ApiResponse({ status: 400, description: 'Dados inválidos ou aceite obrigatório faltando' })
   @ApiResponse({ status: 409, description: 'Slug ou email já existe' })
-  async registrar(@Body() dto: PublicRegistrationDto) {
+  async registrar(@Body() dto: PublicRegistrationDto, @Req() req: Request) {
     this.logger.log(`📝 Nova solicitação de registro: ${dto.nomeEstabelecimento}`);
+
+    // Validar aceite jurídico quando feature flag ativa
+    const legalV2Enabled =
+      this.configService.get<string>('LEGAL_ACCEPTANCE_V2_ENABLED') === 'true';
+
+    if (legalV2Enabled) {
+      if (!dto.acceptedTerms || !dto.acceptedPrivacy) {
+        throw new BadRequestException(
+          'É necessário aceitar os Termos de Uso e a Política de Privacidade para continuar.',
+        );
+      }
+    }
 
     // Gerar slug se não fornecido
     const slug = dto.slug || this.provisioningService.generateSlug(dto.nomeEstabelecimento);
@@ -176,6 +230,13 @@ export class PublicRegistrationController {
       if (dto.cep) parts.push(`CEP: ${dto.cep}`);
       endereco = parts.join(' - ');
     }
+
+    // Capturar IP e user-agent para auditoria
+    const ipAddress =
+      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ??
+      req.ip ??
+      null;
+    const userAgent = (req.headers['user-agent'] as string) ?? null;
 
     // Provisionar tenant completo
     const result = await this.provisioningService.provisionTenant({
@@ -201,6 +262,35 @@ export class PublicRegistrationController {
     });
 
     this.logger.log(`✅ Pub registrado com sucesso: ${slug}`);
+
+    // Persistir aceites jurídicos (pós-commit, não bloqueia cadastro)
+    if (dto.acceptedTerms) {
+      await this.legalService.saveLegalAcceptance({
+        tenantId: result.tenant.id,
+        userId: result.admin.id,
+        userEmail: dto.emailAdmin,
+        documentType: 'TERMS_OF_USE',
+        documentVersion: dto.acceptedTermsVersion ?? '1.0',
+        acceptedAt: dto.acceptedAt ? new Date(dto.acceptedAt) : new Date(),
+        ipAddress,
+        userAgent,
+        source: 'public_registration',
+      });
+    }
+
+    if (dto.acceptedPrivacy) {
+      await this.legalService.saveLegalAcceptance({
+        tenantId: result.tenant.id,
+        userId: result.admin.id,
+        userEmail: dto.emailAdmin,
+        documentType: 'PRIVACY_POLICY',
+        documentVersion: dto.acceptedPrivacyVersion ?? '1.0',
+        acceptedAt: dto.acceptedAt ? new Date(dto.acceptedAt) : new Date(),
+        ipAddress,
+        userAgent,
+        source: 'public_registration',
+      });
+    }
 
     // Retornar dados relevantes (sem expor senha)
     return {

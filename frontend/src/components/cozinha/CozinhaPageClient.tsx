@@ -120,14 +120,12 @@ export default function CozinhaPageClient({ ambienteId: initialAmbienteId }: Coz
     
     // Handler para novo pedido
     const handleNovoPedido = (novoPedido: Pedido) => {
-      console.log('🆕 [CozinhaPage] Novo pedido recebido:', novoPedido.id);
       setPedidos(prev => [novoPedido, ...prev.filter(p => p.id !== novoPedido.id)]);
       setTodosPedidos(prev => [novoPedido, ...prev.filter(p => p.id !== novoPedido.id)]);
     };
     
     // Handler para status atualizado
     const handleStatusAtualizado = (pedidoAtualizado: Pedido) => {
-      console.log('🔄 [CozinhaPage] Status atualizado:', pedidoAtualizado.id);
       setPedidos(prev => prev.map(p => p.id === pedidoAtualizado.id ? pedidoAtualizado : p));
       setTodosPedidos(prev => prev.map(p => p.id === pedidoAtualizado.id ? pedidoAtualizado : p));
     };
@@ -136,10 +134,6 @@ export default function CozinhaPageClient({ ambienteId: initialAmbienteId }: Coz
     subscribe(novoPedidoAmbienteEvent, handleNovoPedido);
     subscribe(statusAtualizadoAmbienteEvent, handleStatusAtualizado);
     
-    console.log(`📡 [CozinhaPage] Inscrito nos eventos do ambiente ${ambienteSelecionado}`, {
-      isConnected,
-      events: [novoPedidoAmbienteEvent, statusAtualizadoAmbienteEvent]
-    });
 
     return () => {
       unsubscribe(novoPedidoAmbienteEvent, handleNovoPedido);
@@ -150,7 +144,6 @@ export default function CozinhaPageClient({ ambienteId: initialAmbienteId }: Coz
   // ✅ Atualiza lista quando receber notificação do hook
   useEffect(() => {
     if (novoPedidoRecebido) {
-      console.log('📨 [CozinhaPage] novoPedidoRecebido do hook:', novoPedidoRecebido.id);
       const updater = (prev: Pedido[]) => {
         const existe = prev.find(p => p.id === novoPedidoRecebido.id);
         if (existe) {

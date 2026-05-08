@@ -210,6 +210,21 @@ function PrimeiroAcessoForm() {
           bairro: formData.bairro || undefined,
           cidade: formData.cidade || undefined,
           estado: formData.estado || undefined,
+          acceptedTerms: formData.acceptedTerms || undefined,
+          acceptedPrivacy: formData.acceptedPrivacy || undefined,
+          acceptedTermsVersion: formData.acceptedTerms ? '1.0' : undefined,
+          acceptedPrivacyVersion: formData.acceptedPrivacy ? '1.0' : undefined,
+          acceptedAt: (formData.acceptedTerms || formData.acceptedPrivacy)
+            ? new Date().toISOString()
+            : undefined,
+          cookieConsentVersion: (() => {
+            try {
+              const raw = localStorage.getItem('pub_cookie_consent_v1');
+              return raw ? JSON.parse(raw)?.version ?? undefined : undefined;
+            } catch {
+              return undefined;
+            }
+          })(),
         }),
       });
 

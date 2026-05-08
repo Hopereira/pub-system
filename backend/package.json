@@ -28,7 +28,8 @@
     "rls:readiness": "ts-node scripts/rls-readiness.ts",
     "load:test:queue": "ts-node scripts/load-test/queue-stress.ts",
     "load:test:ws": "ts-node scripts/load-test/websocket-stress.ts",
-    "smoke:test": "ts-node scripts/smoke-test.ts"
+    "smoke:test": "ts-node scripts/smoke-test.ts",
+    "db:check:legal": "ts-node scripts/check-legal-tables.ts"
   },
   "dependencies": {
     "@google-cloud/storage": "^7.19.0",

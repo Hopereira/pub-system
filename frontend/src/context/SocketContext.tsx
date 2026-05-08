@@ -85,7 +85,6 @@ export function SocketProvider({ children }: SocketProviderProps) {
     });
 
     newSocket.on('connect', () => {
-      console.log('✅ [SocketContext] WebSocket conectado!', { socketId: newSocket.id, hasToken: !!token });
       logger.log('✅ WebSocket conectado', {
         module: 'SocketContext',
         data: { socketId: newSocket.id, hasToken: !!token },
@@ -193,10 +192,8 @@ export function SocketProvider({ children }: SocketProviderProps) {
    * Inscreve um callback em um evento
    */
   const subscribe = useCallback((event: string, callback: SocketCallback) => {
-    console.log(`📡 [SocketContext] subscribe chamado:`, { event, hasSocket: !!socketRef.current });
-    
     if (!socketRef.current) {
-      console.warn(`⚠️ [SocketContext] Socket não disponível para inscrever em: ${event}`);
+      logger.warn(`⚠️ Socket não disponível para inscrever em: ${event}`, { module: 'SocketContext' });
       return;
     }
 
@@ -208,8 +205,6 @@ export function SocketProvider({ children }: SocketProviderProps) {
 
     // Registra o listener no socket
     socketRef.current.on(event, callback);
-    
-    console.log(`✅ [SocketContext] Inscrito com sucesso em: ${event}`);
 
     logger.debug(`📡 Inscrito no evento: ${event}`, {
       module: 'SocketContext',

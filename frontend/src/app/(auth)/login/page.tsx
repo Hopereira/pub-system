@@ -53,10 +53,6 @@ export default function LoginPage() {
       // Faz login e obtém o usuário do backend
       const loginResponse = await login({ email, senha: password });
       
-      console.log('=== LOGIN DEBUG v3 - BACKEND RESPONSE ===');
-      console.log('[Login] Response completa:', loginResponse);
-      console.log('[Login] User do backend:', loginResponse.user);
-      
       // Usa o cargo retornado pelo BACKEND (fonte confiável)
       const cargo = loginResponse.user?.cargo;
       
@@ -70,29 +66,21 @@ export default function LoginPage() {
           const decodedUser = JSON.parse(decodedPayload);
           ambienteId = decodedUser.ambienteId;
           
-          console.log('[Login] Cargo do BACKEND:', cargo);
-          console.log('[Login] AmbienteId do JWT:', ambienteId);
-          
           // Redireciona baseado no cargo e ambienteId
           switch (cargo) {
             case 'SUPER_ADMIN':
-              console.log('[Login] Redirecionando SUPER_ADMIN para /super-admin');
               router.push('/super-admin');
               break;
             case 'GARCOM':
-              console.log('[Login] Redirecionando GARCOM para /garcom');
               router.push('/garcom');
               break;
             case 'ADMIN':
-              console.log('[Login] Redirecionando ADMIN para /dashboard');
               router.push('/dashboard');
               break;
             case 'GERENTE':
-              console.log('[Login] Redirecionando GERENTE para /dashboard');
               router.replace('/dashboard');
               break;
             case 'CAIXA':
-              console.log('[Login] Redirecionando CAIXA para /caixa');
               router.replace('/caixa');
               break;
             case 'COZINHA':
@@ -100,16 +88,12 @@ export default function LoginPage() {
             case 'BARTENDER':
               // Se tem ambienteId, vai direto para o painel operacional
               if (ambienteId) {
-                const targetUrl = `/dashboard/operacional/${ambienteId}`;
-                console.log(`[Login] Redirecionando ${cargo} COM ambienteId para:`, targetUrl);
-                router.replace(targetUrl);
+                router.replace(`/dashboard/operacional/${ambienteId}`);
               } else {
-                console.log(`[Login] Redirecionando ${cargo} SEM ambienteId para /cozinha`);
                 router.replace('/cozinha');
               }
               break;
             default:
-              console.warn('[Login] Cargo não reconhecido:', cargo, 'redirecionando para /dashboard');
               router.replace('/dashboard');
           }
         } catch (decodeErr) {

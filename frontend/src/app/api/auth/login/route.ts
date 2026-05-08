@@ -42,18 +42,13 @@ export async function POST(request: NextRequest) {
       headers['user-agent'] = userAgent;
     }
 
-    console.log('[BFF] Calling backend:', `${API_URL}/auth/login`);
-    
     const backendResponse = await fetch(`${API_URL}/auth/login`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
     });
 
-    console.log('[BFF] Backend response status:', backendResponse.status);
-    
     const data = await backendResponse.json();
-    console.log('[BFF] Backend response data:', { status: backendResponse.status, hasAccessToken: !!data.access_token });
 
     // Create response with the same status
     const response = NextResponse.json(data, { status: backendResponse.status });

@@ -73,12 +73,10 @@ export default function FuncionarioPageClient() {
     });
 
     socket.on('connect', () => {
-      console.log('[Funcionarios] WebSocket conectado');
     });
 
     // Atualiza lista quando funcionário faz check-in ou check-out
     socket.on('funcionarios_ativos_atualizado', () => {
-      console.log('[Funcionarios] Recebido evento de atualização');
       fetchFuncionarios();
     });
 
