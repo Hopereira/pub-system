@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Users, Clock, TrendingUp, Bell, Package, Plus, ClipboardList } from 'lucide-react';
+import { Users, Clock, TrendingUp, Bell, Package, Plus, ClipboardList, CheckCircle, User } from 'lucide-react';
 import turnoService from '@/services/turnoService';
 import * as pedidoService from '@/services/pedidoService';
 import { FuncionarioAtivo, EstatisticasTurno } from '@/types/turno';
@@ -62,6 +62,8 @@ export default function GarcomPage() {
     return () => clearInterval(interval);
   }, []);
 
+  const [pedidosEntregues, setPedidosEntregues] = useState<Pedido[]>([]);
+
   const carregarDados = async () => {
     try {
       // ⚠️ Sistema de turnos não implementado - removido temporariamente
@@ -73,6 +75,13 @@ export default function GarcomPage() {
         p.itens?.some(item => item.status === PedidoStatus.PRONTO)
       );
       setPedidosProntos(prontos);
+
+      // Buscar pedidos entregues nas últimas 2 horas
+      const entregues = pedidos.filter(p => 
+        p.status === PedidoStatus.ENTREGUE || 
+        p.itens?.some(item => item.status === PedidoStatus.ENTREGUE)
+      ).slice(0, 5); // Últimos 5 entregues
+      setPedidosEntregues(entregues);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
     }
@@ -87,6 +96,36 @@ export default function GarcomPage() {
     const horas = Math.floor(minutos / 60);
     const mins = minutos % 60;
     return `${horas}h ${mins}min`;
+  };
+
+  const formatarTempoEntrega = (minutos?: number | null): string => {
+    if (!minutos) return '-';
+    if (minutos < 1) return '< 1 min';
+    if (minutos < 60) return `${Math.round(minutos)} min`;
+    const horas = Math.floor(minutos / 60);
+    const mins = Math.round(minutos % 60);
+    return `${horas}h ${mins}min`;
+  };
+
+  const getGarcomEntrega = (pedido: Pedido): string => {
+    // Verifica se algum item tem garçom de entrega
+    const itemEntregue = pedido.itens?.find(i => i.garcomEntrega);
+    if (itemEntregue?.garcomEntrega) {
+      return itemEntregue.garcomEntrega.nome;
+    }
+    // Verifica entreguePor no pedido
+    if (pedido.entreguePor) {
+      return pedido.entreguePor.nome;
+    }
+    return 'Não informado';
+  };
+
+  const getTempoEntrega = (pedido: Pedido): number | null => {
+    // Pega o maior tempo de entrega entre os itens
+    const tempos = pedido.itens
+      ?.filter(i => i.tempoEntregaMinutos)
+      .map(i => i.tempoEntregaMinutos || 0) || [];
+    return tempos.length > 0 ? Math.max(...tempos) : pedido.tempoTotalMinutos || null;
   };
 
   if (!user) {
@@ -384,6 +423,77 @@ export default function GarcomPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Pedidos Entregues - Histórico */}
+      {pedidosEntregues.length > 0 && (
+        <Card className="border-2 border-green-200">
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle className="h-5 w-5 text-green-600" />
+                Pedidos Entregues
+              </div>
+              <Badge variant="outline" className="text-lg px-3 py-1 bg-green-100 text-green-800 border-green-300">
+                {pedidosEntregues.length}
+              </Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-3">
+              {pedidosEntregues.map((pedido) => (
+                <div
+                  key={pedido.id}
+                  className="p-3 bg-green-50 border border-green-200 rounded-lg"
+                >
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="font-semibold text-sm">
+                          {pedido.comanda?.mesa 
+                            ? `Mesa ${pedido.comanda.mesa.numero}`
+                            : 'Mesa Balcão'
+                          }
+                        </p>
+                        {pedido.comanda?.cliente && (
+                          <span className="text-xs text-muted-foreground">
+                            • {pedido.comanda.cliente.nome}
+                          </span>
+                        )}
+                      </div>
+                      
+                      {/* Quem entregou */}
+                      <div className="flex items-center gap-1 mt-1">
+                        <User className="h-3 w-3 text-muted-foreground" />
+                        <p className="text-xs text-muted-foreground">
+                          Entregue por: <span className="font-medium text-foreground">{getGarcomEntrega(pedido)}</span>
+                        </p>
+                      </div>
+
+                      {/* Tempo de entrega */}
+                      <div className="flex items-center gap-1 mt-0.5">
+                        <Clock className="h-3 w-3 text-muted-foreground" />
+                        <p className="text-xs text-muted-foreground">
+                          Tempo: <span className="font-medium text-green-700">{formatarTempoEntrega(getTempoEntrega(pedido))}</span>
+                        </p>
+                      </div>
+
+                      {/* Horário da entrega */}
+                      {pedido.entregueEm && (
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Entregue às {new Date(pedido.entregueEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                      )}
+                    </div>
+                    <Badge variant="outline" className="bg-green-100 text-green-800 border-green-300">
+                      ENTREGUE
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
