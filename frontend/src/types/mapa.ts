@@ -22,6 +22,7 @@ export interface MesaMapa {
     cliente?: {
       id: string;
       nome: string;
+      cpf?: string;
     };
   };
 }

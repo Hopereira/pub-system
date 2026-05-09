@@ -387,7 +387,7 @@ export class MesaService {
     // Buscar mesas do ambiente
     const mesas = await this.mesaRepository.find({
       where: { ambiente: { id: ambienteId } },
-      relations: ['comandas', 'comandas.pedidos'],
+      relations: ['comandas', 'comandas.pedidos', 'comandas.cliente'],
       order: { numero: 'ASC' },
     });
 
@@ -423,6 +423,13 @@ export class MesaService {
               id: comandaAberta.id,
               pedidosProntos,
               totalPedidos,
+              cliente: comandaAberta.cliente
+                ? {
+                    id: comandaAberta.cliente.id,
+                    nome: comandaAberta.cliente.nome,
+                    cpf: comandaAberta.cliente.cpf,
+                  }
+                : undefined,
             }
           : undefined,
       };

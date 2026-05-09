@@ -82,6 +82,11 @@ export class MesaMapaDto {
     id: string;
     pedidosProntos: number;
     totalPedidos: number;
+    cliente?: {
+      id: string;
+      nome: string;
+      cpf?: string;
+    };
   };
 }
 

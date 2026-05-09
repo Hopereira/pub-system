@@ -154,25 +154,39 @@ export default function MapaVisualGarcomPage() {
               {mesaSelecionada?.status === 'OCUPADA' && mesaSelecionada.comanda && (
                 <div>
                   <p className="text-sm text-muted-foreground">Cliente</p>
-                  <p className="font-medium">{mesaSelecionada.comanda.cliente?.nome}</p>
+                  <p className="font-medium">{mesaSelecionada.comanda.cliente?.nome || 'Cliente não identificado'}</p>
+                  {mesaSelecionada.comanda.cliente?.cpf && (
+                    <p className="text-sm text-muted-foreground">CPF: {mesaSelecionada.comanda.cliente.cpf}</p>
+                  )}
                 </div>
               )}
 
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2">
                 {mesaSelecionada?.status === 'LIVRE' && (
                   <Button onClick={() => handleNovoPedido(mesaSelecionada.id)} className="w-full">
                     <Plus className="h-4 w-4 mr-2" />
-                    Criar Pedido
+                    Abrir Mesa / Criar Pedido
                   </Button>
                 )}
                 
                 {mesaSelecionada?.status === 'OCUPADA' && mesaSelecionada.comanda && (
-                  <Button 
-                    onClick={() => router.push(`/dashboard/gestaopedidos?comandaId=${mesaSelecionada.comanda?.id}`)}
-                    className="w-full"
-                  >
-                    Ver Pedidos
-                  </Button>
+                  <>
+                    <Button 
+                      onClick={() => handleNovoPedido(mesaSelecionada.id)}
+                      className="w-full"
+                      variant="default"
+                    >
+                      <Plus className="h-4 w-4 mr-2" />
+                      Adicionar Pedido
+                    </Button>
+                    <Button 
+                      onClick={() => router.push(`/dashboard/operacional/pedidos-prontos`)}
+                      className="w-full"
+                      variant="outline"
+                    >
+                      Ver Pedidos Prontos
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
