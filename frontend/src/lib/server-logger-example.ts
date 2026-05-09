@@ -90,6 +90,7 @@ export async function fetchDataWithLogs(url: string): Promise<DataFetchResult> {
 // Uso em um arquivo page.tsx:
 
 export default async function ExamplePage() {
+  // ✅ SEMPRE use variável de ambiente - nunca IP hardcoded
   const apiUrl = process.env.API_URL_SERVER || 'http://localhost:3000';
   
   logger.log('🎬 [SSR] Iniciando renderização da página', {

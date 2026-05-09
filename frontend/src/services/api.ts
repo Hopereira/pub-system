@@ -7,11 +7,12 @@ const isServer = typeof window === 'undefined';
 
 // URL da API - BFF Proxy para evitar CORS/Cloudflare issues
 // No browser: usa /api/proxy (same-origin BFF)
-// No servidor: usa IP direto do backend
+// No servidor: chama backend via variável de ambiente (nunca IP hardcoded)
 const getApiBaseUrl = () => {
   if (isServer) {
-    // Server-side: chama backend direto (mesma rede ou IP interno)
-    return 'http://134.65.248.235:3000';
+    // Server-side: usa variável de ambiente ou fallback para local apenas
+    // NUNCA colocar IP de produção hardcoded aqui
+    return process.env.API_URL_SERVER || 'http://localhost:3000';
   }
   // Browser: usa BFF proxy (same-origin) para evitar CORS
   return '/api/proxy';
