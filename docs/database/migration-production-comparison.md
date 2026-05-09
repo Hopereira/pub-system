@@ -34,19 +34,25 @@ npm run migration:check:prod
 # Digite "sim-conectar"
 ```
 
-### Comando para Produção (APENAS após staging OK):
+### Acesso Correto: SSH → psql (porta 5432 não está exposta publicamente)
 
-```powershell
-# Configurar variáveis de produção
-$env:DB_HOST = "134.65.248.235"  # ou hostname
-$env:DB_USER = "postgres"
-$env:DB_PASSWORD = "senha_producao"
-$env:DB_DATABASE = "pub_system_db"
+```bash
+# Passo 1: SSH na VM Oracle
+ssh oracle_user@134.65.248.235
 
-# Executar
-cd backend
-npm run migration:check:prod
-# Digite "sim-conectar"
+# Passo 2: Entrar no container postgres
+docker exec -it pub-postgres psql -U postgres -d pub_system_db
+
+# Passo 3: Consultar migrations aplicadas
+SELECT timestamp, name FROM migrations ORDER BY timestamp ASC;
+
+# Passo 4 (opcional): Exportar para CSV
+\COPY (SELECT timestamp, name FROM migrations ORDER BY timestamp) TO '/tmp/migrations.csv' CSV HEADER
+```
+
+```bash
+# Copiar CSV para a máquina local:
+scp oracle_user@134.65.248.235:/tmp/migrations.csv .
 ```
 
 ---

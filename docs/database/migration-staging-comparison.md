@@ -8,35 +8,48 @@
 
 ## ⚠️ INSTRUÇÃO PARA COLETA
 
-Para preencher este relatório com dados reais do banco de **staging**:
+**Situação:** A porta 5432 do banco de produção (Oracle VM) **não está exposta publicamente** (correto por segurança). O PostgreSQL só é acessível internamente dentro do Docker.
 
-### Opção 1: Script PowerShell (Recomendado)
+### Método Correto: SSH → psql no container
 
-```powershell
-# 1. Configure as variáveis de ambiente para staging
-$env:DB_HOST = "staging-db.pubsystem.com.br"  # ou IP do staging
-$env:DB_USER = "postgres"
-$env:DB_PASSWORD = "sua_senha_aqui"
-$env:DB_DATABASE = "pub_system_staging"
+#### Passo 1: SSH na VM Oracle
 
-# 2. Execute o script
-cd D:\Ficando_rico\Projetos\pub-system
-.\scripts\generate-migration-report.ps1 -Environment staging
+```bash
+# No terminal do seu computador:
+ssh oracle_user@134.65.248.235
 ```
 
-### Opção 2: Comando Manual
+#### Passo 2: Executar psql no container postgres
 
-```powershell
-# Configure variáveis
-$env:DB_HOST = "staging-db.pubsystem.com.br"
-$env:DB_USER = "postgres"
-$env:DB_PASSWORD = "sua_senha_aqui"
-$env:DB_DATABASE = "pub_system_staging"
+```bash
+# Dentro da VM Oracle, execute:
+docker exec -it pub-postgres psql -U postgres -d pub_system_db
+```
 
-# Execute
-cd backend
-npm run migration:check:prod
-# Digite "sim-conectar" quando solicitado
+#### Passo 3: Consultar tabela de migrations
+
+```sql
+-- Listar todas as migrations aplicadas, em ordem
+SELECT 
+    timestamp,
+    name,
+    CASE 
+        WHEN timestamp::text ~ '^[0-9]+$' THEN to_timestamp(timestamp / 1000)::text
+        ELSE '-'
+    END AS applied_at_approx
+FROM migrations
+ORDER BY timestamp ASC;
+```
+
+#### Passo 4: Exportar resultado (opcional)
+
+```bash
+# Fora do psql, na VM Oracle:
+docker exec -it pub-postgres psql -U postgres -d pub_system_db \
+  -c "\COPY (SELECT timestamp, name FROM migrations ORDER BY timestamp) TO '/tmp/migrations.csv' CSV HEADER"
+
+# Copiar para sua máquina:
+scp oracle_user@134.65.248.235:/tmp/migrations.csv ./migrations-prod.csv
 ```
 
 ---
