@@ -24,11 +24,15 @@ import { createInterface } from 'readline';
 
 const BACKEND_ROOT = path.join(__dirname, '..', 'src');
 
+// Data de congelamento das pastas não oficiais (Fase 3A)
+const FREEZE_DATE = new Date('2026-05-09T00:00:00.000Z');
+const FREEZE_TIMESTAMP = FREEZE_DATE.getTime();
+
 const MIGRATION_FOLDERS = [
-  { path: path.join(BACKEND_ROOT, 'migrations'), name: 'src/migrations', official: false },
-  { path: path.join(BACKEND_ROOT, 'database', 'migrations'), name: 'database/migrations', official: true },
-  { path: path.join(BACKEND_ROOT, 'database', 'migrations_backup'), name: 'migrations_backup', official: false },
-  { path: path.join(BACKEND_ROOT, 'database', 'migrations_old'), name: 'migrations_old', official: false },
+  { path: path.join(BACKEND_ROOT, 'migrations'), name: 'src/migrations', official: false, frozen: true },
+  { path: path.join(BACKEND_ROOT, 'database', 'migrations'), name: 'database/migrations', official: true, frozen: false },
+  { path: path.join(BACKEND_ROOT, 'database', 'migrations_backup'), name: 'migrations_backup', official: false, frozen: true },
+  { path: path.join(BACKEND_ROOT, 'database', 'migrations_old'), name: 'migrations_old', official: false, frozen: true },
 ];
 
 // ============================================================
@@ -58,7 +62,12 @@ interface ConsistencyReport {
     name: string;
     count: number;
     files: MigrationFile[];
+    official: boolean;
+    frozen: boolean;
   }>;
+  frozenFolderViolations: MigrationFile[]; // Migrations em pastas congeladas
+  newInFrozenFolders: MigrationFile[]; // Migrations criadas após congelamento em pastas congeladas
+  hasCriticalIssues: boolean;
 }
 
 // ============================================================
@@ -146,11 +155,29 @@ function generateReport(allMigrations: MigrationFile[]): ConsistencyReport {
   const uniqueTimestamps = new Set(allMigrations.map(m => m.timestamp)).size;
   const duplicateTimestamps = duplicates.map(d => d.timestamp);
 
+  // Mapear pastas com suas propriedades official/frozen
   const folders = MIGRATION_FOLDERS.map(folder => ({
     name: folder.name,
     count: allMigrations.filter(m => m.folder === folder.name).length,
     files: allMigrations.filter(m => m.folder === folder.name),
+    official: folder.official,
+    frozen: folder.frozen,
   }));
+
+  // Detectar migrations em pastas congeladas
+  const frozenFolderViolations = allMigrations.filter(m => {
+    const folder = MIGRATION_FOLDERS.find(f => f.name === m.folder);
+    return folder?.frozen === true;
+  });
+
+  // Detectar migrations criadas APÓS congelamento em pastas congeladas
+  // (timestamps maiores que FREEZE_TIMESTAMP)
+  const newInFrozenFolders = frozenFolderViolations.filter(m => m.timestamp > FREEZE_TIMESTAMP);
+
+  // Determinar se há issues críticas
+  const hasCriticalIssues = 
+    duplicates.length > 0 || 
+    newInFrozenFolders.length > 0;
 
   return {
     totalFiles: allMigrations.length,
@@ -159,6 +186,9 @@ function generateReport(allMigrations: MigrationFile[]): ConsistencyReport {
     missingInOfficial,
     duplicates,
     folders,
+    frozenFolderViolations,
+    newInFrozenFolders,
+    hasCriticalIssues,
   };
 }
 
@@ -185,10 +215,29 @@ function displayReport(report: ConsistencyReport) {
   console.log(`  Timestamps únicos: ${report.uniqueTimestamps}`);
   console.log(`  Duplicatas: ${report.duplicateTimestamps.length}`);
   
+  // Alerta de issues críticas
+  if (report.hasCriticalIssues) {
+    console.log('\n🔴 ALERTAS CRÍTICOS DETECTADOS!');
+    if (report.duplicates.length > 0) {
+      console.log(`   - ${report.duplicates.length} timestamp(s) duplicado(s)`);
+    }
+    if (report.newInFrozenFolders.length > 0) {
+      console.log(`   - ${report.newInFrozenFolders.length} migration(s) NOVA(S) em pasta(s) congelada(s)!`);
+    }
+    console.log('   Veja detalhes abaixo.\n');
+  }
+  
   printHeader('PASTAS DE MIGRATIONS');
   
   for (const folder of report.folders) {
-    const status = folder.name === 'database/migrations' ? '✅ OFICIAL' : '⚠️  NÃO OFICIAL';
+    let status: string;
+    if (folder.official) {
+      status = '✅ OFICIAL';
+    } else if (folder.frozen) {
+      status = '🚫 CONGELADA';
+    } else {
+      status = '⚠️  NÃO OFICIAL';
+    }
     console.log(`\n${folder.name} ${status} (${folder.count} arquivos)`);
     
     for (const file of folder.files) {
@@ -216,15 +265,48 @@ function displayReport(report: ConsistencyReport) {
     }
   }
   
-  if (report.missingInOfficial.length > 0) {
-    printHeader('📋 MIGRATIONS FORA DA PASTA OFICIAL');
-    console.log(`\n${report.missingInOfficial.length} migrations podem precisar ser movidas:`);
+  // Alerta sobre migrations em pastas congeladas
+  if (report.frozenFolderViolations.length > 0) {
+    printHeader('🚫 MIGRATIONS EM PASTAS CONGELADAS');
+    console.log(`\n${report.frozenFolderViolations.length} migrations estão em pastas congeladas:`);
+    
+    for (const m of report.frozenFolderViolations) {
+      printMigration(m, true);
+    }
+    
+    console.log('\n⚠️  ATENÇÃO: Não criar novas migrations nestas pastas!');
+    console.log('   Use apenas: backend/src/database/migrations/');
+  }
+  
+  // Alerta sobre NOVAS migrations em pastas congeladas (após freeze date)
+  if (report.newInFrozenFolders.length > 0) {
+    printHeader('🔴 NOVAS MIGRATIONS EM PASTAS CONGELADAS!');
+    console.log(`\n${report.newInFrozenFolders.length} migrations criadas APÓS o congelamento:`);
+    console.log(`   Data de congelamento: ${FREEZE_DATE.toISOString().split('T')[0]}`);
+    
+    for (const m of report.newInFrozenFolders) {
+      printMigration(m, true);
+      const fileStat = fs.statSync(m.fullPath);
+      console.log(`     Criada em: ${fileStat.mtime.toISOString()}`);
+    }
+    
+    console.log('\n🔴 ISSO É UM PROBLEMA CRÍTICO!');
+    console.log('   Estas migrations devem ser MOVIDAS para a pasta oficial:');
+    console.log('   backend/src/database/migrations/');
+    console.log('\n   AÇÃO: Mover arquivo e atualizar imports se necessário.');
+  }
+  
+  if (report.missingInOfficial.length > 0 && report.newInFrozenFolders.length === 0) {
+    printHeader('📋 MIGRATIONS FORA DA PASTA OFICIAL (Pré-Congelamento)');
+    console.log(`\n${report.missingInOfficial.length} migrations antigas estão fora da pasta oficial:`);
     
     for (const m of report.missingInOfficial) {
       printMigration(m, true);
     }
     
-    console.log('\n⚠️  ATENÇÃO: Antes de mover, verificar tabela "migrations" no banco!');
+    console.log('\n⚠️  Estas migrations existiam antes do congelamento.');
+    console.log('   Estão sendo avaliadas para consolidação.');
+    console.log('   Não mover sem consultar docs/database/migration-registry.md');
   }
   
   printHeader('RECOMENDAÇÕES');
@@ -236,17 +318,28 @@ function displayReport(report: ConsistencyReport) {
     console.log('   - Investigar se conteúdo diferente');
   }
   
-  if (report.missingInOfficial.length > 0) {
-    console.log('\n2. 🟡 PRIORIDADE MÉDIA - Avaliar migrations extras:');
-    console.log('   - Verificar se já foram aplicadas no banco');
-    console.log('   - Se sim: copiar para pasta oficial');
-    console.log('   - Se não: avaliar se ainda são necessárias');
+  if (report.newInFrozenFolders.length > 0) {
+    console.log('\n2. � PRIORIDADE CRÍTICA - Corrigir migrations em pasta congelada:');
+    console.log('   - Mover para: backend/src/database/migrations/');
+    console.log('   - Verificar se timestamp conflita com existentes');
+    console.log('   - Atualizar este script após mover');
+  } else if (report.frozenFolderViolations.length > 0) {
+    console.log('\n2. 🟡 Migrations em pastas congeladas (pré-congelamento):');
+    console.log('   - Aguardando consolidação (Fases B-E)');
+    console.log('   - Não criar novas migrations nestas pastas');
   }
   
-  console.log('\n3. 🟢 PRÓXIMAS AÇÕES:');
-  console.log('   - Ler docs/database/migration-consolidation-plan.md');
-  console.log('   - Executar Fase B: verificar tabela migrations no banco');
-  console.log('   - Seguir plano de consolidação por fases');
+  if (report.missingInOfficial.length > 0 && report.newInFrozenFolders.length === 0) {
+    console.log('\n3. 🟢 Próximas Ações:');
+    console.log('   - Ler docs/database/migration-consolidation-plan.md');
+    console.log('   - Executar Fase B: verificar tabela migrations no banco');
+    console.log('   - Seguir plano de consolidação por fases');
+  }
+  
+  console.log('\n📚 Documentação:');
+  console.log('   - Política de congelamento: docs/database/migration-freeze-policy.md');
+  console.log('   - Registro de migrations: docs/database/migration-registry.md');
+  console.log('   - Plano de consolidação: docs/database/migration-consolidation-plan.md');
   
   console.log('\n');
 }
@@ -347,9 +440,18 @@ async function main() {
     console.log('💡 Dica: Execute com --prod para comparar com o banco (requer confirmação)\n');
   }
   
-  // Exit code baseado em problemas
-  const hasProblems = report.duplicates.length > 0 || report.missingInOfficial.length > 0;
-  process.exit(hasProblems ? 1 : 0);
+  // Exit code baseado em problemas (nesta fase apenas reportamos, não bloqueamos build)
+  // Fase 3A: Reportar alertas, não falhar build
+  if (report.hasCriticalIssues) {
+    console.log('⚠️  Issues críticos detectados mas build NÃO será interrompido (Fase 3A).');
+    console.log('   Corrija os problemas reportados acima antes de prosseguir.\n');
+  } else {
+    console.log('✅ Nenhum problema crítico detectado.\n');
+  }
+  
+  // Sempre exit 0 nesta fase (não bloquear build)
+  // Futuro: process.exit(report.hasCriticalIssues ? 1 : 0);
+  process.exit(0);
 }
 
 main().catch(console.error);
