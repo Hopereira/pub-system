@@ -236,15 +236,26 @@ Hashes calculados para verificação de integridade:
 
 ---
 
-## �📚 Próximos Passos
+## 📚 Próximos Passos
 
 1. Consulte: `docs/database/migration-consolidation-plan.md`
-2. Complete: `docs/database/migration-production-comparison.md` com dados do banco
-3. Execute Fase 3C após aprovação
+2. Complete: `docs/database/migration-staging-comparison.md` primeiro (staging)
+3. Complete: `docs/database/migration-production-comparison.md` depois (produção)
+4. Execute Fase 3C após aprovação
+
+### Documentos Disponíveis
+
+| Documento | Propósito | Status |
+|-----------|-----------|--------|
+| `migration-registry.md` | Registro completo das 35 migrations | ✅ Completo |
+| `migration-freeze-policy.md` | Política de congelamento | ✅ Completo |
+| `migration-consolidation-plan.md` | Plano de 5 fases | ✅ Completo |
+| `migration-staging-comparison.md` | Dados reais de staging | ⏳ Aguardando coleta |
+| `migration-production-comparison.md` | Dados reais de produção | ⏳ Aguardando coleta |
 
 ---
 
-**Fim do Registro de Migrations - Fase 3B**
+**Fim do Registro de Migrations - Fase 3B.1**
 
 ---
 

@@ -1,4 +1,4 @@
-# Relatório Comparativo: Migrations Repositório × Banco de Produção
+# Relatório Comparativo: Migrations Repositório × Banco de PRODUÇÃO
 
 **Data:** 2026-05-09  
 **Fase:** 3B - Comparação com Banco  
@@ -6,17 +6,58 @@
 
 ---
 
-## ⚠️ INSTRUÇÃO IMPORTANTE
+## ⚠️ PROCESSO DE COLETA (IMPORTANTE)
 
-Este relatório foi gerado baseado na **análise do repositório**. Para completar a Fase 3B, execute em ambiente com acesso ao banco:
+### Ordem Correta:
 
-```bash
+1. **Primeiro:** Coletar dados de **STAGING** → `docs/database/migration-staging-comparison.md`
+2. **Depois:** Coletar dados de **PRODUÇÃO** → Este arquivo
+
+### Por quê?
+
+- Validar processo em staging primeiro
+- Evitar impacto em produção
+- Comparar diferenças entre ambientes
+
+### Comando para Staging:
+
+```powershell
+# Configurar variáveis de staging
+$env:DB_HOST = "staging-db.pubsystem.com.br"  # ou IP
+$env:DB_USER = "postgres"
+$env:DB_PASSWORD = "senha_staging"
+$env:DB_DATABASE = "pub_system_staging"
+
+# Executar
 cd backend
 npm run migration:check:prod
-# Digite "sim-conectar" quando solicitado
+# Digite "sim-conectar"
 ```
 
-Após obter os dados do banco, preencha a seção "Status no Banco" para cada migration.
+### Comando para Produção (APENAS após staging OK):
+
+```powershell
+# Configurar variáveis de produção
+$env:DB_HOST = "134.65.248.235"  # ou hostname
+$env:DB_USER = "postgres"
+$env:DB_PASSWORD = "senha_producao"
+$env:DB_DATABASE = "pub_system_db"
+
+# Executar
+cd backend
+npm run migration:check:prod
+# Digite "sim-conectar"
+```
+
+---
+
+## 📋 Status Atual
+
+Este relatório foi gerado baseado na **análise do repositório**.  
+**Ações pendentes:**
+- ⏳ Coletar dados de staging
+- ⏳ Coletar dados de produção
+- ⏳ Preencher tabelas comparativas
 
 ---
 
