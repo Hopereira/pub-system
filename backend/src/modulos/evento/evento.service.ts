@@ -113,6 +113,18 @@ export class EventoService {
     return evento;
   }
 
+  /**
+   * Busca evento por UUID sem filtro de tenant.
+   * Usado exclusivamente por endpoints públicos de QR code (/entrada/[id]).
+   * Seguro pois UUID é globalmente único e o endpoint é @Public.
+   */
+  async findPublicOne(id: string): Promise<Evento | null> {
+    return this.eventoRepository.rawRepository.findOne({
+      where: { id } as any,
+      relations: ['paginaEvento'],
+    });
+  }
+
   async update(id: string, updateEventoDto: UpdateEventoDto): Promise<Evento> {
     const { paginaEventoId, ...restoDoDto } = updateEventoDto;
 

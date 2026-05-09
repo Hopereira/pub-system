@@ -132,7 +132,7 @@ export class EventoController {
   @ApiResponse({ status: 200, description: 'Evento retornado com sucesso.' })
   @ApiResponse({ status: 404, description: 'Evento não encontrado.' })
   findPublicOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.eventoService.findOne(id);
+    return this.eventoService.findPublicOne(id);
   }
 
   @Patch(':id')
