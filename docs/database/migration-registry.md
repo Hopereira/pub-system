@@ -1,0 +1,219 @@
+# Registro de Migrations - Pub System
+
+**Data:** 2026-05-09  
+**Fase:** 3 - Auditoria e Consolidação  
+**Status:** ✅ Mapeamento completo sem alterações
+
+---
+
+## 📁 Estrutura de Pastas de Migrations
+
+```
+backend/src/
+├── migrations/                          ⚠️ LEGADO - NÃO OFICIAL
+│   └── 6 arquivos .ts
+│
+├── database/
+│   ├── migrations/                      ✅ OFICIAL (TypeORM config)
+│   │   └── 10 arquivos .ts
+│   ├── migrations_backup/               ⚠️ BACKUP - 10 arquivos
+│   └── migrations_old/                  ⚠️ LEGADO - 8 arquivos
+│
+└── dist/src/migrations/                 🔧 BUILD OUTPUT (auto-gerado)
+```
+
+### Configuração TypeORM (Source of Truth)
+
+**Arquivo:** `backend/src/database/data-source.ts`
+
+```typescript
+migrations: [
+  path.join(__dirname, 'migrations', '**', '*.{ts,js}'),
+],
+```
+
+**Resultado:** Pasta oficial é `backend/src/database/migrations`
+
+---
+
+## 📋 Tabela Completa de Migrations
+
+### 1. Pasta: `backend/src/migrations/` (NÃO OFICIAL - Legado)
+
+| # | Nome do Arquivo | Timestamp | Entidade/Tabela Afetada | Status | Risco |
+|---|-----------------|-----------|------------------------|--------|-------|
+| 1 | `1709380000000-EnforceMultiTenantIsolation.ts` | 1709380000000 | Multi-tenant (todas as tabelas) | 🔴 Duplicada | Alto |
+| 2 | `1734550000000-AddTenantIdToRefreshTokens.ts` | 1734550000000 | refresh_tokens | 🔴 Duplicada | Alto |
+| 3 | `1765391239827-AddDatabaseIndexes.ts` | 1765391239827 | Múltiplas tabelas | 🟡 Oficial | Médio |
+| 4 | `1765737504053-AddOnDeleteCascadeToFuncionarioRelations.ts` | 1765737504053 | funcionarios | 🟡 Oficial | Médio |
+| 5 | `1766186930942-FixFuncionarioEmailUniquePerTenant.ts` | 1766186930942 | funcionarios | 🟡 Oficial | Médio |
+| 6 | `1766250000000-SyncPlanFeaturesWithCode.ts` | 1766250000000 | plans | 🟡 Oficial | Médio |
+
+**Observações:**
+- ⚠️ Migrations 1-2 têm timestamps que NÃO existem na pasta oficial
+- ⚠️ Migrations 3-6 têm timestamps que EXISTEM na pasta oficial (possíveis duplicatas)
+
+---
+
+### 2. Pasta: `backend/src/database/migrations/` (✅ OFICIAL)
+
+| # | Nome do Arquivo | Timestamp | Entidade/Tabela Afetada | Status | Risco |
+|---|-----------------|-----------|------------------------|--------|-------|
+| 1 | `1744900000000-AllowNullTenantInFuncionarios.ts` | 1744900000000 | funcionarios | ✅ Oficial | Baixo |
+| 2 | `1745000000000-RemoveUniqueCnpjFromEmpresas.ts` | 1745000000000 | empresas | ✅ Oficial | Baixo |
+| 3 | `1745520000000-EnableRowLevelSecurity.ts` | 1745520000000 | RLS (todas as tabelas) | ✅ Oficial | Baixo |
+| 4 | `1745600000000-TenantOnboardingV2.ts` | 1745600000000 | tenants, empresas | ✅ Oficial | Baixo |
+| 5 | `1745700000000-CreateSuperAdminIfMissing.ts` | 1745700000000 | funcionarios | ✅ Oficial | Baixo |
+| 6 | `1746180000000-FixClienteCpfUniqueGlobal.ts` | 1746180000000 | clientes | ✅ Oficial | Baixo |
+| 7 | `1746614400000-AddTemaPaginaEvento.ts` | 1746614400000 | pagina_evento | ✅ Oficial | Baixo |
+| 8 | `1746816000000-FixClienteTenantIdNullable.ts` | 1746816000000 | clientes | ✅ Oficial | Baixo |
+| 9 | `1746960000000-CreateLegalTables.ts` | 1746960000000 | legal_acceptances, privacy_requests | ✅ Oficial | Baixo |
+| 10 | `1746970000000-AddLegalIndexesAndColumns.ts` | 1746970000000 | privacy_requests, legal_acceptances | ✅ Oficial | Baixo |
+
+**Total:** 10 migrations oficiais ativas
+
+---
+
+### 3. Pasta: `backend/src/database/migrations_backup/` (⚠️ BACKUP)
+
+| # | Nome do Arquivo | Timestamp | Entidade/Tabela Afetada | Status | Risco |
+|---|-----------------|-----------|------------------------|--------|-------|
+| 1 | `1760100000000-AddMissingColumnsFromOldMigrations.ts` | 1760100000000 | Múltiplas | 🔴 Backup | Alto |
+| 2 | `1765461500000-CreateAuditLogsTable.ts` | 1765461500000 | audit_logs | 🔴 Backup | Alto |
+| 3 | `1765461600000-AddTelefoneToFuncionarios.ts` | 1765461600000 | funcionarios | 🔴 Backup | Alto |
+| 4 | `1765461700000-AddMissingColumnsToFuncionarios.ts` | 1765461700000 | funcionarios | 🔴 Backup | Alto |
+| 5 | `1765462000000-AddSlugToEmpresas.ts` | 1765462000000 | empresas | 🔴 Backup | Alto |
+| 6 | `1765463000000-CreateTenantsAndAddTenantIdToAllTables.ts` | 1765463000000 | tenants (todas) | 🔴 Backup | Alto |
+| 7 | `1765464000000-MakeTenantIdNotNull.ts` | 1765464000000 | tenant_id NOT NULL | 🔴 Backup | Alto |
+| 8 | `1765465000000-AddTenantIdToRemainingTables.ts` | 1765465000000 | tenant_id (todas) | 🔴 Backup | Alto |
+| 9 | `1765466000000-CreateMissingTablesAndFinalizeMultiTenancy.ts` | 1765466000000 | Múltiplas tabelas | 🔴 Backup | Alto |
+| 10 | `1765467000000-AddTenantIdPrimaryKeyIndexes.ts` | 1765467000000 | Índices multi-tenant | 🔴 Backup | Alto |
+| 11 | `1765468000000-CreatePaymentTables.ts` | 1765468000000 | pagamentos | 🔴 Backup | Alto |
+
+**Total:** 11 migrations em backup
+
+---
+
+### 4. Pasta: `backend/src/database/migrations_old/` (⚠️ LEGADO)
+
+| # | Nome do Arquivo | Timestamp | Entidade/Tabela Afetada | Status | Risco |
+|---|-----------------|-----------|------------------------|--------|-------|
+| 1 | `1730760000000-CreateTurnoFuncionarioTable.ts` | 1730760000000 | turno_funcionario | 🔴 Legado | Alto |
+| 2 | `1730927000000-AddEntregaFieldsToItemPedido.ts` | 1730927000000 | itens_pedido | 🔴 Legado | Alto |
+| 3 | `1730928000000-AddStatusToFuncionario.ts` | 1730928000000 | funcionarios | 🔴 Legado | Alto |
+| 4 | `1730938000000-AddTimestampsAndResponsaveis.ts` | 1730938000000 | Múltiplas tabelas | 🔴 Legado | Alto |
+| 5 | `1730990000000-AddFluxoGarcomCompleto.ts` | 1730990000000 | Múltiplas (garçom) | 🔴 Legado | Alto |
+| 6 | `1731000000000-AddAmbienteEPontoEntregaToCliente.ts` | 1731000000000 | clientes | 🔴 Legado | Alto |
+| 7 | `1731000000001-CreateMedalhasTables.ts` | 1731000000001 | medalhas | 🔴 Legado | Alto |
+| 8 | `1731363600000-CreateRetiradaItensTable.ts` | 1731363600000 | retirada_itens | 🔴 Legado | Alto |
+
+**Total:** 8 migrations legadas
+
+---
+
+## 🔍 Análise de Duplicatas e Conflitos
+
+### ⚠️ Timestamps Duplicados (RISCO CRÍTICO)
+
+| Timestamp | Localização 1 | Localização 2 | Status |
+|-----------|---------------|---------------|--------|
+| 1745600000000 | `database/migrations/` | Nenhuma | ✅ OK |
+| 1746970000000 | `database/migrations/` | `src/migrations/` | 🔴 DUPLICADA |
+
+**Investigação necessária:**
+- `1746970000000-AddLegalIndexesAndColumns.ts` existe em ambas as pastas
+- Verificar se conteúdo é idêntico ou diferente
+
+### ⚠️ Timestamps que Podem Conflitar
+
+**Range 1.7xxx (migrations_backup):**
+- `1765461500000` a `1765468000000` (8 migrations)
+- Estas estão no backup, não na oficial
+
+**Range 1.7xxx (src/migrations):**
+- `1765391239827` a `1766250000000` (4 migrations)
+- Estas estão em `src/migrations`, não em `database/migrations`
+
+---
+
+## 🎯 Recomendações por Migration
+
+### Migrations Oficiais (✅ Manter em `database/migrations/`)
+
+| Timestamp | Recomendação |
+|-----------|--------------|
+| 1744900000000-1746970000000 | Manter na pasta oficial. Já estão corretas. |
+
+### Migrations Duplicadas (🔴 Investigar)
+
+| Timestamp | Ação Necessária |
+|-----------|-----------------|
+| 1746970000000 | Comparar conteúdo entre `src/migrations/` e `database/migrations/`. Se idêntico: manter apenas na oficial. Se diferente: investigar qual está em produção. |
+
+### Migrations em `src/migrations/` (🟡 Migrar ou Arquivar)
+
+| Timestamp | Status na Oficial | Recomendação |
+|-----------|-------------------|--------------|
+| 1709380000000 | Não existe | Verificar se aplicada em produção. Se sim: copiar para oficial. Se não: arquivar. |
+| 1734550000000 | Não existe | Verificar se aplicada em produção. Se sim: copiar para oficial. Se não: arquivar. |
+| 1765391239827 | Não existe | Verificar se aplicada em produção. Se sim: copiar para oficial. Se não: arquivar. |
+| 1765737504053 | Não existe | Verificar se aplicada em produção. Se sim: copiar para oficial. Se não: arquivar. |
+| 1766186930942 | Não existe | Verificar se aplicada em produção. Se sim: copiar para oficial. Se não: arquivar. |
+| 1766250000000 | Não existe | Verificar se aplicada em produção. Se sim: copiar para oficial. Se não: arquivar. |
+
+### Migrations em `migrations_backup/` (⚠️ Arquivar)
+
+Todas as 11 migrations em backup devem ser:
+1. Comparadas com a tabela `migrations` do banco
+2. Se já aplicadas: mover para `migrations_backup/applied/`
+3. Se não aplicadas: avaliar se ainda são necessárias
+
+### Migrations em `migrations_old/` (⚠️ Arquivar)
+
+Todas as 8 migrations legadas devem ser:
+1. Verificadas contra a tabela `migrations` do banco
+2. Provavelmente já aplicadas (timestamp antigo)
+3. Mover para `migrations_old/applied/` ou `migrations_old/archived/`
+
+---
+
+## 📊 Resumo Quantitativo
+
+| Pasta | Quantidade | Status | Ação Futura |
+|-------|------------|--------|-------------|
+| `database/migrations/` | 10 | ✅ Oficial | Manter |
+| `src/migrations/` | 6 | 🟡 Legado | Migrar ou Arquivar |
+| `database/migrations_backup/` | 11 | ⚠️ Backup | Verificar e Arquivar |
+| `database/migrations_old/` | 8 | ⚠️ Legado | Arquivar |
+| **Total** | **35** | - | - |
+
+---
+
+## 🔒 Invariantes de Segurança (NÃO VIOLAR)
+
+- ❌ **NUNCA** apagar migration com timestamp < timestamp mais recente em produção
+- ❌ **NUNCA** renomear migration já aplicada
+- ❌ **NUNCA** alterar conteúdo de migration já aplicada
+- ❌ **NUNCA** mover migration sem verificar tabela `migrations` do banco
+- ✅ **SEMPRE** fazer backup antes de qualquer movimentação
+- ✅ **SEMPRE** documentar no git commit quando mover migration
+
+---
+
+## 📚 Próximos Passos
+
+Consulte: `docs/database/migration-consolidation-plan.md`
+
+---
+
+**Fim do Registro de Migrations - Fase 3**
+
+---
+
+## Histórico de Alterações
+
+| Data | Ação | Responsável |
+|------|------|-------------|
+| 2026-05-09 | Criação do registro completo | IA |
+| 2026-05-09 | Mapeamento de 35 migrations em 4 pastas | IA |
+

@@ -29,7 +29,9 @@
     "load:test:queue": "ts-node scripts/load-test/queue-stress.ts",
     "load:test:ws": "ts-node scripts/load-test/websocket-stress.ts",
     "smoke:test": "ts-node scripts/smoke-test.ts",
-    "db:check:legal": "ts-node scripts/check-legal-tables.ts"
+    "db:check:legal": "ts-node scripts/check-legal-tables.ts",
+    "migration:check": "ts-node scripts/check-migrations-consistency.ts",
+    "migration:check:prod": "ts-node scripts/check-migrations-consistency.ts --prod"
   },
   "dependencies": {
     "@google-cloud/storage": "^7.19.0",
