@@ -134,6 +134,26 @@ export const useAmbienteNotification = (ambienteId: string | null): UseAmbienteN
       }, 2000);
     };
 
+    // Handler para item entregue (remove da cozinha)
+    const handleItemEntregue = (data: any) => {
+      logger.log('📦 Item entregue - removendo da cozinha', {
+        module: 'WebSocket',
+        data: { itemId: data?.itemId, produto: data?.produtoNome },
+      });
+      
+      // Notifica a UI para recarregar dados (o pedido será filtrado fora)
+      // Cria um objeto simulado de Pedido para disparar a atualização
+      setNovoPedidoRecebido({
+        id: data?.pedidoId,
+        itens: [], // Array vazio sinaliza que não há mais itens visíveis
+      } as any);
+      
+      // Limpa após 1 segundo
+      setTimeout(() => {
+        setNovoPedidoRecebido(null);
+      }, 1000);
+    };
+
     // ✅ Inscreve nos eventos via SocketContext global
     logger.log(`📡 Inscrevendo nos eventos do ambiente ${ambienteId}`, {
       module: 'WebSocket',
@@ -142,6 +162,7 @@ export const useAmbienteNotification = (ambienteId: string | null): UseAmbienteN
     
     subscribe(novoPedidoEvent, handleNovoPedido);
     subscribe(statusAtualizadoEvent, handleStatusAtualizado);
+    subscribe('item_entregue', handleItemEntregue);
 
     // Cleanup ao desmontar
     return () => {
@@ -150,6 +171,7 @@ export const useAmbienteNotification = (ambienteId: string | null): UseAmbienteN
       });
       unsubscribe(novoPedidoEvent, handleNovoPedido);
       unsubscribe(statusAtualizadoEvent, handleStatusAtualizado);
+      unsubscribe('item_entregue', handleItemEntregue);
     };
   }, [ambienteId, playNotificationSound, subscribe, unsubscribe, isConnected]);
 
