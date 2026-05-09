@@ -80,30 +80,41 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
       // Atualiza estado diretamente (sem depender do cache)
       setPedidos(prev => {
         const existe = prev.find(p => p.id === novoPedidoRecebido.id);
+        
+        // Define quais status são visíveis na cozinha
+        const statusVisiveis = [
+          PedidoStatus.FEITO,
+          PedidoStatus.EM_PREPARO,
+          PedidoStatus.QUASE_PRONTO,
+          PedidoStatus.PRONTO,
+          PedidoStatus.DEIXADO_NO_AMBIENTE,
+        ];
+        
         if (existe) {
           // Atualiza o pedido existente
-          const atualizado = prev.map(p => p.id === novoPedidoRecebido.id ? novoPedidoRecebido : p);
-          // Filtra pedidos que não têm mais itens visíveis na cozinha
-          return atualizado.filter(p => 
-            p.itens?.some(item => 
-              item.status === PedidoStatus.FEITO ||
-              item.status === PedidoStatus.EM_PREPARO ||
-              item.status === PedidoStatus.QUASE_PRONTO ||
-              item.status === PedidoStatus.PRONTO ||
-              item.status === PedidoStatus.DEIXADO_NO_AMBIENTE
-            )
+          const pedidoAtualizado = { ...existe, ...novoPedidoRecebido };
+          
+          // Verifica se o pedido atualizado tem itens visíveis
+          const temItensVisiveis = pedidoAtualizado.itens?.some(item => 
+            statusVisiveis.includes(item.status)
           );
+          
+          if (temItensVisiveis) {
+            // Atualiza o pedido na lista
+            return prev.map(p => p.id === novoPedidoRecebido.id ? pedidoAtualizado : p);
+          } else {
+            // Remove o pedido da lista (todos itens entregues/cancelados)
+            return prev.filter(p => p.id !== novoPedidoRecebido.id);
+          }
         }
+        
         // Novo pedido - só adiciona se tiver itens visíveis
         const temItensVisiveis = novoPedidoRecebido.itens?.some(item => 
-          item.status === PedidoStatus.FEITO ||
-          item.status === PedidoStatus.EM_PREPARO ||
-          item.status === PedidoStatus.QUASE_PRONTO ||
-          item.status === PedidoStatus.PRONTO ||
-          item.status === PedidoStatus.DEIXADO_NO_AMBIENTE
+          statusVisiveis.includes(item.status)
         );
         return temItensVisiveis ? [novoPedidoRecebido, ...prev] : prev;
       });
+      
       // Re-fetch em background para consistência total
       fetchDados();
     }
