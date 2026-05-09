@@ -1,9 +1,16 @@
+'use client';
+
+import { useEffect } from 'react';
 import AgendaEventosClientPage from "./AgendaEventosClientPage";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
-import { FeatureGate, Feature } from "@/hooks/usePlanFeatures";
+import { FeatureGate, Feature, invalidatePlanFeaturesCache } from "@/hooks/usePlanFeatures";
 
 // Esta página renderiza a estrutura e passa a responsabilidade para o componente cliente.
 export default function AgendaEventosPage() {
+  // Garante que o cache de features seja invalidado ao entrar nesta página
+  useEffect(() => {
+    invalidatePlanFeaturesCache();
+  }, []);
   return (
     <div className="p-4 sm:p-6">
       <div className="flex items-center justify-between mb-6">
