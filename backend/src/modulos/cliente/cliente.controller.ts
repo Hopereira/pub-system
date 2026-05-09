@@ -111,9 +111,9 @@ export class ClienteController {
   // ROTA PROTEGIDA PARA BUSCA FLEXÍVEL (filtrada por tenant)
   @Get('buscar')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA, Cargo.GARCOM)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Busca clientes por nome ou CPF do tenant atual (Admin/Gerente/Caixa).' })
+  @ApiOperation({ summary: 'Busca clientes por nome ou CPF do tenant atual (Admin/Gerente/Caixa/Garçom).' })
   @ApiResponse({ status: 200, description: 'Lista de clientes encontrados.' })
   buscar(@Query('q') termo: string) {
     return this.clienteService.buscar(termo);
