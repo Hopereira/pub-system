@@ -49,9 +49,18 @@ export default function LoginPage() {
     setError("");
     setIsLoading(true);
 
+    // Safety timeout: garante que loading pare após 10s mesmo se a Promise pendurar
+    const safetyTimeout = setTimeout(() => {
+      setIsLoading(false);
+      setError("Tempo de resposta excedido. Tente novamente.");
+    }, 10000);
+
     try {
       // Faz login e obtém o usuário do backend
       const loginResponse = await login({ email, senha: password });
+      
+      // Limpa safety timeout em caso de sucesso
+      clearTimeout(safetyTimeout);
       
       // Usa o cargo retornado pelo BACKEND (fonte confiável)
       const cargo = loginResponse.user?.cargo;
@@ -101,10 +110,16 @@ export default function LoginPage() {
           router.push('/dashboard');
         }
       }
-    } catch (err) {
-      setError("Credenciais inválidas. Verifique seu email e senha.");
-      console.error(err);
+    } catch (err: any) {
+      // Limpa safety timeout em caso de erro
+      clearTimeout(safetyTimeout);
+      
+      const message = err?.message || "Credenciais inválidas. Verifique seu email e senha.";
+      setError(message);
+      console.error('[Login Error]', err);
     } finally {
+      // Limpa safety timeout se ainda não limpo
+      clearTimeout(safetyTimeout);
       setIsLoading(false);
     }
   };
