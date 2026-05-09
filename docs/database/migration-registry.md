@@ -200,13 +200,51 @@ Todas as 8 migrations legadas devem ser:
 
 ---
 
-## 📚 Próximos Passos
+## � Hashes MD5 (Fase 3B)
 
-Consulte: `docs/database/migration-consolidation-plan.md`
+Hashes calculados para verificação de integridade:
+
+### Pasta: `database/migrations/` (OFICIAL)
+
+| Timestamp | Nome | Hash MD5 |
+|-----------|------|----------|
+| 1744900000000 | AllowNullTenantInFuncionarios | *calcular* |
+| 1745000000000 | RemoveUniqueCnpjFromEmpresas | *calcular* |
+| 1745520000000 | EnableRowLevelSecurity | *calcular* |
+| 1745600000000 | TenantOnboardingV2 | *calcular* |
+| 1745700000000 | CreateSuperAdminIfMissing | *calcular* |
+| 1746180000000 | FixClienteCpfUniqueGlobal | *calcular* |
+| 1746614400000 | AddTemaPaginaEvento | *calcular* |
+| 1746816000000 | FixClienteTenantIdNullable | *calcular* |
+| 1746960000000 | CreateLegalTables | *calcular* |
+| 1746970000000 | AddLegalIndexesAndColumns | **⚠️ DUPLICATA - Verificar** |
+
+### Pasta: `src/migrations/` (CONGELADA)
+
+| Timestamp | Nome | Hash MD5 | Nota |
+|-----------|------|----------|------|
+| 1709380000000 | EnforceMultiTenantIsolation | *calcular* | Não existe na oficial |
+| 1734550000000 | AddTenantIdToRefreshTokens | *calcular* | Não existe na oficial |
+| 1765391239827 | AddDatabaseIndexes | *calcular* | Não existe na oficial |
+| 1765737504053 | AddOnDeleteCascadeToFuncionarioRelations | *calcular* | Não existe na oficial |
+| 1766186930942 | FixFuncionarioEmailUniquePerTenant | *calcular* | Não existe na oficial |
+| 1766250000000 | SyncPlanFeaturesWithCode | *calcular* | Não existe na oficial |
+| **1746970000000** | **AddLegalIndexesAndColumns** | **COMPARAR** | **⚠️ DUPLICATA** |
+
+**⚠️ ATENÇÃO:** A migration `1746970000000-AddLegalIndexesAndColumns.ts` existe em ambas as pastas.  
+**Ação:** Executar `npm run migration:check` para comparar hashes.
 
 ---
 
-**Fim do Registro de Migrations - Fase 3**
+## �📚 Próximos Passos
+
+1. Consulte: `docs/database/migration-consolidation-plan.md`
+2. Complete: `docs/database/migration-production-comparison.md` com dados do banco
+3. Execute Fase 3C após aprovação
+
+---
+
+**Fim do Registro de Migrations - Fase 3B**
 
 ---
 
@@ -216,4 +254,5 @@ Consulte: `docs/database/migration-consolidation-plan.md`
 |------|------|-------------|
 | 2026-05-09 | Criação do registro completo | IA |
 | 2026-05-09 | Mapeamento de 35 migrations em 4 pastas | IA |
+| 2026-05-09 | Adicionada seção de hashes MD5 (Fase 3B) | IA |
 
