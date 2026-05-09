@@ -12,6 +12,8 @@ import { MapPin, ShoppingBag, Receipt, Calendar, User, Moon, Sun } from 'lucide-
 import { useTheme } from 'next-themes';
 import { MudarLocalModal } from '@/components/pontos-entrega/MudarLocalModal';
 import { getPublicComandaById } from '@/services/comandaService';
+import { usePlanFeatures, Feature } from '@/hooks/usePlanFeatures';
+import { cn } from '@/lib/utils';
 
 export interface ClienteHubPageProps {
   comanda: Comanda;
@@ -24,6 +26,10 @@ export default function ClienteHubPage({ comanda, paginaAtiva }: ClienteHubPageP
   const [comandaAtualizada, setComandaAtualizada] = useState(comanda); 
   const { theme, setTheme } = useTheme(); 
   const [mounted, setMounted] = useState(false);
+  const { hasFeature } = usePlanFeatures();
+  
+  // Verifica se o tenant tem a feature EVENTOS (plano BASIC+)
+  const hasEventos = hasFeature(Feature.EVENTOS);
 
   useEffect(() => {
     setMounted(true);
@@ -156,7 +162,7 @@ export default function ClienteHubPage({ comanda, paginaAtiva }: ClienteHubPageP
           </div>
 
           {/* Botões de Ação Principais */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className={cn("grid grid-cols-1 gap-4", hasEventos ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
             {/* Cardápio - Desabilitado se não tiver local (mesa OU ponto de entrega) */}
             {(comandaAtualizada.pontoEntrega || comandaAtualizada.mesa) ? (
               <Link href={`/cardapio/${comandaId}`} className="group">
@@ -203,19 +209,21 @@ export default function ClienteHubPage({ comanda, paginaAtiva }: ClienteHubPageP
               </div>
             )}
 
-            {/* Eventos - Sempre habilitado */}
-            <button
-              onClick={() => setIsEventosModalOpen(true)}
-              className="group"
-            >
-              <div className="bg-card border-2 rounded-xl p-6 shadow-lg hover:shadow-xl transition-all hover:scale-105 active:scale-95">
-                <Calendar className="h-10 w-10 mb-3 mx-auto text-primary" />
-                <p className="text-center font-semibold text-lg">Eventos</p>
-                <p className="text-center text-xs text-muted-foreground mt-1">
-                  Confira a agenda
-                </p>
-              </div>
-            </button>
+            {/* Eventos - Apenas se tiver feature EVENTOS (plano BASIC+) */}
+            {hasEventos && (
+              <button
+                onClick={() => setIsEventosModalOpen(true)}
+                className="group"
+              >
+                <div className="bg-card border-2 rounded-xl p-6 shadow-lg hover:shadow-xl transition-all hover:scale-105 active:scale-95">
+                  <Calendar className="h-10 w-10 mb-3 mx-auto text-primary" />
+                  <p className="text-center font-semibold text-lg">Eventos</p>
+                  <p className="text-center text-xs text-muted-foreground mt-1">
+                    Confira a agenda
+                  </p>
+                </div>
+              </button>
+            )}
           </div>
         </div>
       </div>

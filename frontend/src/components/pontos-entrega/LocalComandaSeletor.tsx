@@ -12,6 +12,8 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { logger } from '@/lib/logger';
+import { usePlanFeatures, Feature } from '@/hooks/usePlanFeatures';
+import { cn } from '@/lib/utils';
 
 interface LocalComandaSeletorProps {
   onSelectMesa: (mesaId: string) => void;
@@ -34,6 +36,10 @@ export const LocalComandaSeletor = ({
   const [pontos, setPontos] = useState<PontoEntrega[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<string>(tipoSelecionado);
+  const { hasFeature, loading: loadingFeatures } = usePlanFeatures();
+  
+  // Verifica se o tenant tem a feature PONTOS_ENTREGA (comanda avulsa)
+  const hasPontosEntrega = hasFeature(Feature.PONTOS_ENTREGA);
 
   useEffect(() => {
     loadData();
@@ -100,20 +106,24 @@ export const LocalComandaSeletor = ({
           Escolha o Local de Retirada
         </CardTitle>
         <CardDescription>
-          Selecione uma mesa disponível ou mantenha comanda avulsa
+          {hasPontosEntrega 
+            ? "Selecione uma mesa disponível ou escolha comanda avulsa" 
+            : "Selecione uma mesa disponível para fazer seu pedido"}
         </CardDescription>
       </CardHeader>
       <CardContent>
         <Tabs value={activeTab} onValueChange={handleTabChange}>
-          <TabsList className="grid w-full grid-cols-2">
+          <TabsList className={cn("grid w-full", hasPontosEntrega ? "grid-cols-2" : "grid-cols-1")}>
             <TabsTrigger value="mesa" className="flex items-center gap-2">
               <UtensilsCrossed className="w-4 h-4" />
               Mesa
             </TabsTrigger>
-            <TabsTrigger value="avulsa" className="flex items-center gap-2">
-              <Users className="w-4 h-4" />
-              Comanda Avulsa
-            </TabsTrigger>
+            {hasPontosEntrega && (
+              <TabsTrigger value="avulsa" className="flex items-center gap-2">
+                <Users className="w-4 h-4" />
+                Comanda Avulsa
+              </TabsTrigger>
+            )}
           </TabsList>
 
           {/* Tab: Escolher Mesa */}
