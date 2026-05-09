@@ -9,7 +9,7 @@ import { PlusCircle, Download, Printer } from "lucide-react";
 import { DataTable } from "@/components/shared/DataTable";
 import { createColumns } from "./columns"; 
 import { getAllEventos } from "@/services/eventoService";
-import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { usePlanFeatures, invalidatePlanFeaturesCache } from '@/hooks/usePlanFeatures';
 import { PlanUsageBanner } from '@/components/plan/PlanUsageBanner';
 import { toast } from "sonner";
 import EventoDeleteAlert from "@/components/eventos/EventoDeleteAlert";
@@ -41,6 +41,8 @@ export default function AgendaEventosClientPage() {
   };
 
   useEffect(() => {
+    // Invalidar cache para garantir dados frescos do plano
+    invalidatePlanFeaturesCache();
     loadEventos();
   }, []);
 
