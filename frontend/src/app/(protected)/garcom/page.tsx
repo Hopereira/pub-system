@@ -26,6 +26,10 @@ export default function GarcomPage() {
       // Recarregar pedidos quando um novo ficar pronto
       carregarDados();
     },
+    onItemEntregue: () => {
+      // Recarregar pedidos quando um item for entregue
+      carregarDados();
+    },
   });
 
   useEffect(() => {

@@ -74,16 +74,35 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
     }
   }, [ambienteId, isConnected]);
 
-  // Recarrega dados quando recebe novo pedido via WebSocket
+  // Recarrega dados quando recebe atualização via WebSocket
   useEffect(() => {
     if (novoPedidoRecebido) {
       // Atualiza estado diretamente (sem depender do cache)
       setPedidos(prev => {
         const existe = prev.find(p => p.id === novoPedidoRecebido.id);
         if (existe) {
-          return prev.map(p => p.id === novoPedidoRecebido.id ? novoPedidoRecebido : p);
+          // Atualiza o pedido existente
+          const atualizado = prev.map(p => p.id === novoPedidoRecebido.id ? novoPedidoRecebido : p);
+          // Filtra pedidos que não têm mais itens visíveis na cozinha
+          return atualizado.filter(p => 
+            p.itens?.some(item => 
+              item.status === PedidoStatus.FEITO ||
+              item.status === PedidoStatus.EM_PREPARO ||
+              item.status === PedidoStatus.QUASE_PRONTO ||
+              item.status === PedidoStatus.PRONTO ||
+              item.status === PedidoStatus.DEIXADO_NO_AMBIENTE
+            )
+          );
         }
-        return [novoPedidoRecebido, ...prev];
+        // Novo pedido - só adiciona se tiver itens visíveis
+        const temItensVisiveis = novoPedidoRecebido.itens?.some(item => 
+          item.status === PedidoStatus.FEITO ||
+          item.status === PedidoStatus.EM_PREPARO ||
+          item.status === PedidoStatus.QUASE_PRONTO ||
+          item.status === PedidoStatus.PRONTO ||
+          item.status === PedidoStatus.DEIXADO_NO_AMBIENTE
+        );
+        return temItensVisiveis ? [novoPedidoRecebido, ...prev] : prev;
       });
       // Re-fetch em background para consistência total
       fetchDados();
