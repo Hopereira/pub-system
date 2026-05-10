@@ -38,6 +38,25 @@ export function calcularMinutosDiff(
 // ─── garcom que entregou ─────────────────────────────────────────────────────
 
 /**
+ * Retorna o modo de entrega do pedido:
+ * - 'garcom': entregue por garçom (garcomEntrega ou entreguePor preenchido)
+ * - 'retirada': cliente retirou diretamente no ambiente
+ * - 'desconhecido': sem informação
+ */
+export function getModoEntrega(pedido: Pedido): 'garcom' | 'retirada' | 'desconhecido' {
+  const itemComGarcom = pedido.itens?.find(
+    (i: ItemPedido) => i.garcomEntrega?.nome,
+  );
+  if (itemComGarcom) return 'garcom';
+  if ((pedido as any).entreguePor?.nome) return 'garcom';
+  const itemRetirado = pedido.itens?.find(
+    (i: ItemPedido) => i.ambienteRetirada?.nome,
+  );
+  if (itemRetirado) return 'retirada';
+  return 'desconhecido';
+}
+
+/**
  * Retorna o nome do garçom que entregou o pedido.
  * Prioridade: item.garcomEntrega > pedido.entreguePor > pedido.criadoPor
  */
@@ -51,9 +70,17 @@ export function getGarcomEntregaLabel(pedido: Pedido): string {
   }
   // 2. campo pedido-level (entreguePor)
   if ((pedido as any).entreguePor?.nome) return (pedido as any).entreguePor.nome;
-  // 3. fallback: quem criou o pedido (garçom que fez o lançamento)
+  // 3. fallback: quem criou o pedido (garçom responsável pelo lançamento)
   if (pedido.criadoPor?.nome) return pedido.criadoPor.nome;
   return 'Não registrado';
+}
+
+/**
+ * Retorna label do local de retirada quando o cliente retirou diretamente.
+ */
+export function getAmbienteRetiradaLabel(pedido: Pedido): string | null {
+  const item = pedido.itens?.find((i: ItemPedido) => i.ambienteRetirada?.nome);
+  return item?.ambienteRetirada?.nome ?? null;
 }
 
 // ─── garcom que criou ────────────────────────────────────────────────────────
