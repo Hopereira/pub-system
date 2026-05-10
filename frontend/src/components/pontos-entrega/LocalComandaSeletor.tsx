@@ -12,7 +12,6 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { logger } from '@/lib/logger';
-import { usePlanFeatures, Feature } from '@/hooks/usePlanFeatures';
 import { cn } from '@/lib/utils';
 
 interface LocalComandaSeletorProps {
@@ -36,10 +35,9 @@ export const LocalComandaSeletor = ({
   const [pontos, setPontos] = useState<PontoEntrega[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<string>(tipoSelecionado);
-  const { hasFeature, loading: loadingFeatures } = usePlanFeatures();
-  
-  // Verifica se o tenant tem a feature PONTOS_ENTREGA (comanda avulsa)
-  const hasPontosEntrega = hasFeature(Feature.PONTOS_ENTREGA);
+  // Deriva do dado público: se o tenant configurou pontos de entrega, a lista virá
+  // preenchida via endpoint público — sem precisar de GET /plan/features (requer JWT).
+  const hasPontosEntrega = pontos.length > 0;
 
   useEffect(() => {
     loadData();
