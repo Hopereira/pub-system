@@ -284,12 +284,14 @@ export default function LandingPage() {
               Começar Gratuitamente
               <ArrowRight className="h-5 w-5" />
             </Link>
-            <Link 
-              href="/login"
+            <a 
+              href="https://pub-demo.pubsystem.com.br/t/pub-demo/login"
+              target="_blank"
+              rel="noopener noreferrer"
               className="px-8 py-4 border border-gray-600 hover:border-gray-500 rounded-xl transition flex items-center gap-2"
             >
               Ver Demonstração
-            </Link>
+            </a>
           </div>
           <p className="text-sm text-gray-500 mt-6">
             ✓ Sem cartão de crédito &nbsp; ✓ Setup em 5 minutos &nbsp; ✓ Suporte incluído
@@ -453,7 +455,7 @@ export default function LandingPage() {
               <ul className={`space-y-2 text-sm ${themeClasses.textMuted}`}>
                 <li><a href="#features" className="hover:text-white">Recursos</a></li>
                 <li><a href="#pricing" className="hover:text-white">Planos</a></li>
-                <li><a href="https://pub-demo.pubsystem.com.br/" target="_blank" rel="noopener noreferrer" className="hover:text-white">Demonstração</a></li>
+                <li><a href="https://pub-demo.pubsystem.com.br/t/pub-demo/login" target="_blank" rel="noopener noreferrer" className="hover:text-white">Demonstração</a></li>
               </ul>
             </div>
             <div>
