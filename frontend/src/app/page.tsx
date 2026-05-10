@@ -453,22 +453,22 @@ export default function LandingPage() {
               <ul className={`space-y-2 text-sm ${themeClasses.textMuted}`}>
                 <li><a href="#features" className="hover:text-white">Recursos</a></li>
                 <li><a href="#pricing" className="hover:text-white">Planos</a></li>
-                <li><Link href="/login" className="hover:text-white">Demonstração</Link></li>
+                <li><a href="https://pub-demo.pubsystem.com.br/" target="_blank" rel="noopener noreferrer" className="hover:text-white">Demonstração</a></li>
               </ul>
             </div>
             <div>
               <h4 className="font-semibold mb-4">Suporte</h4>
               <ul className={`space-y-2 text-sm ${themeClasses.textMuted}`}>
-                <li><a href="#" className="hover:text-white">Central de Ajuda</a></li>
-                <li><a href="#" className="hover:text-white">Documentação</a></li>
-                <li><a href="#" className="hover:text-white">Contato</a></li>
+                <li><Link href="/ajuda" className="hover:text-white">Central de Ajuda</Link></li>
+                <li><Link href="/documentacao" className="hover:text-white">Documentação</Link></li>
+                <li><Link href="/ajuda#contato" className="hover:text-white">Contato</Link></li>
               </ul>
             </div>
             <div>
               <h4 className="font-semibold mb-4">Legal</h4>
               <ul className={`space-y-2 text-sm ${themeClasses.textMuted}`}>
-                <li><a href="#" className="hover:text-white">Termos de Uso</a></li>
-                <li><a href="#" className="hover:text-white">Privacidade</a></li>
+                <li><Link href="/termos-de-uso" className="hover:text-white">Termos de Uso</Link></li>
+                <li><Link href="/politica-de-privacidade" className="hover:text-white">Privacidade</Link></li>
               </ul>
             </div>
           </div>
