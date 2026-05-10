@@ -24,6 +24,7 @@ import { AmbienteModule } from '../ambiente/ambiente.module';
 import { FuncionarioModule } from '../funcionario/funcionario.module';
 import { ComandaModule } from '../comanda/comanda.module';
 import { TurnoModule } from '../turno/turno.module';
+import { AuthModule } from '../../auth/auth.module';
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { TurnoModule } from '../turno/turno.module';
     FuncionarioModule,
     forwardRef(() => ComandaModule),
     TurnoModule,
+    AuthModule,
   ],
   controllers: [PedidoController, PedidoAnalyticsController],
   providers: [

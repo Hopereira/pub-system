@@ -9,6 +9,7 @@ import { MovimentacaoCaixa } from './entities/movimentacao-caixa.entity';
 import { TurnoFuncionario } from '../turno/entities/turno-funcionario.entity';
 import { PedidoModule } from '../pedido/pedido.module';
 import { TurnoModule } from '../turno/turno.module';
+import { AuthModule } from '../../auth/auth.module';
 import {
   AberturaCaixaRepository,
   FechamentoCaixaRepository,
@@ -27,6 +28,7 @@ import {
     ]),
     PedidoModule,
     TurnoModule,
+    AuthModule,
   ],
   controllers: [CaixaController],
   providers: [

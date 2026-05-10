@@ -6,12 +6,18 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan } from 'typeorm';
+import { Repository, LessThan, IsNull } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
+import { TurnoFuncionario } from '../modulos/turno/entities/turno-funcionario.entity';
 import { normalizeCargo } from '../modulos/funcionario/enums/cargo.enum';
+import {
+  isOperationalCargo,
+  isEmployeeSessionExpired,
+  SESSION_EXPIRED_CODE,
+} from './helpers/employee-session.helper';
 import * as crypto from 'crypto';
 
 /**
@@ -27,6 +33,8 @@ export class RefreshTokenService {
   constructor(
     @InjectRepository(RefreshToken)
     private readonly refreshTokenRepository: Repository<RefreshToken>,
+    @InjectRepository(TurnoFuncionario)
+    private readonly turnoFuncionarioRepository: Repository<TurnoFuncionario>,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
   ) {}
@@ -113,6 +121,31 @@ export class RefreshTokenService {
     tenantId?: string,
   ): Promise<{ access_token: string; refresh_token?: string; tenant_id?: string }> {
     const refreshToken = await this.validateRefreshToken(token, tenantId);
+
+    // Verifica política de sessão operacional de 8h
+    const cargo = normalizeCargo(refreshToken.funcionario.cargo);
+    if (isOperationalCargo(cargo)) {
+      const turnoAtivo = await this.turnoFuncionarioRepository.findOne({
+        where: {
+          funcionarioId: refreshToken.funcionario.id,
+          ativo: true,
+          checkOut: IsNull(),
+          ...(refreshToken.tenantId ? { tenantId: refreshToken.tenantId } : {}),
+        } as any,
+        select: ['id', 'checkIn'],
+      });
+
+      if (turnoAtivo && isEmployeeSessionExpired(turnoAtivo.checkIn)) {
+        this.logger.warn(
+          `🔒 Refresh bloqueado — sessão operacional expirada | funcionario=${refreshToken.funcionario.id} | cargo=${cargo} | checkIn=${turnoAtivo.checkIn.toISOString()}`,
+        );
+        throw new UnauthorizedException({
+          statusCode: 401,
+          message: 'Sessão expirada. Faça login novamente.',
+          code: SESSION_EXPIRED_CODE,
+        });
+      }
+    }
 
     const payload = {
       sub: refreshToken.funcionario.id,

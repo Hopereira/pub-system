@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PedidoController } from './pedido.controller';
 import { PedidoService } from './pedido.service';
+import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 
 describe('PedidoController', () => {
   let controller: PedidoController;
@@ -18,7 +19,10 @@ describe('PedidoController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PedidoController],
       providers: [{ provide: PedidoService, useValue: mockPedidoService }],
-    }).compile();
+    })
+      .overrideGuard(EmployeeSessionGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     controller = module.get<PedidoController>(PedidoController);
   });

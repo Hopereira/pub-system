@@ -23,6 +23,8 @@ import { ClienteRepository } from '../cliente/cliente.repository';
 import { PaginaEventoModule } from '../pagina-evento/pagina-evento.module';
 import { EventoModule } from '../evento/evento.module';
 import { PontoEntregaModule } from '../ponto-entrega/ponto-entrega.module';
+import { TurnoFuncionario } from '../turno/entities/turno-funcionario.entity';
+import { AuthModule } from '../../auth/auth.module';
 
 @Module({
   imports: [
@@ -36,12 +38,14 @@ import { PontoEntregaModule } from '../ponto-entrega/ponto-entrega.module';
       ItemPedido,
       PontoEntrega,
       ComandaAgregado,
+      TurnoFuncionario,
     ]),
     forwardRef(() => PedidoModule),
     forwardRef(() => EventoModule),
     PaginaEventoModule,
     PontoEntregaModule,
     CaixaModule,
+    AuthModule,
   ],
   controllers: [ComandaController],
   providers: [

@@ -13,12 +13,14 @@ import { RefreshTokenCleanupService } from './refresh-token-cleanup.service';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { PasswordReset } from './entities/password-reset.entity';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
+import { TurnoFuncionario } from '../modulos/turno/entities/turno-funcionario.entity';
 import { PasswordResetService } from './password-reset.service';
 import { PasswordResetController } from './password-reset.controller';
+import { EmployeeSessionGuard } from './guards/employee-session.guard';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([RefreshToken, PasswordReset, Funcionario]),
+    TypeOrmModule.forFeature([RefreshToken, PasswordReset, Funcionario, TurnoFuncionario]),
     FuncionarioModule,
     PassportModule,
     JwtModule.registerAsync({
@@ -30,8 +32,8 @@ import { PasswordResetController } from './password-reset.controller';
       }),
     }),
   ],
-  providers: [AuthService, RefreshTokenService, RefreshTokenCleanupService, PasswordResetService, JwtStrategy],
+  providers: [AuthService, RefreshTokenService, RefreshTokenCleanupService, PasswordResetService, JwtStrategy, EmployeeSessionGuard],
   controllers: [AuthController, CreateSuperAdminController, PasswordResetController],
-  exports: [AuthService, RefreshTokenService, PasswordResetService],
+  exports: [AuthService, RefreshTokenService, PasswordResetService, EmployeeSessionGuard],
 })
 export class AuthModule {}

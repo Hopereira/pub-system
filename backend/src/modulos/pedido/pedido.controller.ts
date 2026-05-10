@@ -16,6 +16,7 @@ import { CreatePedidoGarcomDto } from './dto/create-pedido-garcom.dto';
 import { UpdatePedidoDto } from './dto/update-pedido.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
+import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { Cargo } from 'src/modulos/funcionario/enums/cargo.enum';
 import {
@@ -35,6 +36,7 @@ import { RetirarItemDto } from './dto/retirar-item.dto';
 
 @ApiTags('Pedidos')
 @Controller('pedidos')
+@UseGuards(EmployeeSessionGuard)
 export class PedidoController {
   constructor(private readonly pedidoService: PedidoService) {}
 

@@ -19,6 +19,7 @@ import { CreateVendaDto } from './dto/create-venda.dto';
 import { CreateSuprimentoDto } from './dto/create-suprimento.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
+import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { Cargo } from '../funcionario/enums/cargo.enum';
@@ -26,7 +27,7 @@ import { Cargo } from '../funcionario/enums/cargo.enum';
 @ApiTags('Caixa')
 @ApiBearerAuth()
 @Controller('caixa')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, EmployeeSessionGuard)
 @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA)
 export class CaixaController {
   constructor(private readonly caixaService: CaixaService) {}
