@@ -35,7 +35,10 @@ export const createColumns = ({ onEdit, onDelete, onUpload, onShowQrCode, onStat
     cell: ({ row }) => {
       const evento = row.original;
       return (
-        <div className="w-24 h-16 bg-muted rounded-md flex items-center justify-center">
+        <div
+          {...(row.index === 0 ? { 'data-help-id': 'agenda-eventos-imagem' } : {})}
+          className="w-24 h-16 bg-muted rounded-md flex items-center justify-center"
+        >
           {evento.urlImagem ? (
             <Image src={evento.urlImagem} alt={evento.titulo} width={96} height={64} className="object-cover h-16 w-24 rounded-md" />
           ) : (
@@ -54,7 +57,11 @@ export const createColumns = ({ onEdit, onDelete, onUpload, onShowQrCode, onStat
     header: "Data do Evento",
     cell: ({ row }) => {
       const data = new Date(row.getValue("dataEvento"));
-      return <div>{format(data, "dd/MM/yyyy 'às' HH:mm'h'", { locale: ptBR })}</div>;
+      return (
+        <div {...(row.index === 0 ? { 'data-help-id': 'agenda-eventos-data' } : {})}>
+          {format(data, "dd/MM/yyyy 'às' HH:mm'h'", { locale: ptBR })}
+        </div>
+      );
     },
   },
   {
@@ -62,7 +69,11 @@ export const createColumns = ({ onEdit, onDelete, onUpload, onShowQrCode, onStat
     header: "Valor",
     cell: ({ row }) => {
         const valor = parseFloat(row.getValue("valor"));
-        return <div>{valor > 0 ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(valor) : 'Gratuito'}</div>;
+        return (
+          <div {...(row.index === 0 ? { 'data-help-id': 'agenda-eventos-valor' } : {})}>
+            {valor > 0 ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(valor) : 'Gratuito'}
+          </div>
+        );
     },
   },
   {
@@ -86,7 +97,10 @@ export const createColumns = ({ onEdit, onDelete, onUpload, onShowQrCode, onStat
       };
 
       return (
-        <div className="flex items-center space-x-2">
+        <div
+          {...(row.index === 0 ? { 'data-help-id': 'agenda-eventos-status' } : {})}
+          className="flex items-center space-x-2"
+        >
           {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
           <Switch
             checked={evento.ativo}
@@ -106,7 +120,11 @@ export const createColumns = ({ onEdit, onDelete, onUpload, onShowQrCode, onStat
         <div className="text-right">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="h-8 w-8 p-0">
+              <Button
+                {...(row.index === 0 ? { 'data-help-id': 'agenda-eventos-acoes' } : {})}
+                variant="ghost"
+                className="h-8 w-8 p-0"
+              >
                 <span className="sr-only">Abrir menu</span>
                 <MoreHorizontal className="h-4 w-4" />
               </Button>
@@ -114,23 +132,24 @@ export const createColumns = ({ onEdit, onDelete, onUpload, onShowQrCode, onStat
             <DropdownMenuContent align="end">
               <DropdownMenuLabel>Ações</DropdownMenuLabel>
               
-              <DropdownMenuItem onClick={() => onShowQrCode(evento)}>
+              <DropdownMenuItem data-help-id="agenda-eventos-acao-qr" onClick={() => onShowQrCode(evento)}>
                 <QrCode className="mr-2 h-4 w-4" />
                 Ver QR Code
               </DropdownMenuItem>
 
               <DropdownMenuSeparator />
 
-              <DropdownMenuItem onClick={() => onEdit(evento)}>
+              <DropdownMenuItem data-help-id="agenda-eventos-acao-editar" onClick={() => onEdit(evento)}>
                 <Edit className="mr-2 h-4 w-4" />
                 Editar Dados
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onUpload(evento)}>
+              <DropdownMenuItem data-help-id="agenda-eventos-acao-upload" onClick={() => onUpload(evento)}>
                 <Upload className="mr-2 h-4 w-4" />
                 Enviar Imagem
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem 
+              <DropdownMenuItem
+                data-help-id="agenda-eventos-acao-excluir"
                 className="text-red-500 focus:text-red-500"
                 onClick={() => onDelete(evento)}
               >

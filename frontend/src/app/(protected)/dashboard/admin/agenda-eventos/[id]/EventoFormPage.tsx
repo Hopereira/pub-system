@@ -140,7 +140,7 @@ export default function EventoFormPage({ eventoId }: EventoFormPageProps) {
   }
 
   return (
-    <Card className="max-w-3xl mx-auto my-6">
+    <Card data-help-id="agenda-eventos-form" className="max-w-3xl mx-auto my-6">
       <CardHeader>
         <CardTitle>{isEditMode ? 'Editar Evento' : 'Criar Novo Evento'}</CardTitle>
         <CardDescription>
@@ -152,9 +152,14 @@ export default function EventoFormPage({ eventoId }: EventoFormPageProps) {
           <CardContent className="space-y-6">
             
             {/* ✅ 2. CAMPOS DO FORMULÁRIO RESTAURADOS */}
-            <FormField control={form.control} name="titulo" render={({ field }) => ( <FormItem><FormLabel>Título do Evento</FormLabel><FormControl><Input {...field} /></FormControl><FormMessage /></FormItem> )}/>
-            <FormField control={form.control} name="descricao" render={({ field }) => ( <FormItem><FormLabel>Descrição</FormLabel><FormControl><Textarea className="resize-none" {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem> )}/>
+            <div data-help-id="agenda-eventos-form-titulo">
+              <FormField control={form.control} name="titulo" render={({ field }) => ( <FormItem><FormLabel>Título do Evento</FormLabel><FormControl><Input {...field} /></FormControl><FormMessage /></FormItem> )}/>
+            </div>
+            <div data-help-id="agenda-eventos-form-descricao">
+              <FormField control={form.control} name="descricao" render={({ field }) => ( <FormItem><FormLabel>Descrição</FormLabel><FormControl><Textarea className="resize-none" {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem> )}/>
+            </div>
 
+            <div data-help-id="agenda-eventos-form-tema">
             <FormField
               control={form.control}
               name="paginaEventoId"
@@ -180,22 +185,27 @@ export default function EventoFormPage({ eventoId }: EventoFormPageProps) {
                 </FormItem>
               )}
             />
+            </div>
 
+            <div data-help-id="agenda-eventos-form-data">
             <FormField control={form.control} name="dataEvento" render={({ field }) => ( 
                 <FormItem className="flex flex-col"><FormLabel>Data do Evento</FormLabel><Popover><PopoverTrigger asChild><FormControl><Button variant={"outline"} className={cn("w-full pl-3 text-left font-normal", !field.value && "text-muted-foreground")}>{field.value ? ( format(field.value, "PPP", { locale: ptBR }) ) : ( <span>Escolha uma data</span> )}<CalendarIcon className="ml-auto h-4 w-4 opacity-50" /></Button></FormControl></PopoverTrigger><PopoverContent className="w-auto p-0" align="start"><Calendar mode="single" selected={field.value} onSelect={field.onChange} initialFocus /></PopoverContent></Popover><FormMessage /></FormItem> 
             )}/>
+            </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div data-help-id="agenda-eventos-form-hora" className="grid grid-cols-2 gap-4">
               <FormField control={form.control} name="hora" render={({ field }) => ( <FormItem><FormLabel>Hora</FormLabel><FormControl><Input type="number" min="0" max="23" {...field} /></FormControl><FormMessage /></FormItem> )}/>
               <FormField control={form.control} name="minuto" render={({ field }) => ( <FormItem><FormLabel>Minuto</FormLabel><FormControl><Input type="number" min="0" max="59" {...field} /></FormControl><FormMessage /></FormItem> )}/>
             </div>
             
-            <FormField control={form.control} name="valor" render={({ field }) => ( <FormItem><FormLabel>Valor da Entrada/Couvert Artístico (R$)</FormLabel><FormControl><Input type="number" step="0.01" {...field} placeholder="0.00" /></FormControl><p className="text-sm text-muted-foreground">Valor cobrado por pessoa ao entrar no evento. Deixe 0 para entrada gratuita.</p><FormMessage /></FormItem> )}/>
+            <div data-help-id="agenda-eventos-form-valor">
+              <FormField control={form.control} name="valor" render={({ field }) => ( <FormItem><FormLabel>Valor da Entrada/Couvert Artístico (R$)</FormLabel><FormControl><Input type="number" step="0.01" {...field} placeholder="0.00" /></FormControl><p className="text-sm text-muted-foreground">Valor cobrado por pessoa ao entrar no evento. Deixe 0 para entrada gratuita.</p><FormMessage /></FormItem> )}/>
+            </div>
 
           </CardContent>
           <CardFooter className="border-t px-6 py-4 flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => router.push('/dashboard/admin/agenda-eventos')}>Cancelar</Button>
-            <Button type="submit" disabled={form.formState.isSubmitting}>
+            <Button data-help-id="agenda-eventos-form-criar" type="submit" disabled={form.formState.isSubmitting}>
               {form.formState.isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {isEditMode ? 'Salvar Alterações' : 'Criar Evento'}
             </Button>

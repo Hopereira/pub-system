@@ -110,7 +110,7 @@ export default function AgendaEventosClientPage() {
               Aponte a câmara para este código para aceder à página de entrada com cobrança.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex justify-center p-8 bg-white" ref={qrCodeRef}>
+          <div data-help-id="agenda-eventos-qr-modal" className="flex justify-center p-8 bg-white" ref={qrCodeRef}>
             <QRCodeCanvas
               value={qrCodeUrl} // Usa a URL corrigida
               size={256}
@@ -128,17 +128,17 @@ export default function AgendaEventosClientPage() {
             </a>
           </div>
           <DialogFooter className="print:hidden pt-4">
-            <Button variant="outline" onClick={handlePrintQrCode}>
+            <Button data-help-id="agenda-eventos-qr-imprimir" variant="outline" onClick={handlePrintQrCode}>
               <Printer className="mr-2 h-4 w-4" /> Imprimir
             </Button>
-            <Button onClick={handleDownloadQrCode}>
+            <Button data-help-id="agenda-eventos-qr-baixar" onClick={handleDownloadQrCode}>
               <Download className="mr-2 h-4 w-4" /> Baixar
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
       
-      <div className="rounded-md border bg-card">
+      <div data-help-id="agenda-eventos-lista" className="rounded-md border bg-card">
         <div className="p-4 flex justify-between items-center">
           <div className="flex-1 mr-4">
             <PlanUsageBanner
@@ -150,6 +150,7 @@ export default function AgendaEventosClientPage() {
             />
           </div>
           <Button
+            data-help-id="agenda-eventos-adicionar"
             onClick={() => router.push('/dashboard/admin/agenda-eventos/novo')}
             disabled={!planLoading && getLimit('maxEventos') !== -1 && getLimit('maxEventos') !== 0 && eventos.length >= getLimit('maxEventos')}
           >
