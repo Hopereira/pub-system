@@ -10,7 +10,7 @@ import {
     Home, Users, UtensilsCrossed, BookOpen, ClipboardList, BarChart2,
     Settings, Building2, DoorOpen, ChefHat, Landmark, Presentation,
     Calendar, MapPin, Package, Map, QrCode, Search, Receipt, Calculator, User,
-    Crown, Shield, Lock // Ícones para Super Admin e features premium
+    Crown, Shield, Lock, Link2, Download, ImageIcon // Ícones para Super Admin e features premium
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
@@ -133,7 +133,10 @@ const baseNavLinks: NavLink[] = [
   
   { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN'], feature: Feature.CARDAPIO_DIGITAL },
   { href: '/dashboard/admin/empresa', label: 'Empresa', icon: Building2, roles: ['ADMIN'] },
-  
+  { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'] },
+  { href: '/dashboard/admin/configuracoes/backup', label: 'Backup / Exportação', icon: Download, roles: ['ADMIN'] },
+  { href: '/dashboard/admin/configuracoes/midias', label: 'Mídias e Fotos', icon: ImageIcon, roles: ['ADMIN'] },
+
   // --- Features PRO+ (Analytics, Relatórios Avançados) ---
   { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN'], feature: Feature.ANALYTICS, premium: true },
   

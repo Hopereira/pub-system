@@ -33,7 +33,7 @@ export default function TermosDeUsoPage() {
               <h2 className="text-xl font-semibold text-gray-900 mb-3">1. Aceitação dos Termos</h2>
               <p>
                 Ao acessar ou utilizar a plataforma <strong>Pub System</strong> (&ldquo;Serviço&rdquo;), operada por
-                <strong> Pub System Tecnologia Ltda.</strong>, você concorda em cumprir e ficar vinculado a estes
+                <strong> Hebert de Oliveira Pereira.</strong>, você concorda em cumprir e ficar vinculado a estes
                 Termos de Uso. Caso não concorde com qualquer parte destes termos, você não está autorizado a
                 utilizar o Serviço.
               </p>
@@ -186,8 +186,9 @@ export default function TermosDeUsoPage() {
                 Para dúvidas sobre estes Termos, entre em contato:
               </p>
               <ul className="list-none pl-0 space-y-1 mt-2">
-                <li><strong>Email:</strong> juridico@pubsystem.com.br</li>
-                <li><strong>Endereço:</strong> São Paulo, SP, Brasil</li>
+                <li><strong>Email:</strong> pereira_hebert@msn.com</li>
+                <li><strong>Endereço:</strong> Petrópolis, RJ, Brasil</li>
+                <li><strong>Cel:</strong> +55 24 998285751</li>
               </ul>
             </section>
 
