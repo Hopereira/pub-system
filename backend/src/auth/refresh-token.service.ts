@@ -11,6 +11,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
+import { normalizeCargo } from '../modulos/funcionario/enums/cargo.enum';
 import * as crypto from 'crypto';
 
 /**
@@ -116,7 +117,7 @@ export class RefreshTokenService {
     const payload = {
       sub: refreshToken.funcionario.id,
       email: refreshToken.funcionario.email,
-      cargo: refreshToken.funcionario.cargo,
+      cargo: normalizeCargo(refreshToken.funcionario.cargo),
       tenantId: refreshToken.tenantId, // Incluir tenantId no JWT
     };
 

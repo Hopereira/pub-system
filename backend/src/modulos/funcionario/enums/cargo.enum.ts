@@ -5,8 +5,21 @@ export enum Cargo {
   CAIXA = 'CAIXA',
   GARCOM = 'GARCOM',
   COZINHEIRO = 'COZINHEIRO',
-  COZINHA = 'COZINHA', // Alias para COZINHEIRO (compatibilidade)
+  COZINHA = 'COZINHA', // Alias legado — banco pode retornar este valor (Fase 4)
   BARTENDER = 'BARTENDER',
+}
+
+/**
+ * Normaliza o cargo do funcionário para o valor oficial.
+ * COZINHA → COZINHEIRO (compatibilidade com registros legados no banco).
+ *
+ * Use esta função SEMPRE que ler cargo do banco ou do JWT.
+ * Fase 5 (futura): após migration que converte COZINHA→COZINHEIRO no banco,
+ * esta função se tornará identidade e poderá ser removida.
+ */
+export function normalizeCargo(cargo: string): Cargo {
+  if (cargo === Cargo.COZINHA) return Cargo.COZINHEIRO;
+  return cargo as Cargo;
 }
 
 /**

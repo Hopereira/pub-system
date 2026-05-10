@@ -1,5 +1,6 @@
 // Roles disponíveis no sistema
-export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'GERENTE' | 'CAIXA' | 'GARCOM' | 'COZINHEIRO' | 'BARTENDER';
+// COZINHA é alias legado de COZINHEIRO — banco pode retornar qualquer um dos dois (Fase 4)
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'GERENTE' | 'CAIXA' | 'GARCOM' | 'COZINHEIRO' | 'COZINHA' | 'BARTENDER';
 
 // Usuário decodificado do JWT
 export interface User {
@@ -29,19 +30,32 @@ export interface LoginResponse {
   access_token: string;
 }
 
+/**
+ * Normaliza o cargo do usuário para o valor oficial.
+ * COZINHA → COZINHEIRO (compatibilidade com registros legados no banco).
+ * O backend já normaliza no JWT, mas esta função garante segurança no frontend
+ * para tokens gerados antes da Fase 4.
+ */
+export const normalizeCargo = (cargo: UserRole): UserRole => {
+  if (cargo === 'COZINHA') return 'COZINHEIRO';
+  return cargo;
+};
+
 // Helper para verificar permissões
 export const hasRole = (user: User | null, roles: UserRole[]): boolean => {
   if (!user) return false;
   // Verifica tanto 'cargo' (backend) quanto 'role' (compatibilidade)
-  const userRole = user.cargo || user.role;
+  const rawRole = user.cargo || user.role;
+  const userRole = normalizeCargo(rawRole);
   // SUPER_ADMIN tem acesso a TUDO
   if (userRole === 'SUPER_ADMIN') return true;
-  return roles.includes(userRole);
+  // Normaliza também os roles esperados para comparação uniforme
+  return roles.some((r) => normalizeCargo(r) === userRole);
 };
 
 // Helper para verificar se é role de preparo
 export const isPreparoRole = (user: User | null): boolean => {
-  return hasRole(user, ['COZINHEIRO', 'BARTENDER']);
+  return hasRole(user, ['COZINHEIRO', 'COZINHA', 'BARTENDER']);
 };
 
 // Helper para verificar se é role gerencial

@@ -6,6 +6,7 @@ import { AuditService } from '../modulos/audit/audit.service';
 import { AuditAction } from '../modulos/audit/entities/audit-log.entity';
 import { TenantResolverService } from '../common/tenant/tenant-resolver.service';
 import { TenantContextService } from '../common/tenant/tenant-context.service';
+import { normalizeCargo } from '../modulos/funcionario/enums/cargo.enum';
 import * as bcrypt from 'bcrypt';
 
 /**
@@ -151,13 +152,14 @@ export class AuthService {
    * tenantId é OBRIGATÓRIO para tenants normais, null para SUPER_ADMIN (escopo plataforma).
    */
   async login(user: any, tenantId: string | null, ipAddress: string, userAgent?: string) {
+    const cargoNormalizado = normalizeCargo(user.cargo);
     const payload = {
       id: user.id,
       sub: user.id,
       email: user.email,
       nome: user.nome,
-      cargo: user.cargo,
-      role: user.cargo,
+      cargo: cargoNormalizado,
+      role: cargoNormalizado,
       ambienteId: user.ambienteId,
       tenantId: tenantId || null,
     };
@@ -198,7 +200,7 @@ export class AuthService {
         id: user.id,
         nome: user.nome,
         email: user.email,
-        cargo: user.cargo,
+        cargo: cargoNormalizado,
       },
     };
   }

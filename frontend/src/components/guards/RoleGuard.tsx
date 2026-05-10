@@ -73,6 +73,7 @@ export const RoleGuard = ({
         case 'CAIXA':
           return '/caixa';
         case 'COZINHEIRO':
+        case 'COZINHA':
         case 'BARTENDER':
           return '/cozinha';
         default:
