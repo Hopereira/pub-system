@@ -218,5 +218,31 @@ Após consolidação completa:
 ---
 
 **Plano criado em:** 2026-05-09  
-**Próxima revisão:** Após Fase B (investigação no banco)
+**Última atualização:** 2026-05-09 (Fase 3C concluída)
+
+---
+
+## ✅ STATUS DAS FASES — ATUALIZADO (2026-05-09)
+
+| Fase | Descrição | Status | Data |
+|------|-----------|--------|------|
+| **3A** | Congelar pastas antigas + READMEs | ✅ Concluída | 2026-05-09 |
+| **3B** | Comparar repositório × banco de produção | ✅ Concluída | 2026-05-09 |
+| **3C** | Resolver duplicatas | ✅ Concluída | 2026-05-09 |
+| **3D** | Arquivar pastas congeladas | ⏳ Pendente | — |
+| **3E** | Limpeza final e validação | ⏳ Pendente | — |
+
+### Resultado das Fases 3A–3C
+
+- ✅ `database/migrations/` é a **única pasta oficial ativa**
+- ✅ **13 migrations** na pasta oficial = **13 migrations** no banco de produção
+- ✅ **0 duplicatas** detectadas pelo `migration:check`
+- ✅ **3 orphans** recuperadas do git history e adicionadas à pasta oficial
+- ✅ Duplicata `1760100000000` arquivada em `migrations_backup/resolved-duplicates/`
+- ✅ Backend build: exit 0
+
+### Próxima Fase (3D) — Arquivar Pastas Congeladas
+
+39 arquivos em pastas congeladas, **nenhum aplicado em produção**.  
+Ação futura: mover para subpasta `archived/` dentro de cada pasta congelada.
 

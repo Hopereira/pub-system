@@ -250,12 +250,27 @@ Hashes calculados para verificação de integridade:
 | `migration-registry.md` | Registro completo das 35 migrations | ✅ Completo |
 | `migration-freeze-policy.md` | Política de congelamento | ✅ Completo |
 | `migration-consolidation-plan.md` | Plano de 5 fases | ✅ Completo |
-| `migration-staging-comparison.md` | Dados reais de staging | ⏳ Aguardando coleta |
-| `migration-production-comparison.md` | Dados reais de produção | ⏳ Aguardando coleta |
+| `migration-staging-comparison.md` | Dados reais de staging | ℹ️ Sem staging separado (mesmo banco) |
+| `migration-production-comparison.md` | Dados reais de produção | ✅ Preenchido (13 rows, Fase 3B) |
 
 ---
 
 **Fim do Registro de Migrations - Fase 3B.1**
+
+---
+
+## ✅ Estado Final — Pós Fase 3C (2026-05-09)
+
+| Pasta | Arquivos | Status | Aplicadas no Banco |
+|-------|----------|--------|--------------------|
+| `database/migrations/` | **13** | ✅ OFICIAL | **13/13** |
+| `src/migrations/` | 6 | 🔒 Congelada | 0/6 |
+| `migrations_backup/` | 25 (+2 em resolved-duplicates/) | 🔒 Congelada | 0/25 |
+| `migrations_old/` | 8 | 🔒 Congelada | 0/8 |
+
+**Duplicatas:** 0  
+**Build:** ✅ exit 0  
+**Sincronização banco ↔ repo:** ✅ 100%
 
 ---
 
@@ -266,4 +281,7 @@ Hashes calculados para verificação de integridade:
 | 2026-05-09 | Criação do registro completo | IA |
 | 2026-05-09 | Mapeamento de 35 migrations em 4 pastas | IA |
 | 2026-05-09 | Adicionada seção de hashes MD5 (Fase 3B) | IA |
+| 2026-05-09 | Fase 3B: dados reais do banco (13 migrations) | IA |
+| 2026-05-09 | Fase 3B: 3 orphans recuperadas do git history | IA |
+| 2026-05-09 | Fase 3C: duplicata 1760100000000 arquivada em resolved-duplicates/ | IA |
 
