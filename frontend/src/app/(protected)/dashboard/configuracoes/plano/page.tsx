@@ -280,7 +280,7 @@ export default function PlanUpgradePage() {
       )}
 
       {/* Current Plan Banner */}
-      <div className="bg-gradient-to-r from-purple-600 to-blue-600 rounded-xl p-6 mb-8 text-white">
+      <div data-help-id="plano-resumo-atual" className="bg-gradient-to-r from-purple-600 to-blue-600 rounded-xl p-6 mb-8 text-white">
         <div className="flex items-center justify-between">
           <div>
             <p className="text-purple-200 text-sm mb-1">Seu plano atual</p>
@@ -307,7 +307,7 @@ export default function PlanUpgradePage() {
 
       {/* Billing Toggle */}
       <div className="flex justify-center mb-8">
-        <div className="bg-gray-100 p-1 rounded-lg inline-flex">
+        <div data-help-id="plano-periodicidade" className="bg-gray-100 p-1 rounded-lg inline-flex">
           <button
             onClick={() => setBillingCycle('monthly')}
             className={`px-4 py-2 rounded-md text-sm font-medium transition ${
@@ -346,6 +346,10 @@ export default function PlanUpgradePage() {
           return (
             <div
               key={plan.plano}
+              {...(plan.plano === 'FREE' ? { 'data-help-id': 'plano-card-free' } : {})}
+              {...(plan.plano === 'BASIC' ? { 'data-help-id': 'plano-card-basic' } : {})}
+              {...(plan.plano === 'PRO' ? { 'data-help-id': 'plano-card-pro' } : {})}
+              {...(plan.plano === 'ENTERPRISE' ? { 'data-help-id': 'plano-card-enterprise' } : {})}
               className={`relative bg-white rounded-xl border-2 p-6 transition-all ${
                 isCurrentPlan
                   ? 'border-purple-500 shadow-lg'
@@ -449,6 +453,7 @@ export default function PlanUpgradePage() {
 
               {/* Action Button */}
               <button
+                {...(plan.plano === 'PRO' ? { 'data-help-id': 'plano-acao-assinar' } : {})}
                 onClick={() => handleUpgrade(plan.plano)}
                 disabled={isCurrentPlan || upgrading}
                 className={`w-full py-3 px-4 rounded-lg font-medium transition flex items-center justify-center gap-2 ${
