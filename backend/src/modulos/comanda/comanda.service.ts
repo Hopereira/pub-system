@@ -541,14 +541,17 @@ export class ComandaService {
 
     if (isCpf) {
       // Busca por CPF - retorna a comanda ABERTA mais recente
-      comanda = await this.comandaRepository.rawRepository.findOne({
-        where: {
-          cliente: { cpf: cpfNumeros },
-          status: ComandaStatus.ABERTA,
-        },
-        relations: ['cliente', 'mesa', 'pontoEntrega'],
-        order: { dataAbertura: 'DESC' },
-      });
+      // ⚠️ Não usar findOne({ where: { cliente: { cpf } } }) — TypeORM não faz JOIN
+      //    automático em relações aninhadas; é necessário QueryBuilder explícito.
+      comanda = await this.comandaRepository.rawRepository.manager
+        .createQueryBuilder(Comanda, 'comanda')
+        .leftJoinAndSelect('comanda.cliente', 'cliente')
+        .leftJoinAndSelect('comanda.mesa', 'mesa')
+        .leftJoinAndSelect('comanda.pontoEntrega', 'pontoEntrega')
+        .where('cliente.cpf = :cpf', { cpf: cpfNumeros })
+        .andWhere('comanda.status = :status', { status: ComandaStatus.ABERTA })
+        .orderBy('comanda.dataAbertura', 'DESC')
+        .getOne();
     } else if (isUuid) {
       // Busca por ID da comanda (UUID)
       comanda = await this.comandaRepository.rawRepository.findOne({
