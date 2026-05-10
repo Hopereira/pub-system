@@ -114,9 +114,6 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
         );
         return temItensVisiveis ? [novoPedidoRecebido, ...prev] : prev;
       });
-      
-      // Re-fetch em background para consistência total
-      fetchDados();
     }
   }, [novoPedidoRecebido]);
 

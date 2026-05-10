@@ -438,6 +438,7 @@ export class PedidoService {
       .leftJoinAndSelect('itemPedido.retiradoPorGarcom', 'retiradoPorGarcom')
       .leftJoinAndSelect('itemPedido.garcomEntrega', 'garcomEntrega')
       .leftJoinAndSelect('pedido.criadoPor', 'criadoPor')
+      .leftJoinAndSelect('pedido.entreguePor', 'entreguePor')
       .select([
         'pedido',
         'comanda',
@@ -446,6 +447,9 @@ export class PedidoService {
         'pontoEntrega',
         'itemPedido',
         'itemPedido.tempoEntregaMinutos',
+        'itemPedido.tempoEntregaFinalMinutos',
+        'itemPedido.tempoReacaoMinutos',
+        'itemPedido.tempoPreparoMinutos',
         'itemPedido.entregueEm',
         'itemPedido.prontoEm',
         'itemPedido.retiradoEm',
@@ -458,6 +462,8 @@ export class PedidoService {
         'garcomEntrega.nome',
         'criadoPor.id',
         'criadoPor.nome',
+        'entreguePor.id',
+        'entreguePor.nome',
       ]);
 
     // 🔒 CORREÇÃO: Usar andWhere ao invés de where para NÃO sobrescrever o filtro de tenant
@@ -1198,6 +1204,7 @@ export class PedidoService {
           'comanda.cliente',
           'comanda.pontoEntrega',
           'criadoPor',
+          'entreguePor',
           'itens',
           'itens.produto',
           'itens.produto.ambiente',
