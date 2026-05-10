@@ -4,6 +4,13 @@ import { Pedido } from '@/types/pedido';
 import { logger } from '@/lib/logger';
 import { useSocket } from '@/context/SocketContext';
 
+// Envolve o pedido com um timestamp para garantir que o useEffect re-dispara
+// mesmo quando dois eventos chegam com o mesmo pedidoId em < 3s
+interface PedidoEvento {
+  pedido: Pedido;
+  ts: number;
+}
+
 interface UsePedidosSubscriptionReturn {
   novoPedido: Pedido | null;
   pedidoAtualizado: Pedido | null;
@@ -17,8 +24,8 @@ interface UsePedidosSubscriptionReturn {
  * ✅ OTIMIZADO: Usa SocketContext único ao invés de criar nova conexão
  */
 export const usePedidosSubscription = (): UsePedidosSubscriptionReturn => {
-  const [novoPedido, setNovoPedido] = useState<Pedido | null>(null);
-  const [pedidoAtualizado, setPedidoAtualizado] = useState<Pedido | null>(null);
+  const [novoEvento, setNovoEvento] = useState<PedidoEvento | null>(null);
+  const [atualizadoEvento, setAtualizadoEvento] = useState<PedidoEvento | null>(null);
   
   // ✅ Usa socket compartilhado do contexto
   const { isConnected, subscribe, unsubscribe } = useSocket();
@@ -29,13 +36,7 @@ export const usePedidosSubscription = (): UsePedidosSubscriptionReturn => {
       module: 'usePedidosSubscription',
       data: { pedidoId: pedido.id, itens: pedido.itens?.length },
     });
-    
-    setNovoPedido(pedido);
-    
-    // Limpa após 3 segundos
-    setTimeout(() => {
-      setNovoPedido(null);
-    }, 3000);
+    setNovoEvento({ pedido, ts: Date.now() });
   }, []);
 
   // Handler para pedido atualizado
@@ -44,13 +45,7 @@ export const usePedidosSubscription = (): UsePedidosSubscriptionReturn => {
       module: 'usePedidosSubscription',
       data: { pedidoId: pedido.id },
     });
-    
-    setPedidoAtualizado(pedido);
-    
-    // Limpa após 3 segundos
-    setTimeout(() => {
-      setPedidoAtualizado(null);
-    }, 3000);
+    setAtualizadoEvento({ pedido, ts: Date.now() });
   }, []);
 
   useEffect(() => {
@@ -66,8 +61,8 @@ export const usePedidosSubscription = (): UsePedidosSubscriptionReturn => {
   }, [subscribe, unsubscribe, handleNovoPedido, handlePedidoAtualizado]);
 
   return {
-    novoPedido,
-    pedidoAtualizado,
+    novoPedido: novoEvento?.pedido ?? null,
+    pedidoAtualizado: atualizadoEvento?.pedido ?? null,
     isConnected,
   };
 };

@@ -39,6 +39,7 @@ interface PedidoProntoCardProps {
   onDeixarNoAmbiente: (itemId: string) => void;
   onMarcarEntregue: (itemId: string) => void;
   isDestacado?: boolean;
+  entregandoIds?: Set<string>;
 }
 
 export const PedidoProntoCard = ({
@@ -52,6 +53,7 @@ export const PedidoProntoCard = ({
   onDeixarNoAmbiente,
   onMarcarEntregue,
   isDestacado = false,
+  entregandoIds = new Set(),
 }: PedidoProntoCardProps) => {
   const isMesa = local.tipo === 'MESA';
   const isPontoEntrega = local.tipo === 'PONTO_ENTREGA';
@@ -148,8 +150,9 @@ export const PedidoProntoCard = ({
                     variant="default"
                     size="sm"
                     onClick={() => onMarcarEntregue(item.id)}
-                    className="bg-green-600 hover:bg-green-700 min-w-[40px]"
-                    title="Marcar como entregue"
+                    disabled={entregandoIds.has(item.id)}
+                    className="bg-green-600 hover:bg-green-700 min-w-[40px] disabled:opacity-50"
+                    title={entregandoIds.has(item.id) ? 'Entregando...' : 'Marcar como entregue'}
                   >
                     <CheckCircle className="w-4 h-4" />
                   </Button>

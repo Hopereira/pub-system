@@ -51,6 +51,7 @@ const PedidosProntosPage = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [comandasDestacadas, setComandasDestacadas] = useState<Set<string>>(new Set());
   const timeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
+  const [entregandoIds, setEntregandoIds] = useState<Set<string>>(new Set());
 
   // ✅ CORREÇÃO: Usa SocketContext autenticado (com JWT) ao invés de io() manual sem auth
   const { pedidoAtualizado, novoPedido, isConnected } = usePedidosSubscription();
@@ -166,6 +167,10 @@ const PedidosProntosPage = () => {
       return;
     }
 
+    // Anti-duplo-clique
+    if (entregandoIds.has(itemId)) return;
+    setEntregandoIds(prev => new Set(prev).add(itemId));
+
     try {
       // 1º Passo: RETIRAR (PRONTO → RETIRADO)
       logger.log('🛍️ Retirando item...', {
@@ -187,7 +192,6 @@ const PedidosProntosPage = () => {
           mensagem.toLowerCase().includes('turno') ||
           mensagem.toLowerCase().includes('check-in')
         ) {
-          // ✅ CORREÇÃO: Mensagem clara para garçom sem turno ativo
           toast.error('⏰ Faça check-in antes de retirar pedidos. Acesse a Área do Garçom para iniciar seu turno.');
           return;
         } else {
@@ -216,7 +220,8 @@ const PedidosProntosPage = () => {
       }
       
       toast.success('✅ Item entregue com sucesso!');
-      loadPedidos();
+      // Remove o pedido que contém o item otimisticamente (WS confirma depois)
+      setPedidos(prev => prev.filter(p => !p.itens.some(i => i.id === itemId)));
     } catch (error: any) {
       logger.error('Erro ao entregar item', {
         module: 'PedidosProntosPage',
@@ -224,6 +229,14 @@ const PedidosProntosPage = () => {
       });
       const mensagemErro = error.response?.data?.message || 'Erro ao entregar item';
       toast.error(mensagemErro);
+      // Em caso de erro, recarrega para garantir consistência
+      loadPedidos();
+    } finally {
+      setEntregandoIds(prev => {
+        const next = new Set(prev);
+        next.delete(itemId);
+        return next;
+      });
     }
   };
 
@@ -322,6 +335,7 @@ const PedidosProntosPage = () => {
                 onDeixarNoAmbiente={(itemId) => handleDeixarNoAmbiente(itemId, pedido)}
                 onMarcarEntregue={handleMarcarEntregue}
                 isDestacado={comandasDestacadas.has(pedido.comandaId)}
+                entregandoIds={entregandoIds}
               />
             </div>
           ))}

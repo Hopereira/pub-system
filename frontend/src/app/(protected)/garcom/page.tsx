@@ -1,136 +1,155 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Users, Clock, TrendingUp, Bell, Package, Plus, ClipboardList, CheckCircle, User } from 'lucide-react';
-import turnoService from '@/services/turnoService';
+import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, User, Wifi, WifiOff } from 'lucide-react';
 import * as pedidoService from '@/services/pedidoService';
-import { FuncionarioAtivo, EstatisticasTurno } from '@/types/turno';
 import { Pedido, PedidoStatus } from '@/types/pedido';
 import { useAuth } from '@/context/AuthContext';
-import { useGarcomNotification } from '@/hooks/useGarcomNotification';
+import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
+
+// ─── helpers ────────────────────────────────────────────────────────────────
+
+function upsertPedido(lista: Pedido[], pedido: Pedido): Pedido[] {
+  const idx = lista.findIndex(p => p.id === pedido.id);
+  if (idx >= 0) {
+    const next = [...lista];
+    next[idx] = pedido;
+    return next;
+  }
+  return [pedido, ...lista];
+}
+
+function removePedido(lista: Pedido[], pedidoId: string): Pedido[] {
+  return lista.filter(p => p.id !== pedidoId);
+}
+
+function temItensProntos(pedido: Pedido): boolean {
+  return pedido.itens?.some(i => i.status === PedidoStatus.PRONTO || i.status === PedidoStatus.RETIRADO) ?? false;
+}
+
+function temItensEntregues(pedido: Pedido): boolean {
+  return pedido.itens?.every(i =>
+    i.status === PedidoStatus.ENTREGUE ||
+    i.status === PedidoStatus.CANCELADO ||
+    i.status === PedidoStatus.DEIXADO_NO_AMBIENTE
+  ) ?? false;
+}
+
+function formatarTempoEntrega(minutos?: number | null): string {
+  if (minutos == null || minutos < 0) return 'N/A';
+  if (minutos < 1) return '< 1 min';
+  if (minutos < 60) return `${Math.round(minutos)} min`;
+  const h = Math.floor(minutos / 60);
+  const m = Math.round(minutos % 60);
+  return `${h}h ${m}min`;
+}
+
+function formatarTempoCalc(from?: string | null, to?: string | null): string {
+  if (!from) return 'N/A';
+  const fim = to ? new Date(to).getTime() : Date.now();
+  const diff = Math.round((fim - new Date(from).getTime()) / 60000);
+  return formatarTempoEntrega(diff);
+}
+
+function getGarcomEntrega(pedido: Pedido): string {
+  const itemEntregue = pedido.itens?.find(i => i.garcomEntrega?.nome);
+  if (itemEntregue?.garcomEntrega?.nome) return itemEntregue.garcomEntrega.nome;
+  if (pedido.entreguePor?.nome) return pedido.entreguePor.nome;
+  if (pedido.criadoPor?.nome) return pedido.criadoPor.nome;
+  return 'Não registrado';
+}
+
+function getGarcomCriou(pedido: Pedido): string {
+  if (pedido.criadoPor?.nome) return pedido.criadoPor.nome;
+  return 'Não registrado';
+}
+
+function getTempoEntrega(pedido: Pedido): string {
+  const tempos = pedido.itens
+    ?.filter(i => i.tempoEntregaMinutos != null)
+    .map(i => i.tempoEntregaMinutos ?? 0) ?? [];
+  if (tempos.length > 0) return formatarTempoEntrega(Math.max(...tempos));
+  if (pedido.tempoTotalMinutos) return formatarTempoEntrega(pedido.tempoTotalMinutos);
+  const itemEntregue = pedido.itens?.find(i => i.entregueEm);
+  return formatarTempoCalc(pedido.data, itemEntregue?.entregueEm);
+}
+
+// ─── componente ─────────────────────────────────────────────────────────────
 
 export default function GarcomPage() {
   const { user } = useAuth();
-  const [funcionariosAtivos, setFuncionariosAtivos] = useState<FuncionarioAtivo[]>([]);
-  const [estatisticas, setEstatisticas] = useState<EstatisticasTurno | null>(null);
   const [pedidosProntos, setPedidosProntos] = useState<Pedido[]>([]);
+  const [pedidosEntregues, setPedidosEntregues] = useState<Pedido[]>([]);
   const [horaAtual, setHoraAtual] = useState<string>('');
   const [dataAtual, setDataAtual] = useState<string>('');
 
-  // WebSocket para notificações em tempo real
-  const { connected, novoPedido } = useGarcomNotification({
-    onNovoPedidoPronto: () => {
-      // Recarregar pedidos quando um novo ficar pronto
-      carregarDados();
-    },
-    onItemEntregue: () => {
-      // Recarregar pedidos quando um item for entregue
-      carregarDados();
-    },
-  });
+  // ✅ Usa SocketContext autenticado (com JWT → entra no room do tenant)
+  const { pedidoAtualizado, novoPedido, isConnected } = usePedidosSubscription();
 
-  useEffect(() => {
-    if (user?.id) {
-      carregarDados();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
-
-  // Atualizar hora e data a cada segundo
-  useEffect(() => {
-    const atualizarHoraData = () => {
-      const now = new Date();
-      setHoraAtual(
-        now.toLocaleTimeString('pt-BR', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        })
-      );
-      setDataAtual(
-        now.toLocaleDateString('pt-BR', {
-          weekday: 'long',
-          day: '2-digit',
-          month: 'long',
-          year: 'numeric',
-        })
-      );
-    };
-
-    atualizarHoraData(); // Atualizar imediatamente
-    const interval = setInterval(atualizarHoraData, 1000);
-
-    return () => clearInterval(interval);
-  }, []);
-
-  const [pedidosEntregues, setPedidosEntregues] = useState<Pedido[]>([]);
-
-  const carregarDados = async () => {
+  // ── carga inicial ────────────────────────────────────────────────────────
+  const carregarDados = useCallback(async () => {
     try {
-      // ⚠️ Sistema de turnos não implementado - removido temporariamente
-      // Busca apenas pedidos prontos
-      const pedidos = await pedidoService.getPedidos().catch(() => []);
-      
-      // Filtrar apenas pedidos com status PRONTO
-      const prontos = pedidos.filter(p => 
-        p.itens?.some(item => item.status === PedidoStatus.PRONTO)
-      );
-      setPedidosProntos(prontos);
-
-      // Buscar pedidos entregues nas últimas 2 horas
-      const entregues = pedidos.filter(p => 
-        p.status === PedidoStatus.ENTREGUE || 
-        p.itens?.some(item => item.status === PedidoStatus.ENTREGUE)
-      ).slice(0, 5); // Últimos 5 entregues
+      const [prontos, todos] = await Promise.all([
+        pedidoService.getPedidosProntos().catch(() => []),
+        pedidoService.getPedidos({ status: PedidoStatus.ENTREGUE }).catch(() => []),
+      ]);
+      // prontos vem como PedidoPronto[] formatado — convertemos para Pedido[]
+      setPedidosProntos(prontos as unknown as Pedido[]);
+      // entregues: últimos 5, mais recentes primeiro
+      const entregues = (todos as Pedido[])
+        .filter(p => p.itens?.some(i => i.status === PedidoStatus.ENTREGUE))
+        .slice(0, 5);
       setPedidosEntregues(entregues);
     } catch (error) {
-      console.error('Erro ao carregar dados:', error);
+      console.error('Erro ao carregar dados do garçom:', error);
     }
-  };
+  }, []);
 
-  const getInicioMes = (): string => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-  };
+  useEffect(() => {
+    if (user?.id) carregarDados();
+  }, [user?.id, carregarDados]);
 
-  const formatarTempo = (minutos: number): string => {
-    const horas = Math.floor(minutos / 60);
-    const mins = minutos % 60;
-    return `${horas}h ${mins}min`;
-  };
-
-  const formatarTempoEntrega = (minutos?: number | null): string => {
-    if (!minutos) return '-';
-    if (minutos < 1) return '< 1 min';
-    if (minutos < 60) return `${Math.round(minutos)} min`;
-    const horas = Math.floor(minutos / 60);
-    const mins = Math.round(minutos % 60);
-    return `${horas}h ${mins}min`;
-  };
-
-  const getGarcomEntrega = (pedido: Pedido): string => {
-    // Verifica se algum item tem garçom de entrega
-    const itemEntregue = pedido.itens?.find(i => i.garcomEntrega);
-    if (itemEntregue?.garcomEntrega) {
-      return itemEntregue.garcomEntrega.nome;
+  // ── realtime: novo pedido ────────────────────────────────────────────────
+  useEffect(() => {
+    if (!novoPedido) return;
+    if (temItensProntos(novoPedido)) {
+      setPedidosProntos(prev => upsertPedido(prev, novoPedido));
     }
-    // Verifica entreguePor no pedido
-    if (pedido.entreguePor) {
-      return pedido.entreguePor.nome;
-    }
-    return 'Não informado';
-  };
+  }, [novoPedido]);
 
-  const getTempoEntrega = (pedido: Pedido): number | null => {
-    // Pega o maior tempo de entrega entre os itens
-    const tempos = pedido.itens
-      ?.filter(i => i.tempoEntregaMinutos)
-      .map(i => i.tempoEntregaMinutos || 0) || [];
-    return tempos.length > 0 ? Math.max(...tempos) : pedido.tempoTotalMinutos || null;
-  };
+  // ── realtime: pedido atualizado ──────────────────────────────────────────
+  useEffect(() => {
+    if (!pedidoAtualizado) return;
+
+    const entregue = temItensEntregues(pedidoAtualizado);
+    const pronto = temItensProntos(pedidoAtualizado);
+
+    // Move entre listas sem reload
+    if (entregue) {
+      setPedidosProntos(prev => removePedido(prev, pedidoAtualizado.id));
+      setPedidosEntregues(prev => upsertPedido(prev, pedidoAtualizado).slice(0, 5));
+    } else if (pronto) {
+      setPedidosProntos(prev => upsertPedido(prev, pedidoAtualizado));
+    } else {
+      // status intermediário ou cancelado: remove de prontos
+      setPedidosProntos(prev => removePedido(prev, pedidoAtualizado.id));
+    }
+  }, [pedidoAtualizado]);
+
+  // ── relógio ───────────────────────────────────────────────────────────────
+  useEffect(() => {
+    const tick = () => {
+      const now = new Date();
+      setHoraAtual(now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setDataAtual(now.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }));
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
 
   if (!user) {
     return (
@@ -168,9 +187,20 @@ export default function GarcomPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Olá, {user.nome}! 👋</h1>
-          <p className="text-muted-foreground mt-1">
-            Área do Garçom - Pedidos Prontos para Entrega
-          </p>
+          <div className="flex items-center gap-2 mt-1">
+            <p className="text-muted-foreground">
+              Área do Garçom - Pedidos Prontos para Entrega
+            </p>
+            {isConnected ? (
+              <Badge variant="outline" className="text-xs text-green-600 border-green-400 flex items-center gap-1">
+                <Wifi className="h-3 w-3" /> Ao vivo
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-xs text-red-600 border-red-400 flex items-center gap-1">
+                <WifiOff className="h-3 w-3" /> Desconectado
+              </Badge>
+            )}
+          </div>
         </div>
         <div className="text-right">
           <p className="text-sm text-muted-foreground capitalize mb-1">{dataAtual}</p>
@@ -186,99 +216,6 @@ export default function GarcomPage() {
         funcionarioId={user.id}
         funcionarioNome={user.nome}
       />
-
-      {/* Estatísticas do Mês - Desabilitado temporariamente */}
-      {false && estatisticas && (estatisticas?.totalTurnos ?? 0) > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <TrendingUp className="h-5 w-5" />
-              Estatísticas do Mês
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-              <div className="space-y-1">
-                <p className="text-sm text-muted-foreground">Total de Turnos</p>
-                <p className="text-2xl font-bold">{estatisticas?.totalTurnos}</p>
-              </div>
-              <div className="space-y-1">
-                <p className="text-sm text-muted-foreground">Horas Totais</p>
-                <p className="text-2xl font-bold">
-                  {formatarTempo(estatisticas?.horasTotais ?? 0)}
-                </p>
-              </div>
-              <div className="space-y-1">
-                <p className="text-sm text-muted-foreground">Média por Turno</p>
-                <p className="text-2xl font-bold">
-                  {formatarTempo(estatisticas?.horasMedia ?? 0)}
-                </p>
-              </div>
-              <div className="space-y-1">
-                <p className="text-sm text-muted-foreground">Turno Mais Longo</p>
-                <p className="text-xl font-bold text-blue-600">
-                  {formatarTempo(estatisticas?.turnoMaisLongo ?? 0)}
-                </p>
-              </div>
-              <div className="space-y-1">
-                <p className="text-sm text-muted-foreground">Turno Mais Curto</p>
-                <p className="text-xl font-bold text-green-600">
-                  {formatarTempo(estatisticas?.turnoMaisCurto ?? 0)}
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Funcionários Ativos - Desabilitado temporariamente */}
-      {false && funcionariosAtivos.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Users className="h-5 w-5" />
-              Equipe Ativa ({funcionariosAtivos.length})
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-3">
-              {funcionariosAtivos.map((func) => (
-                <div
-                  key={func.id}
-                  className="flex items-center justify-between p-3 bg-muted rounded-lg"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center">
-                      <span className="font-semibold text-primary">
-                        {func.nome.charAt(0).toUpperCase()}
-                      </span>
-                    </div>
-                    <div>
-                      <p className="font-medium">{func.nome}</p>
-                      <p className="text-sm text-muted-foreground capitalize">
-                        {func.cargo.toLowerCase()}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Clock className="h-4 w-4" />
-                      <span>{formatarTempo(func.tempoTrabalhado)}</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Desde{' '}
-                      {new Date(func.checkIn).toLocaleTimeString('pt-BR', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       {/* Ações Rápidas */}
       <Card>
@@ -382,7 +319,10 @@ export default function GarcomPage() {
           ) : (
             <div className="space-y-3">
               {pedidosProntos.slice(0, 3).map((pedido) => {
-                const itensProntos = pedido.itens?.filter(i => i.status === 'PRONTO') || [];
+                const itensProntos = pedido.itens?.filter(i =>
+                  i.status === PedidoStatus.PRONTO || i.status === PedidoStatus.RETIRADO
+                ) || [];
+                const garcomCriou = getGarcomCriou(pedido);
                 return (
                   <div
                     key={pedido.id}
@@ -391,9 +331,11 @@ export default function GarcomPage() {
                     <div className="flex items-start justify-between">
                       <div className="flex-1">
                         <p className="font-semibold text-sm">
-                          {pedido.comanda?.mesa 
-                            ? `Mesa ${pedido.comanda.mesa.numero}`
-                            : 'Mesa Balcão'
+                          {(pedido as any).local?.mesa
+                            ? `Mesa ${(pedido as any).local.mesa.numero}`
+                            : pedido.comanda?.mesa
+                              ? `Mesa ${pedido.comanda.mesa.numero}`
+                              : 'Mesa Balcão'
                           }
                         </p>
                         {pedido.comanda?.cliente && (
@@ -401,8 +343,20 @@ export default function GarcomPage() {
                             {pedido.comanda.cliente.nome}
                           </p>
                         )}
+                        <div className="flex items-center gap-1 mt-0.5">
+                          <User className="h-3 w-3 text-muted-foreground" />
+                          <p className="text-xs text-muted-foreground">
+                            Garçom: <span className="font-medium text-foreground">{garcomCriou}</span>
+                          </p>
+                        </div>
                         <p className="text-xs text-muted-foreground mt-1">
                           {itensProntos.length} {itensProntos.length === 1 ? 'item pronto' : 'itens prontos'}
+                          {itensProntos.length > 0 && (
+                            <span className="ml-1 text-yellow-700">
+                              ({itensProntos.slice(0, 2).map(i => i.produto?.nome).filter(Boolean).join(', ')}
+                              {itensProntos.length > 2 ? '...' : ''})
+                            </span>
+                          )}
                         </p>
                       </div>
                       <Badge variant="outline" className="bg-yellow-100 text-yellow-800 border-yellow-300">
@@ -473,11 +427,19 @@ export default function GarcomPage() {
                         </p>
                       </div>
 
+                      {/* Itens do pedido */}
+                      {pedido.itens && pedido.itens.length > 0 && (
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {pedido.itens.slice(0, 3).map(i => `${i.quantidade}x ${i.produto?.nome || 'Item'}`).join(', ')}
+                          {pedido.itens.length > 3 && `... +${pedido.itens.length - 3}`}
+                        </p>
+                      )}
+
                       {/* Tempo de entrega */}
                       <div className="flex items-center gap-1 mt-0.5">
                         <Clock className="h-3 w-3 text-muted-foreground" />
                         <p className="text-xs text-muted-foreground">
-                          Tempo: <span className="font-medium text-green-700">{formatarTempoEntrega(getTempoEntrega(pedido))}</span>
+                          Tempo: <span className="font-medium text-green-700">{getTempoEntrega(pedido)}</span>
                         </p>
                       </div>
 
