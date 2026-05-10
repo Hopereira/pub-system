@@ -437,6 +437,7 @@ export class PedidoService {
       .leftJoinAndSelect('itemPedido.ambienteRetirada', 'ambienteRetirada')
       .leftJoinAndSelect('itemPedido.retiradoPorGarcom', 'retiradoPorGarcom')
       .leftJoinAndSelect('itemPedido.garcomEntrega', 'garcomEntrega')
+      .leftJoinAndSelect('pedido.criadoPor', 'criadoPor')
       .select([
         'pedido',
         'comanda',
@@ -447,6 +448,7 @@ export class PedidoService {
         'itemPedido.tempoEntregaMinutos',
         'itemPedido.entregueEm',
         'itemPedido.prontoEm',
+        'itemPedido.retiradoEm',
         'produto',
         'ambiente',
         'ambienteRetirada',
@@ -454,6 +456,8 @@ export class PedidoService {
         'retiradoPorGarcom.nome',
         'garcomEntrega.id',
         'garcomEntrega.nome',
+        'criadoPor.id',
+        'criadoPor.nome',
       ]);
 
     // 🔒 CORREÇÃO: Usar andWhere ao invés de where para NÃO sobrescrever o filtro de tenant
@@ -1021,36 +1025,29 @@ export class PedidoService {
     if (comanda) {
       // ✅ CORREÇÃO: Recarrega o pedido completo com todas as relações para o WebSocket
       // Usa rawRepository como fallback para pedidos com tenantId null
-      let pedidoCompleto = await this.pedidoRepository.findOne({
-        where: { id: item.pedido.id },
-        relations: [
+      const _relacoesRetirar = [
           'comanda',
           'comanda.mesa',
           'comanda.cliente',
           'comanda.pontoEntrega',
+          'criadoPor',
           'itens',
           'itens.produto',
           'itens.produto.ambiente',
           'itens.garcomEntrega',
           'itens.retiradoPorGarcom',
-        ],
+        ];
+
+      let pedidoCompleto = await this.pedidoRepository.findOne({
+        where: { id: item.pedido.id },
+        relations: _relacoesRetirar,
       });
 
       // Fallback para rawRepository se não encontrar com filtro de tenant
       if (!pedidoCompleto) {
         pedidoCompleto = await this.pedidoRepository.rawRepository.findOne({
           where: { id: item.pedido.id },
-          relations: [
-            'comanda',
-            'comanda.mesa',
-            'comanda.cliente',
-            'comanda.pontoEntrega',
-            'itens',
-            'itens.produto',
-            'itens.produto.ambiente',
-            'itens.garcomEntrega',
-            'itens.retiradoPorGarcom',
-          ],
+          relations: _relacoesRetirar,
         });
         
         // Corrige tenantId se necessário
@@ -1195,34 +1192,29 @@ export class PedidoService {
     if (comanda) {
       // ✅ CORREÇÃO: Recarrega o pedido completo com todas as relações para o WebSocket
       // Usa rawRepository como fallback para pedidos com tenantId null
-      let pedidoCompleto = await this.pedidoRepository.findOne({
-        where: { id: item.pedido.id },
-        relations: [
+      const _relacoesPedidoCompleto = [
           'comanda',
           'comanda.mesa',
           'comanda.cliente',
           'comanda.pontoEntrega',
+          'criadoPor',
           'itens',
           'itens.produto',
           'itens.produto.ambiente',
           'itens.garcomEntrega',
-        ],
+          'itens.retiradoPorGarcom',
+        ];
+
+      let pedidoCompleto = await this.pedidoRepository.findOne({
+        where: { id: item.pedido.id },
+        relations: _relacoesPedidoCompleto,
       });
 
       // Fallback para rawRepository se não encontrar com filtro de tenant
       if (!pedidoCompleto) {
         pedidoCompleto = await this.pedidoRepository.rawRepository.findOne({
           where: { id: item.pedido.id },
-          relations: [
-            'comanda',
-            'comanda.mesa',
-            'comanda.cliente',
-            'comanda.pontoEntrega',
-            'itens',
-            'itens.produto',
-            'itens.produto.ambiente',
-            'itens.garcomEntrega',
-          ],
+          relations: _relacoesPedidoCompleto,
         });
         
         // Corrige tenantId se necessário
