@@ -19,6 +19,7 @@ import { FecharComandaDto } from './dto/fechar-comanda.dto';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
+import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { Cargo } from 'src/modulos/funcionario/enums/cargo.enum';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { Public } from 'src/auth/decorators/public.decorator';
@@ -37,6 +38,7 @@ import {
 // ✅ MUDANÇA: A proteção geral foi movida para cada rota individualmente,
 // para termos um controle mais claro do que é público e o que é privado.
 @Controller('comandas')
+@UseGuards(EmployeeSessionGuard)
 export class ComandaController {
   constructor(private readonly comandaService: ComandaService) {}
 

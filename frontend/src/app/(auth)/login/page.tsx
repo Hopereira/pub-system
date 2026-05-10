@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/context/AuthContext";
 import { checkFirstAccess } from "@/services/firstAccessService";
-import { Loader2, Eye, EyeOff } from "lucide-react";
+import { Loader2, Eye, EyeOff, Clock } from "lucide-react";
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -27,6 +27,16 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [sessionExpiredMsg, setSessionExpiredMsg] = useState<string | null>(null);
+
+  // Exibe mensagem se sessão operacional expirou
+  useEffect(() => {
+    const msg = sessionStorage.getItem('session_expired_message');
+    if (msg) {
+      setSessionExpiredMsg(msg);
+      sessionStorage.removeItem('session_expired_message');
+    }
+  }, []);
 
   // Verifica se é o primeiro acesso ao carregar a página
   useEffect(() => {
@@ -148,6 +158,12 @@ export default function LoginPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4">
+            {sessionExpiredMsg && (
+              <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{sessionExpiredMsg}</span>
+              </div>
+            )}
             {error && <p className="text-sm font-medium text-destructive">{error}</p>}
             <div className="grid gap-2">
               <Label htmlFor="email">Email</Label>

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ComandaController } from './comanda.controller';
 import { ComandaService } from './comanda.service';
+import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 
 describe('ComandaController', () => {
   let controller: ComandaController;
@@ -19,7 +20,10 @@ describe('ComandaController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ComandaController],
       providers: [{ provide: ComandaService, useValue: mockComandaService }],
-    }).compile();
+    })
+      .overrideGuard(EmployeeSessionGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     controller = module.get<ComandaController>(ComandaController);
   });
