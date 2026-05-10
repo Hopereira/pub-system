@@ -23,6 +23,8 @@ import {
   getClienteLabel,
   getItensResumo,
   getHorarioEntregaLabel,
+  getModoEntrega,
+  getAmbienteRetiradaLabel,
 } from '@/utils/normalizePedidoOperacional';
 
 
@@ -52,7 +54,7 @@ export default function GarcomPage() {
         (todos as Pedido[]).filter(p =>
           p.itens?.some(i => i.status === PedidoStatus.ENTREGUE)
         )
-      ).slice(0, 5);
+      ).reverse().slice(0, 3);
       setPedidosEntregues(entregues);
     } catch (error) {
       console.error('Erro ao carregar dados do garçom:', error);
@@ -81,7 +83,7 @@ export default function GarcomPage() {
     // Move entre listas sem reload
     if (entregue) {
       setPedidosProntos(prev => removePedido(prev, pedidoAtualizado.id));
-      setPedidosEntregues(prev => upsertPedido(prev, pedidoAtualizado).slice(0, 5));
+      setPedidosEntregues(prev => upsertPedido(prev, pedidoAtualizado).slice(0, 3));
     } else if (pronto) {
       setPedidosProntos(prev => upsertPedido(prev, pedidoAtualizado));
     } else {
@@ -319,7 +321,7 @@ export default function GarcomPage() {
         </CardContent>
       </Card>
 
-      {/* Pedidos Entregues - Histórico */}
+      {/* Pedidos Entregues - Últimos 3 */}
       {pedidosEntregues.length > 0 && (
         <Card className="border-2 border-green-200">
           <CardHeader>
@@ -335,60 +337,83 @@ export default function GarcomPage() {
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
-              {pedidosEntregues.map((pedido) => (
-                <div
-                  key={pedido.id}
-                  className="p-3 bg-green-50 border border-green-200 rounded-lg"
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <p className="font-semibold text-sm">
-                          {getMesaLabel(pedido)}
-                        </p>
-                        {getClienteLabel(pedido) !== 'Cliente Avulso' && (
-                          <span className="text-xs text-muted-foreground">
-                            • {getClienteLabel(pedido)}
-                          </span>
+              {pedidosEntregues.map((pedido) => {
+                const modo = getModoEntrega(pedido);
+                const clienteNome = getClienteLabel(pedido);
+                const garcomNome = getGarcomEntregaLabel(pedido);
+                const ambienteRetirada = getAmbienteRetiradaLabel(pedido);
+                const horario = getHorarioEntregaLabel(pedido);
+                const tempo = getTempoEntregaLabel(pedido);
+                return (
+                  <div
+                    key={pedido.id}
+                    className="p-3 bg-green-50 border border-green-200 rounded-lg"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+
+                        {/* Local • Cliente */}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-semibold text-sm">
+                            {getMesaLabel(pedido)}
+                          </p>
+                          {clienteNome !== 'Cliente Avulso' && (
+                            <span className="text-xs text-muted-foreground">
+                              • {clienteNome}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Modo de entrega */}
+                        <div className="flex items-center gap-1 mt-1">
+                          <User className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+                          {modo === 'retirada' ? (
+                            <p className="text-xs text-muted-foreground">
+                              Retirado no ambiente:
+                              <span className="font-medium text-foreground ml-1">
+                                {ambienteRetirada ?? 'Desconhecido'}
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">
+                              Entregue por:
+                              <span className="font-medium text-foreground ml-1">
+                                {garcomNome}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Itens */}
+                        {pedido.itens && pedido.itens.length > 0 && (
+                          <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                            {getItensResumo(pedido)}
+                          </p>
                         )}
+
+                        {/* Tempo + Hora */}
+                        <div className="flex items-center gap-3 mt-0.5">
+                          <div className="flex items-center gap-1">
+                            <Clock className="h-3 w-3 text-muted-foreground" />
+                            <span className="text-xs text-muted-foreground">
+                              Tempo: <span className="font-medium text-green-700">{tempo}</span>
+                            </span>
+                          </div>
+                          {horario && (
+                            <span className="text-xs text-muted-foreground">
+                              Entregue às <span className="font-medium">{horario}</span>
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      {/* Quem entregou */}
-                      <div className="flex items-center gap-1 mt-1">
-                        <User className="h-3 w-3 text-muted-foreground" />
-                        <p className="text-xs text-muted-foreground">
-                          Entregue por: <span className="font-medium text-foreground">{getGarcomEntregaLabel(pedido)}</span>
-                        </p>
-                      </div>
-
-                      {/* Itens do pedido */}
-                      {pedido.itens && pedido.itens.length > 0 && (
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          {getItensResumo(pedido)}
-                        </p>
-                      )}
-
-                      {/* Tempo de entrega */}
-                      <div className="flex items-center gap-1 mt-0.5">
-                        <Clock className="h-3 w-3 text-muted-foreground" />
-                        <p className="text-xs text-muted-foreground">
-                          Tempo: <span className="font-medium text-green-700">{getTempoEntregaLabel(pedido)}</span>
-                        </p>
-                      </div>
-
-                      {/* Horário da entrega */}
-                      {getHorarioEntregaLabel(pedido) && (
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          Entregue às {getHorarioEntregaLabel(pedido)}
-                        </p>
-                      )}
+                      <Badge variant="outline" className="bg-green-100 text-green-800 border-green-300 flex-shrink-0 self-start">
+                        ENTREGUE
+                      </Badge>
                     </div>
-                    <Badge variant="outline" className="bg-green-100 text-green-800 border-green-300">
-                      ENTREGUE
-                    </Badge>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </CardContent>
         </Card>
