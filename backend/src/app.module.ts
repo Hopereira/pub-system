@@ -43,6 +43,7 @@ import { getSlowQueryLogger } from './common/monitoring/slow-query.logger';
 import { AlertService } from './common/monitoring/alert.service';
 import { EmailModule } from './common/email/email.module';
 import { LegalModule } from './modulos/legal/legal.module';
+import { TenantSettingsModule } from './modulos/tenant-settings/tenant-settings.module';
 
 @Module({
   imports: [
@@ -246,6 +247,7 @@ import { LegalModule } from './modulos/legal/legal.module';
     SentryModule, // 🔍 Error tracking (Sentry)
     EmailModule, // 📧 Email service (Nodemailer)
     LegalModule, // ⚖️ LGPD — aceites jurídicos e solicitações de privacidade
+    TenantSettingsModule, // ⚙️ Configurações do Tenant — export, mídias, slug
   ],
   controllers: [],
   providers: [

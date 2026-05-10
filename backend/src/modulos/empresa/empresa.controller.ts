@@ -17,6 +17,7 @@ import {
 import { EmpresaService } from './empresa.service';
 import { CreateEmpresaDto } from './dto/create-empresa.dto';
 import { UpdateEmpresaDto } from './dto/update-empresa.dto';
+import { UpdateSlugDto } from './dto/update-slug.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
@@ -54,7 +55,26 @@ export class EmpresaController {
     return this.empresaService.findOne();
   }
 
-  // PATCH /empresa/:id
+  // GET /empresa/slug  — static, deve vir ANTES de :id
+  @Get('slug')
+  @ApiOperation({ summary: 'Retorna slug atual e URL pública do tenant' })
+  @ApiResponse({ status: 200, description: 'Slug e URL pública.' })
+  @ApiResponse({ status: 404, description: 'Empresa não encontrada.' })
+  getSlug() {
+    return this.empresaService.getSlug();
+  }
+
+  // PATCH /empresa/slug  — static, deve vir ANTES de :id
+  @Patch('slug')
+  @ApiOperation({ summary: 'Atualiza o slug da empresa com validação' })
+  @ApiResponse({ status: 200, description: 'Slug atualizado.' })
+  @ApiResponse({ status: 400, description: 'Slug inválido ou reservado.' })
+  @ApiResponse({ status: 409, description: 'Slug já em uso.' })
+  updateSlug(@Body() dto: UpdateSlugDto) {
+    return this.empresaService.updateSlug(dto);
+  }
+
+  // PATCH /empresa/:id  — dynamic, sempre depois das rotas estáticas
   @Patch(':id')
   @ApiOperation({ summary: 'Atualiza os dados da empresa' })
   @ApiResponse({ status: 200, description: 'Empresa atualizada com sucesso.' })
