@@ -24,14 +24,18 @@ import {
   Camera,
   Pencil,
   Save,
-  X
+  X,
+  ShieldAlert
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/services/api';
 import { uploadFotoPropria } from '@/services/funcionarioService';
 
+const DEMO_EMAIL = 'admin@admin.com';
+
 export default function PerfilPage() {
   const { user, logout } = useAuth();
+  const isDemo = user?.email === DEMO_EMAIL;
   const { turnoAtivo, temCheckIn } = useTurno();
   
   // Estados para alteração de senha
@@ -162,6 +166,11 @@ export default function PerfilPage() {
     }
   };
 
+  const handleAlterarSenhaDemo = (e: React.FormEvent) => {
+    e.preventDefault();
+    toast.warning('Conta demo: a senha não pode ser alterada neste ambiente.');
+  };
+
   const handleAlterarSenha = async (e: React.FormEvent) => {
     e.preventDefault();
     
@@ -228,10 +237,12 @@ export default function PerfilPage() {
               Informações Pessoais
             </div>
             {!isEditing ? (
-              <Button variant="outline" size="sm" onClick={() => setIsEditing(true)}>
-                <Pencil className="h-4 w-4 mr-2" />
-                Editar
-              </Button>
+              !isDemo && (
+                <Button variant="outline" size="sm" onClick={() => setIsEditing(true)}>
+                  <Pencil className="h-4 w-4 mr-2" />
+                  Editar
+                </Button>
+              )
             ) : (
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={handleCancelEdit}>
@@ -255,7 +266,7 @@ export default function PerfilPage() {
                   {user?.nome ? getInitials(user.nome) : <User className="h-8 w-8" />}
                 </AvatarFallback>
               </Avatar>
-              {/* Botão de upload de foto - sempre visível */}
+              {/* Botão de upload de foto - oculto para demo */}
               <input
                 type="file"
                 ref={fileInputRef}
@@ -263,19 +274,21 @@ export default function PerfilPage() {
                 accept="image/jpeg,image/jpg,image/png,image/webp,image/gif"
                 className="hidden"
               />
-              <button
-                type="button"
-                onClick={handleFotoClick}
-                disabled={isUploadingFoto}
-                className="absolute -bottom-1 -right-1 bg-primary rounded-full p-1.5 cursor-pointer hover:bg-primary/80 transition-colors disabled:opacity-50"
-                title="Alterar foto"
-              >
-                {isUploadingFoto ? (
-                  <div className="h-3 w-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <Camera className="h-3 w-3 text-white" />
-                )}
-              </button>
+              {!isDemo && (
+                <button
+                  type="button"
+                  onClick={handleFotoClick}
+                  disabled={isUploadingFoto}
+                  className="absolute -bottom-1 -right-1 bg-primary rounded-full p-1.5 cursor-pointer hover:bg-primary/80 transition-colors disabled:opacity-50"
+                  title="Alterar foto"
+                >
+                  {isUploadingFoto ? (
+                    <div className="h-3 w-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <Camera className="h-3 w-3 text-white" />
+                  )}
+                </button>
+              )}
             </div>
             <div>
               <h2 className="text-xl font-semibold">{user?.nome}</h2>
@@ -331,13 +344,20 @@ export default function PerfilPage() {
               )}
             </div>
 
-            {/* Dica de upload de foto */}
-            <div className="flex items-center gap-3 text-sm">
-              <Camera className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-              <span className="text-muted-foreground">
-                Clique no ícone da câmera na foto para alterar sua imagem
-              </span>
-            </div>
+            {/* Dica de upload de foto / aviso demo */}
+            {isDemo ? (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+                <span>Conta de demonstração: foto, senha e informações pessoais não podem ser alteradas.</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 text-sm">
+                <Camera className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                <span className="text-muted-foreground">
+                  Clique no ícone da câmera na foto para alterar sua imagem
+                </span>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -380,18 +400,18 @@ export default function PerfilPage() {
       </Card>
 
       {/* Alterar Senha */}
-      <Card>
+      <Card className={isDemo ? 'opacity-60' : ''}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Key className="h-5 w-5" />
             Alterar Senha
           </CardTitle>
           <CardDescription>
-            Altere sua senha de acesso ao sistema
+            {isDemo ? 'Não disponível na conta de demonstração' : 'Altere sua senha de acesso ao sistema'}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleAlterarSenha} className="space-y-4">
+          <form onSubmit={isDemo ? handleAlterarSenhaDemo : handleAlterarSenha} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="senhaAtual">Senha Atual</Label>
               <Input

@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
-import { Loader2, Beer, ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { Loader2, Beer, ArrowLeft, Eye, EyeOff, Info } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 interface TenantInfo {
@@ -25,8 +25,9 @@ export default function TenantLoginPage() {
   const [loading, setLoading] = useState(false);
   const [loadingTenant, setLoadingTenant] = useState(true);
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
-  const [email, setEmail] = useState('');
-  const [senha, setSenha] = useState('');
+  const isDemo = slug === 'pub-demo';
+  const [email, setEmail] = useState(slug === 'pub-demo' ? 'admin@admin.com' : '');
+  const [senha, setSenha] = useState(slug === 'pub-demo' ? '123456' : '');
   const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
@@ -101,6 +102,15 @@ export default function TenantLoginPage() {
         </CardHeader>
 
         <CardContent>
+            {isDemo && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800 mb-4">
+              <Info className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />
+              <div>
+                <p className="font-semibold">Ambiente de demonstração</p>
+                <p className="text-xs mt-0.5">Credenciais já preenchidas. Explore o sistema à vontade!</p>
+              </div>
+            </div>
+          )}
           <form onSubmit={handleLogin} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
