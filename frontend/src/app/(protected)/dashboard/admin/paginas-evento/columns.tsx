@@ -33,7 +33,10 @@ export const createColumns = (callbacks: {
     cell: ({ row }) => {
       const ativa = row.getValue('ativa');
       return (
-        <Badge variant={ativa ? 'default' : 'destructive'}>
+        <Badge
+          {...(row.index === 0 ? { 'data-help-id': 'paginas-evento-status' } : {})}
+          variant={ativa ? 'default' : 'destructive'}
+        >
           {ativa ? 'Ativa' : 'Inativa'}
         </Badge>
       );
@@ -47,7 +50,11 @@ export const createColumns = (callbacks: {
       return (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" className="h-8 w-8 p-0">
+            <Button
+              {...(row.index === 0 ? { 'data-help-id': 'paginas-evento-acoes' } : {})}
+              variant="ghost"
+              className="h-8 w-8 p-0"
+            >
               <span className="sr-only">Abrir menu</span>
               <MoreHorizontal className="h-4 w-4" />
             </Button>

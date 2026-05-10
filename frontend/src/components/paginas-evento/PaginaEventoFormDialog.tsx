@@ -310,7 +310,7 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
+      <DialogContent data-help-id="paginas-evento-modal-criar" className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{isEditMode ? 'Editar Página de Boas-Vindas' : 'Adicionar Nova Página'}</DialogTitle>
           <DialogDescription>
@@ -319,7 +319,7 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
         </DialogHeader>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-2">
+          <TabsList data-help-id="paginas-evento-modal-tabs" className="grid w-full grid-cols-2">
             <TabsTrigger value="editar" className="flex items-center gap-2">
               <Palette className="h-4 w-4" />
               Editar
@@ -334,7 +334,7 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6 py-4">
                 {/* Seção: Título */}
-                <div className="space-y-4">
+                <div data-help-id="paginas-evento-titulo" className="space-y-4">
                   <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
                     <Type className="h-4 w-4" />
                     Informações Básicas
@@ -355,7 +355,7 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
                 </div>
 
                 {/* Seção: Tema */}
-                <div className="space-y-4 border-t pt-4">
+                <div data-help-id="paginas-evento-personalizacao" className="space-y-4 border-t pt-4">
                   <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
                     <Palette className="h-4 w-4" />
                     Personalização Visual
@@ -462,7 +462,7 @@ export default function PaginaEventoFormDialog({ open, onOpenChange, onSuccess, 
                   <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                     Cancelar
                   </Button>
-                  <Button type="submit" disabled={form.formState.isSubmitting}>
+                  <Button data-help-id="paginas-evento-criar-confirmar" type="submit" disabled={form.formState.isSubmitting}>
                     {form.formState.isSubmitting ? 'Salvando...' : (isEditMode ? 'Salvar Alterações' : 'Criar Página')}
                   </Button>
                 </DialogFooter>

@@ -53,7 +53,7 @@ export default function PaginaEventoQrCodeDialog({ pagina, onClose }: PaginaEven
         </DialogHeader>
 
         {/* ✅ 2. Usar o NOVO componente. Ele é responsivo. */}
-        <div className="p-6 bg-white flex justify-center">
+        <div data-help-id="paginas-evento-qr-modal" className="p-6 bg-white flex justify-center">
           <QRCode
             id="QRCodeSvg" // Adicionamos um ID para o download funcionar
             value={url}
@@ -63,7 +63,7 @@ export default function PaginaEventoQrCodeDialog({ pagina, onClose }: PaginaEven
 
         <DialogFooter className="sm:justify-between flex-col sm:flex-row gap-2 items-center">
             <p className="text-xs text-muted-foreground break-all">{url}</p>
-            <Button onClick={handleDownload} type="button">Baixar</Button>
+            <Button data-help-id="paginas-evento-qr-baixar" onClick={handleDownload} type="button">Baixar</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

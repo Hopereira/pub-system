@@ -79,13 +79,15 @@ export function PaginasEventoClientPage() {
     <div className="p-6">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-3xl font-bold tracking-tight">Páginas de Boas-Vindas</h1>
-        <Button onClick={handleAddNew}>
+        <Button data-help-id="paginas-evento-adicionar" onClick={handleAddNew}>
           <PlusCircle className="mr-2 h-4 w-4" />
           Adicionar Nova Página
         </Button>
       </div>
 
-      <DataTable columns={tableColumns} data={paginas} />
+      <div data-help-id="paginas-evento-lista">
+        <DataTable columns={tableColumns} data={paginas} />
+      </div>
 
       {/* Os seus modais existentes continuam aqui */}
       <PaginaEventoFormDialog
