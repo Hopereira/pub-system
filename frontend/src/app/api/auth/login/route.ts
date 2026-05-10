@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { BACKEND_URL } from '@/lib/bff-config';
 
-// HARDCODE: URL do backend em produção
-// Usando IP direto do Oracle VM para evitar problemas de DNS/Cloudflare no Vercel
-const API_URL = 'http://134.65.248.235:3000';
+const API_URL = BACKEND_URL;
 
 /**
  * BFF Proxy for POST /auth/login

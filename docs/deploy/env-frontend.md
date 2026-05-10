@@ -59,7 +59,7 @@ Ou use o padrão (fallback automático para localhost:3000):
 ### Browser → Backend
 - **Caminho**: `/api/proxy` (BFF - Backend for Frontend)
 - **Vantagens**: Same-origin, evita CORS, cookies automáticos
-- **Config**: Não requer variável (hardcoded internamente)
+- **Config**: `API_URL_SERVER` (via `src/lib/bff-config.ts`)
 
 ### WebSocket (Browser → Backend)
 - **Caminho**: `NEXT_PUBLIC_API_URL` direto
@@ -136,22 +136,31 @@ Se o build falhar com "API URL not defined", verifique se as variáveis estão c
 
 ## Arquivos Afetados
 
-Lista de arquivos que consomem estas variáveis:
+### Consomem `API_URL_SERVER` (server-side BFF — via `src/lib/bff-config.ts`)
 
-- `frontend/src/services/api.ts` - API_URL_SERVER (SSR)
-- `frontend/src/context/SocketContext.tsx` - NEXT_PUBLIC_API_URL (WebSocket)
-- `frontend/src/hooks/useGarcomNotification.ts` - NEXT_PUBLIC_API_URL (WebSocket)
-- `frontend/src/hooks/useComandaSubscription.ts` - NEXT_PUBLIC_API_URL (WebSocket)
-- `frontend/src/hooks/useAdminComandaSubscription.ts` - NEXT_PUBLIC_API_URL (WebSocket)
-- `frontend/src/lib/socket.ts` - NEXT_PUBLIC_API_URL (WebSocket)
-- `frontend/src/context/CaixaContext.tsx` - NEXT_PUBLIC_API_URL (WebSocket)
-- `frontend/src/app/(public)/primeiro-acesso/page.tsx` - NEXT_PUBLIC_API_URL (API)
-- `frontend/src/app/(public)/definir-senha/page.tsx` - NEXT_PUBLIC_API_URL (API)
+- `frontend/src/lib/bff-config.ts` — **fonte única de verdade** para URL backend nas BFF
+- `frontend/src/app/api/proxy/[...path]/route.ts` — proxy genérico
+- `frontend/src/app/api/auth/login/route.ts` — BFF login
+- `frontend/src/app/api/auth/logout/route.ts` — BFF logout
+- `frontend/src/app/api/auth/refresh/route.ts` — BFF refresh token
+- `frontend/src/app/api/health/route.ts` — health check
+- `frontend/src/services/api.ts` — SSR direto
+
+### Consomem `NEXT_PUBLIC_API_URL` (client-side)
+
+- `frontend/src/context/SocketContext.tsx` — WebSocket
+- `frontend/src/hooks/useGarcomNotification.ts` — WebSocket
+- `frontend/src/hooks/useComandaSubscription.ts` — WebSocket
+- `frontend/src/hooks/useAdminComandaSubscription.ts` — WebSocket
+- `frontend/src/lib/socket.ts` — WebSocket
+- `frontend/src/context/CaixaContext.tsx` — WebSocket
+- `frontend/src/app/(public)/primeiro-acesso/page.tsx` — API
+- `frontend/src/app/(public)/definir-senha/page.tsx` — API
 
 ## Histórico de Alterações
 
-- **2026-05-09**: Removido IP hardcoded `134.65.248.235` de `api.ts`
-- **2026-05-09**: Documentação criada
+- **2026-05-09** (Fase 1): Removido IP `134.65.248.235` de `api.ts` + documentação criada
+- **2026-05-09** (Fase 1 — completa): Removido IP `134.65.248.235` de **5 rotas BFF**; criado `src/lib/bff-config.ts` como fonte única da URL backend para BFF; criado `frontend/env.local.example`
 
 ---
 

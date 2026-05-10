@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { BACKEND_URL } from '@/lib/bff-config';
 
 // Aumentar timeout da Vercel Serverless Function para 60s
 // Necessário para uploads de imagem via GCS (Oracle VM pode demorar ~20s)
 // Plano Pro da Vercel permite até 300s; Hobby permite até 60s
 export const maxDuration = 60;
 
-// HARDCODE: URL do backend em produção
-const API_URL = 'http://134.65.248.235:3000';
+const API_URL = BACKEND_URL;
 
 /**
  * BFF Proxy genérico para todas as chamadas de API

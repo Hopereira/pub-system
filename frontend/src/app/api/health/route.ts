@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
+import { BACKEND_URL } from '@/lib/bff-config';
 
-const API_URL = 'http://134.65.248.235:3000';
+const API_URL = BACKEND_URL;
 
 /**
  * Health check endpoint para debugar conectividade Vercel → Oracle VM
