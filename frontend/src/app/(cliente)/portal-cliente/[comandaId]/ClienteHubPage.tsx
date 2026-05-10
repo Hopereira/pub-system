@@ -12,7 +12,6 @@ import { MapPin, ShoppingBag, Receipt, Calendar, User, Moon, Sun } from 'lucide-
 import { useTheme } from 'next-themes';
 import { MudarLocalModal } from '@/components/pontos-entrega/MudarLocalModal';
 import { getPublicComandaById } from '@/services/comandaService';
-import { usePlanFeatures, Feature } from '@/hooks/usePlanFeatures';
 import { cn } from '@/lib/utils';
 
 export interface ClienteHubPageProps {
@@ -26,10 +25,9 @@ export default function ClienteHubPage({ comanda, paginaAtiva }: ClienteHubPageP
   const [comandaAtualizada, setComandaAtualizada] = useState(comanda); 
   const { theme, setTheme } = useTheme(); 
   const [mounted, setMounted] = useState(false);
-  const { hasFeature } = usePlanFeatures();
-  
-  // Verifica se o tenant tem a feature EVENTOS (plano BASIC+)
-  const hasEventos = hasFeature(Feature.EVENTOS);
+  // Verifica se o tenant tem eventos configurados pela presença de paginaEvento.
+  // Não usa usePlanFeatures() aqui pois essa é uma página pública sem JWT.
+  const hasEventos = !!paginaAtiva;
 
   useEffect(() => {
     setMounted(true);
