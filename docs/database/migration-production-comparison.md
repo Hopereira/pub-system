@@ -14,21 +14,22 @@
 | Métrica | Valor |
 |---------|-------|
 | **Migrations no banco de produção** | **13** |
-| **Migrations no repositório** | **41** |
-| **Aplicadas + na pasta oficial** | **10** |
-| **Órfãs no banco (não estão no repo como arquivo oficial)** | **3** |
-| **Na pasta oficial mas NÃO aplicadas** | **0** |
-| **Timestamps duplicados** | **1 (1746970000000)** |
-| **Em pastas congeladas, NÃO aplicadas** | **28** |
+| **Migrations na pasta oficial (database/migrations/)** | **13** ✅ (após recuperação) |
+| **Migrations no repositório total** | **44** |
+| **Aplicadas + na pasta oficial** | **13** ✅ **100% sincronizado** |
+| **Órfãs recuperadas do git history** | **3** ✅ |
+| **Na pasta oficial mas NÃO aplicadas** | **0** ✅ |
+| **Timestamps duplicados** | **1 (1746970000000)** ⚠️ |
+| **Em pastas congeladas, NÃO aplicadas no banco** | **28** 🗂️ |
 
-### 🔑 Descoberta Principal
+### 🔑 Resultado Final
 
-**Todas as 10 migrations da pasta oficial JÁ FORAM APLICADAS em produção.** O banco está 100% sincronizado com a pasta oficial.
+✅ **`database/migrations/` está 100% sincronizada com o banco de produção (13/13).**
 
-**3 migrations estão no banco mas não têm arquivo correspondente na pasta oficial:**
-- `1707660000000 - AddMissingCargoEnumValues` → ❓ Sem arquivo no repo oficial
-- `1709766000000 - MultiTenantFKsAndConstraints` → ❓ Sem arquivo no repo oficial
-- `1743868800000 - MakeEmpresaIdNullableInPontosEntrega` → ❓ Sem arquivo no repo oficial
+As 3 migrations que estavam no banco mas sem arquivo foram **recuperadas do git history** e adicionadas à pasta oficial:
+- `1707660000000 - AddMissingCargoEnumValues` → ✅ Recuperada do commit `39eeffc`
+- `1709766000000 - MultiTenantFKsAndConstraints` → ✅ Recuperada do commit `08e2041`
+- `1743868800000 - MakeEmpresaIdNullableInPontosEntrega` → ✅ Recuperada do commit `f99fa95`
 
 ---
 
@@ -94,47 +95,19 @@ Todos os timestamps dessas pastas **não constam na tabela `migrations` do banco
 
 ---
 
-## 🔴 SEÇÃO 3 — Investigação Especial: 3 Órfãs no Banco
+## ✅ SEÇÃO 3 — Órfãs no Banco: RECUPERADAS via git history
 
-Estas migrations estão aplicadas em produção mas **não têm arquivo na pasta oficial**:
+As 3 migrations foram localizadas em commits anteriores e **restauradas para `database/migrations/`**:
 
-### 1. `1707660000000 - AddMissingCargoEnumValues`
+| # | Timestamp | Nome | Commit Origem | Status |
+|---|-----------|------|---------------|--------|
+| 1 | 1707660000000 | AddMissingCargoEnumValues | `39eeffc` (feat: GERENTE) | ✅ Recuperada |
+| 2 | 1709766000000 | MultiTenantFKsAndConstraints | `08e2041` (fix: cache-manager) | ✅ Recuperada |
+| 3 | 1743868800000 | MakeEmpresaIdNullableInPontosEntrega | `f99fa95` (fix: pontos-entrega) | ✅ Recuperada |
 
-| Campo | Valor |
-|-------|-------|
-| **Timestamp** | 1707660000000 |
-| **No banco** | ✅ Aplicada |
-| **Arquivo oficial** | ❌ Não encontrado |
-| **Buscar em** | `migrations_backup/`, `migrations_old/`, git history |
-| **Risco** | 🟡 Médio — Schema já aplicado, mas sem rastreabilidade |
+**Build backend:** ✅ Passou após adição dos 3 arquivos
 
-### 2. `1709766000000 - MultiTenantFKsAndConstraints`
-
-| Campo | Valor |
-|-------|-------|
-| **Timestamp** | 1709766000000 |
-| **No banco** | ✅ Aplicada |
-| **Arquivo oficial** | ❌ Não encontrado |
-| **Buscar em** | `migrations_backup/`, git history |
-| **Risco** | 🟡 Médio — Envolve FKs e constraints multi-tenant |
-
-### 3. `1743868800000 - MakeEmpresaIdNullableInPontosEntrega`
-
-| Campo | Valor |
-|-------|-------|
-| **Timestamp** | 1743868800000 |
-| **No banco** | ✅ Aplicada |
-| **Arquivo oficial** | ❌ Não encontrado |
-| **Buscar em** | `migrations_backup/`, git history |
-| **Risco** | 🟢 Baixo — Schema simples (nullable column) |
-
-**Ação para as 3 órfãs:**
-```bash
-# Buscar no git history
-git log --all --oneline -- backend/src/database/migrations/*1707660000000*
-git log --all --oneline -- backend/src/database/migrations/*1709766000000*
-git log --all --oneline -- backend/src/database/migrations/*1743868800000*
-```
+**Resultado:** `database/migrations/` agora contém **13 arquivos**, espelhando exatamente as 13 migrations registradas no banco de produção.
 
 ---
 

@@ -6,7 +6,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * Valores originais: ADMIN, CAIXA, GARCOM, COZINHA
  * Valores a adicionar: SUPER_ADMIN, GERENTE, COZINHEIRO, BARTENDER
  * 
- * Esta migration é segura para produção - apenas adiciona valores, não remove.
+ * Esta migration ├® segura para produ├º├úo - apenas adiciona valores, n├úo remove.
  */
 export class AddMissingCargoEnumValues1707660000000 implements MigrationInterface {
   name = 'AddMissingCargoEnumValues1707660000000';
@@ -18,13 +18,13 @@ export class AddMissingCargoEnumValues1707660000000 implements MigrationInterfac
     `);
 
     if (enumExists.length === 0) {
-      // Se o enum não existe, criar com todos os valores
+      // Se o enum n├úo existe, criar com todos os valores
       await queryRunner.query(`
         CREATE TYPE "public"."funcionarios_cargo_enum" AS ENUM(
           'SUPER_ADMIN', 'ADMIN', 'GERENTE', 'CAIXA', 'GARCOM', 'COZINHEIRO', 'COZINHA', 'BARTENDER'
         )
       `);
-      console.log('✅ Enum funcionarios_cargo_enum criado com todos os valores');
+      console.log('Ô£à Enum funcionarios_cargo_enum criado com todos os valores');
       return;
     }
 
@@ -35,7 +35,7 @@ export class AddMissingCargoEnumValues1707660000000 implements MigrationInterfac
     
     for (const value of valuesToAdd) {
       try {
-        // Verificar se o valor já existe
+        // Verificar se o valor j├í existe
         const valueExists = await queryRunner.query(`
           SELECT 1 FROM pg_enum 
           WHERE enumtypid = (SELECT oid FROM pg_type WHERE typname = 'funcionarios_cargo_enum')
@@ -44,39 +44,39 @@ export class AddMissingCargoEnumValues1707660000000 implements MigrationInterfac
 
         if (valueExists.length === 0) {
           // Adicionar o valor ao enum
-          // Nota: ADD VALUE não pode ser executado dentro de uma transação em algumas versões do PostgreSQL
+          // Nota: ADD VALUE n├úo pode ser executado dentro de uma transa├º├úo em algumas vers├Áes do PostgreSQL
           // Por isso usamos IF NOT EXISTS (PostgreSQL 9.3+)
           await queryRunner.query(`
             ALTER TYPE "public"."funcionarios_cargo_enum" ADD VALUE IF NOT EXISTS '${value}'
           `);
-          console.log(`✅ Valor '${value}' adicionado ao enum funcionarios_cargo_enum`);
+          console.log(`Ô£à Valor '${value}' adicionado ao enum funcionarios_cargo_enum`);
         } else {
-          console.log(`ℹ️ Valor '${value}' já existe no enum funcionarios_cargo_enum`);
+          console.log(`Ôä╣´©Å Valor '${value}' j├í existe no enum funcionarios_cargo_enum`);
         }
       } catch (error) {
-        // Se o valor já existe, ignora o erro
+        // Se o valor j├í existe, ignora o erro
         if (error.message?.includes('already exists')) {
-          console.log(`ℹ️ Valor '${value}' já existe no enum`);
+          console.log(`Ôä╣´©Å Valor '${value}' j├í existe no enum`);
         } else {
           throw error;
         }
       }
     }
 
-    console.log('✅ Migration AddMissingCargoEnumValues concluída');
+    console.log('Ô£à Migration AddMissingCargoEnumValues conclu├¡da');
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    // ⚠️ ATENÇÃO: Remover valores de enum no PostgreSQL é complexo e pode quebrar dados existentes
-    // Esta migration de rollback apenas documenta o que foi feito, não reverte automaticamente
+    // ÔÜá´©Å ATEN├ç├âO: Remover valores de enum no PostgreSQL ├® complexo e pode quebrar dados existentes
+    // Esta migration de rollback apenas documenta o que foi feito, n├úo reverte automaticamente
     
-    console.log('⚠️ AVISO: Rollback de valores de enum não é recomendado.');
-    console.log('Se necessário, faça manualmente:');
+    console.log('ÔÜá´©Å AVISO: Rollback de valores de enum n├úo ├® recomendado.');
+    console.log('Se necess├írio, fa├ºa manualmente:');
     console.log('1. Crie um novo enum sem os valores');
     console.log('2. Atualize a coluna para usar o novo enum');
     console.log('3. Remova o enum antigo');
     console.log('4. Renomeie o novo enum');
     
-    // Não executamos nada automaticamente para evitar perda de dados
+    // N├úo executamos nada automaticamente para evitar perda de dados
   }
 }

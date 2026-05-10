@@ -47,7 +47,7 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
   ];
 
   public async up(queryRunner: QueryRunner): Promise<void> {
-    // ── Step 1: Ensure default tenant exists ─────────────────────────
+    // ÔöÇÔöÇ Step 1: Ensure default tenant exists ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
     const tenantExists = await queryRunner.query(
       `SELECT id FROM tenants LIMIT 1`,
     );
@@ -59,7 +59,7 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
         INSERT INTO tenants (id, nome, slug, status, plano, config)
         VALUES (
           gen_random_uuid(),
-          'Tenant Padrão',
+          'Tenant Padr├úo',
           'default',
           'ATIVO',
           'BASIC',
@@ -72,15 +72,8 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
       defaultTenantId = tenantExists[0].id;
     }
 
-    // Compute which tables actually exist in this DB (idempotent guard)
-    const existingTablesResult = await queryRunner.query(`
-      SELECT table_name FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_name = ANY($1)
-    `, [this.tables]);
-    const existingTables: string[] = existingTablesResult.map((r: { table_name: string }) => r.table_name);
-
-    // ── Step 2: Backfill NULL tenant_id ──────────────────────────────
-    for (const table of existingTables) {
+    // ÔöÇÔöÇ Step 2: Backfill NULL tenant_id ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+    for (const table of this.tables) {
       const hasColumn = await queryRunner.query(`
         SELECT column_name FROM information_schema.columns
         WHERE table_name = '${table}' AND column_name = 'tenant_id'
@@ -104,8 +97,8 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
       }
     }
 
-    // ── Step 3: Add FK constraints ───────────────────────────────────
-    for (const table of existingTables) {
+    // ÔöÇÔöÇ Step 3: Add FK constraints ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+    for (const table of this.tables) {
       const fkName = `fk_${table}_tenant_id`;
 
       // Drop existing FK if any (idempotent)
@@ -121,8 +114,8 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
       `);
     }
 
-    // ── Step 4: Set NOT NULL ─────────────────────────────────────────
-    for (const table of existingTables) {
+    // ÔöÇÔöÇ Step 4: Set NOT NULL ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+    for (const table of this.tables) {
       await queryRunner.query(`
         ALTER TABLE "${table}"
         ALTER COLUMN tenant_id SET NOT NULL
@@ -135,15 +128,15 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
       `);
     }
 
-    // ── Step 5: Add tenant_id indexes where missing ──────────────────
-    for (const table of existingTables) {
+    // ÔöÇÔöÇ Step 5: Add tenant_id indexes where missing ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+    for (const table of this.tables) {
       const idxName = `idx_${table}_tenant_id`;
       await queryRunner.query(`
         CREATE INDEX IF NOT EXISTS "${idxName}" ON "${table}" (tenant_id)
       `);
     }
 
-    // ── Step 6: Fix Cliente.cpf UNIQUE ───────────────────────────────
+    // ÔöÇÔöÇ Step 6: Fix Cliente.cpf UNIQUE ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
     // Drop old global unique constraint on cpf
     await queryRunner.query(`
       ALTER TABLE clientes DROP CONSTRAINT IF EXISTS "UQ_clientes_cpf"
@@ -160,7 +153,7 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
       ON clientes (cpf, tenant_id)
     `);
 
-    // ── Step 7: Fix Mesa UNIQUE ──────────────────────────────────────
+    // ÔöÇÔöÇ Step 7: Fix Mesa UNIQUE ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
     // Drop old unique constraint (numero, ambiente)
     await queryRunner.query(`
       ALTER TABLE mesas DROP CONSTRAINT IF EXISTS "UQ_mesas_numero_ambiente"
@@ -177,7 +170,7 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
       ON mesas (numero, ambiente_id, tenant_id)
     `);
 
-    // ── Step 8: Composite indexes for common queries ─────────────────
+    // ÔöÇÔöÇ Step 8: Composite indexes for common queries ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
     await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS "idx_comanda_status_tenant"
       ON comandas (status, tenant_id)
