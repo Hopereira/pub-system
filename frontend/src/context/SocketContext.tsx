@@ -158,11 +158,17 @@ export function SocketProvider({ children }: SocketProviderProps) {
     }, 500);
 
     // ✅ Escuta evento customizado (login/logout na mesma aba)
+    // Debounce de 300ms: coalesca múltiplos eventos disparados em sequência
+    // durante fluxo login → navigate → layout change (evita triple-reconnect)
+    let authChangedTimer: ReturnType<typeof setTimeout> | null = null;
     const handleAuthTokenChanged = () => {
       logger.log('🔄 Token alterado na mesma aba, reconectando WebSocket', {
         module: 'SocketContext',
       });
-      setTokenVersion((v) => v + 1);
+      if (authChangedTimer) clearTimeout(authChangedTimer);
+      authChangedTimer = setTimeout(() => {
+        setTokenVersion((v) => v + 1);
+      }, 300);
     };
     
     window.addEventListener('authTokenChanged', handleAuthTokenChanged);
@@ -170,6 +176,7 @@ export function SocketProvider({ children }: SocketProviderProps) {
     // Cleanup ao desmontar
     return () => {
       clearTimeout(initialTokenCheck);
+      if (authChangedTimer) clearTimeout(authChangedTimer);
       window.removeEventListener('authTokenChanged', handleAuthTokenChanged);
       if (socketRef.current) {
         logger.log('🔌 Desconectando WebSocket', {
