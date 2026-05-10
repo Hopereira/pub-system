@@ -32,7 +32,6 @@ export class FixClienteCpfUniqueGlobal1746180000000
       CREATE UNIQUE INDEX idx_cliente_cpf ON clientes (cpf);
     `);
 
-    console.log('✅ Migration up: Índice cpf único global criado');
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
@@ -48,6 +47,5 @@ export class FixClienteCpfUniqueGlobal1746180000000
       CREATE INDEX idx_cliente_cpf_tenant ON clientes (cpf, tenant_id);
     `);
 
-    console.log('🔙 Migration down: Índice revertido para composto');
   }
 }

@@ -25,27 +25,37 @@ function DefinirSenhaForm() {
   const [confirmarSenha, setConfirmarSenha] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  function humanizeTokenError(error?: string): string {
+    if (!error) return 'Link inválido. Solicite um novo link ao administrador.';
+    const e = error.toLowerCase();
+    if (e.includes('expirado')) return 'Este link expirou (válido por 24 horas). Solicite um novo link ao administrador.';
+    if (e.includes('utilizado') || e.includes('usado')) return 'Este link já foi utilizado. Se precisar redefinir a senha, solicite um novo link.';
+    if (e.includes('não encontrado') || e.includes('nao encontrado')) return 'Link não encontrado. Verifique se copiou o endereço completo do email.';
+    if (e.includes('não informado') || e.includes('nao informado')) return 'Link incompleto. Verifique se abriu o link completo do email.';
+    return 'Link inválido ou expirado. Solicite um novo link ao administrador.';
+  }
+
   useEffect(() => {
     if (!token) {
       setValidating(false);
-      setTokenError('Token não fornecido. Verifique o link recebido por email.');
+      setTokenError('Link incompleto. Verifique se abriu o link completo do email.');
       return;
     }
 
     const validate = async () => {
       try {
         const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
-        const res = await fetch(`${API_URL}/senha/validar-token?token=${token}`);
+        const res = await fetch(`${API_URL}/senha/validar-token?token=${encodeURIComponent(token)}`);
         const data = await res.json();
 
         if (data.valid) {
           setTokenValid(true);
           setTokenType(data.type || 'RESET');
         } else {
-          setTokenError(data.error || 'Token inválido ou expirado.');
+          setTokenError(humanizeTokenError(data.error));
         }
       } catch {
-        setTokenError('Erro ao validar token. Tente novamente.');
+        setTokenError('Não foi possível verificar o link. Verifique sua conexão e tente novamente.');
       } finally {
         setValidating(false);
       }
@@ -74,8 +84,15 @@ function DefinirSenhaForm() {
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.message || 'Erro ao definir senha');
+        const data = await res.json().catch(() => ({}));
+        const msg = data.message || data.error || 'Erro ao definir senha';
+        if (msg.toLowerCase().includes('expirado')) {
+          throw new Error('Este link expirou. Solicite um novo link ao administrador.');
+        }
+        if (msg.toLowerCase().includes('utilizado') || msg.toLowerCase().includes('usado')) {
+          throw new Error('Este link já foi utilizado. Solicite um novo link.');
+        }
+        throw new Error(msg);
       }
 
       setSuccess(true);
@@ -113,12 +130,17 @@ function DefinirSenhaForm() {
               <AlertCircle className="h-4 w-4 text-red-600" />
               <AlertDescription className="text-red-800">{tokenError}</AlertDescription>
             </Alert>
-            <p className="text-sm text-gray-500 text-center">
-              Se precisar de um novo link, entre em contato com o administrador ou solicite uma nova recuperação de senha.
-            </p>
-            <Button variant="outline" className="w-full" onClick={() => router.push('/login')}>
-              Ir para Login
-            </Button>
+            <div className="space-y-2">
+              <Button
+                className="w-full bg-amber-500 hover:bg-amber-600 text-black"
+                onClick={() => router.push('/login')}
+              >
+                Ir para Login
+              </Button>
+              <p className="text-xs text-center text-gray-500">
+                Precisando de um novo link? Entre em contato com o administrador do sistema.
+              </p>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -135,14 +157,15 @@ function DefinirSenhaForm() {
           </CardHeader>
           <CardContent className="space-y-4 text-center">
             <p className="text-gray-600">
-              Sua senha foi {tokenType === 'SETUP' ? 'criada' : 'redefinida'} com sucesso. 
-              Agora você pode fazer login.
+              {tokenType === 'SETUP'
+                ? 'Sua senha foi criada com sucesso. Agora você pode fazer login e começar a usar o Pub System.'
+                : 'Sua senha foi redefinida com sucesso. Agora você pode fazer login.'}
             </p>
             <Button
               className="w-full bg-amber-500 hover:bg-amber-600 text-black"
               onClick={() => router.push('/login')}
             >
-              Ir para Login
+              Fazer Login Agora
             </Button>
           </CardContent>
         </Card>

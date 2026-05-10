@@ -9,6 +9,11 @@ import { Public } from './decorators/public.decorator';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { EmailService } from '../common/email/email.service';
 import { PasswordResetType } from './entities/password-reset.entity';
+import {
+  OnboardingEvent,
+  logOnboardingEvent,
+  maskEmail,
+} from '../common/onboarding/onboarding-events';
 
 class ResetPasswordDto {
   @IsString()
@@ -43,6 +48,18 @@ export class PasswordResetController {
   @ApiQuery({ name: 'token', required: true })
   @ApiResponse({ status: 200, description: 'Resultado da validação' })
   async validateToken(@Query('token') token: string) {
+    if (!token) {
+      return { valid: false, error: 'Token não informado. Verifique o link recebido por email.' };
+    }
+    if (token.length < 16) {
+      return { valid: false, error: 'Token inválido. Verifique o link recebido por email.' };
+    }
+
+    logOnboardingEvent(this.logger, {
+      event: OnboardingEvent.FIRST_ACCESS_STARTED,
+      reason: 'validar-token chamado',
+    });
+
     const result = await this.passwordResetService.validateToken(token);
     return { valid: result.valid, type: result.type, error: result.error };
   }
@@ -64,7 +81,7 @@ export class PasswordResetController {
     });
 
     if (!funcionario) {
-      this.logger.warn(`⚠️ Tentativa de reset para email não cadastrado: ${dto.email}`);
+      this.logger.warn(`⚠️ Tentativa de reset para email não cadastrado: ${maskEmail(dto.email)}`);
       return { message: 'Se o email estiver cadastrado, você receberá um link para redefinir a senha.' };
     }
 
@@ -73,7 +90,12 @@ export class PasswordResetController {
       PasswordResetType.RESET,
     );
 
-    this.logger.log(`🔐 Reset de senha solicitado: ${dto.email} (emailSent: ${emailSent})`);
+    logOnboardingEvent(this.logger, {
+      event: OnboardingEvent.PASSWORD_RESET_REQUESTED,
+      userId: funcionario.id,
+      email: maskEmail(dto.email),
+      emailStatus: emailSent ? 'SENT' : 'SKIPPED_OR_FAILED',
+    });
 
     return {
       message: 'Se o email estiver cadastrado, você receberá um link para redefinir a senha.',

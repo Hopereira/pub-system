@@ -7,6 +7,12 @@ import { PasswordReset, PasswordResetType } from './entities/password-reset.enti
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { EmailService } from '../common/email/email.service';
 import { ConfigService } from '@nestjs/config';
+import {
+  OnboardingEvent,
+  logOnboardingEvent,
+  maskToken,
+  maskEmail,
+} from '../common/onboarding/onboarding-events';
 
 @Injectable()
 export class PasswordResetService {
@@ -47,7 +53,12 @@ export class PasswordResetService {
     const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
     const url = `${frontendUrl}/definir-senha?token=${token}`;
 
-    this.logger.log(`🔐 Token de ${type} criado para funcionário ${funcionarioId}`);
+    logOnboardingEvent(this.logger, {
+      event: OnboardingEvent.PASSWORD_RESET_LINK_GENERATED,
+      userId: funcionarioId,
+      tokenType: type,
+      reason: `token=${maskToken(token)}`,
+    });
     return { token, url };
   }
 
@@ -57,15 +68,37 @@ export class PasswordResetService {
     });
 
     if (!reset) {
+      logOnboardingEvent(this.logger, {
+        event: OnboardingEvent.TOKEN_VALIDATION_FAILED,
+        reason: 'Token não encontrado',
+        tokenType: maskToken(token),
+      });
       return { valid: false, error: 'Token não encontrado' };
     }
     if (reset.isUsed()) {
+      logOnboardingEvent(this.logger, {
+        event: OnboardingEvent.TOKEN_VALIDATION_FAILED,
+        userId: reset.funcionarioId,
+        tokenType: reset.type,
+        reason: 'Token já utilizado',
+      });
       return { valid: false, error: 'Token já foi utilizado' };
     }
     if (reset.isExpired()) {
+      logOnboardingEvent(this.logger, {
+        event: OnboardingEvent.TOKEN_VALIDATION_FAILED,
+        userId: reset.funcionarioId,
+        tokenType: reset.type,
+        reason: 'Token expirado',
+      });
       return { valid: false, error: 'Token expirado' };
     }
 
+    logOnboardingEvent(this.logger, {
+      event: OnboardingEvent.TOKEN_VALIDATED,
+      userId: reset.funcionarioId,
+      tokenType: reset.type,
+    });
     return { valid: true, funcionarioId: reset.funcionarioId, type: reset.type };
   }
 
@@ -90,7 +123,11 @@ export class PasswordResetService {
     reset.usedAt = new Date();
     await this.passwordResetRepository.save(reset);
 
-    this.logger.log(`✅ Senha definida com sucesso para funcionário ${funcionario.id} (${funcionario.email})`);
+    logOnboardingEvent(this.logger, {
+      event: OnboardingEvent.PASSWORD_SET,
+      userId: funcionario.id,
+      email: maskEmail(funcionario.email),
+    });
     return { success: true };
   }
 
@@ -110,6 +147,13 @@ export class PasswordResetService {
       resetUrl: url,
     });
 
+    logOnboardingEvent(this.logger, {
+      event: OnboardingEvent.PASSWORD_RESET_REQUESTED,
+      userId: funcionario.id,
+      email: maskEmail(funcionario.email),
+      tokenType: type,
+      emailStatus: emailResult.status === 'SENT' ? 'SENT' : 'SKIPPED_OR_FAILED',
+    });
     return { url, emailSent: emailResult.status === 'SENT' };
   }
 

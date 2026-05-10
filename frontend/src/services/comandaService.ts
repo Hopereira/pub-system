@@ -143,15 +143,11 @@ export const updateComanda = async (
 export const getComandasByPontoEntrega = async (pontoEntregaId: string): Promise<Comanda[]> => {
   try {
     logger.debug(`🔍 Buscando comandas do ponto de entrega ${pontoEntregaId}`, { module: 'ComandaService' });
-    
-    // Buscar todas as comandas e filtrar no frontend
-    const response = await api.get<Comanda[]>('/comandas');
-    const comandasFiltradas = response.data.filter(
-      (comanda) => comanda.pontoEntrega?.id === pontoEntregaId && comanda.status === ComandaStatus.ABERTA
-    );
-    
-    logger.log(`✅ ${comandasFiltradas.length} comandas encontradas no ponto`, { module: 'ComandaService' });
-    return comandasFiltradas;
+
+    const response = await api.get<Comanda[]>(`/comandas/ponto-entrega/${pontoEntregaId}`);
+
+    logger.log(`✅ ${response.data.length} comandas encontradas no ponto`, { module: 'ComandaService' });
+    return response.data;
   } catch (error) {
     logger.error('❌ Erro ao buscar comandas do ponto de entrega', {
       module: 'ComandaService',

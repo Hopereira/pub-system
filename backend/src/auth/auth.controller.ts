@@ -9,6 +9,7 @@ import {
   Headers,
   UseGuards,
   UnauthorizedException,
+  NotFoundException,
   Res,
   Req,
 } from '@nestjs/common';
@@ -102,9 +103,15 @@ export class AuthController {
     return publicData;
   }
 
-  // TEMPORARY: Diagnostic endpoint to debug login timeout
+  // DIAGNOSTIC: Endpoint de diagnóstico de login
+  // ⚠️  Desabilitado por padrão. Habilitar apenas para diagnóstico pontual.
+  // Controle via feature flag: AUTH_DEBUG_LOGIN_ENABLED=true
   @Get('debug-login')
   async debugLogin(@Headers('host') host?: string) {
+    if (process.env.AUTH_DEBUG_LOGIN_ENABLED !== 'true') {
+      throw new NotFoundException();
+    }
+
     const steps: Record<string, any> = {};
     const start = Date.now();
 

@@ -9,6 +9,7 @@ import {
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { randomUUID } from 'crypto';
+import { maskEmail } from '../onboarding/onboarding-events';
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
@@ -18,7 +19,8 @@ export class LoggingInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest();
     const response = context.switchToHttp().getResponse();
     const { method, url, ip, headers } = request;
-    const user = request.user?.email || 'Público';
+    const rawEmail = request.user?.email;
+    const user = rawEmail ? maskEmail(rawEmail) : 'Público';
 
     // Request ID correlation — aceita do client ou gera novo
     const requestId = (headers['x-request-id'] as string) || randomUUID();

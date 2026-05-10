@@ -12,6 +12,11 @@ import { EmailService, EmailStatus } from '../../../common/email/email.service';
 import { ConfigService } from '@nestjs/config';
 import { PasswordResetService } from '../../../auth/password-reset.service';
 import { PasswordResetType } from '../../../auth/entities/password-reset.entity';
+import {
+  OnboardingEvent,
+  logOnboardingEvent,
+  maskEmail,
+} from '../../onboarding/onboarding-events';
 
 /**
  * DTO para criação de novo tenant
@@ -155,6 +160,11 @@ export class TenantProvisioningService {
       });
       await queryRunner.manager.save(tenant);
       this.logger.log(`✅ Tenant criado: ${tenant.id} (plano: ${plano})`);
+      logOnboardingEvent(this.logger, {
+        event: OnboardingEvent.TENANT_CREATED,
+        tenantId: tenant.id,
+        slug: tenant.slug,
+      });
 
       // Buscar limites do plano (banco, com fallback para PLAN_LIMITS hardcoded)
       const planLimits = await this.planFeaturesService.getLimitsFromDb(plano);
@@ -246,6 +256,12 @@ export class TenantProvisioningService {
 
       await queryRunner.commitTransaction();
       this.logger.log(`🎉 Provisionamento concluído com sucesso para: ${dto.slug}`);
+      logOnboardingEvent(this.logger, {
+        event: OnboardingEvent.ONBOARDING_COMPLETED,
+        tenantId: tenant.id,
+        slug: tenant.slug,
+        email: maskEmail(dto.adminEmail),
+      });
 
       // 7. Gerar token de setup de senha + enviar email de boas-vindas (pós-commit, não bloqueia cadastro)
       let emailStatus = EmailStatus.PENDING;
@@ -269,8 +285,30 @@ export class TenantProvisioningService {
           passwordSetupUrl,
         });
         emailStatus = emailResult.status as EmailStatus;
+
+        if (emailStatus === EmailStatus.SENT) {
+          logOnboardingEvent(this.logger, {
+            event: OnboardingEvent.WELCOME_EMAIL_SENT,
+            tenantId: tenant.id,
+            email: maskEmail(dto.adminEmail),
+            emailStatus: 'SENT',
+          });
+        } else if (emailStatus === EmailStatus.SKIPPED) {
+          logOnboardingEvent(this.logger, {
+            event: OnboardingEvent.WELCOME_EMAIL_SKIPPED,
+            tenantId: tenant.id,
+            email: maskEmail(dto.adminEmail),
+            reason: 'EMAIL_ENABLED=false ou SMTP não configurado',
+          });
+        }
       } catch (emailError: any) {
         this.logger.warn(`⚠️ Email de boas-vindas falhou (não bloqueia): ${emailError.message}`);
+        logOnboardingEvent(this.logger, {
+          event: OnboardingEvent.WELCOME_EMAIL_FAILED,
+          tenantId: tenant.id,
+          email: maskEmail(dto.adminEmail),
+          reason: emailError.message,
+        });
         emailStatus = EmailStatus.FAILED;
       }
 

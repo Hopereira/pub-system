@@ -8,6 +8,7 @@ import { TenantResolverService } from '../common/tenant/tenant-resolver.service'
 import { TenantContextService } from '../common/tenant/tenant-context.service';
 import { normalizeCargo } from '../modulos/funcionario/enums/cargo.enum';
 import * as bcrypt from 'bcrypt';
+import { maskEmail } from '../common/onboarding/onboarding-events';
 
 /**
  * AuthService - Serviço de autenticação com isolamento multi-tenant forte
@@ -82,10 +83,10 @@ export class AuthService {
     const user = await this.funcionarioService.findSuperAdminByEmail(email);
     if (user && (await bcrypt.compare(pass, user.senha))) {
       const { senha, ...result } = user;
-      this.logger.log(`Autenticação SUPER_ADMIN bem-sucedida: ${email}`);
+      this.logger.log(`Autenticação SUPER_ADMIN bem-sucedida: ${maskEmail(email)}`);
       return result;
     }
-    this.logger.warn(`Falha na autenticação SUPER_ADMIN: ${email}`);
+    this.logger.warn(`Falha na autenticação SUPER_ADMIN: ${maskEmail(email)}`);
     return null;
   }
 
@@ -125,11 +126,11 @@ export class AuthService {
     if (user && (await bcrypt.compare(pass, user.senha))) {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { senha, ...result } = user;
-      this.logger.log(`Autenticação bem-sucedida: ${email} (${user.cargo}) [tenant: ${tenantId}]`);
+      this.logger.log(`Autenticação bem-sucedida: ${maskEmail(email)} (${user.cargo}) [tenant: ${tenantId}]`);
       return result;
     }
     this.logger.warn(
-      `Falha na autenticação: Email ${email} [tenant: ${tenantId}] - Credenciais inválidas`,
+      `Falha na autenticação: ${maskEmail(email)} [tenant: ${tenantId}] - Credenciais inválidas`,
     );
 
     // Registrar tentativa de login falhada
@@ -140,7 +141,7 @@ export class AuthService {
         entityName: 'Auth',
         ipAddress,
         tenantId,
-        description: `Tentativa de login falhada para ${email} [tenant: ${tenantId}]`,
+        description: `Tentativa de login falhada para ${maskEmail(email)} [tenant: ${tenantId}]`,
       });
     }
 
@@ -176,7 +177,7 @@ export class AuthService {
     );
 
     this.logger.log(
-      `🔑 Tokens gerados: ${user.email} (ID: ${user.id}) [tenant: ${tenantId}]`,
+      `🔑 Tokens gerados: ${maskEmail(user.email)} (ID: ${user.id}) [tenant: ${tenantId}]`,
     );
 
     // Registrar login bem-sucedido

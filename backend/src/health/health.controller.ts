@@ -72,7 +72,27 @@ export class HealthController {
       () => this.checkRedis(),
       () => this.checkBullMQ(),
       () => this.checkRlsStatus(),
+      () => this.checkSmtp(),
     ]);
+  }
+
+  /**
+   * Verifica configuração de SMTP (opcional — nunca bloqueia se EMAIL_ENABLED=false)
+   */
+  private async checkSmtp(): Promise<HealthIndicatorResult> {
+    const emailEnabled = process.env.EMAIL_ENABLED === 'true';
+    if (!emailEnabled) {
+      return { smtp: { status: 'up', mode: 'disabled' } };
+    }
+    const configured = !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+    return {
+      smtp: {
+        status: configured ? 'up' : 'down',
+        mode: 'smtp',
+        host: process.env.SMTP_HOST || 'not-set',
+        ...(configured ? {} : { error: 'SMTP credentials incomplete' }),
+      },
+    };
   }
 
   /**

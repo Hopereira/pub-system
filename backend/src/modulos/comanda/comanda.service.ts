@@ -394,6 +394,25 @@ export class ComandaService {
     return response;
   }
 
+  /**
+   * Busca comandas abertas de um ponto de entrega específico.
+   * Aplica filtro de tenant automaticamente via BaseTenantRepository.
+   */
+  async findByPontoEntrega(pontoEntregaId: string): Promise<Comanda[]> {
+    const queryBuilder = this.comandaRepository.createQueryBuilder('comanda');
+    queryBuilder
+      .leftJoinAndSelect('comanda.cliente', 'cliente')
+      .leftJoinAndSelect('comanda.pontoEntrega', 'pontoEntrega')
+      .leftJoinAndSelect('comanda.pedidos', 'pedidos')
+      .leftJoinAndSelect('pedidos.itens', 'itens')
+      .leftJoinAndSelect('itens.produto', 'produto')
+      .andWhere('comanda.status = :status', { status: ComandaStatus.ABERTA })
+      .andWhere('pontoEntrega.id = :pontoEntregaId', { pontoEntregaId })
+      .orderBy('comanda.dataAbertura', 'DESC');
+
+    return queryBuilder.getMany();
+  }
+
   async search(term: string): Promise<Comanda[]> {
     const queryBuilder = this.comandaRepository.createQueryBuilder('comanda');
     queryBuilder

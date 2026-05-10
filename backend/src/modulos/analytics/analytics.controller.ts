@@ -26,6 +26,22 @@ import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 export class AnalyticsController {
   constructor(private readonly analyticsService: AnalyticsService) {}
 
+  /**
+   * @deprecated ROTA DUPLICADA — Não remover ainda (ver plano abaixo).
+   *
+   * Este endpoint conflita com PedidoAnalyticsController (@Controller('analytics/pedidos'))
+   * que define a mesma rota GET /analytics/pedidos/relatorio-geral usando PedidoAnalyticsService.
+   *
+   * Controller canônico: PedidoAnalyticsController
+   *   Arquivo: src/modulos/pedido/pedido-analytics.controller.ts
+   *
+   * Plano de remoção (fase futura):
+   *   1. Confirmar em produção qual controller está sendo servido (log de diagnóstico).
+   *   2. Migrar frontend para apontar explicitamente para o canônico se necessário.
+   *   3. Remover este método após validação.
+   *
+   * Ref: docs/integration/frontend-backend-endpoints.md — R-01
+   */
   @Get('pedidos/relatorio-geral')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({ summary: 'Relatório geral de pedidos com todas as métricas' })
@@ -51,6 +67,12 @@ export class AnalyticsController {
     });
   }
 
+  /**
+   * @deprecated ROTA DUPLICADA — Não remover ainda (ver plano acima).
+   *
+   * Controller canônico: PedidoAnalyticsController
+   *   Arquivo: src/modulos/pedido/pedido-analytics.controller.ts
+   */
   @Get('pedidos/tempos')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({ summary: 'Tempos detalhados de pedidos' })

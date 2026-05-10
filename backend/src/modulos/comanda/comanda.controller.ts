@@ -140,6 +140,18 @@ export class ComandaController {
     return this.comandaService.fecharComanda(id, dto, user.id);
   }
 
+  @Get('ponto-entrega/:pontoEntregaId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.GARCOM, Cargo.CAIXA)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Lista comandas abertas de um ponto de entrega específico (filtrado por tenant)',
+  })
+  @ApiResponse({ status: 200, description: 'Lista de comandas abertas do ponto de entrega.' })
+  findByPontoEntrega(@Param('pontoEntregaId', ParseUUIDPipe) pontoEntregaId: string) {
+    return this.comandaService.findByPontoEntrega(pontoEntregaId);
+  }
+
   @Get(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.GARCOM, Cargo.CAIXA)
