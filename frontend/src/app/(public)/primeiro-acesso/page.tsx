@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import {
   Loader2, CheckCircle2, AlertCircle, Sparkles, Beer,
   Building2, MapPin, CreditCard, Check, ArrowRight, ArrowLeft,
+  Eye, EyeOff,
 } from 'lucide-react';
 
 const STEPS = [
@@ -79,6 +80,8 @@ function PrimeiroAcessoForm() {
   const [currentStep, setCurrentStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [cepLoading, setCepLoading] = useState(false);
+  const [showSenhaAdmin, setShowSenhaAdmin] = useState(false);
+  const [showConfirmarSenhaAdmin, setShowConfirmarSenhaAdmin] = useState(false);
   const [planos, setPlanos] = useState<PlanoPublico[]>([]);
   const [planosLoading, setPlanosLoading] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -293,8 +296,62 @@ function PrimeiroAcessoForm() {
         {renderField('nome', 'Nome Completo', 'text', 'João Silva', true)}
         {renderField('email', 'E-mail', 'email', 'joao@empresa.com', true)}
         <div className="grid grid-cols-2 gap-3">
-          {renderField('senha', 'Senha', 'password', 'Mínimo 6 caracteres', true)}
-          {renderField('confirmarSenha', 'Confirmar Senha', 'password', 'Repita a senha', true)}
+          <div className="space-y-1.5">
+            <Label htmlFor="senha" className="text-sm font-medium">Senha *</Label>
+            <div className="relative">
+              <Input
+                id="senha"
+                type={showSenhaAdmin ? 'text' : 'password'}
+                value={formData.senha}
+                onChange={(e) => handleInputChange('senha', e.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                className={`pr-10 ${errors.senha ? 'border-red-500' : ''}`}
+                disabled={loading}
+              />
+              <button
+                type="button"
+                aria-label={showSenhaAdmin ? 'Ocultar senha' : 'Mostrar senha'}
+                onClick={() => setShowSenhaAdmin((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                tabIndex={-1}
+              >
+                {showSenhaAdmin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            {errors.senha && (
+              <p className="text-xs text-red-500 flex items-center gap-1">
+                <AlertCircle className="h-3 w-3" />{errors.senha}
+              </p>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="confirmarSenha" className="text-sm font-medium">Confirmar Senha *</Label>
+            <div className="relative">
+              <Input
+                id="confirmarSenha"
+                type={showConfirmarSenhaAdmin ? 'text' : 'password'}
+                value={formData.confirmarSenha}
+                onChange={(e) => handleInputChange('confirmarSenha', e.target.value)}
+                placeholder="Repita a senha"
+                className={`pr-10 ${errors.confirmarSenha ? 'border-red-500' : ''}`}
+                disabled={loading}
+              />
+              <button
+                type="button"
+                aria-label={showConfirmarSenhaAdmin ? 'Ocultar confirmação' : 'Mostrar confirmação'}
+                onClick={() => setShowConfirmarSenhaAdmin((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                tabIndex={-1}
+              >
+                {showConfirmarSenhaAdmin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            {errors.confirmarSenha && (
+              <p className="text-xs text-red-500 flex items-center gap-1">
+                <AlertCircle className="h-3 w-3" />{errors.confirmarSenha}
+              </p>
+            )}
+          </div>
         </div>
       </div>
     </div>

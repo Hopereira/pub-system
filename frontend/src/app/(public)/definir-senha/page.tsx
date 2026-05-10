@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { toast } from 'sonner';
-import { Loader2, Lock, CheckCircle2, AlertCircle, Beer } from 'lucide-react';
+import { Loader2, Lock, CheckCircle2, AlertCircle, Beer, Eye, EyeOff } from 'lucide-react';
 
 function DefinirSenhaForm() {
   const router = useRouter();
@@ -23,6 +23,8 @@ function DefinirSenhaForm() {
   const [success, setSuccess] = useState(false);
   const [senha, setSenha] = useState('');
   const [confirmarSenha, setConfirmarSenha] = useState('');
+  const [showSenha, setShowSenha] = useState(false);
+  const [showConfirmarSenha, setShowConfirmarSenha] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   function humanizeTokenError(error?: string): string {
@@ -193,15 +195,26 @@ function DefinirSenhaForm() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="senha">Nova Senha *</Label>
-              <Input
-                id="senha"
-                type="password"
-                value={senha}
-                onChange={(e) => { setSenha(e.target.value); setErrors({}); }}
-                placeholder="Mínimo 6 caracteres"
-                className={errors.senha ? 'border-red-500' : ''}
-                disabled={loading}
-              />
+              <div className="relative">
+                <Input
+                  id="senha"
+                  type={showSenha ? 'text' : 'password'}
+                  value={senha}
+                  onChange={(e) => { setSenha(e.target.value); setErrors({}); }}
+                  placeholder="Mínimo 6 caracteres"
+                  className={`pr-10 ${errors.senha ? 'border-red-500' : ''}`}
+                  disabled={loading}
+                />
+                <button
+                  type="button"
+                  aria-label={showSenha ? 'Ocultar senha' : 'Mostrar senha'}
+                  onClick={() => setShowSenha((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  tabIndex={-1}
+                >
+                  {showSenha ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
               {errors.senha && (
                 <p className="text-xs text-red-500 flex items-center gap-1">
                   <AlertCircle className="h-3 w-3" /> {errors.senha}
@@ -211,15 +224,26 @@ function DefinirSenhaForm() {
 
             <div className="space-y-1.5">
               <Label htmlFor="confirmarSenha">Confirmar Senha *</Label>
-              <Input
-                id="confirmarSenha"
-                type="password"
-                value={confirmarSenha}
-                onChange={(e) => { setConfirmarSenha(e.target.value); setErrors({}); }}
-                placeholder="Repita a senha"
-                className={errors.confirmarSenha ? 'border-red-500' : ''}
-                disabled={loading}
-              />
+              <div className="relative">
+                <Input
+                  id="confirmarSenha"
+                  type={showConfirmarSenha ? 'text' : 'password'}
+                  value={confirmarSenha}
+                  onChange={(e) => { setConfirmarSenha(e.target.value); setErrors({}); }}
+                  placeholder="Repita a senha"
+                  className={`pr-10 ${errors.confirmarSenha ? 'border-red-500' : ''}`}
+                  disabled={loading}
+                />
+                <button
+                  type="button"
+                  aria-label={showConfirmarSenha ? 'Ocultar confirmação' : 'Mostrar confirmação'}
+                  onClick={() => setShowConfirmarSenha((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  tabIndex={-1}
+                >
+                  {showConfirmarSenha ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
               {errors.confirmarSenha && (
                 <p className="text-xs text-red-500 flex items-center gap-1">
                   <AlertCircle className="h-3 w-3" /> {errors.confirmarSenha}

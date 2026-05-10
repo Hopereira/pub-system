@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
-import { Loader2, Beer, ArrowLeft } from 'lucide-react';
+import { Loader2, Beer, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 interface TenantInfo {
@@ -27,6 +27,7 @@ export default function TenantLoginPage() {
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     async function loadTenant() {
@@ -116,15 +117,27 @@ export default function TenantLoginPage() {
 
             <div className="space-y-2">
               <Label htmlFor="senha">Senha</Label>
-              <Input
-                id="senha"
-                type="password"
-                value={senha}
-                onChange={(e) => setSenha(e.target.value)}
-                placeholder="••••••"
-                required
-                disabled={loading}
-              />
+              <div className="relative">
+                <Input
+                  id="senha"
+                  type={showPassword ? 'text' : 'password'}
+                  value={senha}
+                  onChange={(e) => setSenha(e.target.value)}
+                  placeholder="••••••"
+                  required
+                  disabled={loading}
+                  className="pr-10"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
 
             <Button
@@ -143,7 +156,16 @@ export default function TenantLoginPage() {
             </Button>
           </form>
 
-          <p className="text-center text-xs text-gray-400 mt-6">
+          <div className="mt-4 text-center">
+            <a
+              href="/recuperar-senha"
+              className="text-sm text-gray-500 hover:text-amber-600 underline underline-offset-4"
+            >
+              Esqueci minha senha
+            </a>
+          </div>
+
+          <p className="text-center text-xs text-gray-400 mt-4">
             Powered by Pub System
           </p>
         </CardContent>

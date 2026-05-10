@@ -5,7 +5,7 @@ import type { NextRequest } from 'next/server';
  * SECURITY: Proteção de rotas autenticadas via cookie presence.
  * A validação real do JWT é feita pelo backend em cada request.
  */
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const url = request.nextUrl;
 
   // SECURITY: Proteção de rotas /dashboard - verifica apenas existência do cookie

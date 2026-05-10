@@ -99,3 +99,24 @@ export const logoutApi = async (accessToken?: string): Promise<void> => {
     // Ignora erro no logout (token pode já estar expirado)
   }
 };
+
+/**
+ * Solicita recuperação de senha por email.
+ * Sempre retorna mensagem neutra — nunca revela se o email existe.
+ */
+export const recuperarSenha = async (email: string): Promise<{ message: string }> => {
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+  const response = await fetch(`${API_URL}/senha/recuperar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data?.message || 'Erro ao processar solicitação. Tente novamente.');
+  }
+
+  return data;
+};
