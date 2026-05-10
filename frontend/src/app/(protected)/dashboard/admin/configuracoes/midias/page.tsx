@@ -23,6 +23,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { listMedia, deleteMedia, MediaItem } from '@/services/tenantSettingsService';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 const TYPE_LABELS: Record<string, { label: string; icon: React.ElementType; color: string }> = {
   produto:     { label: 'Produto',     icon: Package,    color: 'text-blue-600' },
@@ -167,7 +168,7 @@ export default function MidiasPage() {
   return (
     <div className="space-y-6">
       <Card>
-        <CardHeader>
+        <CardHeader data-help-id="admin-midias-header">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="flex items-center gap-2">
               <ImageIcon className="h-5 w-5 text-purple-600" />
@@ -178,16 +179,19 @@ export default function MidiasPage() {
                 </CardDescription>
               </div>
             </div>
-            <Button variant="outline" size="sm" onClick={loadMedia} disabled={isLoading}>
-              <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
-              Atualizar
-            </Button>
+            <div className="flex items-center gap-2">
+              <HowToUseButton />
+              <Button variant="outline" size="sm" onClick={loadMedia} disabled={isLoading}>
+                <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+                Atualizar
+              </Button>
+            </div>
           </div>
         </CardHeader>
 
         <CardContent className="space-y-4">
           {orphans.length > 0 && (
-            <Alert variant="default" className="border-red-200 bg-red-50 dark:bg-red-950">
+            <Alert data-help-id="admin-midias-orphans-alert" variant="default" className="border-red-200 bg-red-50 dark:bg-red-950">
               <AlertTriangle className="h-4 w-4 text-red-600" />
               <AlertDescription className="text-red-800 dark:text-red-200 text-sm">
                 <strong>{orphans.length} arquivo{orphans.length > 1 ? 's' : ''} órfão{orphans.length > 1 ? 's' : ''}</strong> encontrado{orphans.length > 1 ? 's' : ''} —
@@ -196,7 +200,7 @@ export default function MidiasPage() {
             </Alert>
           )}
 
-          <div className="flex gap-2 flex-wrap">
+          <div data-help-id="admin-midias-filters" className="flex gap-2 flex-wrap">
             <Button
               variant={filter === 'all' ? 'default' : 'outline'}
               size="sm"

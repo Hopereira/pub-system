@@ -13,6 +13,7 @@ import { getProdutos, deleteProduto } from '@/services/produtoService';
 import { getAmbientes, AmbienteData } from '@/services/ambienteService';
 import { usePlanFeatures } from '@/hooks/usePlanFeatures';
 import { PlanUsageBanner } from '@/components/plan/PlanUsageBanner';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 import ProdutosTable from './ProdutosTable';
 import ProdutoFormDialog from './ProdutoFormDialog';
 
@@ -84,12 +85,16 @@ export default function ProdutoPageClient() {
           <h1 className="text-3xl font-bold tracking-tight">Gestão de Cardápio</h1>
           <p className="text-muted-foreground">Adicione, edite e remova os produtos do seu estabelecimento.</p>
         </div>
-        <Button
-          onClick={handleOpenCreateDialog}
-          disabled={!planLoading && getLimit('maxProdutos') !== -1 && produtos.length >= getLimit('maxProdutos')}
-        >
-          <PlusCircle className="mr-2 h-4 w-4" />Adicionar Produto
-        </Button>
+        <div className="flex items-center gap-2">
+          <HowToUseButton />
+          <Button
+            data-help-id="admin-cardapio-new"
+            onClick={handleOpenCreateDialog}
+            disabled={!planLoading && getLimit('maxProdutos') !== -1 && produtos.length >= getLimit('maxProdutos')}
+          >
+            <PlusCircle className="mr-2 h-4 w-4" />Adicionar Produto
+          </Button>
+        </div>
       </div>
 
       <PlanUsageBanner
@@ -100,7 +105,9 @@ export default function ProdutoPageClient() {
         labelPlural="produtos"
       />
 
-      {renderContent()}
+      <div data-help-id="admin-cardapio-table">
+        {renderContent()}
+      </div>
 
       <ProdutoFormDialog
         key={produtoToEdit ? produtoToEdit.id : 'create'}

@@ -211,7 +211,7 @@ export function Sidebar() {
   );
 
   return (
-    <aside className="hidden w-64 flex-shrink-0 border-r bg-white p-4 dark:bg-gray-800 md:block">
+    <aside data-help-id="admin-sidebar" className="hidden w-64 flex-shrink-0 border-r bg-white p-4 dark:bg-gray-800 md:block">
       <TooltipProvider>
         <nav className="flex flex-col gap-2">
           {roleLinks.map(link => {

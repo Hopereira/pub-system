@@ -45,7 +45,7 @@ export default function ProdutosTable({ produtos = [], onEdit, onDelete }: Produ
               </TableCell>
             </TableRow>
           ) : (
-            produtosArray.map((produto) => (
+            produtosArray.map((produto, index) => (
               <TableRow key={produto.id}>
                 <TableCell>
                   {produto.urlImagem ? (
@@ -71,10 +71,21 @@ export default function ProdutosTable({ produtos = [], onEdit, onDelete }: Produ
                   <Badge variant="secondary">{produto.ambiente?.nome ?? 'N/A'}</Badge>
                 </TableCell>
                 <TableCell className="text-right">
-                    <Button variant="outline" size="icon" className="mr-2" onClick={() => onEdit(produto)}>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="mr-2"
+                      onClick={() => onEdit(produto)}
+                      {...(index === 0 ? { 'data-help-id': 'admin-cardapio-edit' } : {})}
+                    >
                         <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button variant="destructive" size="icon" onClick={() => onDelete(produto)}>
+                    <Button
+                      variant="destructive"
+                      size="icon"
+                      onClick={() => onDelete(produto)}
+                      {...(index === 0 ? { 'data-help-id': 'admin-cardapio-delete' } : {})}
+                    >
                         <Trash2 className="h-4 w-4" />
                     </Button>
                 </TableCell>

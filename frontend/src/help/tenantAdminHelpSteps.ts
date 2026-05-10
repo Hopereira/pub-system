@@ -1,0 +1,65 @@
+import type { HelpStep } from '@/components/help/GuidedHelpContext';
+
+export { dashboardSteps }    from './steps/dashboardSteps';
+export { empresaSteps }      from './steps/empresaSteps';
+export { funcionariosSteps } from './steps/funcionariosSteps';
+export { cardapioSteps }     from './steps/cardapioSteps';
+export { mesasSteps }        from './steps/mesasSteps';
+export { ambientesSteps }    from './steps/ambientesSteps';
+export { pontosEntregaSteps }from './steps/pontosEntregaSteps';
+export {
+  slugSteps,
+  backupSteps,
+  midiasSteps,
+}                            from './steps/configuracoesSteps';
+
+import { dashboardSteps }    from './steps/dashboardSteps';
+import { empresaSteps }      from './steps/empresaSteps';
+import { funcionariosSteps } from './steps/funcionariosSteps';
+import { cardapioSteps }     from './steps/cardapioSteps';
+import { mesasSteps }        from './steps/mesasSteps';
+import { ambientesSteps }    from './steps/ambientesSteps';
+import { pontosEntregaSteps }from './steps/pontosEntregaSteps';
+import {
+  slugSteps,
+  backupSteps,
+  midiasSteps,
+}                            from './steps/configuracoesSteps';
+
+/**
+ * Tour P0 — usado pelo botão global "Ajuda" no Header.
+ * Cobre as rotas essenciais para o admin começar.
+ */
+export const p0TourSteps: HelpStep[] = [
+  ...dashboardSteps,
+  ...empresaSteps,
+  ...funcionariosSteps,
+  ...cardapioSteps,
+  ...mesasSteps,
+];
+
+/**
+ * Todos os steps (P0 + P1) — índice completo por rota.
+ */
+const allSteps: HelpStep[] = [
+  ...dashboardSteps,
+  ...empresaSteps,
+  ...funcionariosSteps,
+  ...cardapioSteps,
+  ...mesasSteps,
+  ...ambientesSteps,
+  ...pontosEntregaSteps,
+  ...slugSteps,
+  ...backupSteps,
+  ...midiasSteps,
+];
+
+/**
+ * Retorna os passos para a rota atual — usado pelo botão "Como usar esta tela?"
+ */
+export function getStepsForRoute(route: string, userRole: string): HelpStep[] {
+  const normalized = route.split('?')[0];
+  return allSteps.filter(
+    (s) => s.route === normalized && s.roles.includes(userRole),
+  );
+}

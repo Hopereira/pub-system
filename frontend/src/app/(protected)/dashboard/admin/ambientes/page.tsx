@@ -24,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Settings, Info } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 // Enum para o Tipo de Ambiente, para garantir consistência
 const TipoAmbienteEnum = z.enum(['PREPARO', 'ATENDIMENTO']);
@@ -143,12 +144,16 @@ const AmbientesPage = () => {
     <div className="p-4 sm:p-6 lg:p-8">
       <div className="flex justify-between items-center mb-4">
         <h1 className="text-2xl font-bold">Gestão de Ambientes</h1>
-        <Button
-          onClick={handleOpenNewDialog}
-          disabled={!planLoading && getLimit('maxAmbientes') !== -1 && ambientes.length >= getLimit('maxAmbientes')}
-        >
-          Adicionar Novo Ambiente
-        </Button>
+        <div className="flex items-center gap-2">
+          <HowToUseButton />
+          <Button
+            data-help-id="admin-ambientes-new"
+            onClick={handleOpenNewDialog}
+            disabled={!planLoading && getLimit('maxAmbientes') !== -1 && ambientes.length >= getLimit('maxAmbientes')}
+          >
+            Adicionar Novo Ambiente
+          </Button>
+        </div>
       </div>
       
       <PlanUsageBanner
@@ -266,7 +271,7 @@ const AmbientesPage = () => {
         </DialogContent>
       </Dialog>
       
-      <div className="border rounded-md">
+      <div className="border rounded-md" data-help-id="admin-ambientes-table">
         <Table>
           <TableCaption>Uma lista dos seus ambientes cadastrados.</TableCaption>
           <TableHeader>
@@ -280,7 +285,7 @@ const AmbientesPage = () => {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {ambientes.map((ambiente) => {
+            {ambientes.map((ambiente, index) => {
               const emUso = (ambiente.productCount ?? 0) > 0 || (ambiente.tableCount ?? 0) > 0;
               const usoDetalhes = [
                 (ambiente.productCount ?? 0) > 0 ? `${ambiente.productCount} produto(s)` : '',
@@ -290,7 +295,7 @@ const AmbientesPage = () => {
               return (
                 <TableRow key={ambiente.id}>
                   <TableCell className="font-medium">{ambiente.nome}</TableCell>
-                  <TableCell>
+                  <TableCell {...(index === 0 ? { 'data-help-id': 'admin-ambientes-tipo-info' } : {})}>
                     <Badge variant={ambiente.tipo === 'PREPARO' ? 'secondary' : 'default'}>
                       {ambiente.tipo === 'PREPARO' ? 'Preparo' : 'Atendimento'}
                     </Badge>
@@ -324,10 +329,25 @@ const AmbientesPage = () => {
                         Configurar Layout
                       </Button>
                     )}
-                    <Button variant="outline" size="sm" className="mr-2" onClick={() => handleOpenEditDialog(ambiente)}>Editar</Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mr-2"
+                      onClick={() => handleOpenEditDialog(ambiente)}
+                      {...(index === 0 ? { 'data-help-id': 'admin-ambientes-edit' } : {})}
+                    >
+                      Editar
+                    </Button>
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
-                        <Button variant="destructive" size="sm" disabled={emUso}>Apagar</Button>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={emUso}
+                          {...(index === 0 ? { 'data-help-id': 'admin-ambientes-delete' } : {})}
+                        >
+                          Apagar
+                        </Button>
                       </AlertDialogTrigger>
                       <AlertDialogContent>
                         <AlertDialogHeader>

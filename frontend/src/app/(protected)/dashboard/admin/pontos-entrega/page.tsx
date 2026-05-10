@@ -45,6 +45,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 const formSchema = z.object({
   nome: z.string().min(3, { message: 'O nome deve ter pelo menos 3 caracteres.' }),
@@ -202,10 +203,13 @@ const GestaoPontosEntregaPageContent = () => {
             Gerencie os pontos de retirada de pedidos
           </p>
         </div>
-        <Button onClick={handleOpenNewDialog}>
-          <MapPin className="w-4 h-4 mr-2" />
-          Novo Ponto
-        </Button>
+        <div className="flex items-center gap-2">
+          <HowToUseButton />
+          <Button data-help-id="admin-pontos-new" onClick={handleOpenNewDialog}>
+            <MapPin className="w-4 h-4 mr-2" />
+            Novo Ponto
+          </Button>
+        </div>
       </div>
 
       {pontos.length === 0 ? (
@@ -219,7 +223,7 @@ const GestaoPontosEntregaPageContent = () => {
           </Button>
         </div>
       ) : (
-        <div className="border rounded-lg">
+        <div className="border rounded-lg" data-help-id="admin-pontos-table">
           <Table>
             <TableHeader>
               <TableRow>
@@ -232,7 +236,7 @@ const GestaoPontosEntregaPageContent = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {pontos.map((ponto) => (
+              {pontos.map((ponto, index) => (
                 <TableRow key={ponto.id}>
                   <TableCell className="font-medium">{ponto.nome}</TableCell>
                   <TableCell className="max-w-xs truncate">
@@ -259,6 +263,7 @@ const GestaoPontosEntregaPageContent = () => {
                       size="sm"
                       onClick={() => handleToggleAtivo(ponto)}
                       title={ponto.ativo ? 'Desativar' : 'Ativar'}
+                      {...(index === 0 ? { 'data-help-id': 'admin-pontos-toggle' } : {})}
                     >
                       {ponto.ativo ? (
                         <ToggleRight className="w-4 h-4" />
@@ -270,6 +275,7 @@ const GestaoPontosEntregaPageContent = () => {
                       variant="ghost"
                       size="sm"
                       onClick={() => handleOpenEditDialog(ponto)}
+                      {...(index === 0 ? { 'data-help-id': 'admin-pontos-edit' } : {})}
                     >
                       <Pencil className="w-4 h-4" />
                     </Button>
@@ -277,6 +283,7 @@ const GestaoPontosEntregaPageContent = () => {
                       variant="ghost"
                       size="sm"
                       onClick={() => handleOpenDeleteDialog(ponto)}
+                      {...(index === 0 ? { 'data-help-id': 'admin-pontos-delete' } : {})}
                     >
                       <Trash2 className="w-4 h-4 text-destructive" />
                     </Button>

@@ -12,6 +12,7 @@ import { AmbienteData, getAmbientes } from '@/services/ambienteService';
 import { getMesas, createMesa, updateMesa, deleteMesa } from '@/services/mesaService';
 import { usePlanFeatures } from '@/hooks/usePlanFeatures';
 import { PlanUsageBanner } from '@/components/plan/PlanUsageBanner';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -129,7 +130,9 @@ const GestaoMesasPage = () => {
             <Settings className="h-4 w-4 mr-2" />
             Configurar Layout
           </Button>
+          <HowToUseButton />
           <Button
+            data-help-id="admin-mesas-new"
             onClick={handleOpenNewDialog}
             disabled={!planLoading && getLimit('maxMesas') !== -1 && mesas.length >= getLimit('maxMesas')}
           >
@@ -162,22 +165,39 @@ const GestaoMesasPage = () => {
         </DialogContent>
       </Dialog>
       
-      <div className="border rounded-md">
+      <div className="border rounded-md" data-help-id="admin-mesas-table">
         <Table>
           <TableHeader><TableRow><TableHead>Número</TableHead><TableHead>Ambiente</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Ações</TableHead></TableRow></TableHeader>
           <TableBody>
-            {mesas.map((mesa) => (
+            {mesas.map((mesa, index) => (
               <TableRow key={mesa.id}>
                 <TableCell className="font-medium">{mesa.numero}</TableCell>
                 <TableCell>{mesa.ambiente.nome}</TableCell>
                 <TableCell>
-                  <Badge variant={mesa.status === 'LIVRE' ? 'default' : 'destructive'} className={mesa.status === 'LIVRE' ? 'bg-green-600' : ''}>
+                  <Badge
+                    variant={mesa.status === 'LIVRE' ? 'default' : 'destructive'}
+                    className={mesa.status === 'LIVRE' ? 'bg-green-600' : ''}
+                    {...(index === 0 ? { 'data-help-id': 'admin-mesas-status' } : {})}
+                  >
                     {mesa.status}
                   </Badge>
                 </TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="icon" onClick={() => handleOpenEditDialog(mesa)}><Pencil className="h-4 w-4" /></Button>
-                  <Button variant="ghost" size="icon" disabled={mesa.status !== 'LIVRE'} onClick={() => handleOpenDeleteDialog(mesa)}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleOpenEditDialog(mesa)}
+                    {...(index === 0 ? { 'data-help-id': 'admin-mesas-edit' } : {})}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={mesa.status !== 'LIVRE'}
+                    onClick={() => handleOpenDeleteDialog(mesa)}
+                    {...(index === 0 ? { 'data-help-id': 'admin-mesas-delete' } : {})}
+                  >
                     <Trash2 className="h-4 w-4 text-red-500" />
                   </Button>
                 </TableCell>

@@ -44,7 +44,7 @@ export default function FuncionariosTable({ funcionarios, onEdit, onDelete, onVi
               </TableCell>
             </TableRow>
           ) : (
-            funcionarios.map((funcionario) => (
+            funcionarios.map((funcionario, index) => (
               <TableRow key={funcionario.id}>
                 <TableCell 
                   className="font-medium text-primary cursor-pointer hover:underline"
@@ -54,7 +54,12 @@ export default function FuncionariosTable({ funcionarios, onEdit, onDelete, onVi
                 </TableCell>
                 <TableCell>{funcionario.email}</TableCell>
                 <TableCell>
-                  <Badge variant="outline">{funcionario.cargo}</Badge>
+                  <Badge
+                    variant="outline"
+                    {...(index === 0 ? { 'data-help-id': 'admin-funcionarios-cargo' } : {})}
+                  >
+                    {funcionario.cargo}
+                  </Badge>
                 </TableCell>
                 <TableCell>
                   <Badge 
@@ -65,11 +70,21 @@ export default function FuncionariosTable({ funcionarios, onEdit, onDelete, onVi
                   </Badge>
                 </TableCell>
                 <TableCell className="text-right">
-                    <Button variant="outline" size="icon" className="mr-2" onClick={() => onEdit(funcionario)}>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="mr-2"
+                      onClick={() => onEdit(funcionario)}
+                      {...(index === 0 ? { 'data-help-id': 'admin-funcionarios-edit' } : {})}
+                    >
                         <Pencil className="h-4 w-4" />
                     </Button>
-                    {/* NOVO: O botão de lixeira agora chama a função onDelete */}
-                    <Button variant="destructive" size="icon" onClick={() => onDelete(funcionario)}>
+                    <Button
+                      variant="destructive"
+                      size="icon"
+                      onClick={() => onDelete(funcionario)}
+                      {...(index === 0 ? { 'data-help-id': 'admin-funcionarios-delete' } : {})}
+                    >
                         <Trash2 className="h-4 w-4" />
                     </Button>
                 </TableCell>

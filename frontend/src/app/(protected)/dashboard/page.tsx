@@ -14,7 +14,7 @@ import {
   DollarSign,
   ShoppingBag,
   AlertCircle,
-  CheckCircle2
+  CheckCircle2,
 } from "lucide-react";
 import { getRelatorioGeral } from "@/services/analyticsService";
 import { getComandasAbertas } from "@/services/comandaService";
@@ -28,12 +28,13 @@ import { logger } from "@/lib/logger";
 import { socket } from "@/lib/socket";
 import { toast } from "sonner";
 import usePlanFeatures, { Feature } from "@/hooks/usePlanFeatures";
+import { HowToUseButton } from "@/components/help/HowToUseButton";
+import { TenantSetupChecklist } from "@/components/help/TenantSetupChecklist";
 
 export default function DashboardPage() {
   const { user } = useAuth();
   const router = useRouter();
   const { hasFeature, loading: planLoading } = usePlanFeatures();
-
   // Redirecionar SUPER_ADMIN para /super-admin
   useEffect(() => {
     if (user?.cargo === 'SUPER_ADMIN') {
@@ -220,14 +221,23 @@ export default function DashboardPage() {
     <RoleGuard allowedRoles={['ADMIN', 'GERENTE', 'CAIXA']}>
       <div className="space-y-6">
         {/* Header */}
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground mt-1">
-            Visão geral das operações do estabelecimento
-          </p>
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
+            <p className="text-muted-foreground mt-1">
+              Visão geral das operações do estabelecimento
+            </p>
+          </div>
+          <HowToUseButton />
         </div>
 
+      {/* Checklist de configuração inicial */}
+      {user && ['ADMIN', 'GERENTE'].includes(user.cargo) && (
+        <TenantSetupChecklist />
+      )}
+
       {/* Métricas Principais - Bento Grid */}
+      <div data-help-id="admin-dashboard-overview">
       <BentoGrid>
         <BentoGridItem>
           <MetricCard
@@ -322,6 +332,7 @@ export default function DashboardPage() {
           )}
         </BentoGridItem>
       </BentoGrid>
+      </div>
 
       {/* Ações Rápidas */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">

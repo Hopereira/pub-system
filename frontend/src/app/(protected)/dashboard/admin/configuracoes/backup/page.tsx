@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { exportTenantData, ExportType } from '@/services/tenantSettingsService';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 interface ExportOption {
   type: ExportType;
@@ -74,10 +75,13 @@ export default function BackupPage() {
   return (
     <div className="max-w-3xl mx-auto space-y-6">
       <Card>
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <Download className="h-5 w-5 text-purple-600" />
-            <CardTitle>Backup / Exportação de Dados</CardTitle>
+        <CardHeader data-help-id="admin-backup-header">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Download className="h-5 w-5 text-purple-600" />
+              <CardTitle>Backup / Exportação de Dados</CardTitle>
+            </div>
+            <HowToUseButton />
           </div>
           <CardDescription>
             Exporte os dados do seu estabelecimento em formato JSON.
@@ -100,6 +104,7 @@ export default function BackupPage() {
               return (
                 <div
                   key={opt.type}
+                  data-help-id={`admin-backup-export-${opt.type}`}
                   className="flex flex-col gap-3 rounded-lg border p-4 hover:border-purple-300 transition-colors"
                 >
                   <div className="flex items-start gap-3">

@@ -12,6 +12,7 @@ import { Empresa } from '@/types/empresa';
 import { getEmpresa, createEmpresa, updateEmpresa } from '@/services/empresaService';
 import { Loader2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 // ✅ CORREÇÃO: Schema de validação agora inclui TODOS os seus campos.
 const formSchema = z.object({
@@ -88,14 +89,19 @@ export default function EmpresaPage() {
   }
 
   return (
-    <Card className="max-w-3xl mx-auto">
+    <Card data-help-id="admin-empresa-form" className="max-w-3xl mx-auto">
       <CardHeader>
-        <CardTitle>{empresa ? 'Configurações da Empresa' : 'Bem-vindo ao Pub System!'}</CardTitle>
-        <CardDescription>
-          {empresa 
-            ? 'Atualize as informações principais do seu estabelecimento.' 
-            : 'Cadastre as informações do seu estabelecimento para começar.'}
-        </CardDescription>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <CardTitle>{empresa ? 'Configurações da Empresa' : 'Bem-vindo ao Pub System!'}</CardTitle>
+            <CardDescription className="mt-1">
+              {empresa 
+                ? 'Atualize as informações principais do seu estabelecimento.' 
+                : 'Cadastre as informações do seu estabelecimento para começar.'}
+            </CardDescription>
+          </div>
+          <HowToUseButton />
+        </div>
       </CardHeader>
       <Form {...form}>
         <form onSubmit={form.handleSubmit(handleSubmit)}>
@@ -118,7 +124,7 @@ export default function EmpresaPage() {
             )}/>
 
             <FormField control={form.control} name="cnpj" render={({ field }) => (
-              <FormItem>
+              <FormItem data-help-id="admin-empresa-cnpj">
                 <FormLabel>CNPJ</FormLabel>
                 <FormControl><Input placeholder="Apenas os 14 números" {...field} disabled={!!empresa?.cnpj} /></FormControl>
                 <FormMessage />
@@ -144,7 +150,7 @@ export default function EmpresaPage() {
             )}/>
           </CardContent>
           <CardFooter className="border-t px-6 py-4">
-            <Button type="submit" disabled={form.formState.isSubmitting}>
+            <Button data-help-id="admin-empresa-save" type="submit" disabled={form.formState.isSubmitting}>
               {form.formState.isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {empresa ? 'Salvar Alterações' : 'Cadastrar Empresa'}
             </Button>

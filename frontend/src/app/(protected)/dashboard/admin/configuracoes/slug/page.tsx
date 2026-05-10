@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { getSlug, updateSlug, SlugInfo } from '@/services/tenantSettingsService';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 const slugSchema = z.object({
   slug: z
@@ -87,9 +88,12 @@ export default function SlugPage() {
     <div className="max-w-2xl mx-auto space-y-6">
       <Card>
         <CardHeader>
-          <div className="flex items-center gap-2">
-            <Link2 className="h-5 w-5 text-purple-600" />
-            <CardTitle>Slug e URL Pública</CardTitle>
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Link2 className="h-5 w-5 text-purple-600" />
+              <CardTitle>Slug e URL Pública</CardTitle>
+            </div>
+            <HowToUseButton />
           </div>
           <CardDescription>
             O slug identifica seu estabelecimento na plataforma e define a URL pública de acesso.
@@ -98,7 +102,7 @@ export default function SlugPage() {
 
         <CardContent className="space-y-4">
           {info?.publicUrl && (
-            <div className="flex items-center gap-3 rounded-lg border bg-gray-50 px-4 py-3 dark:bg-gray-800">
+            <div data-help-id="admin-slug-current-url" className="flex items-center gap-3 rounded-lg border bg-gray-50 px-4 py-3 dark:bg-gray-800">
               <CheckCircle2 className="h-4 w-4 text-green-500 flex-shrink-0" />
               <div className="min-w-0">
                 <p className="text-xs text-gray-500 mb-0.5">URL pública atual</p>
@@ -116,7 +120,7 @@ export default function SlugPage() {
             </div>
           )}
 
-          <Alert variant="default" className="border-amber-200 bg-amber-50 dark:bg-amber-950">
+          <Alert data-help-id="admin-slug-warning" variant="default" className="border-amber-200 bg-amber-50 dark:bg-amber-950">
             <AlertTriangle className="h-4 w-4 text-amber-600" />
             <AlertDescription className="text-amber-800 dark:text-amber-200 text-sm">
               <strong>Atenção:</strong> Alterar o slug muda a URL pública do seu estabelecimento.
@@ -138,6 +142,7 @@ export default function SlugPage() {
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-gray-500 flex-shrink-0">pubsystem.com.br/</span>
                         <Input
+                          data-help-id="admin-slug-input"
                           placeholder="seu-estabelecimento"
                           {...field}
                           onChange={e => {
@@ -185,6 +190,7 @@ export default function SlugPage() {
                 </Button>
               )}
               <Button
+                data-help-id="admin-slug-save"
                 type="submit"
                 disabled={form.formState.isSubmitting || watchedSlug === info?.slug}
                 variant={confirmado ? 'destructive' : 'default'}

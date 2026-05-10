@@ -28,6 +28,7 @@ import { PlanUsageBanner } from '@/components/plan/PlanUsageBanner';
 import FuncionariosTable from './FuncionariosTable';
 import FuncionarioFormDialog from './FuncionarioFormDialog';
 import FuncionarioDetailsDrawer from './FuncionarioDetailsDrawer';
+import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 export default function FuncionarioPageClient() {
   const { getLimit, loading: planLoading } = usePlanFeatures();
@@ -193,13 +194,17 @@ export default function FuncionarioPageClient() {
             Adicione, edite e remova os funcionários do seu estabelecimento.
           </p>
         </div>
-        <Button
-          onClick={handleOpenCreateDialog}
-          disabled={!planLoading && getLimit('maxFuncionarios') !== -1 && funcionarios.length >= getLimit('maxFuncionarios')}
-        >
-          <PlusCircle className="mr-2 h-4 w-4" />
-          Adicionar Novo
-        </Button>
+        <div className="flex items-center gap-2">
+          <HowToUseButton />
+          <Button
+            data-help-id="admin-funcionarios-new"
+            onClick={handleOpenCreateDialog}
+            disabled={!planLoading && getLimit('maxFuncionarios') !== -1 && funcionarios.length >= getLimit('maxFuncionarios')}
+          >
+            <PlusCircle className="mr-2 h-4 w-4" />
+            Adicionar Novo
+          </Button>
+        </div>
       </div>
 
       <PlanUsageBanner
@@ -210,7 +215,9 @@ export default function FuncionarioPageClient() {
         labelPlural="funcionários"
       />
 
-      {renderContent()}
+      <div data-help-id="admin-funcionarios-table">
+        {renderContent()}
+      </div>
 
       <FuncionarioFormDialog
         open={isFormDialogOpen}
