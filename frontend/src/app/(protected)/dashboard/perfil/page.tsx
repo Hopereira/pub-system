@@ -420,7 +420,8 @@ export default function PerfilPage() {
                 value={senhaAtual}
                 onChange={(e) => setSenhaAtual(e.target.value)}
                 placeholder="Digite sua senha atual"
-                required
+                required={!isDemo}
+                disabled={isDemo}
               />
             </div>
             <div className="space-y-2">
@@ -431,8 +432,9 @@ export default function PerfilPage() {
                 value={novaSenha}
                 onChange={(e) => setNovaSenha(e.target.value)}
                 placeholder="Digite a nova senha"
-                required
+                required={!isDemo}
                 minLength={6}
+                disabled={isDemo}
               />
             </div>
             <div className="space-y-2">
@@ -443,10 +445,11 @@ export default function PerfilPage() {
                 value={confirmarSenha}
                 onChange={(e) => setConfirmarSenha(e.target.value)}
                 placeholder="Confirme a nova senha"
-                required
+                required={!isDemo}
+                disabled={isDemo}
               />
             </div>
-            <Button type="submit" disabled={alterandoSenha} className="w-full">
+            <Button type="submit" disabled={alterandoSenha || isDemo} className="w-full">
               {alterandoSenha ? 'Alterando...' : 'Alterar Senha'}
             </Button>
           </form>
