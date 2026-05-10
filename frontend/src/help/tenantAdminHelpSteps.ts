@@ -13,6 +13,7 @@ export {
   midiasSteps,
 }                            from './steps/configuracoesSteps';
 export { adminModulesTourSteps } from './steps/adminModulesTourSteps';
+export { perfilSteps }          from './steps/perfilSteps';
 
 import { dashboardSteps }    from './steps/dashboardSteps';
 import { empresaSteps }      from './steps/empresaSteps';
@@ -27,6 +28,7 @@ import {
   midiasSteps,
 }                            from './steps/configuracoesSteps';
 import { adminModulesTourSteps } from './steps/adminModulesTourSteps';
+import { perfilSteps }          from './steps/perfilSteps';
 
 /**
  * Tour P0 — usado pelo botão global "Ajuda" no Header.
@@ -54,6 +56,7 @@ const allSteps: HelpStep[] = [
   ...slugSteps,
   ...backupSteps,
   ...midiasSteps,
+  ...perfilSteps,
 ];
 
 /**

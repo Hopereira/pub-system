@@ -229,7 +229,7 @@ export default function PerfilPage() {
       <h1 className="text-2xl font-bold">Meu Perfil</h1>
 
       {/* Informações do Usuário */}
-      <Card>
+      <Card data-help-id="perfil-info-pessoais">
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -363,7 +363,7 @@ export default function PerfilPage() {
       </Card>
 
       {/* Status do Turno */}
-      <Card>
+      <Card data-help-id="perfil-status-turno">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Clock className="h-5 w-5" />
@@ -400,7 +400,7 @@ export default function PerfilPage() {
       </Card>
 
       {/* Alterar Senha */}
-      <Card className={isDemo ? 'opacity-60' : ''}>
+      <Card data-help-id="perfil-alterar-senha" className={isDemo ? 'opacity-60' : ''}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Key className="h-5 w-5" />
@@ -457,7 +457,7 @@ export default function PerfilPage() {
       </Card>
 
       {/* Botão Sair */}
-      <Card>
+      <Card data-help-id="perfil-sair">
         <CardContent className="pt-6">
           <Button 
             variant="destructive" 
