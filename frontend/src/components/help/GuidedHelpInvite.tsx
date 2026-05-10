@@ -6,19 +6,19 @@ import { useGuidedHelp } from './GuidedHelpContext';
 import { useAuth } from '@/context/AuthContext';
 import { p0TourSteps } from '@/help/tenantAdminHelpSteps';
 import type { HelpStep } from './GuidedHelpContext';
-
-const ALLOWED_ROLES = ['ADMIN', 'GERENTE'];
+import { canSeeTenantAdminHelp } from '@/types/auth';
 
 export function GuidedHelpInvite() {
   const { showInvite, dismissInvite, startTour, enableHelp, setSteps } = useGuidedHelp();
   const { user } = useAuth();
 
   // SUPER_ADMIN e demais cargos operacionais não recebem convite de ajuda admin
-  if (!showInvite || !user || !ALLOWED_ROLES.includes(user.cargo)) return null;
+  if (!showInvite || !canSeeTenantAdminHelp(user)) return null;
+  const cargo = String(user!.cargo || user!.role || '').toUpperCase();
 
   const handleStart = () => {
     enableHelp();
-    const userSteps = p0TourSteps.filter((s: HelpStep) => s.roles.includes(user.cargo));
+    const userSteps = p0TourSteps.filter((s: HelpStep) => s.roles.includes(cargo));
     setSteps(userSteps);
     startTour(userSteps);
   };

@@ -7,8 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { usePathname } from 'next/navigation';
 import type { HelpStep } from './GuidedHelpContext';
 import { p0TourSteps, getStepsForRoute, getModuleTourSteps } from '@/help/tenantAdminHelpSteps';
-
-const ALLOWED_ROLES = ['ADMIN', 'GERENTE'];
+import { canSeeTenantAdminHelp } from '@/types/auth';
 
 export function GuidedHelpButton() {
   const { isEnabled, toggleHelp, startTour, cancelTour, isOpen, setSteps, enableHelp } = useGuidedHelp();
@@ -28,14 +27,15 @@ export function GuidedHelpButton() {
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  if (!user || !ALLOWED_ROLES.includes(user.cargo)) return null;
+  if (!canSeeTenantAdminHelp(user)) return null;
+  const cargo = String(user!.cargo || user!.role || '').toUpperCase();
 
   const closeMenu = () => setOpen(false);
 
   const handleModuleTour = () => {
     closeMenu();
     if (isOpen) cancelTour();
-    const steps = getModuleTourSteps(user.cargo);
+    const steps = getModuleTourSteps(cargo);
     if (steps.length === 0) return;
     enableHelp();
     setSteps(steps);
@@ -45,7 +45,7 @@ export function GuidedHelpButton() {
   const handleHowToUse = () => {
     closeMenu();
     if (isOpen) cancelTour();
-    const steps = getStepsForRoute(pathname, user.cargo);
+    const steps = getStepsForRoute(pathname, cargo);
     if (steps.length === 0) return;
     enableHelp();
     setSteps(steps);
@@ -61,12 +61,12 @@ export function GuidedHelpButton() {
     closeMenu();
     if (isOpen) cancelTour();
     if (!isEnabled) toggleHelp();
-    const userSteps = p0TourSteps.filter((s: HelpStep) => s.roles.includes(user.cargo));
+    const userSteps = p0TourSteps.filter((s: HelpStep) => s.roles.includes(cargo));
     setSteps(userSteps);
     startTour(userSteps);
   };
 
-  const stepsForRoute = getStepsForRoute(pathname, user.cargo);
+  const stepsForRoute = getStepsForRoute(pathname, cargo);
   const hasRouteSteps = stepsForRoute.length > 0;
 
   return (

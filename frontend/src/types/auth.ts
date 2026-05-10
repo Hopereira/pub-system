@@ -62,3 +62,16 @@ export const isPreparoRole = (user: User | null): boolean => {
 export const isGerencialRole = (user: User | null): boolean => {
   return hasRole(user, ['ADMIN', 'GERENTE']);
 };
+
+/**
+ * Verifica se o usuário pode ver a ajuda admin do tenant.
+ * Usa cargo com fallback para role, normaliza para uppercase.
+ * SUPER_ADMIN fora do contexto tenant retorna false.
+ */
+export const canSeeTenantAdminHelp = (user: User | null): boolean => {
+  if (!user) return false;
+  const raw = user.cargo || user.role || '';
+  const normalized = String(raw).toUpperCase();
+  if (normalized === 'SUPER_ADMIN') return false;
+  return normalized === 'ADMIN' || normalized === 'GERENTE';
+};

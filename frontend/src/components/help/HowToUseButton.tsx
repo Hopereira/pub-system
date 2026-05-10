@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useGuidedHelp } from './GuidedHelpContext';
 import { useAuth } from '@/context/AuthContext';
 import { getStepsForRoute } from '@/help/tenantAdminHelpSteps';
+import { canSeeTenantAdminHelp } from '@/types/auth';
 
 interface HowToUseButtonProps {
   className?: string;
@@ -16,9 +17,10 @@ export function HowToUseButton({ className = '' }: HowToUseButtonProps) {
   const { startTour, enableHelp, setSteps } = useGuidedHelp();
   const { user } = useAuth();
 
-  if (!user || !['ADMIN', 'GERENTE'].includes(user.cargo)) return null;
+  if (!canSeeTenantAdminHelp(user)) return null;
+  const cargo = String(user!.cargo || user!.role || '').toUpperCase();
 
-  const stepsForRoute = getStepsForRoute(pathname, user.cargo);
+  const stepsForRoute = getStepsForRoute(pathname, cargo);
 
   if (stepsForRoute.length === 0) {
     return (

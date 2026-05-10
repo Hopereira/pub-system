@@ -10,6 +10,10 @@ import {
   Crown, Menu, X, LogOut, Beer
 } from 'lucide-react';
 import clsx from 'clsx';
+import { GuidedHelpProvider } from '@/components/help/GuidedHelpContext';
+import { GuidedHelpOverlay } from '@/components/help/GuidedHelpOverlay';
+import { TenantHelpButton } from '@/components/help/TenantHelpButton';
+import { canSeeTenantAdminHelp } from '@/types/auth';
 
 interface NavLink {
   href: string;
@@ -124,6 +128,7 @@ export default function TenantLayout({
   }
 
   return (
+    <GuidedHelpProvider>
     <div className="min-h-screen bg-gray-50 flex">
       {/* Sidebar Desktop */}
       <aside className="hidden md:flex md:flex-col md:w-64 bg-white border-r">
@@ -156,6 +161,11 @@ export default function TenantLayout({
         </nav>
 
         <div className="p-4 border-t">
+          {canSeeTenantAdminHelp(user) && (
+            <div className="mb-2">
+              <TenantHelpButton user={user} showLabel />
+            </div>
+          )}
           <button
             onClick={handleLogout}
             className="flex items-center gap-3 w-full rounded-lg px-3 py-2 text-gray-600 hover:bg-red-50 hover:text-red-600 transition"
@@ -173,9 +183,12 @@ export default function TenantLayout({
             <Beer className="h-6 w-6 text-amber-500" />
             <span className="font-bold text-gray-800">{tenantNome || 'Pub System'}</span>
           </div>
-          <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-lg hover:bg-gray-100">
-            {sidebarOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-          </button>
+          <div className="flex items-center gap-2">
+            {canSeeTenantAdminHelp(user) && <TenantHelpButton user={user} />}
+            <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-lg hover:bg-gray-100">
+              {sidebarOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -228,6 +241,8 @@ export default function TenantLayout({
       <main className="flex-1 md:p-6 p-4 pt-20 md:pt-6 overflow-auto">
         {children}
       </main>
+      <GuidedHelpOverlay />
     </div>
+    </GuidedHelpProvider>
   );
 }
