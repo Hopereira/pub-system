@@ -126,6 +126,75 @@ export interface TenantDetails {
   };
 }
 
+export type TenantAlertCode =
+  | 'NO_ADMIN_FOUND'
+  | 'NO_EMPRESA_FOUND'
+  | 'NO_PRODUCTS'
+  | 'NO_TABLES'
+  | 'NO_RECENT_ORDERS'
+  | 'TRIAL_EXPIRING'
+  | 'PAYMENT_UNKNOWN'
+  | 'BACKUP_OLD'
+  | 'DNS_UNKNOWN';
+
+export type AlertSeverity = 'critical' | 'warning' | 'info';
+
+export interface TenantAlert {
+  code: TenantAlertCode;
+  severity: AlertSeverity;
+  title: string;
+  description: string;
+  suggestedAction: string;
+}
+
+export interface TenantHealth {
+  tenantId: string;
+  tenantNome: string;
+  empresaEncontrada: boolean;
+  adminEncontrado: boolean;
+  totalFuncionarios: number;
+  totalProdutos: number;
+  totalMesas: number;
+  comandasAbertas: number;
+  pedidosHoje: number;
+  ultimoPedido: string | null;
+  statusPlano: string;
+  statusOnboarding: string;
+  alerts: TenantAlert[];
+  healthScore: number;
+}
+
+export interface BackupStatus {
+  status: 'ok' | 'warning' | 'critical' | 'unavailable';
+  message: string;
+  latestBackup?: string;
+  ageHours?: number;
+  totalBackups?: number;
+  maxAgeHours: number;
+  backupDir: string;
+}
+
+export interface DashboardSummary {
+  tenants: {
+    total: number;
+    ativos: number;
+    suspensos: number;
+    trial: number;
+    trialExpirando7d: number;
+    comAlertas: number;
+  };
+  operacao: {
+    pedidos24h: number;
+    comandasAbertas: number;
+    mrr: number;
+  };
+  backup: BackupStatus;
+  infraStatus: {
+    database: 'ok' | 'unavailable';
+    tenantSecurityMode: string;
+  };
+}
+
 /**
  * SuperAdminService - Serviço para gestão da plataforma SaaS
  */
@@ -254,6 +323,30 @@ const superAdminService = {
     },
   ): Promise<TenantEmpresa> {
     const response = await api.patch(`/super-admin/tenants/${tenantId}/empresa`, data);
+    return response.data;
+  },
+
+  /**
+   * Retorna saúde detalhada e alertas calculados de um tenant
+   */
+  async getTenantHealth(tenantId: string): Promise<TenantHealth> {
+    const response = await api.get(`/super-admin/tenants/${tenantId}/health`);
+    return response.data;
+  },
+
+  /**
+   * Retorna o status do último backup do sistema
+   */
+  async getBackupStatus(): Promise<BackupStatus> {
+    const response = await api.get('/super-admin/backups/status');
+    return response.data;
+  },
+
+  /**
+   * Retorna resumo agregado do dashboard Super Admin
+   */
+  async getDashboardSummary(): Promise<DashboardSummary> {
+    const response = await api.get('/super-admin/dashboard/summary');
     return response.data;
   },
 };

@@ -1,7 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import superAdminService, { TenantFuncionario, TenantDetails, TenantEmpresa } from '@/services/superAdminService';
+import superAdminService, {
+  TenantFuncionario,
+  TenantDetails,
+  TenantEmpresa,
+  TenantHealth,
+  AlertSeverity,
+} from '@/services/superAdminService';
 import {
   X,
   Building2,
@@ -22,6 +28,13 @@ import {
   Mail,
   User,
   Shield,
+  Heart,
+  Zap,
+  Ban,
+  CheckCircle,
+  Link,
+  Send,
+  Activity,
 } from 'lucide-react';
 
 interface TenantDetailsModalProps {
@@ -35,12 +48,16 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   const [saving, setSaving] = useState(false);
   const [tenant, setTenant] = useState<TenantDetails | null>(null);
   const [funcionarios, setFuncionarios] = useState<TenantFuncionario[]>([]);
-  const [activeTab, setActiveTab] = useState<'info' | 'empresa' | 'funcionarios' | 'senha'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'saude' | 'acoes' | 'empresa' | 'funcionarios' | 'senha'>('info');
   const [empresa, setEmpresa] = useState<TenantEmpresa | null>(null);
   const [empresaForm, setEmpresaForm] = useState({ nomeFantasia: '', razaoSocial: '', cnpj: '', telefone: '', email: '', endereco: '' });
   const [savingEmpresa, setSavingEmpresa] = useState(false);
   const [cepLoading, setCepLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [health, setHealth] = useState<TenantHealth | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [actionRunning, setActionRunning] = useState<string | null>(null);
   
   // Form states
   const [nome, setNome] = useState('');
@@ -87,6 +104,34 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
       setError(err.response?.data?.message || 'Erro ao carregar dados');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadHealth = async () => {
+    if (health) return;
+    try {
+      setHealthLoading(true);
+      const h = await superAdminService.getTenantHealth(tenantId);
+      setHealth(h);
+    } catch {
+      setHealth(null);
+    } finally {
+      setHealthLoading(false);
+    }
+  };
+
+  const handleAction = async (action: string, fn: () => Promise<any>) => {
+    try {
+      setActionRunning(action);
+      setActionMsg(null);
+      const result = await fn();
+      setActionMsg({ type: 'success', text: result?.message || result?.emailStatus || 'Ação concluída com sucesso!' });
+      await loadData();
+      setHealth(null);
+    } catch (err: any) {
+      setActionMsg({ type: 'error', text: err.response?.data?.message || 'Erro ao executar ação' });
+    } finally {
+      setActionRunning(null);
     }
   };
 
@@ -289,51 +334,31 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b dark:border-gray-700">
-          <button
-            onClick={() => setActiveTab('info')}
-            className={`px-4 py-3 font-medium ${
-              activeTab === 'info'
-                ? 'border-b-2 border-primary text-primary'
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Building2 className="h-4 w-4 inline mr-2" />
-            Informações
-          </button>
-          <button
-            onClick={() => setActiveTab('funcionarios')}
-            className={`px-4 py-3 font-medium ${
-              activeTab === 'funcionarios'
-                ? 'border-b-2 border-primary text-primary'
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Users className="h-4 w-4 inline mr-2" />
-            Funcionários ({funcionarios.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('empresa')}
-            className={`px-4 py-3 font-medium ${
-              activeTab === 'empresa'
-                ? 'border-b-2 border-primary text-primary'
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Building2 className="h-4 w-4 inline mr-2" />
-            Empresa
-          </button>
-          <button
-            onClick={() => setActiveTab('senha')}
-            className={`px-4 py-3 font-medium ${
-              activeTab === 'senha'
-                ? 'border-b-2 border-primary text-primary'
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Key className="h-4 w-4 inline mr-2" />
-            Resetar Senha
-          </button>
+        <div className="flex overflow-x-auto border-b dark:border-gray-700">
+          {([
+            { key: 'info', label: 'Informações', icon: Building2 },
+            { key: 'saude', label: 'Saúde', icon: Heart },
+            { key: 'acoes', label: 'Ações', icon: Zap },
+            { key: 'funcionarios', label: `Funcionários (${funcionarios.length})`, icon: Users },
+            { key: 'empresa', label: 'Empresa', icon: Building2 },
+            { key: 'senha', label: 'Resetar Senha', icon: Key },
+          ] as const).map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              onClick={() => {
+                setActiveTab(key as any);
+                if (key === 'saude') loadHealth();
+              }}
+              className={`whitespace-nowrap px-4 py-3 font-medium text-sm ${
+                activeTab === key
+                  ? 'border-b-2 border-primary text-primary'
+                  : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+              }`}
+            >
+              <Icon className="h-4 w-4 inline mr-1" />
+              {label}
+            </button>
+          ))}
         </div>
 
         {/* Content */}
@@ -648,6 +673,218 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Tab: Saúde */}
+          {activeTab === 'saude' && (
+            <div className="space-y-4">
+              {healthLoading && (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                  <span className="ml-3 text-gray-500">Calculando saúde...</span>
+                </div>
+              )}
+              {!healthLoading && !health && (
+                <div className="text-center py-8">
+                  <button
+                    onClick={loadHealth}
+                    className="flex items-center gap-2 mx-auto px-4 py-2 border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700"
+                  >
+                    <Activity className="h-4 w-4" />
+                    Carregar Diagnóstico
+                  </button>
+                </div>
+              )}
+              {!healthLoading && health && (
+                <>
+                  {/* Score */}
+                  <div className="flex items-center gap-4 p-4 rounded-xl border bg-gray-50 dark:bg-gray-700/50">
+                    <div className={`w-16 h-16 rounded-full flex items-center justify-center text-xl font-bold text-white ${
+                      health.healthScore >= 80 ? 'bg-green-500' : health.healthScore >= 50 ? 'bg-amber-500' : 'bg-red-500'
+                    }`}>
+                      {health.healthScore}
+                    </div>
+                    <div>
+                      <p className="font-semibold text-lg">Health Score</p>
+                      <p className="text-sm text-gray-500">
+                        {health.healthScore >= 80 ? '✅ Saudável' : health.healthScore >= 50 ? '⚠️ Atenção' : '🔴 Crítico'}
+                      </p>
+                    </div>
+                    <button onClick={() => { setHealth(null); loadHealth(); }} className="ml-auto p-2 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg">
+                      <RefreshCw className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Métricas */}
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    {[
+                      { label: 'Empresa', value: health.empresaEncontrada ? '✅' : '❌', sub: health.empresaEncontrada ? 'encontrada' : 'não encontrada' },
+                      { label: 'Admin', value: health.adminEncontrado ? '✅' : '❌', sub: health.adminEncontrado ? 'encontrado' : 'não encontrado' },
+                      { label: 'Funcionários', value: String(health.totalFuncionarios), sub: 'cadastrados' },
+                      { label: 'Produtos', value: String(health.totalProdutos), sub: 'no cardápio' },
+                      { label: 'Mesas', value: String(health.totalMesas), sub: 'cadastradas' },
+                      { label: 'Comandas', value: String(health.comandasAbertas), sub: 'abertas' },
+                      { label: 'Pedidos Hoje', value: String(health.pedidosHoje), sub: 'registrados' },
+                      { label: 'Último Pedido', value: health.ultimoPedido ? new Date(health.ultimoPedido).toLocaleDateString('pt-BR') : '—', sub: health.ultimoPedido ? new Date(health.ultimoPedido).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'sem pedidos' },
+                    ].map(m => (
+                      <div key={m.label} className="p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                        <p className="text-xs text-gray-500 mb-1">{m.label}</p>
+                        <p className="text-lg font-bold">{m.value}</p>
+                        <p className="text-xs text-gray-400">{m.sub}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Alertas */}
+                  {health.alerts.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="font-medium text-sm text-gray-600 dark:text-gray-400">Alertas</h4>
+                      {health.alerts.map((alert) => {
+                        const colors: Record<AlertSeverity, string> = {
+                          critical: 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800',
+                          warning: 'bg-amber-50 border-amber-200 dark:bg-amber-900/20 dark:border-amber-800',
+                          info: 'bg-blue-50 border-blue-200 dark:bg-blue-900/20 dark:border-blue-800',
+                        };
+                        const textColors: Record<AlertSeverity, string> = {
+                          critical: 'text-red-800 dark:text-red-200',
+                          warning: 'text-amber-800 dark:text-amber-200',
+                          info: 'text-blue-800 dark:text-blue-200',
+                        };
+                        return (
+                          <div key={alert.code} className={`p-3 rounded-lg border ${colors[alert.severity]}`}>
+                            <div className={`font-medium text-sm ${textColors[alert.severity]}`}>{alert.title}</div>
+                            <div className="text-xs text-gray-600 dark:text-gray-400 mt-1">{alert.description}</div>
+                            <div className="text-xs text-gray-500 dark:text-gray-500 mt-1">💡 {alert.suggestedAction}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Tab: Ações */}
+          {activeTab === 'acoes' && tenant && (
+            <div className="space-y-4">
+              {actionMsg && (
+                <div className={`p-3 rounded-lg flex items-center gap-2 text-sm ${
+                  actionMsg.type === 'success'
+                    ? 'bg-green-50 text-green-800 dark:bg-green-900/20 dark:text-green-200'
+                    : 'bg-red-50 text-red-800 dark:bg-red-900/20 dark:text-red-200'
+                }`}>
+                  {actionMsg.type === 'success' ? <CheckCircle className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+                  {actionMsg.text}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <h4 className="font-medium text-sm text-gray-500 uppercase tracking-wide">Comunicação</h4>
+                <button
+                  disabled={!!actionRunning}
+                  onClick={() => handleAction('resend', () => superAdminService.resetAdminPassword(tenantId, '').catch(() =>
+                    fetch(`/api/proxy/super-admin/tenants/${tenantId}/resend-welcome-email`, { method: 'POST', headers: { Authorization: `Bearer ${document.cookie}` } }).then(r => r.json())
+                  ))}
+                  className="w-full flex items-center gap-3 p-3 text-left border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+                >
+                  {actionRunning === 'resend' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5 text-blue-500" />}
+                  <div>
+                    <p className="font-medium text-sm">Reenviar E-mail de Boas-Vindas</p>
+                    <p className="text-xs text-gray-500">Reenvia o e-mail de onboarding para o admin</p>
+                  </div>
+                </button>
+                <button
+                  disabled={!!actionRunning}
+                  onClick={() => handleAction('link', async () => {
+                    const r = await superAdminService.getTenantDetails(tenantId);
+                    return { message: `Admin: ${r.admin?.email || 'não encontrado'}` };
+                  })}
+                  className="w-full flex items-center gap-3 p-3 text-left border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+                >
+                  {actionRunning === 'link' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Link className="h-5 w-5 text-purple-500" />}
+                  <div>
+                    <p className="font-medium text-sm">Verificar Admin do Tenant</p>
+                    <p className="text-xs text-gray-500">Exibe o e-mail do admin atual</p>
+                  </div>
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="font-medium text-sm text-gray-500 uppercase tracking-wide">Status</h4>
+                {tenant.status !== 'SUSPENSO' ? (
+                  <button
+                    disabled={!!actionRunning}
+                    onClick={() => {
+                      const motivo = prompt('Motivo da suspensão:');
+                      if (!motivo) return;
+                      handleAction('suspend', () => superAdminService.suspendTenant(tenantId, motivo));
+                    }}
+                    className="w-full flex items-center gap-3 p-3 text-left border border-red-200 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
+                  >
+                    {actionRunning === 'suspend' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Ban className="h-5 w-5 text-red-500" />}
+                    <div>
+                      <p className="font-medium text-sm text-red-700 dark:text-red-400">Suspender Tenant</p>
+                      <p className="text-xs text-gray-500">Bloqueia o acesso imediatamente</p>
+                    </div>
+                  </button>
+                ) : (
+                  <button
+                    disabled={!!actionRunning}
+                    onClick={() => handleAction('reactivate', () => superAdminService.reactivateTenant(tenantId))}
+                    className="w-full flex items-center gap-3 p-3 text-left border border-green-200 rounded-lg hover:bg-green-50 dark:hover:bg-green-900/20 disabled:opacity-50"
+                  >
+                    {actionRunning === 'reactivate' ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle className="h-5 w-5 text-green-500" />}
+                    <div>
+                      <p className="font-medium text-sm text-green-700 dark:text-green-400">Reativar Tenant</p>
+                      <p className="text-xs text-gray-500">Restaura o acesso normal</p>
+                    </div>
+                  </button>
+                )}
+                <button
+                  disabled={!!actionRunning}
+                  onClick={() => {
+                    const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
+                    const novo = prompt(`Plano atual: ${tenant.plano}\nNovo plano (${planos.join(', ')}):`)
+                    if (!novo || !planos.includes(novo.toUpperCase())) return;
+                    handleAction('plan', () => superAdminService.changePlan(tenantId, novo.toUpperCase()));
+                  }}
+                  className="w-full flex items-center gap-3 p-3 text-left border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+                >
+                  {actionRunning === 'plan' ? <Loader2 className="h-5 w-5 animate-spin" /> : <CreditCard className="h-5 w-5 text-amber-500" />}
+                  <div>
+                    <p className="font-medium text-sm">Alterar Plano</p>
+                    <p className="text-xs text-gray-500">Plano atual: {tenant.plano}</p>
+                  </div>
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="font-medium text-sm text-gray-500 uppercase tracking-wide">Zona de Perigo</h4>
+                <button
+                  disabled={!!actionRunning}
+                  onClick={handleDelete}
+                  className="w-full flex items-center gap-3 p-3 text-left border border-orange-200 rounded-lg hover:bg-orange-50 dark:hover:bg-orange-900/20 disabled:opacity-50"
+                >
+                  <Trash2 className="h-5 w-5 text-orange-500" />
+                  <div>
+                    <p className="font-medium text-sm text-orange-700 dark:text-orange-400">Desativar Tenant</p>
+                    <p className="text-xs text-gray-500">Soft delete — pode ser reativado</p>
+                  </div>
+                </button>
+                <button
+                  disabled={!!actionRunning}
+                  onClick={handleHardDelete}
+                  className="w-full flex items-center gap-3 p-3 text-left border border-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
+                >
+                  <Trash2 className="h-5 w-5 text-red-600" />
+                  <div>
+                    <p className="font-medium text-sm text-red-700 dark:text-red-400">Deletar Permanentemente</p>
+                    <p className="text-xs text-gray-500">⚠️ IRREVERSÍVEL — remove todos os dados</p>
+                  </div>
+                </button>
+              </div>
             </div>
           )}
 

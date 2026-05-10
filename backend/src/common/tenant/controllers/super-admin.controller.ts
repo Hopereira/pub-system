@@ -13,7 +13,7 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../../auth/decorators/current-user.decorator';
-import { SuperAdminService } from '../services/super-admin.service';
+import { SuperAdminService, TenantHealth, BackupStatus, DashboardSummary } from '../services/super-admin.service';
 import { TenantProvisioningService, CreateTenantDto } from '../services/tenant-provisioning.service';
 import { PasswordResetService } from '../../../auth/password-reset.service';
 import { EmailService } from '../../../common/email/email.service';
@@ -312,6 +312,43 @@ export class SuperAdminController {
   ) {
     this.checkSuperAdmin(user);
     return this.superAdminService.updateEmpresaByTenantId(id, data);
+  }
+
+  /**
+   * Saúde detalhada de um tenant (alertas calculados, métricas, score)
+   */
+  @Get('tenants/:id/health')
+  @ApiOperation({ summary: 'Retorna saúde detalhada e alertas de um tenant' })
+  @ApiResponse({ status: 200, description: 'Saúde do tenant' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  @ApiResponse({ status: 404, description: 'Tenant não encontrado' })
+  async getTenantHealth(@CurrentUser() user: any, @Param('id') id: string): Promise<TenantHealth> {
+    this.checkSuperAdmin(user);
+    return this.superAdminService.getTenantHealth(id);
+  }
+
+  /**
+   * Status do último backup
+   */
+  @Get('backups/status')
+  @ApiOperation({ summary: 'Retorna o status do último backup do sistema' })
+  @ApiResponse({ status: 200, description: 'Status do backup' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  async getBackupStatus(@CurrentUser() user: any): Promise<BackupStatus> {
+    this.checkSuperAdmin(user);
+    return this.superAdminService.getBackupStatus();
+  }
+
+  /**
+   * Resumo do dashboard para o Super Admin
+   */
+  @Get('dashboard/summary')
+  @ApiOperation({ summary: 'Resumo agregado do dashboard Super Admin' })
+  @ApiResponse({ status: 200, description: 'Dashboard summary' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  async getDashboardSummary(@CurrentUser() user: any): Promise<DashboardSummary> {
+    this.checkSuperAdmin(user);
+    return this.superAdminService.getDashboardSummary();
   }
 
   /**

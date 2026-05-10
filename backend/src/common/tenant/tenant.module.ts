@@ -27,6 +27,7 @@ import { Funcionario } from '../../modulos/funcionario/entities/funcionario.enti
 import { Pedido } from '../../modulos/pedido/entities/pedido.entity';
 import { Comanda } from '../../modulos/comanda/entities/comanda.entity';
 import { Plan } from '../../modulos/plan/entities/plan.entity';
+import { Produto } from '../../modulos/produto/entities/produto.entity';
 import { PasswordReset } from '../../auth/entities/password-reset.entity';
 import { PasswordResetService } from '../../auth/password-reset.service';
 import { LegalModule } from '../../modulos/legal/legal.module';
@@ -47,7 +48,7 @@ import { LegalModule } from '../../modulos/legal/legal.module';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Empresa, Tenant, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, PasswordReset]),
+    TypeOrmModule.forFeature([Empresa, Tenant, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset]),
     LegalModule,
     // JwtModule para decodificar tokens no TenantInterceptor
     JwtModule.registerAsync({

@@ -1,5 +1,7 @@
 import { Injectable, Logger, ForbiddenException, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import * as fs from 'fs';
+import * as path from 'path';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Tenant, TenantStatus } from '../entities/tenant.entity';
@@ -8,6 +10,7 @@ import { Pedido } from '../../../modulos/pedido/entities/pedido.entity';
 import { Comanda } from '../../../modulos/comanda/entities/comanda.entity';
 import { Plan } from '../../../modulos/plan/entities/plan.entity';
 import { Mesa } from '../../../modulos/mesa/entities/mesa.entity';
+import { Produto } from '../../../modulos/produto/entities/produto.entity';
 import { Empresa } from '../../../modulos/empresa/entities/empresa.entity';
 import { CloudflareDnsService } from './cloudflare-dns.service';
 
@@ -48,6 +51,75 @@ export interface TenantSummary {
   gatewaysAtivos: string[];
 }
 
+export type TenantAlertCode =
+  | 'NO_ADMIN_FOUND'
+  | 'NO_EMPRESA_FOUND'
+  | 'NO_PRODUCTS'
+  | 'NO_TABLES'
+  | 'NO_RECENT_ORDERS'
+  | 'TRIAL_EXPIRING'
+  | 'PAYMENT_UNKNOWN'
+  | 'BACKUP_OLD'
+  | 'DNS_UNKNOWN';
+
+export type AlertSeverity = 'critical' | 'warning' | 'info';
+
+export interface TenantAlert {
+  code: TenantAlertCode;
+  severity: AlertSeverity;
+  title: string;
+  description: string;
+  suggestedAction: string;
+}
+
+export interface TenantHealth {
+  tenantId: string;
+  tenantNome: string;
+  empresaEncontrada: boolean;
+  adminEncontrado: boolean;
+  totalFuncionarios: number;
+  totalProdutos: number;
+  totalMesas: number;
+  comandasAbertas: number;
+  pedidosHoje: number;
+  ultimoPedido: string | null;
+  statusPlano: string;
+  statusOnboarding: string;
+  alerts: TenantAlert[];
+  healthScore: number;
+}
+
+export interface BackupStatus {
+  status: 'ok' | 'warning' | 'critical' | 'unavailable';
+  message: string;
+  latestBackup?: string;
+  ageHours?: number;
+  totalBackups?: number;
+  maxAgeHours: number;
+  backupDir: string;
+}
+
+export interface DashboardSummary {
+  tenants: {
+    total: number;
+    ativos: number;
+    suspensos: number;
+    trial: number;
+    trialExpirando7d: number;
+    comAlertas: number;
+  };
+  operacao: {
+    pedidos24h: number;
+    comandasAbertas: number;
+    mrr: number;
+  };
+  backup: BackupStatus;
+  infraStatus: {
+    database: 'ok' | 'unavailable';
+    tenantSecurityMode: string;
+  };
+}
+
 /**
  * SuperAdminService - Serviço para gestão da plataforma
  * 
@@ -73,6 +145,8 @@ export class SuperAdminService {
     private readonly mesaRepository: Repository<Mesa>,
     @InjectRepository(Empresa)
     private readonly empresaRepository: Repository<Empresa>,
+    @InjectRepository(Produto)
+    private readonly produtoRepository: Repository<Produto>,
     private readonly dataSource: DataSource,
     private readonly cloudflareDnsService: CloudflareDnsService,
   ) {}
@@ -698,6 +772,230 @@ export class SuperAdminService {
       success: true, 
       message: `Tenant ${tenant.nome} (${tenant.slug}) removido permanentemente`,
       deletedData,
+    };
+  }
+
+  /**
+   * Calcula a saúde de um tenant específico sem migration.
+   * Retorna alertas calculados, métricas e score.
+   */
+  async getTenantHealth(tenantId: string): Promise<TenantHealth> {
+    this.logger.log(`🩺 Calculando saúde do tenant ${tenantId}`);
+
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+
+    const [empresa, admin, totalFuncionarios, totalProdutos, totalMesas, comandasAbertas, pedidosHoje] =
+      await Promise.all([
+        this.empresaRepository.findOne({ where: { slug: tenant.slug } }).catch(() => null),
+        this.funcionarioRepository.findOne({
+          where: { tenantId, cargo: 'ADMIN' as any },
+          select: ['id'],
+        }).catch(() => null),
+        this.funcionarioRepository.createQueryBuilder('f')
+          .where('f.tenantId = :tenantId OR f.empresaId = :tenantId', { tenantId })
+          .getCount(),
+        this.produtoRepository.createQueryBuilder('p')
+          .where('p.tenantId = :tenantId', { tenantId })
+          .getCount()
+          .catch(() => 0),
+        this.mesaRepository.createQueryBuilder('m')
+          .where('m.tenantId = :tenantId', { tenantId })
+          .getCount(),
+        this.comandaRepository.createQueryBuilder('c')
+          .where('c.tenantId = :tenantId AND c.status = :status', { tenantId, status: 'ABERTA' })
+          .getCount(),
+        this.pedidoRepository.createQueryBuilder('p')
+          .where('p.tenantId = :tenantId AND p.data >= :hoje', { tenantId, hoje })
+          .getCount(),
+      ]);
+
+    const ultimoPedidoRow = await this.pedidoRepository
+      .createQueryBuilder('p')
+      .where('p.tenantId = :tenantId', { tenantId })
+      .orderBy('p.data', 'DESC')
+      .select(['p.data'])
+      .limit(1)
+      .getOne()
+      .catch(() => null);
+
+    const alerts: TenantAlert[] = [];
+
+    if (!admin) {
+      alerts.push({
+        code: 'NO_ADMIN_FOUND',
+        severity: 'critical',
+        title: 'Admin não encontrado',
+        description: 'Nenhum funcionário com cargo ADMIN vinculado a este tenant.',
+        suggestedAction: 'Criar funcionário ADMIN via Super Admin ou verificar tenant_id.',
+      });
+    }
+    if (!empresa) {
+      alerts.push({
+        code: 'NO_EMPRESA_FOUND',
+        severity: 'critical',
+        title: 'Empresa não encontrada',
+        description: 'Nenhuma empresa com slug correspondente a este tenant.',
+        suggestedAction: 'Verificar provisionamento ou criar empresa via Super Admin.',
+      });
+    }
+    if (totalProdutos === 0) {
+      alerts.push({
+        code: 'NO_PRODUCTS',
+        severity: 'warning',
+        title: 'Sem produtos cadastrados',
+        description: 'Este tenant não possui produtos no cardápio.',
+        suggestedAction: 'Solicitar ao admin que cadastre produtos.',
+      });
+    }
+    if (totalMesas === 0) {
+      alerts.push({
+        code: 'NO_TABLES',
+        severity: 'warning',
+        title: 'Sem mesas cadastradas',
+        description: 'Este tenant não possui mesas cadastradas.',
+        suggestedAction: 'Solicitar ao admin que configure mesas e ambientes.',
+      });
+    }
+    if (!ultimoPedidoRow && totalFuncionarios > 0) {
+      alerts.push({
+        code: 'NO_RECENT_ORDERS',
+        severity: 'info',
+        title: 'Sem pedidos registrados',
+        description: 'Nenhum pedido foi registrado neste tenant.',
+        suggestedAction: 'Verificar se o estabelecimento está operando.',
+      });
+    }
+    if (tenant.status === TenantStatus.TRIAL) {
+      const trialExpires = new Date(tenant.createdAt);
+      trialExpires.setDate(trialExpires.getDate() + 14);
+      const daysLeft = Math.ceil((trialExpires.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+      if (daysLeft <= 3) {
+        alerts.push({
+          code: 'TRIAL_EXPIRING',
+          severity: 'warning',
+          title: `Trial expirando em ${daysLeft} dia(s)`,
+          description: `O período de trial deste tenant expira em ${daysLeft} dia(s).`,
+          suggestedAction: 'Contatar o cliente para conversão para plano pago.',
+        });
+      }
+    }
+    alerts.push({
+      code: 'PAYMENT_UNKNOWN',
+      severity: 'info',
+      title: 'Status de pagamento indisponível',
+      description: 'Integração com gateway de pagamento não implementada nesta fase.',
+      suggestedAction: 'Verificar manualmente no gateway de pagamento.',
+    });
+
+    const criticals = alerts.filter((a) => a.severity === 'critical').length;
+    const warnings = alerts.filter((a) => a.severity === 'warning').length;
+    const healthScore = Math.max(0, 100 - criticals * 30 - warnings * 10);
+
+    return {
+      tenantId,
+      tenantNome: tenant.nome,
+      empresaEncontrada: !!empresa,
+      adminEncontrado: !!admin,
+      totalFuncionarios,
+      totalProdutos,
+      totalMesas,
+      comandasAbertas,
+      pedidosHoje,
+      ultimoPedido: (ultimoPedidoRow as any)?.data?.toISOString?.() ?? null,
+      statusPlano: tenant.plano,
+      statusOnboarding: (tenant as any).onboardingStep ?? 'desconhecido',
+      alerts,
+      healthScore,
+    };
+  }
+
+  /**
+   * Retorna o status do último backup.
+   * Lê o sistema de arquivos no BACKUP_DIR (mesmo que BackupCheckJob).
+   */
+  async getBackupStatus(): Promise<BackupStatus> {
+    const backupDir = process.env.BACKUP_DIR || path.join(process.cwd(), 'backups');
+    const maxAgeHours = parseInt(process.env.BACKUP_MAX_AGE_HOURS || '24', 10);
+
+    try {
+      if (!fs.existsSync(backupDir)) {
+        return { status: 'unavailable', message: 'Diretório de backup não existe', maxAgeHours, backupDir };
+      }
+
+      const files = fs.readdirSync(backupDir).filter((f) => f.endsWith('.sql') || f.endsWith('.sql.gz'));
+
+      if (files.length === 0) {
+        return { status: 'critical', message: 'Nenhum backup encontrado', maxAgeHours, backupDir };
+      }
+
+      const latest = files
+        .map((f) => ({ name: f, mtime: fs.statSync(path.join(backupDir, f)).mtime }))
+        .sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0];
+
+      const ageHours = (Date.now() - latest.mtime.getTime()) / (1000 * 60 * 60);
+      const status = ageHours > maxAgeHours ? 'warning' : 'ok';
+      const message = status === 'ok'
+        ? `Backup atualizado (${ageHours.toFixed(1)}h atrás)`
+        : `Backup desatualizado (${ageHours.toFixed(1)}h — máximo: ${maxAgeHours}h)`;
+
+      return { status, message, latestBackup: latest.name, ageHours, totalBackups: files.length, maxAgeHours, backupDir };
+    } catch (err) {
+      return { status: 'unavailable', message: (err as Error).message, maxAgeHours, backupDir };
+    }
+  }
+
+  /**
+   * Retorna resumo do dashboard para o Super Admin.
+   * Agrega métricas existentes + contagem de alertas + backup.
+   */
+  async getDashboardSummary(): Promise<DashboardSummary> {
+    this.logger.log('📊 Gerando Dashboard Summary');
+
+    const [metrics, backup] = await Promise.all([
+      this.getPlatformMetrics(),
+      this.getBackupStatus(),
+    ]);
+
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+    const trialExpirando7d = await this.tenantRepository
+      .createQueryBuilder('t')
+      .where('t.status = :status', { status: TenantStatus.TRIAL })
+      .andWhere('t.createdAt <= :cutoff', { cutoff: sevenDaysAgo })
+      .getCount();
+
+    let comAlertas = 0;
+    const tenants = await this.tenantRepository.find({ select: ['id'] });
+    for (const t of tenants) {
+      const health = await this.getTenantHealth(t.id).catch(() => null);
+      if (health && health.alerts.some((a) => a.severity === 'critical' || a.severity === 'warning')) {
+        comAlertas++;
+      }
+    }
+
+    return {
+      tenants: {
+        total: metrics.totalTenants,
+        ativos: metrics.tenantsByStatus[TenantStatus.ATIVO] ?? 0,
+        suspensos: metrics.tenantsByStatus[TenantStatus.SUSPENSO] ?? 0,
+        trial: metrics.tenantsByStatus[TenantStatus.TRIAL] ?? 0,
+        trialExpirando7d,
+        comAlertas,
+      },
+      operacao: {
+        pedidos24h: metrics.pedidos24h,
+        comandasAbertas: metrics.comandasAbertas,
+        mrr: metrics.mrr,
+      },
+      backup,
+      infraStatus: {
+        database: 'ok',
+        tenantSecurityMode: process.env.TENANT_SECURITY_MODE ?? 'legacy',
+      },
     };
   }
 

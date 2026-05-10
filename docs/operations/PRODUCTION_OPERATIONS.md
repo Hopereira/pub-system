@@ -1,0 +1,287 @@
+# Runbook de Operações em Produção — Pub System
+
+**Ambiente:** VM Oracle + Vercel  
+**Backend:** Docker container `pub-backend` na porta 3000  
+**Banco:** Docker container `pub-postgres` na porta 5432
+
+---
+
+## 1. Health Checks
+
+```bash
+# Saúde básica (sempre deve responder 200)
+curl https://api.pubsystem.com.br/health
+
+# Prontidão (DB + Redis + BullMQ)
+curl https://api.pubsystem.com.br/ready
+
+# Métricas e feature flags
+curl https://api.pubsystem.com.br/metrics
+```
+
+**Resposta esperada `/health`:**
+```json
+{ "status": "ok", "timestamp": "...", "version": "..." }
+```
+
+---
+
+## 2. Acesso à VM
+
+```bash
+ssh -i ~/.ssh/oracle_key ubuntu@<ORACLE_HOST>
+```
+
+---
+
+## 3. Comandos Docker Essenciais
+
+```bash
+# Ver containers ativos
+docker ps
+
+# Logs do backend (últimas 100 linhas)
+docker logs pub-backend --tail 100 -f
+
+# Logs do banco
+docker logs pub-postgres --tail 50
+
+# Reiniciar backend (sem tocar no banco)
+docker restart pub-backend
+
+# Status de recursos
+docker stats pub-backend pub-postgres --no-stream
+```
+
+---
+
+## 4. Backup e Restore
+
+### Backup Manual
+
+```bash
+docker exec pub-postgres pg_dump \
+  -U $DB_USER -d $DB_DATABASE -F c \
+  > ~/backups/pubsystem-$(date +%Y%m%d-%H%M).dump
+```
+
+### Restore
+
+```bash
+# ATENÇÃO: sobrescreve o banco atual
+docker exec -i pub-postgres pg_restore \
+  -U $DB_USER -d $DB_DATABASE \
+  --clean --if-exists \
+  < ~/backups/arquivo.dump
+```
+
+### Verificar backup automático
+
+```bash
+# Ver backups existentes
+ls -lh ~/backups/
+
+# O job roda diariamente — verificar no Super Admin Dashboard
+# GET /super-admin/backups/status
+```
+
+### Cron de backup (verificar)
+
+```bash
+crontab -l | grep backup
+```
+
+---
+
+## 5. Deploy Manual
+
+```bash
+ssh -i ~/.ssh/oracle_key ubuntu@<ORACLE_HOST>
+cd ~/pub-system
+
+# Atualizar código
+git pull origin main
+
+# Rebuild e restart do backend
+docker build -f backend/Dockerfile.micro -t pub-backend:latest ./backend
+docker kill pub-backend && docker rm pub-backend
+
+docker run -d --name pub-backend \
+  --network pub-network \
+  -p 3000:3000 \
+  --env-file ~/pub-system/.env \
+  -e NODE_ENV=production \
+  -e DB_HOST=postgres \
+  -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
+  --restart unless-stopped \
+  pub-backend:latest
+
+# Verificar saúde
+sleep 15 && curl -sf http://localhost:3000/health
+```
+
+Guia completo: [`docs/deploy/DEPLOYMENT_GUIDE.md`](../deploy/DEPLOYMENT_GUIDE.md)
+
+---
+
+## 6. Rollback
+
+```bash
+ssh -i ~/.ssh/oracle_key ubuntu@<ORACLE_HOST>
+cd ~/pub-system
+bash scripts/rollback.sh --force
+```
+
+O script `rollback.sh` para o container atual, carrega a imagem anterior e reinicia.
+
+---
+
+## 7. Banco de Dados
+
+```bash
+# Acessar psql
+docker exec -it pub-postgres psql -U $DB_USER -d $DB_DATABASE
+
+# Ver migrations executadas
+SELECT name, "executedAt" FROM migrations ORDER BY "executedAt" DESC LIMIT 10;
+
+# Verificar tamanho das tabelas (top 10)
+SELECT relname, pg_size_pretty(pg_total_relation_size(relid))
+FROM pg_stat_user_tables
+ORDER BY pg_total_relation_size(relid) DESC
+LIMIT 10;
+
+# Connections ativas
+SELECT count(*), state FROM pg_stat_activity GROUP BY state;
+
+# Queries lentas (> 1s)
+SELECT pid, now() - query_start AS duration, query
+FROM pg_stat_activity
+WHERE state = 'active' AND now() - query_start > interval '1 second'
+ORDER BY duration DESC;
+```
+
+---
+
+## 8. Redis
+
+```bash
+# Acessar CLI
+docker exec -it pub-redis redis-cli
+
+# Ver memória usada
+INFO memory | grep used_memory_human
+
+# Ver chaves ativas (por prefixo)
+KEYS tenant:*
+
+# Flush cache de um tenant específico (emergência)
+KEYS "tenant:<id>:*"
+# Depois: DEL para cada chave
+```
+
+---
+
+## 9. Nginx
+
+```bash
+# Verificar configuração
+sudo nginx -t
+
+# Recarregar sem downtime
+sudo nginx -s reload
+
+# Ver logs de acesso
+sudo tail -f /var/log/nginx/access.log
+
+# Ver logs de erro
+sudo tail -f /var/log/nginx/error.log
+```
+
+---
+
+## 10. Monitoramento — Alertas Comuns
+
+### Backend não responde
+
+```bash
+# 1. Verificar container
+docker ps | grep pub-backend
+
+# 2. Ver últimos logs de erro
+docker logs pub-backend --tail 50 | grep -i error
+
+# 3. Verificar uso de memória
+docker stats pub-backend --no-stream
+
+# 4. Reiniciar se necessário
+docker restart pub-backend
+```
+
+### Banco de dados lento
+
+```bash
+# 1. Ver queries lentas (ver seção 7)
+# 2. Ver autovacuum
+SELECT relname, last_autovacuum, last_autoanalyze FROM pg_stat_user_tables;
+# 3. VACUUM manual se necessário
+docker exec pub-postgres vacuumdb -U $DB_USER -d $DB_DATABASE -z
+```
+
+### Disco cheio
+
+```bash
+# Ver uso de disco
+df -h
+
+# Ver maiores arquivos em Docker
+docker system df
+
+# Limpar imagens não utilizadas (CUIDADO: não remove volumes)
+docker image prune -af
+
+# Limpar logs de containers
+find /var/lib/docker/containers -name '*.log' -exec truncate -s 0 {} \;
+```
+
+### Tenant com problemas
+
+```bash
+# Via Super Admin API
+curl -H "Authorization: Bearer $SUPER_ADMIN_TOKEN" \
+  https://api.pubsystem.com.br/super-admin/tenants/<id>/health
+```
+
+---
+
+## 11. Variáveis de Ambiente em Produção
+
+```bash
+# Ver .env atual
+cat ~/pub-system/.env | grep -v PASSWORD | grep -v SECRET
+
+# Atualizar variável sem fazer deploy completo
+# (editar .env + restart do container)
+nano ~/pub-system/.env
+docker restart pub-backend
+```
+
+---
+
+## 12. Certificados SSL
+
+Gerenciados pelo Cloudflare (SSL mode: Full).  
+O Nginx apenas faz proxy HTTP → Docker network.  
+**Não há certificados locais para renovar.**
+
+---
+
+## 13. Contatos e Escalada
+
+| Situação | Ação |
+|----------|------|
+| Backend down > 5min | Restart manual + checar logs |
+| Banco inacessível | Verificar container + `docker inspect pub-postgres` |
+| Disco > 80% | Limpar imagens Docker + logs |
+| Backup não encontrado | Verificar cron + `BACKUP_DIR` env |
+| RLS bloqueando dados | Verificar `TENANT_SECURITY_MODE` env — reverter para `legacy` |

@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import superAdminService, { PlatformMetrics, TenantSummary, CreateTenantDto } from '@/services/superAdminService';
+import superAdminService, { PlatformMetrics, TenantSummary, CreateTenantDto, BackupStatus } from '@/services/superAdminService';
+import TenantDetailsModal from '@/components/super-admin/TenantDetailsModal';
 import {
   Building2,
   Users,
@@ -27,6 +28,8 @@ import {
   ShoppingCart,
   Zap,
   X,
+  HardDrive,
+  Filter,
 } from 'lucide-react';
 
 export default function SuperAdminPage() {
@@ -36,8 +39,12 @@ export default function SuperAdminPage() {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [filterStatus, setFilterStatus] = useState<string>('');
+  const [filterPlano, setFilterPlano] = useState<string>('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
+  const [backup, setBackup] = useState<BackupStatus | null>(null);
 
   useEffect(() => {
     if (user && user.cargo !== 'SUPER_ADMIN') {
@@ -52,12 +59,14 @@ export default function SuperAdminPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [metricsData, tenantsData] = await Promise.all([
+      const [metricsData, tenantsData, backupData] = await Promise.all([
         superAdminService.getMetrics(),
         superAdminService.listTenants(),
+        superAdminService.getBackupStatus().catch(() => null),
       ]);
       setMetrics(metricsData);
       setTenants(tenantsData);
+      setBackup(backupData);
     } catch (err) {
       console.error('Erro ao carregar dados:', err);
     } finally {
@@ -107,11 +116,14 @@ export default function SuperAdminPage() {
     }
   };
 
-  const filteredTenants = tenants.filter(
-    (t) =>
+  const filteredTenants = tenants.filter((t) => {
+    const matchSearch =
       t.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      t.slug.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+      t.slug.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchStatus = !filterStatus || t.status === filterStatus;
+    const matchPlano = !filterPlano || t.plano === filterPlano;
+    return matchSearch && matchStatus && matchPlano;
+  });
 
   const getStatusBadge = (status: string) => {
     const styles: Record<string, string> = {
@@ -236,6 +248,36 @@ export default function SuperAdminPage() {
         })}
       </div>
 
+      {/* Backup Status Card */}
+      {backup && (
+        <div className={`flex items-center gap-4 p-4 rounded-xl border ${
+          backup.status === 'ok' ? 'bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800'
+          : backup.status === 'warning' ? 'bg-amber-50 border-amber-200 dark:bg-amber-900/20 dark:border-amber-800'
+          : backup.status === 'critical' ? 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800'
+          : 'bg-gray-50 border-gray-200 dark:bg-gray-800'
+        }`}>
+          <div className={`p-2 rounded-lg ${
+            backup.status === 'ok' ? 'bg-green-100' : backup.status === 'warning' ? 'bg-amber-100' : 'bg-red-100'
+          }`}>
+            <HardDrive className={`h-5 w-5 ${
+              backup.status === 'ok' ? 'text-green-600' : backup.status === 'warning' ? 'text-amber-600' : 'text-red-600'
+            }`} />
+          </div>
+          <div className="flex-1">
+            <p className="font-medium text-sm">
+              Backup — <span className="capitalize">{backup.status}</span>
+            </p>
+            <p className="text-xs text-gray-500">{backup.message}</p>
+          </div>
+          {backup.latestBackup && (
+            <div className="text-right text-xs text-gray-500">
+              <p>{backup.latestBackup}</p>
+              <p>{backup.totalBackups} arquivo(s)</p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Quick Actions */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {quickActions.map((action) => {
@@ -260,22 +302,13 @@ export default function SuperAdminPage() {
 
       {/* Tenants Table */}
       <div className="bg-white dark:bg-gray-800 rounded-xl border">
-        <div className="p-4 border-b flex items-center justify-between">
-          <h2 className="text-lg font-semibold flex items-center gap-2">
-            <Building2 className="h-5 w-5" />
-            Gestão de Empresas
-          </h2>
-          <div className="flex items-center gap-3">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Buscar por nome ou slug..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-10 pr-4 py-2 border rounded-lg w-64 text-sm"
-              />
-            </div>
+        <div className="p-4 border-b">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-lg font-semibold flex items-center gap-2">
+              <Building2 className="h-5 w-5" />
+              Gestão de Empresas
+              <span className="text-sm font-normal text-gray-500">({filteredTenants.length}/{tenants.length})</span>
+            </h2>
             <button
               onClick={() => setShowCreateModal(true)}
               className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
@@ -283,6 +316,48 @@ export default function SuperAdminPage() {
               <Plus className="h-4 w-4" />
               Novo Bar
             </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+              <input
+                type="text"
+                placeholder="Buscar por nome ou slug..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-10 pr-4 py-2 border rounded-lg w-56 text-sm"
+              />
+            </div>
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="px-3 py-2 border rounded-lg text-sm"
+            >
+              <option value="">Todos os Status</option>
+              <option value="ATIVO">Ativo</option>
+              <option value="TRIAL">Trial</option>
+              <option value="SUSPENSO">Suspenso</option>
+              <option value="INATIVO">Inativo</option>
+            </select>
+            <select
+              value={filterPlano}
+              onChange={(e) => setFilterPlano(e.target.value)}
+              className="px-3 py-2 border rounded-lg text-sm"
+            >
+              <option value="">Todos os Planos</option>
+              <option value="FREE">Free</option>
+              <option value="BASIC">Basic</option>
+              <option value="PRO">Pro</option>
+              <option value="ENTERPRISE">Enterprise</option>
+            </select>
+            {(filterStatus || filterPlano || searchTerm) && (
+              <button
+                onClick={() => { setFilterStatus(''); setFilterPlano(''); setSearchTerm(''); }}
+                className="flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700"
+              >
+                <X className="h-3.5 w-3.5" /> Limpar
+              </button>
+            )}
           </div>
         </div>
 
@@ -296,6 +371,7 @@ export default function SuperAdminPage() {
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Gateways</th>
                 <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">Pedidos 24h</th>
                 <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">Comandas</th>
+                <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">Detalhes</th>
                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Ações</th>
               </tr>
             </thead>
@@ -358,6 +434,15 @@ export default function SuperAdminPage() {
                         {tenant.comandasAbertas}
                       </span>
                     </td>
+                    <td className="px-4 py-3 text-center">
+                      <button
+                        onClick={() => setSelectedTenantId(tenant.id)}
+                        className="p-1.5 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded"
+                        title="Ver Detalhes"
+                      >
+                        <Eye className="h-4 w-4 text-blue-500" />
+                      </button>
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-2">
                         {actionLoading === tenant.id ? (
@@ -399,6 +484,15 @@ export default function SuperAdminPage() {
           </table>
         </div>
       </div>
+
+      {/* Tenant Details Modal */}
+      {selectedTenantId && (
+        <TenantDetailsModal
+          tenantId={selectedTenantId}
+          onClose={() => setSelectedTenantId(null)}
+          onUpdate={() => { setSelectedTenantId(null); loadData(); }}
+        />
+      )}
 
       {/* Create Modal */}
       {showCreateModal && (
