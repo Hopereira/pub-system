@@ -123,6 +123,8 @@ import { LegalModule } from './modulos/legal/legal.module';
         // RLS - Row Level Security (opcional, desabilitado por padrão)
         RLS_ENABLED: Joi.string().valid('true', 'false').default('false'),
         RLS_DRY_RUN: Joi.string().valid('true', 'false').default('false'),
+        TENANT_SECURITY_MODE: Joi.string().valid('legacy', 'hybrid', 'strict').default('legacy'),
+        TENANT_SECURITY_STRICT_CONFIRM: Joi.string().valid('true', 'false').default('false'),
 
         // Socket.IO Redis adapter (multi-node WebSocket)
         SOCKET_IO_REDIS_ENABLED: Joi.string().valid('true', 'false').default('false'),

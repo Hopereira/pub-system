@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { TenantRlsMiddleware, RlsRiskReason } from '../tenant-rls.middleware';
+import { _resetTenantSecurityModeCache } from '../tenant-security-mode';
 import { Request, Response } from 'express';
 
 /**
@@ -11,12 +12,19 @@ describe('TenantRlsMiddleware — Modes', () => {
   let mockConfigService: jest.Mocked<ConfigService>;
 
   beforeEach(() => {
+    _resetTenantSecurityModeCache();
+    process.env.TENANT_SECURITY_MODE = 'legacy';
     mockDataSource = {
       query: jest.fn().mockResolvedValue([]),
     } as any;
     mockConfigService = {
       get: jest.fn(),
     } as any;
+  });
+
+  afterEach(() => {
+    _resetTenantSecurityModeCache();
+    delete process.env.TENANT_SECURITY_MODE;
   });
 
   function createMiddleware(rlsEnabled: string, rlsDryRun: string): TenantRlsMiddleware {
