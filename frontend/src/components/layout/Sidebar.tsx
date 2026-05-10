@@ -26,6 +26,7 @@ interface NavLink {
     roles: string[];
     feature?: Feature | string; // Feature requerida para mostrar o link
     premium?: boolean; // Indica se é feature premium (mostra badge)
+    moduleHelpId?: string; // data-help-id para o Tour Geral de Módulos
 }
 
 /**
@@ -107,7 +108,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/garcom/qrcode-comanda', label: 'Gerar QR Code', icon: QrCode, roles: ['GARCOM'] },
   
   // --- Área do Caixa ---
-  { href: '/caixa', label: 'Área do Caixa', icon: Landmark, roles: ['CAIXA', 'ADMIN', 'GERENTE'] },
+  { href: '/caixa', label: 'Área do Caixa', icon: Landmark, roles: ['CAIXA', 'ADMIN', 'GERENTE'], moduleHelpId: 'module-caixa' },
   { href: '/caixa/terminal', label: 'Terminal de Caixa', icon: Search, roles: ['CAIXA', 'ADMIN', 'GERENTE'] },
   { href: '/caixa/comandas-abertas', label: 'Comandas Abertas', icon: Receipt, roles: ['CAIXA', 'ADMIN', 'GERENTE'] },
   { href: '/caixa/gestao', label: 'Gestão de Caixas', icon: Calculator, roles: ['ADMIN', 'GERENTE'] },
@@ -117,23 +118,23 @@ const baseNavLinks: NavLink[] = [
   { href: '/dashboard/operacional/pedidos-prontos', label: 'Pedidos Prontos', icon: ClipboardList, roles: ['COZINHA', 'COZINHEIRO', 'BARTENDER'] },
   
   // --- Dashboard Administrativo ---
-  { href: '/dashboard', label: 'Dashboard', icon: Home, roles: ['ADMIN', 'GERENTE'] },
-  { href: '/dashboard/gestaopedidos', label: 'Gestão de Pedidos', icon: Package, roles: ['ADMIN', 'GERENTE'] },
-  { href: '/dashboard/operacional/mesas', label: 'Mapa de Mesas', icon: UtensilsCrossed, roles: ['ADMIN', 'GERENTE'] },
+  { href: '/dashboard', label: 'Dashboard', icon: Home, roles: ['ADMIN', 'GERENTE'], moduleHelpId: 'module-dashboard' },
+  { href: '/dashboard/gestaopedidos', label: 'Gestão de Pedidos', icon: Package, roles: ['ADMIN', 'GERENTE'], moduleHelpId: 'module-pedidos' },
+  { href: '/dashboard/operacional/mesas', label: 'Mapa de Mesas', icon: UtensilsCrossed, roles: ['ADMIN', 'GERENTE'], moduleHelpId: 'module-mesas-mapa' },
   
   // --- Links de Administração ---
-  { href: '/dashboard/admin/mesas', label: 'Gerir Mesas', icon: Settings, roles: ['ADMIN'] },
-  { href: '/dashboard/admin/cardapio', label: 'Gerir Cardápio', icon: BookOpen, roles: ['ADMIN'] },
-  { href: '/dashboard/admin/funcionarios', label: 'Funcionários', icon: Users, roles: ['ADMIN'] },
-  { href: '/dashboard/admin/ambientes', label: 'Ambientes', icon: DoorOpen, roles: ['ADMIN'] },
-  { href: '/dashboard/admin/pontos-entrega', label: 'Pontos de Entrega', icon: MapPin, roles: ['ADMIN'], feature: Feature.PONTOS_ENTREGA, premium: true },
+  { href: '/dashboard/admin/mesas', label: 'Gerir Mesas', icon: Settings, roles: ['ADMIN'], moduleHelpId: 'module-mesas' },
+  { href: '/dashboard/admin/cardapio', label: 'Gerir Cardápio', icon: BookOpen, roles: ['ADMIN'], moduleHelpId: 'module-cardapio' },
+  { href: '/dashboard/admin/funcionarios', label: 'Funcionários', icon: Users, roles: ['ADMIN'], moduleHelpId: 'module-funcionarios' },
+  { href: '/dashboard/admin/ambientes', label: 'Ambientes', icon: DoorOpen, roles: ['ADMIN'], moduleHelpId: 'module-ambientes' },
+  { href: '/dashboard/admin/pontos-entrega', label: 'Pontos de Entrega', icon: MapPin, roles: ['ADMIN'], feature: Feature.PONTOS_ENTREGA, premium: true, moduleHelpId: 'module-pontos-entrega' },
   
   // --- Features BASIC+ (Eventos) ---
-  { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN'], feature: Feature.EVENTOS, premium: true },
+  { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN'], feature: Feature.EVENTOS, premium: true, moduleHelpId: 'module-eventos' },
   
   { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN'], feature: Feature.CARDAPIO_DIGITAL },
-  { href: '/dashboard/admin/empresa', label: 'Empresa', icon: Building2, roles: ['ADMIN'] },
-  { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'] },
+  { href: '/dashboard/admin/empresa', label: 'Empresa', icon: Building2, roles: ['ADMIN'], moduleHelpId: 'module-empresa' },
+  { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'], moduleHelpId: 'module-configuracoes' },
   { href: '/dashboard/admin/configuracoes/backup', label: 'Backup / Exportação', icon: Download, roles: ['ADMIN'] },
   { href: '/dashboard/admin/configuracoes/midias', label: 'Mídias e Fotos', icon: ImageIcon, roles: ['ADMIN'] },
 
@@ -225,6 +226,7 @@ export function Sidebar() {
               <Link
                 key={link.href}
                 href={link.href}
+                {...(link.moduleHelpId ? { 'data-help-id': link.moduleHelpId } : {})}
                 className={clsx(
                   'flex items-center gap-3 rounded-lg px-3 py-2 text-gray-600 transition-all hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-50',
                   {

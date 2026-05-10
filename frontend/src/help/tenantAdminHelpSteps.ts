@@ -12,6 +12,7 @@ export {
   backupSteps,
   midiasSteps,
 }                            from './steps/configuracoesSteps';
+export { adminModulesTourSteps } from './steps/adminModulesTourSteps';
 
 import { dashboardSteps }    from './steps/dashboardSteps';
 import { empresaSteps }      from './steps/empresaSteps';
@@ -25,6 +26,7 @@ import {
   backupSteps,
   midiasSteps,
 }                            from './steps/configuracoesSteps';
+import { adminModulesTourSteps } from './steps/adminModulesTourSteps';
 
 /**
  * Tour P0 — usado pelo botão global "Ajuda" no Header.
@@ -62,4 +64,14 @@ export function getStepsForRoute(route: string, userRole: string): HelpStep[] {
   return allSteps.filter(
     (s) => s.route === normalized && s.roles.includes(userRole),
   );
+}
+
+/**
+ * Tour Geral dos Módulos — explica "onde fica cada coisa?".
+ * Filtrado por role; elementos ausentes no DOM usam fallback do overlay.
+ */
+export const moduleTourSteps: HelpStep[] = adminModulesTourSteps;
+
+export function getModuleTourSteps(userRole: string): HelpStep[] {
+  return moduleTourSteps.filter((s) => s.roles.includes(userRole));
 }

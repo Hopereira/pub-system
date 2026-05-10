@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
@@ -60,6 +60,12 @@ export function TenantSetupChecklist() {
   } = useTenantSetupChecklist();
 
   const { enableHelp, setSteps, startTour } = useGuidedHelp();
+
+  useEffect(() => {
+    const handler = () => reopen();
+    window.addEventListener('checklist:reopen', handler);
+    return () => window.removeEventListener('checklist:reopen', handler);
+  }, [reopen]);
 
   if (!user || !['ADMIN', 'GERENTE'].includes(user.cargo)) return null;
 

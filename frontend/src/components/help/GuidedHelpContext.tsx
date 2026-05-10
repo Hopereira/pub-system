@@ -9,7 +9,7 @@ export interface HelpStep {
   title: string;
   description: string;
   position: 'top' | 'bottom' | 'left' | 'right';
-  priority: 'P0' | 'P1' | 'P2' | 'P3';
+  priority: 'P0' | 'P1' | 'P2' | 'P3' | 'MODULE_TOUR';
   roles: string[];
 }
 
@@ -161,9 +161,12 @@ export function GuidedHelpProvider({ children }: { children: React.ReactNode }) 
   const closeTour = useCallback(() => {
     setIsOpen(false);
     setTargetRect(null);
-    safeSetLS(LS_COMPLETED, 'true');
-    setHasCompletedInitialTour(true);
-  }, []);
+    // MODULE_TOUR não altera completedInitialTour
+    if (activeSteps[0]?.priority !== 'MODULE_TOUR') {
+      safeSetLS(LS_COMPLETED, 'true');
+      setHasCompletedInitialTour(true);
+    }
+  }, [activeSteps]);
 
   const skipTour = useCallback(() => {
     setIsOpen(false);
@@ -184,13 +187,16 @@ export function GuidedHelpProvider({ children }: { children: React.ReactNode }) 
       if (next >= activeSteps.length) {
         setIsOpen(false);
         setTargetRect(null);
-        safeSetLS(LS_COMPLETED, 'true');
-        setHasCompletedInitialTour(true);
+        // MODULE_TOUR não altera completedInitialTour
+        if (activeSteps[0]?.priority !== 'MODULE_TOUR') {
+          safeSetLS(LS_COMPLETED, 'true');
+          setHasCompletedInitialTour(true);
+        }
         return prev;
       }
       return next;
     });
-  }, [activeSteps.length]);
+  }, [activeSteps]);
 
   const prevStep = useCallback(() => {
     setCurrentStepIndex(prev => Math.max(0, prev - 1));
