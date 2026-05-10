@@ -1,21 +1,21 @@
 // Caminho: frontend/src/app/(protected)/dashboard/admin/agenda-eventos/[id]/page.tsx
+'use client';
 
+import { use } from 'react';
 import EventoFormPage from './EventoFormPage';
-import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
+import { FeatureGate, Feature, invalidatePlanFeaturesCache } from '@/hooks/usePlanFeatures';
+
+// Invalida o cache de features sincronamente antes do primeiro render,
+// garantindo que o FeatureGate nunca use dados stale ao abrir esta página.
+invalidatePlanFeaturesCache();
 
 interface PageProps {
-  params: {
-    id: string;
-  };
+  params: Promise<{ id: string }>;
 }
 
-// Este componente não é 'async' pois não busca mais dados.
-export default async function GerirEventoPage({ params }: PageProps) {
-  // A única responsabilidade dele é obter o ID da URL...
-  const { id } = await params;
+export default function GerirEventoPage({ params }: PageProps) {
+  const { id } = use(params);
 
-  // ...e passar esse ID para o componente de cliente (o formulário),
-  // que fará todo o trabalho de busca de dados e renderização.
   return (
     <FeatureGate feature={Feature.EVENTOS}>
       <EventoFormPage eventoId={id} />
