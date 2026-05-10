@@ -6,15 +6,28 @@ import { X, ChevronLeft, ChevronRight, SkipForward } from 'lucide-react';
 import { useGuidedHelp } from './GuidedHelpContext';
 
 const PADDING = 8;
-const TOOLTIP_H_APPROX = 160;
+const TOOLTIP_H_APPROX = 180;
 
+/**
+ * Calcula a posição do tooltip em coordenadas do VIEWPORT (position:fixed).
+ * targetRect.top/left já incluem scrollY/scrollX (coordenadas da página),
+ * por isso subtraímos o scroll para obter a posição relativa ao viewport.
+ * Funciona em mobile, tablet e desktop.
+ */
 function computeTooltipPosition(
   targetRect: { top: number; left: number; width: number; height: number },
   position: 'top' | 'bottom' | 'left' | 'right',
 ): React.CSSProperties {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
-  const vh = typeof window !== 'undefined' ? (window.scrollY + window.innerHeight) : 900;
-  // BUG4: responsivo — nunca maior que a largura da tela menos margens
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+  const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+  const scrollX = typeof window !== 'undefined' ? window.scrollX : 0;
+
+  // Converte coordenadas da página para viewport
+  const viewTop = targetRect.top - scrollY;
+  const viewLeft = targetRect.left - scrollX;
+
+  // Largura do tooltip: máx 320px, mín para caber na tela com margem
   const tooltipW = Math.min(320, vw - 16);
 
   let top: number;
@@ -22,29 +35,32 @@ function computeTooltipPosition(
 
   switch (position) {
     case 'bottom':
-      top = targetRect.top + targetRect.height + PADDING;
-      left = targetRect.left;
+      top = viewTop + targetRect.height + PADDING;
+      left = viewLeft;
       break;
     case 'top':
-      top = targetRect.top - TOOLTIP_H_APPROX - PADDING;
-      left = targetRect.left;
+      top = viewTop - TOOLTIP_H_APPROX - PADDING;
+      left = viewLeft;
       break;
     case 'left':
-      top = targetRect.top;
-      left = targetRect.left - tooltipW - PADDING;
+      top = viewTop;
+      left = viewLeft - tooltipW - PADDING;
       break;
     case 'right':
     default:
-      top = targetRect.top;
-      left = targetRect.left + targetRect.width + PADDING;
+      top = viewTop;
+      left = viewLeft + targetRect.width + PADDING;
       break;
   }
 
+  // Clamping horizontal: nunca sai da tela
   left = Math.max(8, Math.min(left, vw - tooltipW - 8));
-  if (top < 8) top = targetRect.top + targetRect.height + PADDING;
-  if (top + TOOLTIP_H_APPROX > vh) top = targetRect.top - TOOLTIP_H_APPROX - PADDING;
 
-  return { position: 'absolute', top, left, width: tooltipW };
+  // Clamping vertical: se sair pelo topo, coloca abaixo; se sair pelo rodapé, coloca acima
+  if (top < 8) top = viewTop + targetRect.height + PADDING;
+  if (top + TOOLTIP_H_APPROX > vh - 8) top = Math.max(8, viewTop - TOOLTIP_H_APPROX - PADDING);
+
+  return { position: 'fixed', top, left, width: tooltipW };
 }
 
 export function GuidedHelpOverlay() {
@@ -81,6 +97,8 @@ export function GuidedHelpOverlay() {
   const isLast = currentStepIndex === totalSteps - 1;
   const isFirst = currentStepIndex === 0;
 
+  // Highlight: position:absolute (coordenadas da página inteira, inclui scroll)
+  // Isso garante que o highlight cubra o elemento mesmo após scroll
   const highlightStyle: React.CSSProperties = targetRect
     ? {
         position: 'absolute',
@@ -93,7 +111,7 @@ export function GuidedHelpOverlay() {
         border: '2px solid #f59e0b',
         pointerEvents: 'none',
         zIndex: 9998,
-        transition: 'all 0.25s ease',
+        transition: 'all 0.3s ease',
       }
     : {
         position: 'fixed',
@@ -103,6 +121,7 @@ export function GuidedHelpOverlay() {
         zIndex: 9998,
       };
 
+  // Tooltip: position:fixed (coordenadas do viewport) — não é afetado pelo scroll
   const tooltipStyle: React.CSSProperties =
     targetRect
       ? {

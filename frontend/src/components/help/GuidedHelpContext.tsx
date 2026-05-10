@@ -99,14 +99,18 @@ export function GuidedHelpProvider({ children }: { children: React.ReactNode }) 
       setTargetRect(null);
       return;
     }
-    const rect = el.getBoundingClientRect();
-    setTargetRect({
-      top: rect.top + window.scrollY,
-      left: rect.left + window.scrollX,
-      width: rect.width,
-      height: rect.height,
-    });
+    // Scroll primeiro, depois re-mede após a animação terminar
+    // Garante posição correta em mobile/tablet onde o scroll é mais lento
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setTimeout(() => {
+      const rect = el.getBoundingClientRect();
+      setTargetRect({
+        top: rect.top + window.scrollY,
+        left: rect.left + window.scrollX,
+        width: rect.width,
+        height: rect.height,
+      });
+    }, 400);
   }, []);
 
   useEffect(() => {
@@ -114,7 +118,7 @@ export function GuidedHelpProvider({ children }: { children: React.ReactNode }) 
     const step = activeSteps[currentStepIndex];
     if (!step) return;
 
-    const timer = setTimeout(() => measureTarget(step.selector), 150);
+    const timer = setTimeout(() => measureTarget(step.selector), 50);
     return () => clearTimeout(timer);
   }, [isOpen, currentStepIndex, activeSteps, measureTarget]);
 
