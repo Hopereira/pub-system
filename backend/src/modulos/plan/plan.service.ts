@@ -14,18 +14,28 @@ export class PlanService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    await this.seedDefaultPlans();
+    await this.syncDefaultPlans();
   }
 
   /**
-   * Cria planos padrão se não existirem
+   * Garante que os planos padrão existem e que cada plano contém
+   * as features canônicas definidas em ALL_FEATURES.
+   *
+   * Regras:
+   * - Se o plano não existe → cria com valores padrão.
+   * - Se o plano já existe → APENAS adiciona features que faltam
+   *   (nunca remove features adicionadas manualmente pelo Super Admin).
+   * - Preços, limites e outros campos não são sobrescritos.
    */
-  private async seedDefaultPlans() {
-    const count = await this.planRepository.count();
-    if (count > 0) {
-      this.logger.log('Planos já existem no banco');
-      return;
-    }
+  private async syncDefaultPlans() {
+    const allFeatureKeys = ALL_FEATURES.map(f => f.key);
+
+    const canonicalFeatures: Record<string, string[]> = {
+      FREE:       ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'turnos', 'avaliacoes'],
+      BASIC:      ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics'],
+      PRO:        ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics', 'relatorios_avancados', 'medalhas', 'caixa_avancado', 'slug_url', 'backup_export', 'media_manager'],
+      ENTERPRISE: allFeatureKeys,
+    };
 
     const defaultPlans: Partial<Plan>[] = [
       {
@@ -34,7 +44,7 @@ export class PlanService implements OnModuleInit {
         description: 'Para começar',
         priceMonthly: 0,
         priceYearly: 0,
-        features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital'],
+        features: canonicalFeatures.FREE,
         limits: { maxMesas: 5, maxFuncionarios: 2, maxProdutos: 30, maxAmbientes: 1, maxEventos: 0, storageGB: 1 },
         isActive: true,
         isPopular: false,
@@ -44,9 +54,9 @@ export class PlanService implements OnModuleInit {
         code: 'BASIC',
         name: 'Basic',
         description: 'Para bares pequenos',
-        priceMonthly: 99,
-        priceYearly: 990,
-        features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos'],
+        priceMonthly: 49,
+        priceYearly: 499,
+        features: canonicalFeatures.BASIC,
         limits: { maxMesas: 20, maxFuncionarios: 10, maxProdutos: 100, maxAmbientes: 3, maxEventos: 5, storageGB: 5 },
         isActive: true,
         isPopular: false,
@@ -58,7 +68,7 @@ export class PlanService implements OnModuleInit {
         description: 'Para bares médios',
         priceMonthly: 199,
         priceYearly: 1990,
-        features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics', 'relatorios_avancados', 'medalhas', 'caixa_avancado'],
+        features: canonicalFeatures.PRO,
         limits: { maxMesas: -1, maxFuncionarios: -1, maxProdutos: -1, maxAmbientes: -1, maxEventos: 20, storageGB: 20 },
         isActive: true,
         isPopular: true,
@@ -70,7 +80,7 @@ export class PlanService implements OnModuleInit {
         description: 'Para redes e franquias',
         priceMonthly: 499,
         priceYearly: 4990,
-        features: ALL_FEATURES.map(f => f.key),
+        features: canonicalFeatures.ENTERPRISE,
         limits: { maxMesas: -1, maxFuncionarios: -1, maxProdutos: -1, maxAmbientes: -1, maxEventos: -1, storageGB: 100 },
         isActive: true,
         isPopular: false,
@@ -79,16 +89,28 @@ export class PlanService implements OnModuleInit {
     ];
 
     for (const planData of defaultPlans) {
-      await this.planRepository
-        .createQueryBuilder()
-        .insert()
-        .into(Plan)
-        .values(planData)
-        .orIgnore()
-        .execute();
+      const existing = await this.planRepository.findOne({
+        where: { code: planData.code },
+      });
+
+      if (!existing) {
+        await this.planRepository.save(this.planRepository.create(planData));
+        this.logger.log(`➕ Plano ${planData.code} criado`);
+        continue;
+      }
+
+      const canonical = canonicalFeatures[planData.code] ?? [];
+      const current   = existing.features ?? [];
+      const missing   = canonical.filter(f => !current.includes(f));
+
+      if (missing.length > 0) {
+        existing.features = [...current, ...missing];
+        await this.planRepository.save(existing);
+        this.logger.log(`✅ Plano ${planData.code}: +${missing.length} features adicionadas → ${missing.join(', ')}`);
+      }
     }
 
-    this.logger.log('✅ Planos padrão criados com sucesso');
+    this.logger.log('✅ Sync de planos padrão concluído');
   }
 
   /**

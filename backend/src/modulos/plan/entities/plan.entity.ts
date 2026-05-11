@@ -32,6 +32,11 @@ export const ALL_FEATURES = [
   { key: 'medalhas', label: 'Medalhas', description: 'Gamificação para funcionários' },
   { key: 'caixa_avancado', label: 'Caixa Avançado', description: 'Gestão avançada de caixa' },
   
+  // Configurações avançadas (PRO+)
+  { key: 'slug_url', label: 'Slug e URL Pública', description: 'Personalização do endereço público do estabelecimento' },
+  { key: 'backup_export', label: 'Backup / Exportação', description: 'Exportação de dados em JSON para backup' },
+  { key: 'media_manager', label: 'Mídias e Fotos', description: 'Gerenciamento de imagens no storage' },
+
   // Premium
   { key: 'api_externa', label: 'API Externa', description: 'Acesso à API para integrações' },
   { key: 'webhooks', label: 'Webhooks', description: 'Notificações automáticas' },
