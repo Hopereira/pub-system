@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { 
   Beer, 
@@ -16,6 +16,15 @@ import {
   Sun,
   Moon,
   Loader2,
+  Utensils,
+  CreditCard,
+  CalendarDays,
+  Image,
+  MapPin,
+  Download,
+  ShieldCheck,
+  HelpCircle,
+  Layers,
 } from 'lucide-react';
 
 interface PlanFromAPI {
@@ -158,36 +167,110 @@ export default function LandingPage() {
     }
   };
 
-  const features = [
+  type FeatureCategory = 'operacao' | 'administracao' | 'crescimento';
+
+  const featureCategories: { id: FeatureCategory; label: string }[] = [
+    { id: 'operacao', label: 'Operação' },
+    { id: 'administracao', label: 'Administração' },
+    { id: 'crescimento', label: 'Crescimento e Segurança' },
+  ];
+
+  const features: { icon: React.ElementType; title: string; description: string; category: FeatureCategory }[] = [
     {
       icon: QrCode,
       title: 'Comandas Digitais',
-      description: 'Clientes acompanham pedidos em tempo real via QR Code, sem precisar de app.',
+      description: 'Clientes e equipe acompanham pedidos por mesa, comanda e QR Code, sem complicação.',
+      category: 'operacao',
+    },
+    {
+      icon: Bell,
+      title: 'Pedidos em Tempo Real',
+      description: 'Garçom, cozinha e gestão recebem atualizações instantâneas sem precisar atualizar a página.',
+      category: 'operacao',
     },
     {
       icon: ChefHat,
       title: 'Gestão de Cozinha',
-      description: 'Painéis Kanban para cada ambiente de preparo com notificações sonoras.',
+      description: 'Painel de preparo para organizar pedidos, marcar itens prontos e agilizar entregas.',
+      category: 'operacao',
     },
     {
-      icon: Bell,
-      title: 'Tempo Real',
-      description: 'WebSocket integrado para atualizações instantâneas em todo o sistema.',
+      icon: Utensils,
+      title: 'Área do Garçom',
+      description: 'O garçom acompanha pedidos prontos, entregas, mesas e atendimento em uma tela simples.',
+      category: 'operacao',
     },
     {
-      icon: Users,
-      title: 'Multi-Funcionários',
-      description: 'Controle de acesso por cargo: Admin, Gerente, Caixa, Garçom, Cozinheiro.',
+      icon: CreditCard,
+      title: 'Controle de Caixa',
+      description: 'Abra e feche caixas, acompanhe comandas, pagamentos e movimentações financeiras.',
+      category: 'operacao',
     },
     {
-      icon: BarChart3,
-      title: 'Relatórios',
-      description: 'Dashboard com métricas de vendas, produtos mais vendidos e performance.',
+      icon: Layers,
+      title: 'Cardápio Digital com Fotos',
+      description: 'Cadastre produtos, categorias, preços, imagens e disponibilidade em tempo real.',
+      category: 'operacao',
+    },
+    {
+      icon: QrCode,
+      title: 'QR Code Inteligente',
+      description: 'Gere QR Codes para mesas, comandas, páginas de boas-vindas e entrada de eventos.',
+      category: 'administracao',
+    },
+    {
+      icon: CalendarDays,
+      title: 'Agenda de Eventos',
+      description: 'Crie eventos com data, horário, valor de entrada, imagem e QR Code de acesso.',
+      category: 'administracao',
     },
     {
       icon: Globe,
-      title: 'Subdomínio Próprio',
-      description: 'Cada estabelecimento tem seu próprio endereço: seunome.pubsystem.com.br',
+      title: 'Páginas Personalizadas',
+      description: 'Monte páginas de boas-vindas com cores, fontes, imagens e identidade do estabelecimento.',
+      category: 'administracao',
+    },
+    {
+      icon: Users,
+      title: 'Funcionários e Permissões',
+      description: 'Controle acessos por cargo: administrador, gerente, caixa, garçom e cozinha.',
+      category: 'administracao',
+    },
+    {
+      icon: BarChart3,
+      title: 'Relatórios e Indicadores',
+      description: 'Acompanhe vendas, produtos mais vendidos, satisfação, pedidos e desempenho do bar.',
+      category: 'administracao',
+    },
+    {
+      icon: MapPin,
+      title: 'Endereço Próprio',
+      description: 'Cada estabelecimento pode ter um endereço personalizado, como seubar.pubsystem.com.br.',
+      category: 'crescimento',
+    },
+    {
+      icon: Download,
+      title: 'Backup e Exportação',
+      description: 'Exporte dados do estabelecimento, cardápio e operação conforme o plano contratado.',
+      category: 'crescimento',
+    },
+    {
+      icon: Image,
+      title: 'Mídias e Fotos',
+      description: 'Gerencie imagens usadas em produtos, eventos e páginas públicas.',
+      category: 'crescimento',
+    },
+    {
+      icon: ShieldCheck,
+      title: 'Segurança e LGPD',
+      description: 'Termos, privacidade, cookies, logs seguros e proteção de dados integrados.',
+      category: 'crescimento',
+    },
+    {
+      icon: HelpCircle,
+      title: 'Ajuda Teleguiada',
+      description: 'Tours, guias por tela e checklist ajudam o administrador a configurar o sistema.',
+      category: 'crescimento',
     },
   ];
 
@@ -330,31 +413,21 @@ export default function LandingPage() {
       {/* Features */}
       <section id="features" className="py-20 px-4">
         <div className="max-w-7xl mx-auto">
-          <div className="text-center mb-16">
+          <div className="text-center mb-12">
             <h2 className="text-3xl md:text-4xl font-bold mb-4">
               Tudo que seu bar precisa
             </h2>
-            <p className="text-gray-400 max-w-2xl mx-auto">
-              Uma plataforma completa para gerenciar comandas, pedidos, estoque e equipe.
+            <p className={`${themeClasses.textMuted} max-w-2xl mx-auto`}>
+              Uma plataforma completa para operação, gestão e crescimento do seu estabelecimento.
             </p>
           </div>
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {features.map((feature) => {
-              const IconComponent = feature.icon;
-              return (
-                <div 
-                  key={feature.title}
-                  className={`p-6 ${themeClasses.card} border rounded-2xl hover:border-amber-500/50 transition group`}
-                >
-                  <div className="w-12 h-12 bg-amber-500/10 rounded-xl flex items-center justify-center mb-4 group-hover:bg-amber-500/20 transition">
-                    <IconComponent className="h-6 w-6 text-amber-500" />
-                  </div>
-                  <h3 className="text-xl font-semibold mb-2">{feature.title}</h3>
-                  <p className="text-gray-400">{feature.description}</p>
-                </div>
-              );
-            })}
-          </div>
+
+          {/* Tabs */}
+          <FeatureTabs
+            categories={featureCategories}
+            features={features}
+            themeClasses={themeClasses}
+          />
         </div>
       </section>
 
@@ -483,6 +556,62 @@ export default function LandingPage() {
           </div>
         </div>
       </footer>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Componente de abas para a seção de recursos
+// ---------------------------------------------------------------------------
+function FeatureTabs({
+  categories,
+  features,
+  themeClasses,
+}: {
+  categories: { id: string; label: string }[];
+  features: { icon: React.ElementType; title: string; description: string; category: string }[];
+  themeClasses: Record<string, string>;
+}) {
+  const [active, setActive] = useState(categories[0].id);
+  const visible = features.filter((f) => f.category === active);
+
+  return (
+    <div>
+      {/* Tab buttons */}
+      <div className="flex flex-wrap justify-center gap-2 mb-10">
+        {categories.map((cat) => (
+          <button
+            key={cat.id}
+            onClick={() => setActive(cat.id)}
+            className={`px-5 py-2.5 rounded-full text-sm font-medium transition-all ${
+              active === cat.id
+                ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30'
+                : `${themeClasses.card} border ${themeClasses.textMuted} hover:border-amber-500/50`
+            }`}
+          >
+            {cat.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Cards grid */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        {visible.map((feature) => {
+          const Icon = feature.icon;
+          return (
+            <div
+              key={feature.title}
+              className={`p-6 ${themeClasses.card} border rounded-2xl hover:border-amber-500/50 transition-all group`}
+            >
+              <div className="w-12 h-12 bg-amber-500/10 rounded-xl flex items-center justify-center mb-4 group-hover:bg-amber-500/20 transition-colors">
+                <Icon className="h-6 w-6 text-amber-500" />
+              </div>
+              <h3 className="text-lg font-semibold mb-2">{feature.title}</h3>
+              <p className={`text-sm leading-relaxed ${themeClasses.textMuted}`}>{feature.description}</p>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
