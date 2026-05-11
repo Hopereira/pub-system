@@ -67,16 +67,20 @@ const FEATURE_LABELS: Record<string, string> = {
   comandas: 'Comandas',
   mesas: 'Mesas',
   produtos: 'Cardápio Digital',
+  cardapio_digital: 'Cardápio Digital (QR Code)',
   funcionarios: 'Funcionários',
   clientes: 'Gestão de Clientes',
   avaliacoes: 'Avaliações',
-  eventos: 'Eventos',
+  eventos: 'Agenda de Eventos',
   pontos_entrega: 'Pontos de Entrega',
+  turnos: 'Gestão de Turnos',
   analytics: 'Analytics Avançado',
   relatorios_avancados: 'Relatórios Avançados',
   medalhas: 'Gamificação (Medalhas)',
-  turnos: 'Gestão de Turnos',
   caixa_avancado: 'Caixa Avançado',
+  slug_url: 'Slug e URL Pública',
+  backup_export: 'Backup / Exportação',
+  media_manager: 'Mídias e Fotos',
   api_externa: 'API Externa',
   webhooks: 'Webhooks',
   white_label: 'White Label',
@@ -341,7 +345,7 @@ export default function PlanUpgradePage() {
             ? (planDb?.priceMonthly ?? 0)
             : Math.round((planDb?.priceYearly ?? 0) / 12);
           const isCurrentPlan = plan.isCurrent;
-          const isPopular = plan.plano === 'PRO';
+          const isPopular = planDb?.isPopular ?? (plan.plano === 'PRO');
 
           return (
             <div

@@ -41,6 +41,7 @@ const FEATURE_LABELS: Record<string, string> = {
   comandas: 'Comandas Digitais',
   mesas: 'Gestão de Mesas',
   produtos: 'Cardápio Digital',
+  cardapio_digital: 'Cardápio QR Code',
   funcionarios: 'Gestão de Funcionários',
   clientes: 'Cadastro de Clientes',
   avaliacoes: 'Sistema de Avaliações',
@@ -51,6 +52,9 @@ const FEATURE_LABELS: Record<string, string> = {
   relatorios_avancados: 'Dashboards',
   medalhas: 'Gamificação',
   caixa_avancado: 'Caixa Avançado',
+  slug_url: 'URL Pública Personalizada',
+  backup_export: 'Backup de Dados',
+  media_manager: 'Gerenciamento de Mídias',
   api_externa: 'API de Integração',
   webhooks: 'Webhooks',
   white_label: 'White-label',
@@ -187,12 +191,12 @@ export default function LandingPage() {
     },
   ];
 
-  // Planos fallback caso API não responda
+  // Planos fallback caso API não responda (espelha syncDefaultPlans do backend)
   const fallbackPlans = [
-    { code: 'FREE', name: 'Free', description: 'Para começar', priceMonthly: 0, features: ['pedidos', 'comandas'], limits: { maxMesas: 5, maxFuncionarios: 2, maxAmbientes: 1, maxProdutos: 30, maxEventos: 0, storageGB: 1 }, isPopular: false },
-    { code: 'BASIC', name: 'Basic', description: 'Para bares pequenos', priceMonthly: 99, features: ['pedidos', 'comandas', 'eventos'], limits: { maxMesas: 20, maxFuncionarios: 10, maxAmbientes: 3, maxProdutos: 100, maxEventos: 5, storageGB: 5 }, isPopular: false },
-    { code: 'PRO', name: 'Pro', description: 'Para bares médios', priceMonthly: 199, features: ['pedidos', 'comandas', 'eventos', 'analytics', 'api_externa'], limits: { maxMesas: -1, maxFuncionarios: -1, maxAmbientes: -1, maxProdutos: -1, maxEventos: 20, storageGB: 20 }, isPopular: true },
-    { code: 'ENTERPRISE', name: 'Enterprise', description: 'Para redes e franquias', priceMonthly: 499, features: ['pedidos', 'comandas', 'eventos', 'analytics', 'api_externa', 'white_label', 'multi_unidade', 'suporte_prioritario'], limits: { maxMesas: -1, maxFuncionarios: -1, maxAmbientes: -1, maxProdutos: -1, maxEventos: -1, storageGB: 100 }, isPopular: false },
+    { code: 'FREE', name: 'Free', description: 'Para começar', priceMonthly: 0, priceYearly: 0, features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'turnos', 'avaliacoes'], limits: { maxMesas: 5, maxFuncionarios: 2, maxAmbientes: 1, maxProdutos: 30, maxEventos: 0, storageGB: 1 }, isPopular: false },
+    { code: 'BASIC', name: 'Basic', description: 'Para bares pequenos', priceMonthly: 49, priceYearly: 499, features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics'], limits: { maxMesas: 20, maxFuncionarios: 10, maxAmbientes: 3, maxProdutos: 100, maxEventos: 5, storageGB: 5 }, isPopular: false },
+    { code: 'PRO', name: 'Pro', description: 'Para bares em crescimento', priceMonthly: 199, priceYearly: 1990, features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics', 'relatorios_avancados', 'medalhas', 'caixa_avancado', 'slug_url', 'backup_export', 'media_manager'], limits: { maxMesas: -1, maxFuncionarios: -1, maxAmbientes: -1, maxProdutos: -1, maxEventos: 20, storageGB: 20 }, isPopular: true },
+    { code: 'ENTERPRISE', name: 'Enterprise', description: 'Para redes e franquias', priceMonthly: 499, priceYearly: 4990, features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics', 'relatorios_avancados', 'medalhas', 'caixa_avancado', 'slug_url', 'backup_export', 'media_manager', 'api_externa', 'webhooks', 'white_label', 'multi_unidade', 'suporte_prioritario'], limits: { maxMesas: -1, maxFuncionarios: -1, maxAmbientes: -1, maxProdutos: -1, maxEventos: -1, storageGB: 100 }, isPopular: false },
   ] as PlanFromAPI[];
 
   const displayPlans = apiPlans.length > 0 ? apiPlans : fallbackPlans;

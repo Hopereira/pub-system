@@ -106,15 +106,22 @@ export class PlanFeaturesController {
     }
 
     const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
-    const comparison = planos.map((plano) => ({
-      plano,
-      isCurrent: plano === currentPlano,
-      ...this.planFeaturesService.getPlanInfo(plano),
-      upgradeFeatures:
-        plano !== currentPlano
-          ? this.planFeaturesService.getUpgradeFeatures(currentPlano, plano)
-          : [],
-    }));
+    const comparison = await Promise.all(
+      planos.map(async (plano) => {
+        const planInfo = await this.planFeaturesService.getPlanInfoFromDb(plano);
+        const currentPlanInfo = await this.planFeaturesService.getFeaturesFromDb(currentPlano);
+        const targetFeatures = planInfo.allFeatures as string[];
+        const upgradeFeatures = plano !== currentPlano
+          ? targetFeatures.filter((f) => !currentPlanInfo.includes(f as any))
+          : [];
+        return {
+          plano,
+          isCurrent: plano === currentPlano,
+          ...planInfo,
+          upgradeFeatures,
+        };
+      })
+    );
 
     return {
       currentPlano,
