@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { getSlug, updateSlug, SlugInfo } from '@/services/tenantSettingsService';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
+import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 
 const slugSchema = z.object({
   slug: z
@@ -27,7 +28,7 @@ const slugSchema = z.object({
 
 type SlugForm = z.infer<typeof slugSchema>;
 
-export default function SlugPage() {
+function SlugPageContent() {
   const [info, setInfo] = useState<SlugInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [confirmado, setConfirmado] = useState(false);
@@ -203,5 +204,25 @@ export default function SlugPage() {
         </Form>
       </Card>
     </div>
+  );
+}
+
+export default function SlugPage() {
+  return (
+    <FeatureGate
+      feature={Feature.SLUG_URL}
+      fallback={
+        <div className="max-w-2xl mx-auto">
+          <div className="p-8 bg-gradient-to-r from-purple-50 to-blue-50 rounded-xl border border-purple-200 text-center">
+            <div className="text-4xl mb-4">🔒</div>
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">Recurso disponível no plano Pro ou superior</h3>
+            <p className="text-gray-600 mb-4">A personalização do endereço público (Slug e URL Pública) está disponível a partir do plano Pro.</p>
+            <a href="/dashboard/configuracoes/plano?feature=slug_url" className="inline-block px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition text-sm">Ver planos</a>
+          </div>
+        </div>
+      }
+    >
+      <SlugPageContent />
+    </FeatureGate>
   );
 }

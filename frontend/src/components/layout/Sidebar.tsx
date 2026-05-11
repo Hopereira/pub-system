@@ -10,7 +10,7 @@ import {
     Home, Users, UtensilsCrossed, BookOpen, ClipboardList, BarChart2,
     Settings, Building2, DoorOpen, ChefHat, Landmark, Presentation,
     Calendar, MapPin, Package, Map, QrCode, Search, Receipt, Calculator, User,
-    Crown, Shield, Lock, Link2, Download, ImageIcon // Ícones para Super Admin e features premium
+    Crown, Lock, Link2, Download, ImageIcon // Ícones para Super Admin e features premium
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
@@ -25,7 +25,6 @@ interface NavLink {
     icon: React.ElementType;
     roles: string[];
     feature?: Feature | string; // Feature requerida para mostrar o link
-    premium?: boolean; // Indica se é feature premium (mostra badge)
     moduleHelpId?: string; // data-help-id para o Tour Geral de Módulos
 }
 
@@ -48,6 +47,9 @@ const FEATURE_PLAN_INFO: Record<string, { minPlan: string; trialDias: number }> 
   [Feature.WHITE_LABEL]:          { minPlan: 'Enterprise', trialDias: 0  },
   [Feature.MULTI_UNIDADE]:        { minPlan: 'Enterprise', trialDias: 0  },
   [Feature.SUPORTE_PRIORITARIO]:  { minPlan: 'Enterprise', trialDias: 0  },
+  [Feature.SLUG_URL]:             { minPlan: 'Pro',        trialDias: 7  },
+  [Feature.BACKUP_EXPORT]:        { minPlan: 'Pro',        trialDias: 7  },
+  [Feature.MEDIA_MANAGER]:        { minPlan: 'Pro',        trialDias: 7  },
 };
 
 /** Componente para links bloqueados pelo plano — opaco + tooltip de upgrade */
@@ -127,19 +129,19 @@ const baseNavLinks: NavLink[] = [
   { href: '/dashboard/admin/cardapio', label: 'Gerir Cardápio', icon: BookOpen, roles: ['ADMIN'], moduleHelpId: 'module-cardapio' },
   { href: '/dashboard/admin/funcionarios', label: 'Funcionários', icon: Users, roles: ['ADMIN'], moduleHelpId: 'module-funcionarios' },
   { href: '/dashboard/admin/ambientes', label: 'Ambientes', icon: DoorOpen, roles: ['ADMIN'], moduleHelpId: 'module-ambientes' },
-  { href: '/dashboard/admin/pontos-entrega', label: 'Pontos de Entrega', icon: MapPin, roles: ['ADMIN'], feature: Feature.PONTOS_ENTREGA, premium: true, moduleHelpId: 'module-pontos-entrega' },
+  { href: '/dashboard/admin/pontos-entrega', label: 'Pontos de Entrega', icon: MapPin, roles: ['ADMIN'], feature: Feature.PONTOS_ENTREGA, moduleHelpId: 'module-pontos-entrega' },
   
   // --- Features BASIC+ (Eventos) ---
-  { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN'], feature: Feature.EVENTOS, premium: true, moduleHelpId: 'module-eventos' },
+  { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN'], feature: Feature.EVENTOS, moduleHelpId: 'module-eventos' },
   
   { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN'], feature: Feature.CARDAPIO_DIGITAL },
   { href: '/dashboard/admin/empresa', label: 'Empresa', icon: Building2, roles: ['ADMIN'], moduleHelpId: 'module-empresa' },
-  { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'], moduleHelpId: 'module-configuracoes' },
-  { href: '/dashboard/admin/configuracoes/backup', label: 'Backup / Exportação', icon: Download, roles: ['ADMIN'] },
-  { href: '/dashboard/admin/configuracoes/midias', label: 'Mídias e Fotos', icon: ImageIcon, roles: ['ADMIN'] },
+  { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'], feature: Feature.SLUG_URL, moduleHelpId: 'module-configuracoes' },
+  { href: '/dashboard/admin/configuracoes/backup', label: 'Backup / Exportação', icon: Download, roles: ['ADMIN'], feature: Feature.BACKUP_EXPORT },
+  { href: '/dashboard/admin/configuracoes/midias', label: 'Mídias e Fotos', icon: ImageIcon, roles: ['ADMIN'], feature: Feature.MEDIA_MANAGER },
 
   // --- Features PRO+ (Analytics, Relatórios Avançados) ---
-  { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN'], feature: Feature.ANALYTICS, premium: true },
+  { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN'], feature: Feature.ANALYTICS },
   
   // --- Configurações ---
   { href: '/dashboard/configuracoes/plano', label: 'Meu Plano', icon: Crown, roles: ['ADMIN'] },
@@ -236,11 +238,6 @@ export function Sidebar() {
               >
                 <link.icon className="h-5 w-5" />
                 <span className="flex-1">{link.label}</span>
-                {link.premium && (
-                  <span title="Feature Premium">
-                    <Crown className="h-3 w-3 text-yellow-500" />
-                  </span>
-                )}
               </Link>
             );
           })}

@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { exportTenantData, ExportType } from '@/services/tenantSettingsService';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
+import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 
 interface ExportOption {
   type: ExportType;
@@ -46,7 +47,7 @@ const EXPORT_OPTIONS: ExportOption[] = [
   },
 ];
 
-export default function BackupPage() {
+function BackupPageContent() {
   const [loadingType, setLoadingType] = useState<ExportType | null>(null);
 
   const handleExport = async (type: ExportType) => {
@@ -165,5 +166,25 @@ export default function BackupPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export default function BackupPage() {
+  return (
+    <FeatureGate
+      feature={Feature.BACKUP_EXPORT}
+      fallback={
+        <div className="max-w-3xl mx-auto">
+          <div className="p-8 bg-gradient-to-r from-purple-50 to-blue-50 rounded-xl border border-purple-200 text-center">
+            <div className="text-4xl mb-4">🔒</div>
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">Recurso disponível no plano Pro ou superior</h3>
+            <p className="text-gray-600 mb-4">A exportação de dados está disponível a partir do plano Pro. Faça upgrade para fazer backup dos seus dados.</p>
+            <a href="/dashboard/configuracoes/plano?feature=backup_export" className="inline-block px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition text-sm">Ver planos</a>
+          </div>
+        </div>
+      }
+    >
+      <BackupPageContent />
+    </FeatureGate>
   );
 }

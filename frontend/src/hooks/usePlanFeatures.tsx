@@ -34,6 +34,11 @@ export enum Feature {
   WHITE_LABEL = 'white_label',
   MULTI_UNIDADE = 'multi_unidade',
   SUPORTE_PRIORITARIO = 'suporte_prioritario',
+
+  // Configurações avançadas (PRO+)
+  SLUG_URL = 'slug_url',
+  BACKUP_EXPORT = 'backup_export',
+  MEDIA_MANAGER = 'media_manager',
 }
 
 export interface PlanLimits {

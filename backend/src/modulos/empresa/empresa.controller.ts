@@ -22,6 +22,8 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { Cargo } from '../funcionario/enums/cargo.enum';
+import { FeatureGuard, RequireFeature } from '../../common/tenant';
+import { Feature } from '../../common/tenant/services/plan-features.service';
 
 @ApiTags('Empresa')
 @ApiBearerAuth()
@@ -66,10 +68,13 @@ export class EmpresaController {
 
   // PATCH /empresa/slug  — static, deve vir ANTES de :id
   @Patch('slug')
+  @UseGuards(FeatureGuard)
+  @RequireFeature(Feature.SLUG_URL)
   @ApiOperation({ summary: 'Atualiza o slug da empresa com validação' })
   @ApiResponse({ status: 200, description: 'Slug atualizado.' })
   @ApiResponse({ status: 400, description: 'Slug inválido ou reservado.' })
   @ApiResponse({ status: 409, description: 'Slug já em uso.' })
+  @ApiResponse({ status: 403, description: 'Feature slug_url não disponível no plano atual.' })
   updateSlug(@Body() dto: UpdateSlugDto) {
     return this.empresaService.updateSlug(dto);
   }

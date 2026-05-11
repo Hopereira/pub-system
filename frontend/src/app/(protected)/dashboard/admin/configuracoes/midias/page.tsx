@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { listMedia, deleteMedia, MediaItem } from '@/services/tenantSettingsService';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
+import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 
 const TYPE_LABELS: Record<string, { label: string; icon: React.ElementType; color: string }> = {
   produto:     { label: 'Produto',     icon: Package,    color: 'text-blue-600' },
@@ -133,7 +134,7 @@ function MediaCard({
   );
 }
 
-export default function MidiasPage() {
+function MidiasPageContent() {
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'orphan' | 'in_use'>('all');
@@ -247,5 +248,25 @@ export default function MidiasPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export default function MidiasPage() {
+  return (
+    <FeatureGate
+      feature={Feature.MEDIA_MANAGER}
+      fallback={
+        <div className="max-w-3xl mx-auto">
+          <div className="p-8 bg-gradient-to-r from-purple-50 to-blue-50 rounded-xl border border-purple-200 text-center">
+            <div className="text-4xl mb-4">🔒</div>
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">Recurso disponível no plano Pro ou superior</h3>
+            <p className="text-gray-600 mb-4">A gestão de mídias e fotos está disponível a partir do plano Pro. Faça upgrade para gerenciar imagens do estabelecimento.</p>
+            <a href="/dashboard/configuracoes/plano?feature=media_manager" className="inline-block px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition text-sm">Ver planos</a>
+          </div>
+        </div>
+      }
+    >
+      <MidiasPageContent />
+    </FeatureGate>
   );
 }
