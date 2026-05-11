@@ -456,23 +456,23 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <Card>
+      <Card data-help-id="layout-config-card">
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>Configurador de Layout</CardTitle>
             <div className="flex gap-2">
-              <Button onClick={adicionarMesa} variant="outline" size="sm">
+              <Button data-help-id="layout-config-nova-mesa" onClick={adicionarMesa} variant="outline" size="sm">
                 <Plus className="h-4 w-4 mr-2" />
                 Nova Mesa
               </Button>
-              <Button onClick={() => toast.info('Pontos de entrega são criados em Admin > Pontos de Entrega')} variant="outline" size="sm">
+              <Button data-help-id="layout-config-pontos" onClick={() => toast.info('Pontos de entrega são criados em Admin > Pontos de Entrega')} variant="outline" size="sm">
                 <MapPin className="h-4 w-4 mr-2" />
                 Pontos no Mapa
               </Button>
-              <Button onClick={carregarMapa} variant="outline" size="sm">
+              <Button data-help-id="layout-config-resetar" onClick={carregarMapa} variant="outline" size="sm">
                 Resetar
               </Button>
-              <Button onClick={salvarLayout} disabled={salvando} size="sm">
+              <Button data-help-id="layout-config-salvar" onClick={salvarLayout} disabled={salvando} size="sm">
                 <Save className="h-4 w-4 mr-2" />
                 {salvando ? 'Salvando...' : 'Salvar Layout'}
               </Button>
@@ -480,7 +480,7 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
           </div>
         </CardHeader>
         <CardContent>
-          <div className="flex gap-4 text-sm text-muted-foreground">
+          <div data-help-id="layout-config-instrucoes" className="flex gap-4 text-sm text-muted-foreground">
             <p>• Arraste mesas e pontos para posicioná-los</p>
             <p>• Clique no botão de rotação para girar mesas</p>
             <p>• Grade de {mapa.layout.gridSize}px para alinhamento</p>
@@ -492,6 +492,7 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
       <Card>
         <CardContent className="pt-6">
           <div
+            data-help-id="layout-config-canvas"
             ref={mapaRef}
             className={`border rounded-lg overflow-hidden bg-gray-50 relative mx-auto ${arrastando ? 'cursor-grabbing' : 'cursor-default'}`}
             style={{
@@ -504,7 +505,7 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
             onMouseLeave={handleMouseUp}
           >
                 {/* Renderizar Mesas */}
-                {mapa.mesas.map((mesa) => {
+                {mapa.mesas.map((mesa, index) => {
                   const posicao = mesa.posicao || { x: 50, y: 50 };
                   const tamanho = mesa.tamanho || { width: 80, height: 80 };
                   const selecionado = itemSelecionado?.tipo === 'mesa' && itemSelecionado.id === mesa.id;
@@ -512,6 +513,7 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
                   return (
                     <div
                       key={mesa.id}
+                      {...(index === 0 ? { 'data-help-id': 'layout-config-mesa-exemplo' } : {})}
                       onMouseDown={(e) => handleMouseDown(e, 'mesa', mesa.id, posicao)}
                       className={`absolute cursor-grab active:cursor-grabbing bg-blue-500 rounded-lg flex flex-col items-center justify-center text-white font-bold shadow-md hover:ring-2 hover:ring-primary hover:shadow-lg transition-all ${selecionado ? 'ring-4 ring-primary shadow-xl' : ''}`}
                       style={{
@@ -529,13 +531,14 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
                 })}
 
                 {/* Renderizar Pontos de Entrega */}
-                {mapa.pontosEntrega.map((ponto) => {
+                {mapa.pontosEntrega.map((ponto, index) => {
                   const posicao = ponto.posicao || { x: 100, y: 100 };
                   const selecionado = itemSelecionado?.tipo === 'ponto' && itemSelecionado.id === ponto.id;
 
                   return (
                     <div
                       key={ponto.id}
+                      {...(index === 0 ? { 'data-help-id': 'layout-config-ponto-exemplo' } : {})}
                       onMouseDown={(e) => handleMouseDown(e, 'ponto', ponto.id, posicao)}
                       className={`absolute cursor-move bg-red-500 rounded-full flex items-center justify-center text-white shadow-lg hover:ring-4 hover:ring-red-300 hover:scale-110 transition-all group ${selecionado ? 'ring-4 ring-red-400 scale-110' : ''}`}
                       style={{

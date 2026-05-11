@@ -17,6 +17,7 @@ export { perfilSteps }          from './steps/perfilSteps';
 export { planoSteps }           from './steps/planoSteps';
 export { paginasEventoSteps }   from './steps/paginasEventoSteps';
 export { agendaEventosSteps }   from './steps/agendaEventosSteps';
+export { layoutConfigSteps }   from './steps/layoutConfigSteps';
 
 import { dashboardSteps }    from './steps/dashboardSteps';
 import { empresaSteps }      from './steps/empresaSteps';
@@ -35,6 +36,7 @@ import { perfilSteps }          from './steps/perfilSteps';
 import { planoSteps }           from './steps/planoSteps';
 import { paginasEventoSteps }   from './steps/paginasEventoSteps';
 import { agendaEventosSteps }   from './steps/agendaEventosSteps';
+import { layoutConfigSteps }   from './steps/layoutConfigSteps';
 
 /**
  * Tour P0 — usado pelo botão global "Ajuda" no Header.
@@ -66,6 +68,7 @@ const allSteps: HelpStep[] = [
   ...planoSteps,
   ...paginasEventoSteps,
   ...agendaEventosSteps,
+  ...layoutConfigSteps,
 ];
 
 /**

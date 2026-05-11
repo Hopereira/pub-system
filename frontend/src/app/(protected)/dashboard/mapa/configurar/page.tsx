@@ -74,6 +74,7 @@ export default function ConfigurarMapaPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             <Button
+              data-help-id="layout-config-voltar"
               variant="ghost"
               size="sm"
               onClick={() => router.push('/dashboard/admin/ambientes')}
@@ -81,7 +82,7 @@ export default function ConfigurarMapaPage() {
               <ArrowLeft className="h-4 w-4 mr-2" />
               Voltar
             </Button>
-            <div>
+            <div data-help-id="layout-config-titulo">
               <h1 className="text-3xl font-bold">Configurar Layout: {ambiente.nome}</h1>
               <p className="text-muted-foreground">
                 Arraste mesas e pontos para organizar o layout
@@ -90,6 +91,7 @@ export default function ConfigurarMapaPage() {
           </div>
 
           <Button
+            data-help-id="layout-config-ver-mapa"
             variant="outline"
             onClick={() => router.push('/dashboard/operacional/mesas')}
           >
