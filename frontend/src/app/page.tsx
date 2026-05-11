@@ -320,7 +320,7 @@ export default function LandingPage() {
             <nav className="hidden md:flex items-center gap-8">
               <a href="#features" className={`${themeClasses.textMuted} hover:${themeClasses.text} transition`}>Recursos</a>
               <a href="#pricing" className={`${themeClasses.textMuted} hover:${themeClasses.text} transition`}>Planos</a>
-              <a href="#contact" className={`${themeClasses.textMuted} hover:${themeClasses.text} transition`}>Contato</a>
+              <Link href="/ajuda#contato" className={`${themeClasses.textMuted} hover:${themeClasses.text} transition`}>Contato</Link>
             </nav>
             <div className="flex items-center gap-4">
               {/* Toggle Tema */}
@@ -515,7 +515,7 @@ export default function LandingPage() {
       </section>
 
       {/* Footer */}
-      <footer id="contact" className={`py-12 px-4 border-t ${themeClasses.border}`}>
+      <footer id="contato" className={`py-12 px-4 border-t ${themeClasses.border}`}>
         <div className="max-w-7xl mx-auto">
           <div className="grid md:grid-cols-4 gap-8">
             <div>
