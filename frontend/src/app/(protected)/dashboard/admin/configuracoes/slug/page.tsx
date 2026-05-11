@@ -150,6 +150,7 @@ function SlugPageContent() {
                             field.onChange(e.target.value.toLowerCase().replace(/\s+/g, '-'));
                             setConfirmado(false);
                           }}
+                          disabled={info?.slug === 'pub-demo'}
                           className="font-mono"
                         />
                       </div>
@@ -193,8 +194,9 @@ function SlugPageContent() {
               <Button
                 data-help-id="admin-slug-save"
                 type="submit"
-                disabled={form.formState.isSubmitting || watchedSlug === info?.slug}
+                disabled={form.formState.isSubmitting || watchedSlug === info?.slug || info?.slug === 'pub-demo'}
                 variant={confirmado ? 'destructive' : 'default'}
+                title={info?.slug === 'pub-demo' ? 'Alteração de slug desabilitada no ambiente de demonstração.' : undefined}
               >
                 {form.formState.isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 {confirmado ? 'Confirmar Alteração' : 'Alterar Slug'}
