@@ -45,6 +45,7 @@ npm install @sentry/nextjs
 | `frontend/next.config.ts` | `withSentryConfig()` envolvendo `nextConfig` |
 | `frontend/package.json` | `@sentry/nextjs@10.53.1` em dependencies |
 | `frontend/package-lock.json` | Lockfile atualizado |
+| `frontend/yarn.lock` | Lockfile atualizado |
 | `env.micro.example` | Seção `SENTRY — FRONTEND OBSERVABILITY` adicionada |
 
 ---
