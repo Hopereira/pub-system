@@ -1,3 +1,5 @@
+import { withSentryConfig } from '@sentry/nextjs';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   typescript: {
@@ -71,4 +73,19 @@ const nextConfig = {
 
 };
 
-module.exports = nextConfig;
+module.exports = withSentryConfig(nextConfig, {
+  org: process.env.SENTRY_ORG ?? 'codechips',
+  project: process.env.SENTRY_PROJECT ?? 'javascript-nextjs',
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+
+  // Silencioso fora do CI para não poluir build local
+  silent: !process.env.CI,
+
+  // Upload de source maps apenas quando o token está disponível
+  sourcemaps: {
+    disable: !process.env.SENTRY_AUTH_TOKEN,
+  },
+
+  // Sem telemetria Sentry sobre o wizard
+  telemetry: false,
+});
