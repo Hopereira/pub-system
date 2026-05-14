@@ -6,6 +6,7 @@ import { Funcionario } from '../funcionario/entities/funcionario.entity';
 import { AuditLogRepository } from './audit.repository';
 import { AUDIT_QUEUE } from '../../queues/queues.module';
 import { AuditJobData } from '../../queues/processors/audit.processor';
+import { sanitizeAuditData } from './helpers/sanitize-audit-data.helper';
 
 export interface CreateAuditLogDto {
   funcionario?: Funcionario;
@@ -21,6 +22,11 @@ export interface CreateAuditLogDto {
   method?: string;
   description?: string;
   tenantId?: string;
+  reason?: string;
+  actorId?: string;
+  requestId?: string;
+  severity?: string;
+  source?: string;
 }
 
 export interface AuditLogFilters {
@@ -32,6 +38,12 @@ export interface AuditLogFilters {
   endDate?: Date;
   page?: number;
   limit?: number;
+  // Super Admin extended filters
+  tenantId?: string;
+  actorEmail?: string;
+  severity?: string;
+  source?: string;
+  search?: string;
 }
 
 @Injectable()
@@ -62,14 +74,19 @@ export class AuditService {
         action: dto.action,
         entityName: dto.entityName,
         entityId: dto.entityId,
-        oldData: dto.oldData,
-        newData: dto.newData,
+        oldData: sanitizeAuditData(dto.oldData) as any,
+        newData: sanitizeAuditData(dto.newData) as any,
         ipAddress: dto.ipAddress,
         userAgent: dto.userAgent,
         endpoint: dto.endpoint,
         method: dto.method,
         description: dto.description,
         tenantId,
+        reason: dto.reason,
+        actorId: dto.actorId,
+        requestId: dto.requestId,
+        severity: dto.severity ?? 'info',
+        source: dto.source,
       };
 
       // ⚡ Tentar despachar para fila (async, não-bloqueante)
@@ -105,6 +122,75 @@ export class AuditService {
       this.logger.error(`❌ Erro ao registrar auditoria (não-bloqueante): ${error.message}`);
       return null;
     }
+  }
+
+  /**
+   * Super Admin: lista todos os audit logs com filtros estendidos
+   */
+  async findAllForSuperAdmin(filters: AuditLogFilters) {
+    const page = Math.max(1, filters.page ?? 1);
+    const limit = Math.min(100, Math.max(1, filters.limit ?? 50));
+
+    const qb = this.auditLogRepository
+      .createQueryBuilderUnsafe('audit')
+      .orderBy('audit.createdAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    if (filters.tenantId) {
+      qb.andWhere('audit.tenantId = :tenantId', { tenantId: filters.tenantId });
+    }
+    if (filters.actorEmail) {
+      qb.andWhere('audit.funcionarioEmail ILIKE :actorEmail', { actorEmail: `%${filters.actorEmail}%` });
+    }
+    if (filters.action) {
+      if (Array.isArray(filters.action)) {
+        qb.andWhere('audit.action IN (:...actions)', { actions: filters.action });
+      } else {
+        qb.andWhere('audit.action = :action', { action: filters.action });
+      }
+    }
+    if (filters.entityName) {
+      qb.andWhere('audit.entityName = :entityName', { entityName: filters.entityName });
+    }
+    if (filters.entityId) {
+      qb.andWhere('audit.entityId = :entityId', { entityId: filters.entityId });
+    }
+    if (filters.severity) {
+      qb.andWhere('audit.severity = :severity', { severity: filters.severity });
+    }
+    if (filters.source) {
+      qb.andWhere('audit.source = :source', { source: filters.source });
+    }
+    if (filters.startDate) {
+      qb.andWhere('audit.createdAt >= :startDate', { startDate: filters.startDate });
+    }
+    if (filters.endDate) {
+      qb.andWhere('audit.createdAt <= :endDate', { endDate: filters.endDate });
+    }
+    if (filters.search) {
+      qb.andWhere(
+        '(audit.action ILIKE :search OR audit.description ILIKE :search OR audit.funcionarioEmail ILIKE :search OR audit.entityName ILIKE :search)',
+        { search: `%${filters.search}%` },
+      );
+    }
+
+    const [items, total] = await qb.getManyAndCount();
+    return { items, total, page, limit };
+  }
+
+  /**
+   * Super Admin: lista audit logs de um tenant específico
+   */
+  async findByTenantForSuperAdmin(tenantId: string, filters: Omit<AuditLogFilters, 'tenantId'>) {
+    return this.findAllForSuperAdmin({ ...filters, tenantId });
+  }
+
+  /**
+   * Super Admin: detalhe de um audit log por ID
+   */
+  async getAuditLogById(id: string): Promise<AuditLog | null> {
+    return this.auditLogRepository.rawRepository.findOne({ where: { id } as any });
   }
 
   /**

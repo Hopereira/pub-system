@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import paymentService, { PaymentConfig, PaymentGateway } from '@/services/paymentService';
+import superAdminPaymentService, { PaymentSummary } from '@/services/superAdminPaymentService';
 import {
   CreditCard,
   Settings,
@@ -18,6 +19,11 @@ import {
   Shield,
   TestTube,
   Globe,
+  TrendingUp,
+  DollarSign,
+  Users,
+  AlertTriangle,
+  Info,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -49,6 +55,8 @@ export default function PaymentConfigPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
   const [editingConfig, setEditingConfig] = useState<Partial<PaymentConfig> | null>(null);
+  const [summary, setSummary] = useState<PaymentSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
 
   // Verificar se é SUPER_ADMIN
   useEffect(() => {
@@ -59,7 +67,20 @@ export default function PaymentConfigPage() {
 
   useEffect(() => {
     loadConfigs();
+    loadSummary();
   }, []);
+
+  const loadSummary = async () => {
+    try {
+      setSummaryLoading(true);
+      const data = await superAdminPaymentService.getPaymentSummary();
+      setSummary(data);
+    } catch {
+      // silencioso — não bloqueia a página
+    } finally {
+      setSummaryLoading(false);
+    }
+  };
 
   const loadConfigs = async () => {
     try {
@@ -138,25 +159,171 @@ export default function PaymentConfigPage() {
     );
   }
 
+  const metricBadge = (status: 'real' | 'partial' | 'not_available') => {
+    if (status === 'real') return <span className="text-xs text-green-600 font-medium">● real</span>;
+    if (status === 'partial') return <span className="text-xs text-amber-500 font-medium">● parcial</span>;
+    return <span className="text-xs text-gray-400 font-medium">● indisponível</span>;
+  };
+
+  const formatBRL = (v: number) =>
+    v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
   return (
     <div className="p-6 max-w-6xl mx-auto">
       {/* Header */}
       <div className="mb-8">
-        <Link 
-          href="/super-admin" 
+        <Link
+          href="/super-admin"
           className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700 mb-4"
         >
           <ChevronLeft className="h-4 w-4 mr-1" />
           Voltar ao Super Admin
         </Link>
-        
+
         <div className="flex items-center gap-3 mb-2">
           <CreditCard className="h-8 w-8 text-purple-600" />
-          <h1 className="text-3xl font-bold text-gray-900">Gateways de Pagamento</h1>
+          <h1 className="text-3xl font-bold text-gray-900">Pagamentos SaaS</h1>
         </div>
         <p className="text-gray-600">
-          Configure os gateways de pagamento para receber pagamentos dos tenants.
+          Métricas financeiras e configuração dos gateways de pagamento.
         </p>
+      </div>
+
+      {/* Painel de Reconciliação Financeira */}
+      <div className="mb-8">
+        <div className="flex items-center gap-2 mb-4">
+          <TrendingUp className="h-5 w-5 text-purple-600" />
+          <h2 className="text-lg font-semibold text-gray-900">Métricas Financeiras</h2>
+          {summary && (
+            <span className="text-xs text-gray-400 ml-2">
+              Atualizado em {new Date(summary.calculadoEm).toLocaleTimeString('pt-BR')}
+            </span>
+          )}
+        </div>
+
+        {summaryLoading ? (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="bg-white border border-gray-200 rounded-xl p-4 animate-pulse">
+                <div className="h-3 bg-gray-200 rounded w-16 mb-3" />
+                <div className="h-6 bg-gray-200 rounded w-24" />
+              </div>
+            ))}
+          </div>
+        ) : summary ? (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+              {/* MRR */}
+              <div className="bg-white border border-gray-200 rounded-xl p-4">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs text-gray-500 uppercase tracking-wide">MRR</span>
+                  {metricBadge(summary.mrr.status)}
+                </div>
+                <div className="flex items-end gap-1">
+                  <DollarSign className="h-4 w-4 text-purple-500 mb-0.5" />
+                  <span className="text-xl font-bold text-gray-900">
+                    {formatBRL(summary.mrr.value)}
+                  </span>
+                </div>
+                {summary.mrr.reason && (
+                  <p className="text-xs text-gray-400 mt-1 leading-snug">{summary.mrr.reason}</p>
+                )}
+              </div>
+
+              {/* ARR */}
+              <div className="bg-white border border-gray-200 rounded-xl p-4">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs text-gray-500 uppercase tracking-wide">ARR</span>
+                  {metricBadge(summary.arr.status)}
+                </div>
+                <div className="flex items-end gap-1">
+                  <TrendingUp className="h-4 w-4 text-indigo-500 mb-0.5" />
+                  <span className="text-xl font-bold text-gray-900">
+                    {formatBRL(summary.arr.value)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Faturamento 30 dias */}
+              <div className="bg-white border border-gray-200 rounded-xl p-4">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs text-gray-500 uppercase tracking-wide">Fat. 30 dias</span>
+                  {metricBadge(summary.faturamento30dias.status)}
+                </div>
+                <div className="flex items-end gap-1">
+                  <DollarSign className="h-4 w-4 text-green-500 mb-0.5" />
+                  <span className="text-xl font-bold text-gray-900">
+                    {formatBRL(summary.faturamento30dias.value)}
+                  </span>
+                </div>
+                {summary.faturamento30dias.status === 'partial' && (
+                  <p className="text-xs text-amber-500 mt-1">Proxy via updatedAt</p>
+                )}
+              </div>
+
+              {/* Faturamento Hoje */}
+              <div className="bg-white border border-gray-200 rounded-xl p-4">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs text-gray-500 uppercase tracking-wide">Fat. Hoje</span>
+                  {metricBadge(summary.faturamentoHoje.status)}
+                </div>
+                <div className="flex items-end gap-1">
+                  <DollarSign className="h-4 w-4 text-blue-500 mb-0.5" />
+                  <span className="text-xl font-bold text-gray-900">
+                    {formatBRL(summary.faturamentoHoje.value)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Contagens de tenants */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="bg-green-50 border border-green-200 rounded-xl p-4">
+                <div className="flex items-center gap-2 mb-1">
+                  <Users className="h-4 w-4 text-green-600" />
+                  <span className="text-xs text-green-700 font-medium">Adimplentes</span>
+                </div>
+                <span className="text-2xl font-bold text-green-700">
+                  {summary.tenantsAdimplentes.value}
+                </span>
+              </div>
+
+              <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+                <div className="flex items-center gap-2 mb-1">
+                  <AlertTriangle className="h-4 w-4 text-red-500" />
+                  <span className="text-xs text-red-600 font-medium">Inadimplentes</span>
+                </div>
+                <span className="text-2xl font-bold text-red-600">
+                  {summary.tenantsInadimplentes.value}
+                </span>
+              </div>
+
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
+                <div className="flex items-center gap-2 mb-1">
+                  <Shield className="h-4 w-4 text-amber-600" />
+                  <span className="text-xs text-amber-700 font-medium">Em Trial</span>
+                </div>
+                <span className="text-2xl font-bold text-amber-700">
+                  {summary.tenantsEmTrial}
+                </span>
+              </div>
+
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
+                <div className="flex items-center gap-2 mb-1">
+                  <Info className="h-4 w-4 text-gray-500" />
+                  <span className="text-xs text-gray-600 font-medium">Sem assinatura</span>
+                </div>
+                <span className="text-2xl font-bold text-gray-600">
+                  {summary.tenantsSemAssinatura}
+                </span>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="p-4 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-500">
+            Não foi possível carregar as métricas financeiras.
+          </div>
+        )}
       </div>
 
       {/* Alerts */}

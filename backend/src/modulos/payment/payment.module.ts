@@ -4,7 +4,9 @@ import { PaymentConfig } from './entities/payment-config.entity';
 import { Subscription } from './entities/subscription.entity';
 import { PaymentTransaction } from './entities/payment-transaction.entity';
 import { Tenant } from '../../common/tenant/entities/tenant.entity';
+import { Plan } from '../plan/entities/plan.entity';
 import { PaymentService } from './payment.service';
+import { PaymentReconciliationService } from './payment-reconciliation.service';
 import { PaymentController } from './payment.controller';
 import { MercadoPagoGateway } from './gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from './gateways/pagseguro.gateway';
@@ -17,16 +19,18 @@ import { PicPayGateway } from './gateways/picpay.gateway';
       Subscription,
       PaymentTransaction,
       Tenant,
+      Plan,
     ]),
   ],
   controllers: [PaymentController],
   providers: [
     PaymentService,
+    PaymentReconciliationService,
     MercadoPagoGateway,
     PagSeguroGateway,
     PicPayGateway,
   ],
-  exports: [PaymentService],
+  exports: [PaymentService, PaymentReconciliationService],
 })
 export class PaymentModule implements OnModuleInit {
   constructor(private readonly paymentService: PaymentService) {}

@@ -8,6 +8,19 @@ import superAdminService, {
   TenantHealth,
   AlertSeverity,
 } from '@/services/superAdminService';
+import tenantTimelineService, {
+  TenantTimelineEvent,
+  ListTimelineFilters,
+  SEVERITY_COLORS,
+  SEVERITY_LABELS,
+  EVENT_TYPE_LABELS,
+} from '@/services/tenantTimelineService';
+import superAdminAuditService, {
+  AuditLogItem,
+  AuditLogFilters,
+  AUDIT_ACTION_LABELS,
+  AUDIT_SEVERITY_CONFIG,
+} from '@/services/superAdminAuditService';
 import {
   X,
   Building2,
@@ -35,7 +48,25 @@ import {
   Link,
   Send,
   Activity,
+  Clock,
+  StickyNote,
+  PlusCircle,
+  ShieldCheck,
+  ArrowRight,
+  Server,
 } from 'lucide-react';
+
+type ConfirmModalConfig = {
+  title: string;
+  description: string;
+  variant: 'danger' | 'warning' | 'info';
+  requireReason?: boolean;
+  requireSlug?: boolean;
+  requireConfirmText?: string;
+  requirePlan?: boolean;
+  currentPlan?: string;
+  onConfirm: (reason: string, extra?: { slug?: string; confirmText?: string; plan?: string }) => void;
+};
 
 interface TenantDetailsModalProps {
   tenantId: string;
@@ -48,7 +79,30 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   const [saving, setSaving] = useState(false);
   const [tenant, setTenant] = useState<TenantDetails | null>(null);
   const [funcionarios, setFuncionarios] = useState<TenantFuncionario[]>([]);
-  const [activeTab, setActiveTab] = useState<'info' | 'saude' | 'acoes' | 'empresa' | 'funcionarios' | 'senha'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'saude' | 'acoes' | 'empresa' | 'funcionarios' | 'senha' | 'timeline' | 'auditoria'>('info');
+
+  // Timeline state
+  const [timelineItems, setTimelineItems] = useState<TenantTimelineEvent[]>([]);
+  const [timelineTotal, setTimelineTotal] = useState(0);
+  const [timelinePage, setTimelinePage] = useState(1);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineFilters, setTimelineFilters] = useState<ListTimelineFilters>({ limit: 20 });
+  const [noteModal, setNoteModal] = useState(false);
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteDesc, setNoteDesc] = useState('');
+  const [noteSeverity, setNoteSeverity] = useState<'info' | 'success' | 'warning' | 'error' | 'critical'>('info');
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
+
+  // Audit state
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditFilters, setAuditFilters] = useState<AuditLogFilters>({});
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditDetail, setAuditDetail] = useState<AuditLogItem | null>(null);
+  const AUDIT_LIMIT = 20;
   const [empresa, setEmpresa] = useState<TenantEmpresa | null>(null);
   const [empresaForm, setEmpresaForm] = useState({ nomeFantasia: '', razaoSocial: '', cnpj: '', telefone: '', email: '', endereco: '' });
   const [savingEmpresa, setSavingEmpresa] = useState(false);
@@ -69,6 +123,68 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   const [showPassword, setShowPassword] = useState(false);
   const [resetSuccess, setResetSuccess] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Confirm modal
+  const [confirmModal, setConfirmModal] = useState<ConfirmModalConfig | null>(null);
+  const [confirmReason, setConfirmReason] = useState('');
+  const [confirmSlugInput, setConfirmSlugInput] = useState('');
+  const [confirmTextInput, setConfirmTextInput] = useState('');
+  const [confirmPlanInput, setConfirmPlanInput] = useState('');
+  const [confirmModalRunning, setConfirmModalRunning] = useState(false);
+  const [confirmModalError, setConfirmModalError] = useState<string | null>(null);
+
+  const openConfirm = (cfg: ConfirmModalConfig) => {
+    setConfirmModal(cfg);
+    setConfirmReason('');
+    setConfirmSlugInput('');
+    setConfirmTextInput('');
+    setConfirmPlanInput('');
+    setConfirmModalRunning(false);
+    setConfirmModalError(null);
+  };
+
+  const closeConfirm = () => {
+    setConfirmModal(null);
+    setConfirmModalError(null);
+  };
+
+  const handleConfirmSubmit = async () => {
+    if (!confirmModal) return;
+    if (confirmModal.requireReason && confirmReason.trim().length < 5) {
+      setConfirmModalError('O motivo deve ter pelo menos 5 caracteres.');
+      return;
+    }
+    if (confirmModal.requireSlug && confirmSlugInput !== tenant?.slug) {
+      setConfirmModalError(`Slug incorreto. Digite exatamente: ${tenant?.slug}`);
+      return;
+    }
+    if (confirmModal.requireConfirmText && confirmTextInput !== confirmModal.requireConfirmText) {
+      setConfirmModalError(`Digite exatamente: ${confirmModal.requireConfirmText}`);
+      return;
+    }
+    if (confirmModal.requirePlan) {
+      const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
+      if (!planos.includes(confirmPlanInput.toUpperCase())) {
+        setConfirmModalError(`Plano inválido. Opções: ${planos.join(', ')}`);
+        return;
+      }
+    }
+    setConfirmModalRunning(true);
+    setConfirmModalError(null);
+    try {
+      await confirmModal.onConfirm(confirmReason.trim(), {
+        slug: confirmSlugInput,
+        confirmText: confirmTextInput,
+        plan: confirmPlanInput.toUpperCase(),
+      });
+      closeConfirm();
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || 'Erro ao executar ação';
+      setConfirmModalError(msg);
+    } finally {
+      setConfirmModalRunning(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -104,6 +220,61 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
       setError(err.response?.data?.message || 'Erro ao carregar dados');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadTimeline = async (page = 1, filters: ListTimelineFilters = timelineFilters) => {
+    try {
+      setTimelineLoading(true);
+      const result = await tenantTimelineService.listTenantTimeline(tenantId, { ...filters, page, limit: 20 });
+      setTimelineItems(result.items);
+      setTimelineTotal(result.total);
+      setTimelinePage(page);
+    } catch {
+      // silent
+    } finally {
+      setTimelineLoading(false);
+    }
+  };
+
+  const loadAuditLogs = async (
+    page = 1,
+    filters: AuditLogFilters = auditFilters,
+    search: string = auditSearch,
+  ) => {
+    try {
+      setAuditLoading(true);
+      const result = await superAdminAuditService.listTenantAuditLogs(tenantId, {
+        ...filters,
+        search: search || undefined,
+        page,
+        limit: 20,
+      });
+      setAuditLogs(result.items);
+      setAuditTotal(result.total);
+      setAuditPage(page);
+    } catch {
+      // silent
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const handleAddNote = async () => {
+    if (!noteTitle.trim()) return;
+    try {
+      setNoteSaving(true);
+      setNoteError(null);
+      await tenantTimelineService.addManualNote(tenantId, { title: noteTitle, description: noteDesc || undefined, severity: noteSeverity });
+      setNoteTitle('');
+      setNoteDesc('');
+      setNoteSeverity('info');
+      setNoteModal(false);
+      await loadTimeline(1);
+    } catch (err: any) {
+      setNoteError(err.response?.data?.message || 'Erro ao salvar nota');
+    } finally {
+      setNoteSaving(false);
     }
   };
 
@@ -153,74 +324,66 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     }
   };
 
-  const handleResetPassword = async () => {
+  const handleResetPassword = () => {
     if (!novaSenha || novaSenha !== confirmarSenha) {
       setError('As senhas não coincidem');
       return;
     }
-    
     if (novaSenha.length < 6) {
       setError('A senha deve ter pelo menos 6 caracteres');
       return;
     }
-    
-    try {
-      setSaving(true);
-      setError(null);
-      
-      const result = await superAdminService.resetAdminPassword(tenantId, novaSenha);
-      
-      setResetSuccess(`Senha resetada com sucesso para: ${result.email}`);
-      setNovaSenha('');
-      setConfirmarSenha('');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Erro ao resetar senha');
-    } finally {
-      setSaving(false);
-    }
+    openConfirm({
+      title: 'Resetar Senha do Admin',
+      description: `Isso irá redefinir a senha do administrador deste tenant. A ação é registrada no log de auditoria.`,
+      variant: 'warning',
+      requireReason: true,
+      onConfirm: async (reason) => {
+        const result = await superAdminService.resetAdminPassword(tenantId, novaSenha, reason);
+        setResetSuccess(`Senha resetada com sucesso para: ${result.email}`);
+        setNovaSenha('');
+        setConfirmarSenha('');
+        setError(null);
+      },
+    });
   };
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (!tenant) return;
-    
-    const confirmText = prompt(`Digite "${tenant.slug}" para confirmar a DESATIVAÇÃO:`);
-    if (confirmText !== tenant.slug) {
-      alert('Texto de confirmação incorreto');
-      return;
-    }
-    
-    try {
-      setSaving(true);
-      await superAdminService.deleteTenant(tenantId);
-      onUpdate();
-      onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Erro ao deletar');
-      setSaving(false);
-    }
+    openConfirm({
+      title: 'Desativar Tenant',
+      description: `O tenant "${tenant.nome}" será marcado como INATIVO. Pode ser reativado posteriormente. O DNS será removido.`,
+      variant: 'warning',
+      requireReason: true,
+      onConfirm: async (reason) => {
+        await superAdminService.deleteTenant(tenantId, reason);
+        onUpdate();
+        onClose();
+      },
+    });
   };
 
-  const handleHardDelete = async () => {
+  const handleHardDelete = () => {
     if (!tenant) return;
-    
-    const expectedText = `DELETAR ${tenant.slug}`;
-    const confirmText = prompt(`⚠️ ATENÇÃO: Esta ação é IRREVERSÍVEL!\n\nTodos os dados serão PERMANENTEMENTE removidos:\n- Funcionários\n- Comandas\n- Pedidos\n- Mesas\n- Produtos\n- Ambientes\n- Empresa\n\nDigite "${expectedText}" para confirmar:`);
-    
-    if (!confirmText || confirmText.trim() !== expectedText) {
-      alert(`❌ Texto de confirmação incorreto.\n\nEsperado: "${expectedText}"\nDigitado: "${confirmText || '(vazio)'}"`);
-      return;
-    }
-    
-    try {
-      setSaving(true);
-      const result = await superAdminService.hardDeleteTenant(tenantId);
-      alert(`✅ ${result.message}\n\nDados removidos:\n${JSON.stringify(result.deletedData, null, 2)}`);
-      onUpdate();
-      onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Erro ao deletar permanentemente');
-      setSaving(false);
-    }
+    openConfirm({
+      title: '⚠️ Deletar Permanentemente',
+      description: `ATENÇÃO: Esta ação é IRREVERSÍVEL. Todos os dados do tenant "${tenant.nome}" serão removidos permanentemente, incluindo funcionários, comandas, pedidos, mesas, produtos e empresa.`,
+      variant: 'danger',
+      requireReason: true,
+      requireSlug: true,
+      requireConfirmText: 'EXCLUIR DEFINITIVAMENTE',
+      onConfirm: async (reason, extra) => {
+        const result = await superAdminService.hardDeleteTenant(
+          tenantId,
+          reason,
+          extra?.slug ?? '',
+          extra?.confirmText ?? '',
+        );
+        setActionMsg({ type: 'success', text: result.message });
+        onUpdate();
+        onClose();
+      },
+    });
   };
 
   const buscarCep = async (cep: string) => {
@@ -238,18 +401,24 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     finally { setCepLoading(false); }
   };
 
-  const handleSaveEmpresa = async () => {
-    try {
-      setSavingEmpresa(true);
-      setError(null);
-      await superAdminService.updateEmpresaByTenant(tenantId, empresaForm);
-      setResetSuccess('Dados da empresa atualizados com sucesso!');
-      setTimeout(() => setResetSuccess(null), 3000);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Erro ao salvar empresa');
-    } finally {
-      setSavingEmpresa(false);
-    }
+  const handleSaveEmpresa = () => {
+    openConfirm({
+      title: 'Atualizar Dados da Empresa',
+      description: 'Informe o motivo da atualização para rastreabilidade no log de auditoria.',
+      variant: 'info',
+      requireReason: true,
+      onConfirm: async (reason) => {
+        setSavingEmpresa(true);
+        try {
+          await superAdminService.updateEmpresaByTenant(tenantId, { ...empresaForm, reason });
+          setResetSuccess('Dados da empresa atualizados com sucesso!');
+          setTimeout(() => setResetSuccess(null), 3000);
+          setError(null);
+        } finally {
+          setSavingEmpresa(false);
+        }
+      },
+    });
   };
 
   const copyToClipboard = (text: string) => {
@@ -289,6 +458,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     return styles[cargo] || 'bg-gray-100 text-gray-800';
   };
 
+  const renderOriginalModal = () => {
   if (loading) {
     return (
       <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
@@ -342,12 +512,16 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
             { key: 'funcionarios', label: `Funcionários (${funcionarios.length})`, icon: Users },
             { key: 'empresa', label: 'Empresa', icon: Building2 },
             { key: 'senha', label: 'Resetar Senha', icon: Key },
+            { key: 'timeline', label: 'Timeline', icon: Clock },
+            { key: 'auditoria', label: 'Auditoria', icon: ShieldCheck },
           ] as const).map(({ key, label, icon: Icon }) => (
             <button
               key={key}
               onClick={() => {
                 setActiveTab(key as any);
                 if (key === 'saude') loadHealth();
+                if (key === 'timeline') loadTimeline(1);
+                if (key === 'auditoria') loadAuditLogs(1, {}, '');
               }}
               className={`whitespace-nowrap px-4 py-3 font-medium text-sm ${
                 activeTab === key
@@ -784,9 +958,16 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                 <h4 className="font-medium text-sm text-gray-500 uppercase tracking-wide">Comunicação</h4>
                 <button
                   disabled={!!actionRunning}
-                  onClick={() => handleAction('resend', () => superAdminService.resetAdminPassword(tenantId, '').catch(() =>
-                    fetch(`/api/proxy/super-admin/tenants/${tenantId}/resend-welcome-email`, { method: 'POST', headers: { Authorization: `Bearer ${document.cookie}` } }).then(r => r.json())
-                  ))}
+                  onClick={() => openConfirm({
+                    title: 'Reenviar E-mail de Boas-Vindas',
+                    description: 'Reenvia o e-mail de onboarding para o admin do tenant.',
+                    variant: 'info',
+                    requireReason: false,
+                    onConfirm: async (reason) => {
+                      const result = await superAdminService.resendWelcomeEmail(tenantId, reason || undefined);
+                      setActionMsg({ type: 'success', text: `E-mail enviado (${result.emailStatus})` });
+                    },
+                  })}
                   className="w-full flex items-center gap-3 p-3 text-left border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
                 >
                   {actionRunning === 'resend' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5 text-blue-500" />}
@@ -797,16 +978,22 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                 </button>
                 <button
                   disabled={!!actionRunning}
-                  onClick={() => handleAction('link', async () => {
-                    const r = await superAdminService.getTenantDetails(tenantId);
-                    return { message: `Admin: ${r.admin?.email || 'não encontrado'}` };
+                  onClick={() => openConfirm({
+                    title: 'Gerar Link de Senha',
+                    description: 'Gera um link seguro para o admin definir a senha. Registrado em auditoria.',
+                    variant: 'info',
+                    requireReason: false,
+                    onConfirm: async (reason) => {
+                      const result = await superAdminService.generatePasswordLink(tenantId, undefined, reason || undefined);
+                      setActionMsg({ type: 'success', text: `Link gerado${result.emailSent ? ' e e-mail enviado' : ''}: ${result.url}` });
+                    },
                   })}
                   className="w-full flex items-center gap-3 p-3 text-left border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
                 >
                   {actionRunning === 'link' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Link className="h-5 w-5 text-purple-500" />}
                   <div>
-                    <p className="font-medium text-sm">Verificar Admin do Tenant</p>
-                    <p className="text-xs text-gray-500">Exibe o e-mail do admin atual</p>
+                    <p className="font-medium text-sm">Gerar Link de Definição de Senha</p>
+                    <p className="text-xs text-gray-500">Cria link seguro para o admin definir a senha</p>
                   </div>
                 </button>
               </div>
@@ -816,11 +1003,18 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                 {tenant.status !== 'SUSPENSO' ? (
                   <button
                     disabled={!!actionRunning}
-                    onClick={() => {
-                      const motivo = prompt('Motivo da suspensão:');
-                      if (!motivo) return;
-                      handleAction('suspend', () => superAdminService.suspendTenant(tenantId, motivo));
-                    }}
+                    onClick={() => openConfirm({
+                      title: 'Suspender Tenant',
+                      description: `O acesso do tenant "${tenant.nome}" será bloqueado imediatamente. Todos os usuários perderão acesso.`,
+                      variant: 'danger',
+                      requireReason: true,
+                      onConfirm: async (reason) => {
+                        await superAdminService.suspendTenant(tenantId, reason);
+                        setActionMsg({ type: 'success', text: 'Tenant suspenso com sucesso.' });
+                        await loadData();
+                        setHealth(null);
+                      },
+                    })}
                     className="w-full flex items-center gap-3 p-3 text-left border border-red-200 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
                   >
                     {actionRunning === 'suspend' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Ban className="h-5 w-5 text-red-500" />}
@@ -832,7 +1026,18 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                 ) : (
                   <button
                     disabled={!!actionRunning}
-                    onClick={() => handleAction('reactivate', () => superAdminService.reactivateTenant(tenantId))}
+                    onClick={() => openConfirm({
+                      title: 'Reativar Tenant',
+                      description: `O acesso do tenant "${tenant.nome}" será restaurado.`,
+                      variant: 'info',
+                      requireReason: true,
+                      onConfirm: async (reason) => {
+                        await superAdminService.reactivateTenant(tenantId, reason);
+                        setActionMsg({ type: 'success', text: 'Tenant reativado com sucesso.' });
+                        await loadData();
+                        setHealth(null);
+                      },
+                    })}
                     className="w-full flex items-center gap-3 p-3 text-left border border-green-200 rounded-lg hover:bg-green-50 dark:hover:bg-green-900/20 disabled:opacity-50"
                   >
                     {actionRunning === 'reactivate' ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle className="h-5 w-5 text-green-500" />}
@@ -844,12 +1049,19 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                 )}
                 <button
                   disabled={!!actionRunning}
-                  onClick={() => {
-                    const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
-                    const novo = prompt(`Plano atual: ${tenant.plano}\nNovo plano (${planos.join(', ')}):`)
-                    if (!novo || !planos.includes(novo.toUpperCase())) return;
-                    handleAction('plan', () => superAdminService.changePlan(tenantId, novo.toUpperCase()));
-                  }}
+                  onClick={() => openConfirm({
+                    title: 'Alterar Plano',
+                    description: `Plano atual: ${tenant.plano}. Informe o novo plano e o motivo da alteração.`,
+                    variant: 'warning',
+                    requireReason: true,
+                    requirePlan: true,
+                    currentPlan: tenant.plano,
+                    onConfirm: async (reason, extra) => {
+                      await superAdminService.changePlan(tenantId, extra?.plan ?? '', reason);
+                      setActionMsg({ type: 'success', text: `Plano alterado para ${extra?.plan}.` });
+                      await loadData();
+                    },
+                  })}
                   className="w-full flex items-center gap-3 p-3 text-left border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
                 >
                   {actionRunning === 'plan' ? <Loader2 className="h-5 w-5 animate-spin" /> : <CreditCard className="h-5 w-5 text-amber-500" />}
@@ -978,8 +1190,401 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
               </button>
             </div>
           )}
+          {/* Tab: Auditoria */}
+          {activeTab === 'auditoria' && (
+            <div className="space-y-4">
+              {/* Filters */}
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="search"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { setAuditPage(1); loadAuditLogs(1, auditFilters, auditSearch); } }}
+                  placeholder="Buscar ação, email..."
+                  className="flex-1 min-w-[120px] px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                />
+                <select
+                  value={auditFilters.severity ?? ''}
+                  onChange={(e) => { const f = { ...auditFilters, severity: e.target.value || undefined }; setAuditFilters(f); loadAuditLogs(1, f, auditSearch); }}
+                  className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                >
+                  <option value="">Severidade</option>
+                  {['info','success','warning','error','critical'].map(s => <option key={s} value={s}>{AUDIT_SEVERITY_CONFIG[s]?.label ?? s}</option>)}
+                </select>
+                <button
+                  onClick={() => { setAuditPage(1); loadAuditLogs(1, auditFilters, auditSearch); }}
+                  className="flex items-center gap-1 px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs hover:bg-slate-800"
+                >
+                  <ShieldCheck className="h-3 w-3" /> Buscar
+                </button>
+                <button
+                  onClick={() => loadAuditLogs(auditPage, auditFilters, auditSearch)}
+                  className="p-1.5 border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700"
+                  title="Atualizar"
+                >
+                  <RefreshCw className="h-3 w-3 text-gray-500" />
+                </button>
+              </div>
+
+              {/* List */}
+              {auditLoading ? (
+                <div className="flex items-center justify-center py-10 gap-2 text-gray-500">
+                  <Loader2 className="h-5 w-5 animate-spin" /> Carregando...
+                </div>
+              ) : auditLogs.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-10 gap-2 text-gray-400">
+                  <ShieldCheck className="h-10 w-10" />
+                  <p className="text-sm">Nenhum registro de auditoria</p>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {auditLogs.map((log) => {
+                    const sv = AUDIT_SEVERITY_CONFIG[log.severity] ?? { label: log.severity, className: 'bg-gray-100 text-gray-700' };
+                    return (
+                      <div
+                        key={log.id}
+                        className="flex items-start gap-3 p-3 rounded-lg border hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
+                        onClick={() => setAuditDetail(log)}
+                      >
+                        <div className={`mt-0.5 w-2 h-2 rounded-full flex-shrink-0 ${sv.className.replace(/text-\S+/, '').trim()}`} />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-medium text-gray-900 dark:text-gray-100">{AUDIT_ACTION_LABELS[log.action] ?? log.action}</span>
+                            <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium ${sv.className}`}>{sv.label}</span>
+                          </div>
+                          <div className="text-xs text-gray-500 mt-0.5 flex items-center gap-2">
+                            <Clock className="h-3 w-3" />
+                            {new Date(log.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+                            {log.funcionarioEmail && <span className="flex items-center gap-1"><User className="h-3 w-3" />{log.funcionarioEmail}</span>}
+                          </div>
+                          {log.description && <p className="text-xs text-gray-500 mt-0.5 truncate">{log.description}</p>}
+                          {log.reason && <p className="text-xs text-gray-400 italic mt-0.5 truncate">Motivo: {log.reason}</p>}
+                        </div>
+                        <Eye className="h-4 w-4 text-gray-300 flex-shrink-0 mt-0.5" />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Pagination */}
+              {auditTotal > AUDIT_LIMIT && (
+                <div className="flex items-center justify-between text-xs text-gray-500">
+                  <span>{auditTotal} registro(s) total</span>
+                  <div className="flex gap-1">
+                    <button disabled={auditPage <= 1} onClick={() => loadAuditLogs(auditPage - 1, auditFilters, auditSearch)} className="px-2 py-1 border rounded disabled:opacity-40">‹</button>
+                    <span className="px-2 py-1">{auditPage}</span>
+                    <button disabled={auditPage * AUDIT_LIMIT >= auditTotal} onClick={() => loadAuditLogs(auditPage + 1, auditFilters, auditSearch)} className="px-2 py-1 border rounded disabled:opacity-40">›</button>
+                  </div>
+                </div>
+              )}
+
+              {/* Detail overlay */}
+              {auditDetail && (
+                <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[70] p-4">
+                  <div className="bg-white dark:bg-gray-800 rounded-xl w-full max-w-lg max-h-[85vh] overflow-y-auto shadow-2xl">
+                    <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white dark:bg-gray-800 rounded-t-xl">
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className="h-5 w-5 text-slate-700" />
+                        <div>
+                          <p className="font-semibold text-sm">{AUDIT_ACTION_LABELS[auditDetail.action] ?? auditDetail.action}</p>
+                          <p className="text-xs text-gray-500">{new Date(auditDetail.createdAt).toLocaleString('pt-BR')}</p>
+                        </div>
+                      </div>
+                      <button onClick={() => setAuditDetail(null)} className="text-gray-400 hover:text-gray-700"><X className="h-5 w-5" /></button>
+                    </div>
+                    <div className="p-4 space-y-4 text-sm">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div><p className="text-xs text-gray-500 mb-1">Ator</p><p className="font-medium">{auditDetail.funcionarioEmail ?? '—'}</p></div>
+                        <div><p className="text-xs text-gray-500 mb-1">Severidade</p><span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${(AUDIT_SEVERITY_CONFIG[auditDetail.severity] ?? { className: 'bg-gray-100 text-gray-700' }).className}`}>{(AUDIT_SEVERITY_CONFIG[auditDetail.severity] ?? { label: auditDetail.severity }).label}</span></div>
+                        <div><p className="text-xs text-gray-500 mb-1">Entidade</p><p className="font-medium">{auditDetail.entityName}</p>{auditDetail.entityId && <p className="text-xs text-gray-400 font-mono">{auditDetail.entityId}</p>}</div>
+                        {auditDetail.ipAddress && <div><p className="text-xs text-gray-500 mb-1">IP</p><p className="text-xs font-mono">{auditDetail.ipAddress}</p></div>}
+                        {auditDetail.endpoint && <div className="col-span-2"><p className="text-xs text-gray-500 mb-1">Endpoint</p><p className="text-xs font-mono">{auditDetail.method} {auditDetail.endpoint}</p></div>}
+                        {auditDetail.requestId && <div className="col-span-2"><p className="text-xs text-gray-500 mb-1">Request ID</p><p className="text-xs font-mono">{auditDetail.requestId}</p></div>}
+                      </div>
+                      {auditDetail.reason && <div><p className="text-xs text-gray-500 mb-1 uppercase tracking-wide">Motivo</p><p className="text-sm bg-gray-50 dark:bg-gray-700 rounded-lg p-2">{auditDetail.reason}</p></div>}
+                      {auditDetail.description && <div><p className="text-xs text-gray-500 mb-1 uppercase tracking-wide">Descrição</p><p className="text-sm bg-gray-50 dark:bg-gray-700 rounded-lg p-2">{auditDetail.description}</p></div>}
+                      {auditDetail.userAgent && <div><p className="text-xs text-gray-500 mb-1 uppercase tracking-wide flex items-center gap-1"><Server className="h-3 w-3" />User Agent</p><p className="text-xs bg-gray-50 dark:bg-gray-700 rounded p-2 break-all">{auditDetail.userAgent}</p></div>}
+                      {(auditDetail.oldData || auditDetail.newData) && (
+                        <div>
+                          <p className="text-xs text-gray-500 mb-2 uppercase tracking-wide flex items-center gap-1"><ArrowRight className="h-3 w-3" />Antes / Depois</p>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div><p className="text-xs text-gray-400 mb-1">Antes</p><pre className="text-xs bg-gray-50 dark:bg-gray-700 rounded p-2 overflow-auto max-h-32 whitespace-pre-wrap break-all">{auditDetail.oldData ? JSON.stringify(auditDetail.oldData, null, 2) : '—'}</pre></div>
+                            <div><p className="text-xs text-gray-400 mb-1">Depois</p><pre className="text-xs bg-gray-50 dark:bg-gray-700 rounded p-2 overflow-auto max-h-32 whitespace-pre-wrap break-all">{auditDetail.newData ? JSON.stringify(auditDetail.newData, null, 2) : '—'}</pre></div>
+                          </div>
+                        </div>
+                      )}
+                      <button onClick={() => setAuditDetail(null)} className="w-full border rounded-lg py-2 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">Fechar</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {/* Tab: Timeline */}
+          {activeTab === 'timeline' && (
+            <div className="space-y-4">
+              {/* Toolbar */}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={timelineFilters.severity ?? ''}
+                  onChange={(e) => { const f = { ...timelineFilters, severity: e.target.value || undefined }; setTimelineFilters(f); loadTimeline(1, f); }}
+                  className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                >
+                  <option value="">Severidade</option>
+                  {['info','success','warning','error','critical'].map(s => <option key={s} value={s}>{SEVERITY_LABELS[s]}</option>)}
+                </select>
+                <select
+                  value={timelineFilters.type ?? ''}
+                  onChange={(e) => { const f = { ...timelineFilters, type: e.target.value || undefined }; setTimelineFilters(f); loadTimeline(1, f); }}
+                  className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                >
+                  <option value="">Tipo</option>
+                  {Object.entries(EVENT_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+                <input
+                  type="search"
+                  value={timelineFilters.search ?? ''}
+                  onChange={(e) => { const f = { ...timelineFilters, search: e.target.value || undefined }; setTimelineFilters(f); loadTimeline(1, f); }}
+                  placeholder="Buscar..."
+                  className="flex-1 min-w-[120px] px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                />
+                <button
+                  onClick={() => setNoteModal(true)}
+                  className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs hover:bg-blue-700"
+                >
+                  <PlusCircle className="h-3.5 w-3.5" />
+                  Nota manual
+                </button>
+                <button onClick={() => loadTimeline(timelinePage)} className="p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
+                  <RefreshCw className={`h-4 w-4 ${timelineLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+
+              {/* List */}
+              {timelineLoading && timelineItems.length === 0 ? (
+                <div className="flex items-center justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>
+              ) : timelineItems.length === 0 ? (
+                <div className="text-center py-8 text-gray-400 text-sm">Nenhum evento encontrado na timeline.</div>
+              ) : (
+                <div className="relative">
+                  <div className="absolute left-4 top-0 bottom-0 w-0.5 bg-gray-200 dark:bg-gray-700" />
+                  <div className="space-y-3">
+                    {timelineItems.map((ev) => (
+                      <div key={ev.id} className="relative pl-10">
+                        <div className={`absolute left-2.5 top-1.5 w-3 h-3 rounded-full border-2 border-white dark:border-gray-800 ${
+                          ev.severity === 'critical' ? 'bg-purple-500' :
+                          ev.severity === 'error' ? 'bg-red-500' :
+                          ev.severity === 'warning' ? 'bg-amber-500' :
+                          ev.severity === 'success' ? 'bg-green-500' : 'bg-blue-400'
+                        }`} />
+                        <div className="bg-white dark:bg-gray-750 border border-gray-100 dark:border-gray-700 rounded-lg p-3">
+                          <div className="flex items-start gap-2 flex-wrap">
+                            <span className={`px-1.5 py-0.5 rounded text-xs font-medium flex-shrink-0 ${SEVERITY_COLORS[ev.severity] ?? ''}`}>
+                              {SEVERITY_LABELS[ev.severity] ?? ev.severity}
+                            </span>
+                            <span className="text-xs font-medium text-gray-700 dark:text-gray-200 flex-1">{ev.title}</span>
+                            <span className="text-xs text-gray-400 flex-shrink-0">{new Date(ev.createdAt).toLocaleString('pt-BR')}</span>
+                          </div>
+                          {ev.description && <p className="text-xs text-gray-500 mt-1.5">{ev.description}</p>}
+                          <div className="flex items-center gap-3 mt-1.5 text-xs text-gray-400">
+                            <span className="bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded">{EVENT_TYPE_LABELS[ev.type] ?? ev.type}</span>
+                            {ev.actorEmail && <span>{ev.actorEmail}</span>}
+                            {ev.sourceRoute && <span>{ev.sourceRoute}</span>}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Pagination */}
+              {timelineTotal > 20 && (
+                <div className="flex items-center justify-between pt-2 text-xs text-gray-500">
+                  <span>{timelineTotal} evento(s) total</span>
+                  <div className="flex gap-1">
+                    <button disabled={timelinePage <= 1} onClick={() => loadTimeline(timelinePage - 1)} className="px-2 py-1 border rounded disabled:opacity-40">‹</button>
+                    <span className="px-2 py-1">{timelinePage}</span>
+                    <button disabled={timelinePage * 20 >= timelineTotal} onClick={() => loadTimeline(timelinePage + 1)} className="px-2 py-1 border rounded disabled:opacity-40">›</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
+  );
+  };
+
+  // ---- Manual Note Modal ----
+  const renderNoteModal = () => {
+    if (!noteModal) return null;
+    return (
+      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4">
+        <div className="bg-white dark:bg-gray-800 rounded-xl w-full max-w-md shadow-2xl">
+          <div className="p-4 border-b flex items-center gap-2">
+            <StickyNote className="h-5 w-5 text-blue-500" />
+            <h3 className="font-bold">Adicionar nota manual</h3>
+          </div>
+          <div className="p-4 space-y-3">
+            <div>
+              <label className="block text-sm font-medium mb-1">Título <span className="text-red-500">*</span></label>
+              <input
+                type="text"
+                value={noteTitle}
+                onChange={(e) => setNoteTitle(e.target.value)}
+                maxLength={255}
+                placeholder="Ex: Cliente ligou sobre erro no caixa"
+                className="w-full px-3 py-2 border rounded-lg text-sm dark:bg-gray-700 dark:border-gray-600"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Descrição</label>
+              <textarea
+                value={noteDesc}
+                onChange={(e) => setNoteDesc(e.target.value)}
+                maxLength={5000}
+                rows={3}
+                placeholder="Detalhes adicionais (opcional)"
+                className="w-full px-3 py-2 border rounded-lg text-sm resize-none dark:bg-gray-700 dark:border-gray-600"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Severidade</label>
+              <select
+                value={noteSeverity}
+                onChange={(e) => setNoteSeverity(e.target.value as any)}
+                className="w-full px-3 py-2 border rounded-lg text-sm dark:bg-gray-700 dark:border-gray-600"
+              >
+                {(['info','success','warning','error','critical'] as const).map(s => (
+                  <option key={s} value={s}>{SEVERITY_LABELS[s]}</option>
+                ))}
+              </select>
+            </div>
+            {noteError && <p className="text-sm text-red-600">{noteError}</p>}
+            <div className="flex gap-2 pt-1">
+              <button onClick={() => { setNoteModal(false); setNoteError(null); }} disabled={noteSaving} className="flex-1 px-4 py-2 border rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50">Cancelar</button>
+              <button onClick={handleAddNote} disabled={noteSaving || noteTitle.trim().length < 3} className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
+                {noteSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <StickyNote className="h-4 w-4" />}
+                Salvar nota
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ---- Confirm Modal Overlay ----
+  const renderConfirmModal = () => {
+    if (!confirmModal) return null;
+    const variantColors: Record<string, string> = {
+      danger: 'border-red-400 bg-red-50 dark:bg-red-900/20',
+      warning: 'border-amber-400 bg-amber-50 dark:bg-amber-900/20',
+      info: 'border-blue-400 bg-blue-50 dark:bg-blue-900/20',
+    };
+    const btnColors: Record<string, string> = {
+      danger: 'bg-red-600 hover:bg-red-700',
+      warning: 'bg-amber-600 hover:bg-amber-700',
+      info: 'bg-blue-600 hover:bg-blue-700',
+    };
+    return (
+      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4">
+        <div className="bg-white dark:bg-gray-800 rounded-xl w-full max-w-md shadow-2xl">
+          <div className={`p-4 rounded-t-xl border-l-4 ${variantColors[confirmModal.variant]}`}>
+            <h3 className="font-bold text-lg">{confirmModal.title}</h3>
+            <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">{confirmModal.description}</p>
+          </div>
+          <div className="p-4 space-y-3">
+            {confirmModal.requireReason && (
+              <div>
+                <label className="block text-sm font-medium mb-1">Motivo <span className="text-red-500">*</span></label>
+                <textarea
+                  className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 text-sm resize-none"
+                  rows={2}
+                  placeholder="Descreva o motivo (mín. 5 caracteres)"
+                  value={confirmReason}
+                  onChange={(e) => setConfirmReason(e.target.value)}
+                />
+              </div>
+            )}
+            {confirmModal.requirePlan && (
+              <div>
+                <label className="block text-sm font-medium mb-1">Novo Plano <span className="text-red-500">*</span></label>
+                <select
+                  className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 text-sm"
+                  value={confirmPlanInput}
+                  onChange={(e) => setConfirmPlanInput(e.target.value)}
+                >
+                  <option value="">Selecione...</option>
+                  {['FREE', 'BASIC', 'PRO', 'ENTERPRISE'].map(p => (
+                    <option key={p} value={p} disabled={p === confirmModal.currentPlan}>{p}{p === confirmModal.currentPlan ? ' (atual)' : ''}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {confirmModal.requireSlug && (
+              <div>
+                <label className="block text-sm font-medium mb-1">
+                  Digite o slug do tenant para confirmar: <code className="bg-gray-200 dark:bg-gray-700 px-1 rounded text-red-600">{tenant?.slug}</code>
+                </label>
+                <input
+                  className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 text-sm"
+                  placeholder={tenant?.slug}
+                  value={confirmSlugInput}
+                  onChange={(e) => setConfirmSlugInput(e.target.value)}
+                />
+              </div>
+            )}
+            {confirmModal.requireConfirmText && (
+              <div>
+                <label className="block text-sm font-medium mb-1">
+                  Digite exatamente: <code className="bg-gray-200 dark:bg-gray-700 px-1 rounded text-red-600">{confirmModal.requireConfirmText}</code>
+                </label>
+                <input
+                  className="w-full px-3 py-2 border border-red-300 rounded-lg dark:bg-gray-700 dark:border-red-700 text-sm font-mono"
+                  placeholder={confirmModal.requireConfirmText}
+                  value={confirmTextInput}
+                  onChange={(e) => setConfirmTextInput(e.target.value)}
+                />
+              </div>
+            )}
+            {confirmModalError && (
+              <div className="p-3 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 rounded-lg text-sm flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                {confirmModalError}
+              </div>
+            )}
+            <div className="flex gap-2 pt-1">
+              <button
+                onClick={closeConfirm}
+                disabled={confirmModalRunning}
+                className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 text-sm disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleConfirmSubmit}
+                disabled={confirmModalRunning}
+                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 text-white rounded-lg text-sm disabled:opacity-50 ${btnColors[confirmModal.variant]}`}
+              >
+                {confirmModalRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Confirmar
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {renderOriginalModal()}
+      {renderNoteModal()}
+      {renderConfirmModal()}
+    </>
   );
 }

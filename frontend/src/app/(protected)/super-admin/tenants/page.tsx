@@ -84,11 +84,12 @@ export default function TenantsPage() {
 
   // Reativar tenant
   const handleReactivate = async (tenant: TenantSummary) => {
-    if (!confirm(`Reativar ${tenant.nome}?`)) return;
+    const reason = window.prompt(`Motivo para reativar ${tenant.nome}:`);
+    if (!reason || reason.trim().length < 5) return;
 
     try {
       setActionLoading(true);
-      await superAdminService.reactivateTenant(tenant.id);
+      await superAdminService.reactivateTenant(tenant.id, reason.trim());
       await loadTenants();
     } catch (err: any) {
       alert(err.response?.data?.message || 'Erro ao reativar tenant');
@@ -100,14 +101,16 @@ export default function TenantsPage() {
   // Alterar plano
   const handleChangePlan = async (tenant: TenantSummary) => {
     const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
-    const novoPlano = prompt(
+    const novoPlano = window.prompt(
       `Plano atual: ${tenant.plano}\nNovo plano (${planos.join(', ')}):`
     );
     if (!novoPlano || !planos.includes(novoPlano.toUpperCase())) return;
+    const reason = window.prompt('Motivo da alteração de plano (obrigatório):');
+    if (!reason || reason.trim().length < 5) return;
 
     try {
       setActionLoading(true);
-      await superAdminService.changePlan(tenant.id, novoPlano.toUpperCase() as any);
+      await superAdminService.changePlan(tenant.id, novoPlano.toUpperCase() as any, reason.trim());
       await loadTenants();
     } catch (err: any) {
       alert(err.response?.data?.message || 'Erro ao alterar plano');

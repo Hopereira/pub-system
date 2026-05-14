@@ -24,10 +24,12 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { PaymentService } from './payment.service';
+import { PaymentReconciliationService } from './payment-reconciliation.service';
 import { PaymentGateway } from './entities/payment-config.entity';
 import { BillingCycle } from './entities/subscription.entity';
-import { TenantPlano } from '../../common/tenant/entities/tenant.entity';
+import { TenantPlano, TenantStatus } from '../../common/tenant/entities/tenant.entity';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
+import { TenantPaymentStatusCode } from './payment-reconciliation.service';
 import { Public } from '../../auth/decorators/public.decorator';
 
 /**
@@ -64,6 +66,7 @@ class UpdateGatewayConfigDto {
 export class PaymentController {
   constructor(
     private readonly paymentService: PaymentService,
+    private readonly reconciliationService: PaymentReconciliationService,
     private readonly tenantContext: TenantContextService,
   ) {}
 
@@ -219,8 +222,8 @@ export class PaymentController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SUPER_ADMIN' as any)
   @ApiBearerAuth()
-  @ApiOperation({ summary: '[Super Admin] Lista todas as configurações de gateway' })
-  @ApiResponse({ status: 200, description: 'Configurações dos gateways' })
+  @ApiOperation({ summary: '[Super Admin] Lista todas as configurações de gateway (secrets mascarados)' })
+  @ApiResponse({ status: 200, description: 'Configurações dos gateways com secrets mascarados' })
   async getAllConfigs() {
     return this.paymentService.getAllConfigs();
   }
@@ -232,11 +235,55 @@ export class PaymentController {
   @ApiOperation({ summary: '[Super Admin] Atualiza configuração de um gateway' })
   @ApiParam({ name: 'gateway', enum: PaymentGateway })
   @ApiBody({ type: UpdateGatewayConfigDto })
-  @ApiResponse({ status: 200, description: 'Configuração atualizada' })
+  @ApiResponse({ status: 200, description: 'Configuração atualizada (secrets mascarados na resposta)' })
   async updateConfig(
     @Param('gateway') gateway: PaymentGateway,
     @Body() dto: UpdateGatewayConfigDto,
   ) {
-    return this.paymentService.updateConfig(gateway, dto);
+    const saved = await this.paymentService.updateConfig(gateway, dto);
+    return this.paymentService.maskConfigSecrets(saved);
+  }
+
+  @Get('admin/summary')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN' as any)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: '[Super Admin] Resumo financeiro: MRR, ARR, faturamento, inadimplência' })
+  @ApiResponse({ status: 200, description: 'Resumo financeiro da plataforma com métricas confiáveis' })
+  async getPaymentSummary() {
+    return this.reconciliationService.getPaymentSummary();
+  }
+
+  @Get('admin/tenants')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN' as any)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: '[Super Admin] Status de pagamento por tenant' })
+  @ApiResponse({ status: 200, description: 'Lista paginada de status de pagamento por tenant' })
+  async listTenantPaymentStatuses(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('paymentStatus') paymentStatus?: TenantPaymentStatusCode,
+    @Query('tenantStatus') tenantStatus?: TenantStatus,
+  ) {
+    return this.reconciliationService.listTenantPaymentStatuses({
+      page: page ? parseInt(page, 10) : 1,
+      limit: limit ? parseInt(limit, 10) : 20,
+      paymentStatus,
+      tenantStatus,
+    });
+  }
+
+  @Get('admin/tenants/:tenantId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN' as any)
+  @ApiBearerAuth()
+  @ApiParam({ name: 'tenantId' })
+  @ApiOperation({ summary: '[Super Admin] Status de pagamento de um tenant específico' })
+  @ApiResponse({ status: 200, description: 'Status de pagamento do tenant' })
+  async getTenantPaymentStatus(
+    @Param('tenantId') tenantId: string,
+  ) {
+    return this.reconciliationService.getTenantPaymentStatus(tenantId);
   }
 }

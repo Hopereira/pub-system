@@ -234,24 +234,24 @@ const superAdminService = {
   /**
    * Suspende um tenant
    */
-  async suspendTenant(id: string, motivo: string) {
-    const response = await api.post(`/super-admin/tenants/${id}/suspend`, { motivo });
+  async suspendTenant(id: string, reason: string) {
+    const response = await api.post(`/super-admin/tenants/${id}/suspend`, { reason });
     return response.data;
   },
 
   /**
    * Reativa um tenant
    */
-  async reactivateTenant(id: string) {
-    const response = await api.post(`/super-admin/tenants/${id}/reactivate`);
+  async reactivateTenant(id: string, reason: string) {
+    const response = await api.post(`/super-admin/tenants/${id}/reactivate`, { reason });
     return response.data;
   },
 
   /**
    * Altera o plano de um tenant
    */
-  async changePlan(id: string, plano: string) {
-    const response = await api.patch(`/super-admin/tenants/${id}/plan`, { plano });
+  async changePlan(id: string, plano: string, reason: string) {
+    const response = await api.patch(`/super-admin/tenants/${id}/plan`, { plano, reason });
     return response.data;
   },
 
@@ -266,7 +266,7 @@ const superAdminService = {
   /**
    * Atualiza dados de um tenant
    */
-  async updateTenant(id: string, data: { nome?: string; cnpj?: string; config?: any }) {
+  async updateTenant(id: string, data: { nome?: string; cnpj?: string; config?: any; reason?: string }) {
     const response = await api.put(`/super-admin/tenants/${id}`, data);
     return response.data;
   },
@@ -274,8 +274,8 @@ const superAdminService = {
   /**
    * Reseta a senha do admin de um tenant
    */
-  async resetAdminPassword(id: string, novaSenha: string): Promise<{ success: boolean; email: string }> {
-    const response = await api.post(`/super-admin/tenants/${id}/reset-admin-password`, { novaSenha });
+  async resetAdminPassword(id: string, novaSenha: string, reason: string): Promise<{ success: boolean; email: string }> {
+    const response = await api.post(`/super-admin/tenants/${id}/reset-admin-password`, { novaSenha, reason });
     return response.data;
   },
 
@@ -288,15 +288,25 @@ const superAdminService = {
   },
 
   /**
-   * Deleta um tenant
+   * Deleta um tenant (soft delete)
    */
-  async deleteTenant(tenantId: string): Promise<{ success: boolean; message: string }> {
-    const response = await api.delete(`/super-admin/tenants/${tenantId}`);
+  async deleteTenant(tenantId: string, reason: string): Promise<{ success: boolean; message: string }> {
+    const response = await api.delete(`/super-admin/tenants/${tenantId}`, { data: { reason } });
     return response.data;
   },
 
-  async hardDeleteTenant(tenantId: string): Promise<{ success: boolean; message: string; deletedData: any }> {
-    const response = await api.delete(`/super-admin/tenants/${tenantId}/hard`);
+  /**
+   * Hard delete com confirmação tripla
+   */
+  async hardDeleteTenant(
+    tenantId: string,
+    reason: string,
+    confirmSlug: string,
+    confirmText: string,
+  ): Promise<{ success: boolean; message: string; deletedData: any }> {
+    const response = await api.delete(`/super-admin/tenants/${tenantId}/hard`, {
+      data: { reason, confirmSlug, confirmText },
+    });
     return response.data;
   },
 
@@ -320,9 +330,33 @@ const superAdminService = {
       telefone?: string;
       email?: string;
       endereco?: string;
+      reason?: string;
     },
   ): Promise<TenantEmpresa> {
     const response = await api.patch(`/super-admin/tenants/${tenantId}/empresa`, data);
+    return response.data;
+  },
+
+  /**
+   * Reenvia e-mail de boas-vindas para o admin do tenant
+   */
+  async resendWelcomeEmail(tenantId: string, reason?: string): Promise<{ success: boolean; emailStatus: string }> {
+    const response = await api.post(`/super-admin/tenants/${tenantId}/resend-welcome-email`, { reason });
+    return response.data;
+  },
+
+  /**
+   * Gera link de definição de senha para o admin do tenant
+   */
+  async generatePasswordLink(
+    tenantId: string,
+    funcionarioId?: string,
+    reason?: string,
+  ): Promise<{ success: boolean; url: string; emailSent: boolean }> {
+    const response = await api.post(`/super-admin/tenants/${tenantId}/generate-password-link`, {
+      funcionarioId,
+      reason,
+    });
     return response.data;
   },
 

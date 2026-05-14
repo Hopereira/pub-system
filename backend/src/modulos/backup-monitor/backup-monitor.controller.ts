@@ -1,0 +1,111 @@
+import {
+  Controller, Get, Post, Param, Query, UseGuards,
+  ForbiddenException, BadRequestException, NotFoundException,
+} from '@nestjs/common';
+import { BackupMonitorService } from './backup-monitor.service';
+import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backups-query.dto';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction } from '../audit/entities/audit-log.entity';
+import * as path from 'path';
+
+@Controller()
+@UseGuards(JwtAuthGuard)
+@SkipTenantGuard()
+export class BackupMonitorController {
+  constructor(
+    private readonly backupService: BackupMonitorService,
+    private readonly auditService: AuditService,
+  ) {}
+
+  private checkSuperAdmin(user: any): void {
+    if (user?.cargo !== 'SUPER_ADMIN') throw new ForbiddenException('Acesso restrito ao Super Admin');
+  }
+
+  // GET /super-admin/backups/status
+  @Get('super-admin/backups/status')
+  async getStatus(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+    return this.backupService.getCurrentStatus();
+  }
+
+  // GET /super-admin/backups/records
+  @Get('super-admin/backups/records')
+  async listRecords(@CurrentUser() user: any, @Query() query: ListBackupsQueryDto) {
+    this.checkSuperAdmin(user);
+    return this.backupService.listBackupRecords(query);
+  }
+
+  // GET /super-admin/backups/records/:id
+  @Get('super-admin/backups/records/:id')
+  async getRecord(@CurrentUser() user: any, @Param('id') id: string) {
+    this.checkSuperAdmin(user);
+    try {
+      return await this.backupService.getBackupRecord(id);
+    } catch {
+      throw new NotFoundException('Registro de backup não encontrado');
+    }
+  }
+
+  // POST /super-admin/backups/scan
+  @Post('super-admin/backups/scan')
+  async scan(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+
+    this.auditService.log({
+      action: AuditAction.BACKUP_SCAN_REQUESTED,
+      entityName: 'BackupMonitor',
+      entityId: 'global',
+      actorId: user?.sub ?? user?.id,
+      funcionarioEmail: user?.email,
+      description: `Scan de backup solicitado por ${user?.email}`,
+    }).catch(() => {});
+
+    try {
+      return await this.backupService.scanBackupDirectory();
+    } catch (e) {
+      throw new BadRequestException(`Scan falhou: ${(e as Error).message}`);
+    }
+  }
+
+  // POST /super-admin/backups/records/:id/validate
+  @Post('super-admin/backups/records/:id/validate')
+  async validateRecord(@CurrentUser() user: any, @Param('id') id: string) {
+    this.checkSuperAdmin(user);
+
+    let record;
+    try {
+      record = await this.backupService.getBackupRecord(id);
+    } catch {
+      throw new NotFoundException('Registro de backup não encontrado');
+    }
+
+    // Security: ensure fileName has no path traversal before passing to service
+    const safeName = path.basename(record.fileName);
+    if (safeName !== record.fileName) {
+      throw new BadRequestException('Nome de arquivo inválido no registro');
+    }
+
+    const result = await this.backupService.validateBackupFile(safeName);
+
+    this.auditService.log({
+      action: AuditAction.BACKUP_FILE_VALIDATED,
+      entityName: 'BackupRecord',
+      entityId: id,
+      actorId: user?.sub ?? user?.id,
+      funcionarioEmail: user?.email,
+      description: `Arquivo validado: ${safeName} → ${result.integrityStatus}`,
+    }).catch(() => {});
+
+    return result;
+  }
+
+  // GET /super-admin/backups/events
+  @Get('super-admin/backups/events')
+  async listEvents(@CurrentUser() user: any, @Query() query: ListBackupEventsQueryDto) {
+    this.checkSuperAdmin(user);
+    return this.backupService.listValidationEvents(query);
+  }
+}

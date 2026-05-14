@@ -10,7 +10,7 @@ import {
     Home, Users, UtensilsCrossed, BookOpen, ClipboardList, BarChart2,
     Settings, Building2, DoorOpen, ChefHat, Landmark, Presentation,
     Calendar, MapPin, Package, Map, QrCode, Search, Receipt, Calculator, User,
-    Crown, Lock, Link2, Download, ImageIcon // Ícones para Super Admin e features premium
+    Crown, Lock, Link2, Download, ImageIcon, LifeBuoy, Bug, ShieldCheck, AlertTriangle, Database // Ícones para Super Admin e features premium
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
@@ -102,6 +102,11 @@ const baseNavLinks: NavLink[] = [
   { href: '/super-admin/planos', label: 'Planos e Faturamento', icon: BarChart2, roles: ['SUPER_ADMIN'] },
   { href: '/super-admin/planos/gestao', label: 'Gestão de Planos', icon: Settings, roles: ['SUPER_ADMIN'] },
   { href: '/super-admin/configuracoes', label: 'Configurações', icon: User, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/suporte', label: 'Central de Suporte', icon: LifeBuoy, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/erros', label: 'Erros Frontend', icon: Bug, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/auditoria', label: 'Auditoria', icon: ShieldCheck, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/incidentes', label: 'Incidentes', icon: AlertTriangle, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/backups', label: 'Backups', icon: Database, roles: ['SUPER_ADMIN'] },
   
   // --- Área do Garçom ---
   { href: '/garcom', label: 'Área do Garçom', icon: Home, roles: ['GARCOM'] },
@@ -145,7 +150,10 @@ const baseNavLinks: NavLink[] = [
   
   // --- Configurações ---
   { href: '/dashboard/configuracoes/plano', label: 'Meu Plano', icon: Crown, roles: ['ADMIN'] },
-  
+
+  // --- Suporte (todos os roles tenant) ---
+  { href: '/dashboard/suporte', label: 'Reportar Problema', icon: LifeBuoy, roles: ['ADMIN', 'GERENTE', 'GARCOM', 'CAIXA', 'COZINHA', 'COZINHEIRO', 'BARTENDER'] },
+
   // --- Perfil (todos os cargos) ---
   { href: '/dashboard/perfil', label: 'Meu Perfil', icon: User, roles: ['ADMIN', 'GERENTE', 'GARCOM', 'CAIXA', 'COZINHA', 'COZINHEIRO', 'BARTENDER'] },
 ];

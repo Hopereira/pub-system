@@ -2,11 +2,47 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 /**
+ * Decodifica o payload de um JWT sem verificar assinatura.
+ * A verificação criptográfica é responsabilidade exclusiva do backend.
+ */
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const payload = parts[1];
+    const padded = payload + '='.repeat((4 - (payload.length % 4)) % 4);
+    const decoded = atob(padded.replace(/-/g, '+').replace(/_/g, '/'));
+    return JSON.parse(decoded) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * SECURITY: Proteção de rotas autenticadas via cookie presence.
  * A validação real do JWT é feita pelo backend em cada request.
  */
 export async function proxy(request: NextRequest) {
   const url = request.nextUrl;
+
+  // SECURITY: Proteção de rotas /super-admin — exige cargo SUPER_ADMIN no JWT
+  if (url.pathname === '/super-admin' || url.pathname.startsWith('/super-admin/')) {
+    const token =
+      request.cookies.get('access_token')?.value ||
+      request.cookies.get('token')?.value ||
+      null;
+
+    if (!token) {
+      const loginUrl = new URL('/', request.url);
+      loginUrl.searchParams.set('redirect', url.pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+
+    const payload = decodeJwtPayload(token);
+    if (!payload || payload['cargo'] !== 'SUPER_ADMIN') {
+      return NextResponse.redirect(new URL('/dashboard', request.url));
+    }
+  }
 
   // SECURITY: Proteção de rotas /dashboard - verifica apenas existência do cookie
   // A validação real do JWT é feita pelo backend; aqui apenas evitamos flash de conteúdo
@@ -89,11 +125,14 @@ export const config = {
      * - Root path (/)
      * - /t/[slug] paths
      * - /login paths
+     * - /dashboard and /super-admin protected routes
      * Exclude all static assets and API routes
      */
     '/',
     '/t/:path*',
     '/login',
     '/dashboard/:path*',
+    '/super-admin',
+    '/super-admin/:path*',
   ],
 };

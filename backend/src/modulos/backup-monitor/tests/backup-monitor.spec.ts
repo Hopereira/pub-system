@@ -1,0 +1,261 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import * as fs from 'fs';
+import * as path from 'path';
+import { BackupMonitorService } from '../backup-monitor.service';
+import { BackupRecord } from '../entities/backup-record.entity';
+import { BackupValidationEvent } from '../entities/backup-validation-event.entity';
+
+jest.mock('fs');
+const mockFs = fs as jest.Mocked<typeof fs>;
+
+const makeRepo = () => ({
+  findOne: jest.fn(),
+  find: jest.fn(),
+  save: jest.fn(),
+  create: jest.fn(),
+  createQueryBuilder: jest.fn(() => ({
+    orderBy: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    skip: jest.fn().mockReturnThis(),
+    take: jest.fn().mockReturnThis(),
+    getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+  })),
+});
+
+const makeDataSource = () => ({ query: jest.fn() });
+
+describe('BackupMonitorService', () => {
+  let service: BackupMonitorService;
+  let recordRepo: ReturnType<typeof makeRepo>;
+  let eventRepo: ReturnType<typeof makeRepo>;
+  let dataSource: ReturnType<typeof makeDataSource>;
+
+  beforeEach(async () => {
+    recordRepo = makeRepo();
+    eventRepo = makeRepo();
+    dataSource = makeDataSource();
+
+    // Default: save returns argument
+    recordRepo.save.mockImplementation(async (e: any) => ({ id: 'rec-1', ...e }));
+    eventRepo.save.mockImplementation(async (e: any) => ({ id: 'evt-1', ...e }));
+    eventRepo.create.mockImplementation((e: any) => e);
+    recordRepo.create.mockImplementation((e: any) => e);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        BackupMonitorService,
+        { provide: getRepositoryToken(BackupRecord), useValue: recordRepo },
+        { provide: getRepositoryToken(BackupValidationEvent), useValue: eventRepo },
+        { provide: DataSource, useValue: dataSource },
+      ],
+    }).compile();
+
+    service = module.get<BackupMonitorService>(BackupMonitorService);
+    // Override backupDir for predictable tests
+    (service as any).backupDir = '/fake/backups';
+    (service as any).maxAgeHours = 24;
+  });
+
+  afterEach(() => jest.clearAllMocks());
+
+  // ─── getCurrentStatus ────────────────────────────────────────────────────
+
+  it('returns unavailable if BACKUP_DIR does not exist', async () => {
+    mockFs.existsSync.mockReturnValue(false);
+    const result = await service.getCurrentStatus();
+    expect(result.status).toBe('unavailable');
+    expect(result.lastBackup).toBeNull();
+    expect(result.warnings).toContain('Diretório de backup não existe');
+  });
+
+  it('returns critical if directory is empty', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue([] as any);
+    const result = await service.getCurrentStatus();
+    expect(result.status).toBe('critical');
+    expect(result.summary.totalFiles).toBe(0);
+    expect(result.warnings).toContain('Nenhum backup encontrado');
+  });
+
+  it('returns ok for a recent non-empty readable .sql file', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['backup_20261201_120000.sql'] as any);
+    const recentMtime = new Date(Date.now() - 2 * 3600_000);
+    const statResult = { size: 1024, mtime: recentMtime };
+    mockFs.statSync.mockReturnValue(statResult as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue(null);
+
+    const result = await service.getCurrentStatus();
+    expect(result.status).toBe('ok');
+    expect(result.lastBackup?.fileName).toBe('backup_20261201_120000.sql');
+    expect(result.lastBackup?.isEmpty).toBe(false);
+    expect(result.lastBackup?.isRecent).toBe(true);
+  });
+
+  it('returns warning when backup is older than maxAgeHours', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['old_backup.sql'] as any);
+    const oldMtime = new Date(Date.now() - 30 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 512, mtime: oldMtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue(null);
+    // Ensure save returns an entity with lastModifiedAt as Date so latestRecord gets populated
+    recordRepo.save.mockImplementation(async (e: any) => ({
+      id: 'rec-old',
+      ...e,
+      lastModifiedAt: oldMtime,
+      ageHours: 30,
+      isEmpty: false,
+      isRecent: false,
+      isReadable: true,
+      restoreTestStatus: 'not_configured',
+    }));
+
+    const result = await service.getCurrentStatus();
+    expect(result.status).toBe('warning');
+    expect(result.warnings.length).toBeGreaterThan(0);
+  });
+
+  it('returns critical when backup is empty (size 0)', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['empty.sql'] as any);
+    mockFs.statSync.mockReturnValue({ size: 0, mtime: new Date() } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue(null);
+
+    const result = await service.getCurrentStatus();
+    expect(result.status).toBe('critical');
+    expect(result.lastBackup?.isEmpty).toBe(true);
+  });
+
+  // ─── scanBackupDirectory ──────────────────────────────────────────────────
+
+  it('scanBackupDirectory: ignores non-allowed files', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['backup.sql', 'backup.sql.gz', 'readme.txt', 'config.json', 'backup.dump'] as any);
+    const mtime = new Date(Date.now() - 1 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 512, mtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue(null);
+
+    const result = await service.scanBackupDirectory();
+    expect(result.scanned).toBe(3); // .sql, .sql.gz, .dump only
+  });
+
+  it('scanBackupDirectory: registers .sql file', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['backup_test.sql'] as any);
+    const mtime = new Date(Date.now() - 1 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 2048, mtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue(null);
+
+    const result = await service.scanBackupDirectory();
+    expect(result.scanned).toBe(1);
+    expect(result.created).toBe(1);
+    expect(recordRepo.save).toHaveBeenCalled();
+  });
+
+  it('scanBackupDirectory: registers .sql.gz file', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['backup_test.sql.gz'] as any);
+    const mtime = new Date(Date.now() - 1 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 4096, mtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue(null);
+
+    const result = await service.scanBackupDirectory();
+    expect(result.scanned).toBe(1);
+    expect(result.created).toBe(1);
+  });
+
+  it('scanBackupDirectory returns unavailable if dir not found', async () => {
+    mockFs.existsSync.mockReturnValue(false);
+    const result = await service.scanBackupDirectory();
+    expect(result.status).toBe('unavailable');
+    expect(result.scanned).toBe(0);
+  });
+
+  // ─── validateBackupFile ───────────────────────────────────────────────────
+
+  it('validateBackupFile: blocks path traversal', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    await expect(service.validateBackupFile('../etc/passwd')).rejects.toThrow('path traversal');
+  });
+
+  it('validateBackupFile: blocks disallowed extension', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    await expect(service.validateBackupFile('backup.zip')).rejects.toThrow('Extensão não permitida');
+  });
+
+  it('validateBackupFile: returns empty integrity for 0-byte file', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    const filePath = path.join('/fake/backups', 'empty.sql');
+    mockFs.statSync.mockReturnValue({ size: 0, mtime: new Date() } as any);
+    recordRepo.findOne.mockResolvedValue({ id: 'rec-1', fileName: 'empty.sql', integrityStatus: 'unknown' });
+
+    const result = await service.validateBackupFile('empty.sql');
+    expect(result.integrityStatus).toBe('empty');
+    expect(result.isEmpty).toBe(true);
+  });
+
+  it('validateBackupFile: returns unreadable when file cannot be opened', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.statSync.mockReturnValue({ size: 1024, mtime: new Date() } as any);
+    mockFs.openSync.mockImplementation(() => { throw new Error('EACCES: permission denied'); });
+    recordRepo.findOne.mockResolvedValue({ id: 'rec-1', fileName: 'locked.sql' });
+
+    const result = await service.validateBackupFile('locked.sql');
+    expect(result.integrityStatus).toBe('unreadable');
+    expect(result.isReadable).toBe(false);
+  });
+
+  // ─── computeFileStatus ────────────────────────────────────────────────────
+
+  it('computeFileStatus: empty → critical', () => {
+    expect(service.computeFileStatus(true, true, true)).toBe('critical');
+  });
+
+  it('computeFileStatus: unreadable → critical', () => {
+    expect(service.computeFileStatus(false, false, true)).toBe('critical');
+  });
+
+  it('computeFileStatus: old → warning', () => {
+    expect(service.computeFileStatus(false, true, false)).toBe('warning');
+  });
+
+  it('computeFileStatus: recent and valid → ok', () => {
+    expect(service.computeFileStatus(false, true, true)).toBe('ok');
+  });
+
+  // ─── isAllowedExtension ───────────────────────────────────────────────────
+
+  it('isAllowedExtension: allows .sql', () => {
+    expect(service.isAllowedExtension('backup.sql')).toBe(true);
+  });
+
+  it('isAllowedExtension: allows .sql.gz', () => {
+    expect(service.isAllowedExtension('backup.sql.gz')).toBe(true);
+  });
+
+  it('isAllowedExtension: allows .dump', () => {
+    expect(service.isAllowedExtension('backup.dump')).toBe(true);
+  });
+
+  it('isAllowedExtension: rejects .txt', () => {
+    expect(service.isAllowedExtension('readme.txt')).toBe(false);
+  });
+
+  it('isAllowedExtension: rejects .zip', () => {
+    expect(service.isAllowedExtension('backup.zip')).toBe(false);
+  });
+});

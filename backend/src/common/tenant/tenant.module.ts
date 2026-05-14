@@ -31,6 +31,8 @@ import { Produto } from '../../modulos/produto/entities/produto.entity';
 import { PasswordReset } from '../../auth/entities/password-reset.entity';
 import { PasswordResetService } from '../../auth/password-reset.service';
 import { LegalModule } from '../../modulos/legal/legal.module';
+import { TenantTimelineModule } from '../../modulos/tenant-timeline/tenant-timeline.module';
+import { Subscription } from '../../modulos/payment/entities/subscription.entity';
 
 /**
  * TenantModule - Módulo global para Multi-tenancy
@@ -48,8 +50,9 @@ import { LegalModule } from '../../modulos/legal/legal.module';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Empresa, Tenant, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset]),
+    TypeOrmModule.forFeature([Empresa, Tenant, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription]),
     LegalModule,
+    TenantTimelineModule,
     // JwtModule para decodificar tokens no TenantInterceptor
     JwtModule.registerAsync({
       imports: [ConfigModule],

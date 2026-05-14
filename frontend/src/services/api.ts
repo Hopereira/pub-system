@@ -248,6 +248,17 @@ api.interceptors.response.use(
           module: 'API', 
           data: error.response.data 
         });
+        if (!isServer) {
+          import('@/lib/client-error-reporter').then(({ reportApiError }) => {
+            reportApiError({
+              statusCode: error.response!.status,
+              url: config?.url ?? '',
+              method: config?.method?.toUpperCase() ?? 'GET',
+              requestId: (error.response!.headers as any)?.['x-request-id'],
+              message: `API ${error.response!.status}: ${config?.url}`,
+            });
+          }).catch(() => {});
+        }
       }
     } else if (error.request) {
       // Requisição enviada mas sem resposta (timeout/rede)

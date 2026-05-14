@@ -19,6 +19,11 @@ export interface AuditJobData {
   method?: string;
   description?: string;
   tenantId?: string;
+  reason?: string;
+  actorId?: string;
+  requestId?: string;
+  severity?: string;
+  source?: string;
 }
 
 @Processor(AUDIT_QUEUE)
@@ -49,6 +54,11 @@ export class AuditProcessor extends WorkerHost {
         method: data.method,
         description: data.description,
         tenantId: data.tenantId,
+        reason: data.reason,
+        actorId: data.actorId,
+        requestId: data.requestId,
+        severity: data.severity ?? 'info',
+        source: data.source,
       } as any);
 
       const saved = await this.auditLogRepository.save(auditLog) as unknown as AuditLog;

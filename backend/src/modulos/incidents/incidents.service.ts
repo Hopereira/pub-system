@@ -1,0 +1,594 @@
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, DataSource, ILike, MoreThanOrEqual, LessThanOrEqual, And } from 'typeorm';
+import { Incident, IncidentStatus } from './entities/incident.entity';
+import { IncidentEvent } from './entities/incident-event.entity';
+import { IncidentAffectedTenant } from './entities/incident-affected-tenant.entity';
+import { CreateIncidentDto } from './dto/create-incident.dto';
+import { UpdateIncidentDto } from './dto/update-incident.dto';
+import { CreateIncidentEventDto } from './dto/create-incident-event.dto';
+import { ListIncidentsQueryDto } from './dto/list-incidents-query.dto';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction } from '../audit/entities/audit-log.entity';
+import { TenantTimelineService } from '../tenant-timeline/tenant-timeline.service';
+import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
+
+const AUTO_DEDUP_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
+
+@Injectable()
+export class IncidentsService {
+  private readonly logger = new Logger(IncidentsService.name);
+
+  constructor(
+    @InjectRepository(Incident)
+    private readonly incidentRepo: Repository<Incident>,
+    @InjectRepository(IncidentEvent)
+    private readonly eventRepo: Repository<IncidentEvent>,
+    @InjectRepository(IncidentAffectedTenant)
+    private readonly affectedRepo: Repository<IncidentAffectedTenant>,
+    private readonly dataSource: DataSource,
+    private readonly auditService: AuditService,
+    private readonly timeline: TenantTimelineService,
+  ) {}
+
+  // ─── List ─────────────────────────────────────────────────────────────────
+
+  async findAll(query: ListIncidentsQueryDto): Promise<{ items: Incident[]; total: number; page: number; limit: number }> {
+    const page = query.page ?? 1;
+    const limit = Math.min(query.limit ?? 50, 100);
+    const skip = (page - 1) * limit;
+
+    const qb = this.incidentRepo
+      .createQueryBuilder('i')
+      .leftJoinAndSelect('i.affectedTenants', 'at')
+      .orderBy('i.detected_at', 'DESC')
+      .skip(skip)
+      .take(limit);
+
+    if (query.status) qb.andWhere('i.status = :status', { status: query.status });
+    if (query.severity) qb.andWhere('i.severity = :severity', { severity: query.severity });
+    if (query.service) qb.andWhere('i.service = :service', { service: query.service });
+    if (query.tenantId) qb.andWhere('at.tenant_id = :tenantId', { tenantId: query.tenantId });
+    if (query.dateFrom) qb.andWhere('i.detected_at >= :from', { from: query.dateFrom });
+    if (query.dateTo) qb.andWhere('i.detected_at <= :to', { to: query.dateTo });
+    if (query.search) {
+      qb.andWhere('(i.title ILIKE :s OR i.description ILIKE :s)', { s: `%${query.search}%` });
+    }
+
+    const [items, total] = await qb.getManyAndCount();
+    return { items, total, page, limit };
+  }
+
+  // ─── Get one ──────────────────────────────────────────────────────────────
+
+  async findById(id: string): Promise<Incident> {
+    const incident = await this.incidentRepo.findOne({
+      where: { id },
+      relations: ['events', 'affectedTenants'],
+      order: { events: { createdAt: 'ASC' } },
+    });
+    if (!incident) throw new NotFoundException(`Incident ${id} not found`);
+    return incident;
+  }
+
+  // ─── Create ───────────────────────────────────────────────────────────────
+
+  async create(
+    dto: CreateIncidentDto,
+    actor: { id?: string; email?: string },
+  ): Promise<Incident> {
+    const meta = dto.metadata ? sanitizeAuditData(dto.metadata) : null;
+
+    const incident = this.incidentRepo.create({
+      title: dto.title.substring(0, 255),
+      description: dto.description ?? null,
+      severity: dto.severity ?? 'medium',
+      status: 'open',
+      service: dto.service ?? 'unknown',
+      source: dto.source ?? null,
+      sourceId: dto.sourceId ?? null,
+      startedAt: dto.startedAt ? new Date(dto.startedAt) : null,
+      detectedAt: new Date(),
+      createdById: actor.id ?? null,
+      createdByEmail: actor.email ?? null,
+      metadata: meta as Record<string, unknown> | null,
+    });
+
+    const saved = await this.incidentRepo.save(incident);
+
+    await this.addEventInternal(saved.id, 'incident_opened', 'Incidente criado', actor);
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.INCIDENT_CREATED,
+        entityName: 'Incident',
+        entityId: saved.id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: saved.severity === 'critical' || saved.severity === 'high' ? 'error' : 'warning',
+        source: 'incidents',
+        description: `Incidente criado: ${saved.title}`,
+        newData: { id: saved.id, title: saved.title, severity: saved.severity, service: saved.service },
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for INCIDENT_CREATED: ${e.message}`);
+    }
+
+    return saved;
+  }
+
+  // ─── Update ───────────────────────────────────────────────────────────────
+
+  async update(
+    id: string,
+    dto: UpdateIncidentDto,
+    actor: { id?: string; email?: string },
+  ): Promise<Incident> {
+    const incident = await this.findById(id);
+    const before: Partial<Incident> = {
+      status: incident.status, severity: incident.severity, service: incident.service, title: incident.title,
+    };
+
+    const prevStatus = incident.status;
+
+    if (dto.title !== undefined) incident.title = dto.title.substring(0, 255);
+    if (dto.description !== undefined) incident.description = dto.description;
+    if (dto.severity !== undefined) incident.severity = dto.severity;
+    if (dto.service !== undefined) incident.service = dto.service;
+    if (dto.assignedToEmail !== undefined) incident.assignedToEmail = dto.assignedToEmail.substring(0, 255);
+    if (dto.status !== undefined) incident.status = dto.status;
+    if (dto.metadata !== undefined) incident.metadata = sanitizeAuditData(dto.metadata) as Record<string, unknown>;
+
+    const saved = await this.incidentRepo.save(incident);
+
+    if (dto.status && dto.status !== prevStatus) {
+      await this.addEventInternal(saved.id, 'status_changed', `Status alterado: ${prevStatus} → ${dto.status}`, actor);
+    }
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.INCIDENT_UPDATED,
+        entityName: 'Incident',
+        entityId: saved.id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: 'info',
+        source: 'incidents',
+        oldData: before,
+        newData: { title: saved.title, status: saved.status, severity: saved.severity, service: saved.service },
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for INCIDENT_UPDATED: ${e.message}`);
+    }
+
+    return saved;
+  }
+
+  // ─── Resolve ──────────────────────────────────────────────────────────────
+
+  async resolve(
+    id: string,
+    reason: string,
+    actor: { id?: string; email?: string },
+  ): Promise<Incident> {
+    const incident = await this.findById(id);
+    incident.status = 'resolved';
+    incident.resolvedAt = new Date();
+
+    const saved = await this.incidentRepo.save(incident);
+    await this.addEventInternal(saved.id, 'resolved', reason || 'Incidente resolvido', actor);
+
+    this.notifyAffectedTenantsTimeline(saved, 'incident_resolved', actor);
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.INCIDENT_RESOLVED,
+        entityName: 'Incident',
+        entityId: saved.id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: 'success',
+        source: 'incidents',
+        reason,
+        description: `Incidente resolvido: ${saved.title}`,
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for INCIDENT_RESOLVED: ${e.message}`);
+    }
+
+    return saved;
+  }
+
+  // ─── Close ────────────────────────────────────────────────────────────────
+
+  async close(
+    id: string,
+    reason: string,
+    actor: { id?: string; email?: string },
+  ): Promise<Incident> {
+    const incident = await this.findById(id);
+
+    const openStatuses: IncidentStatus[] = ['open', 'investigating', 'identified', 'monitoring'];
+    if (openStatuses.includes(incident.status)) {
+      throw new BadRequestException(
+        'Não é possível fechar um incidente ainda aberto sem resolver primeiro. Use cancel para cancelar sem resolução.',
+      );
+    }
+
+    incident.status = 'closed';
+    incident.closedAt = new Date();
+
+    const saved = await this.incidentRepo.save(incident);
+    await this.addEventInternal(saved.id, 'closed', reason || 'Incidente fechado', actor);
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.INCIDENT_CLOSED,
+        entityName: 'Incident',
+        entityId: saved.id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: 'info',
+        source: 'incidents',
+        reason,
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for INCIDENT_CLOSED: ${e.message}`);
+    }
+
+    return saved;
+  }
+
+  // ─── Add Event ────────────────────────────────────────────────────────────
+
+  async addEvent(
+    id: string,
+    dto: CreateIncidentEventDto,
+    actor: { id?: string; email?: string },
+  ): Promise<IncidentEvent> {
+    const incident = await this.findById(id);
+    const event = await this.addEventInternal(incident.id, dto.type, dto.message, actor, dto.metadata);
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.INCIDENT_EVENT_ADDED,
+        entityName: 'Incident',
+        entityId: incident.id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: 'info',
+        source: 'incidents',
+        description: `Evento '${dto.type}' adicionado ao incidente ${incident.title}`,
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for INCIDENT_EVENT_ADDED: ${e.message}`);
+    }
+
+    return event;
+  }
+
+  // ─── Affected Tenants ─────────────────────────────────────────────────────
+
+  async addAffectedTenant(
+    id: string,
+    tenantId: string,
+    impact: string | undefined,
+    tenantName?: string,
+    tenantSlug?: string,
+    actor?: { id?: string; email?: string },
+  ): Promise<IncidentAffectedTenant> {
+    await this.findById(id);
+
+    const existing = await this.affectedRepo.findOne({ where: { incidentId: id, tenantId } });
+    if (existing) return existing;
+
+    const affected = this.affectedRepo.create({
+      incidentId: id,
+      tenantId,
+      tenantName: tenantName ?? null,
+      tenantSlug: tenantSlug ?? null,
+      impact: impact?.substring(0, 255) ?? null,
+    });
+    const saved = await this.affectedRepo.save(affected);
+
+    this.notifyTenantTimeline(tenantId, id, saved.incidentId, actor);
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.INCIDENT_AFFECTED_TENANT_ADDED,
+        entityName: 'Incident',
+        entityId: id,
+        funcionarioEmail: actor?.email,
+        actorId: actor?.id,
+        severity: 'info',
+        source: 'incidents',
+        description: `Tenant ${tenantId} adicionado ao incidente`,
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for INCIDENT_AFFECTED_TENANT_ADDED: ${e.message}`);
+    }
+
+    return saved;
+  }
+
+  async removeAffectedTenant(
+    id: string,
+    tenantId: string,
+    actor: { id?: string; email?: string },
+  ): Promise<void> {
+    const existing = await this.affectedRepo.findOne({ where: { incidentId: id, tenantId } });
+    if (!existing) throw new NotFoundException(`Tenant ${tenantId} not affected by incident ${id}`);
+
+    await this.affectedRepo.remove(existing);
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.INCIDENT_AFFECTED_TENANT_REMOVED,
+        entityName: 'Incident',
+        entityId: id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: 'info',
+        source: 'incidents',
+        description: `Tenant ${tenantId} removido do incidente`,
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for INCIDENT_AFFECTED_TENANT_REMOVED: ${e.message}`);
+    }
+  }
+
+  // ─── Platform Health ──────────────────────────────────────────────────────
+
+  async getPlatformHealth(backupStatus?: { status: string; message: string }): Promise<PlatformHealth> {
+    const services: ServiceHealth[] = [];
+    const checkedAt = new Date().toISOString();
+
+    // 1. API self
+    services.push({ service: 'api', status: 'ok', message: 'API responding' });
+
+    // 2. DB ping
+    try {
+      await this.dataSource.query('SELECT 1');
+      services.push({ service: 'database', status: 'ok', message: 'Database query successful' });
+    } catch {
+      services.push({ service: 'database', status: 'down', message: 'Database unreachable' });
+    }
+
+    // 3. Backup
+    if (backupStatus) {
+      const bStatus = backupStatus.status === 'ok' ? 'ok' : backupStatus.status === 'warning' ? 'degraded' : 'down';
+      services.push({ service: 'backup', status: bStatus as any, message: backupStatus.message });
+    } else {
+      services.push({ service: 'backup', status: 'unknown', message: 'Backup status unavailable' });
+    }
+
+    // 4. Open incidents count
+    let openIncidents = 0;
+    let criticalOpen = 0;
+    try {
+      openIncidents = await this.incidentRepo.count({
+        where: [
+          { status: 'open' },
+          { status: 'investigating' },
+          { status: 'identified' },
+          { status: 'monitoring' },
+        ],
+      });
+      criticalOpen = await this.incidentRepo.count({
+        where: [
+          { status: 'open', severity: 'critical' },
+          { status: 'investigating', severity: 'critical' },
+        ],
+      });
+    } catch {
+      // silent
+    }
+
+    // 5. Critical client errors last hour
+    let criticalClientErrorsLastHour = 0;
+    try {
+      const hourAgo = new Date(Date.now() - 3600_000);
+      const result = await this.dataSource.query(
+        `SELECT COUNT(*) as cnt FROM client_error_reports WHERE severity = 'critical' AND created_at >= $1`,
+        [hourAgo],
+      );
+      criticalClientErrorsLastHour = parseInt(result[0]?.cnt ?? '0', 10);
+    } catch {
+      // silent
+    }
+
+    // 6. Critical tickets open
+    let criticalTicketsOpen = 0;
+    try {
+      const result = await this.dataSource.query(
+        `SELECT COUNT(*) as cnt FROM support_tickets WHERE priority = 'critical' AND status NOT IN ('resolved','closed','cancelled')`,
+      );
+      criticalTicketsOpen = parseInt(result[0]?.cnt ?? '0', 10);
+    } catch {
+      // silent
+    }
+
+    // Overall status
+    const hasDown = services.some((s) => s.status === 'down');
+    const hasDegraded = services.some((s) => s.status === 'degraded');
+    const hasUnknown = services.some((s) => s.status === 'unknown');
+
+    let overallStatus: PlatformHealth['overallStatus'] = 'ok';
+    if (hasDown || criticalOpen > 0) overallStatus = 'down';
+    else if (hasDegraded || openIncidents > 0 || criticalClientErrorsLastHour > 5) overallStatus = 'degraded';
+    else if (hasUnknown) overallStatus = 'unknown';
+
+    return {
+      overallStatus,
+      checkedAt,
+      services,
+      openIncidents,
+      criticalClientErrorsLastHour,
+      criticalTicketsOpen,
+    };
+  }
+
+  // ─── Auto-create from external sources ───────────────────────────────────
+
+  async autoCreateOrUpdate(params: {
+    title: string;
+    service: string;
+    source: string;
+    sourceId?: string;
+    severity: string;
+    tenantId?: string;
+    tenantName?: string;
+    tenantSlug?: string;
+    description?: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<void> {
+    try {
+      const windowStart = new Date(Date.now() - AUTO_DEDUP_WINDOW_MS);
+
+      // Check for existing open incident with same source+sourceId
+      let existing: Incident | null = null;
+
+      if (params.sourceId) {
+        existing = await this.incidentRepo
+          .createQueryBuilder('i')
+          .where('i.source = :source', { source: params.source })
+          .andWhere('i.source_id = :sourceId', { sourceId: params.sourceId })
+          .andWhere('i.status NOT IN (:...closed)', { closed: ['closed', 'cancelled'] })
+          .orderBy('i.created_at', 'DESC')
+          .getOne();
+      }
+
+      // Or same service+similar title within 30 min window
+      if (!existing) {
+        existing = await this.incidentRepo
+          .createQueryBuilder('i')
+          .where('i.service = :service', { service: params.service })
+          .andWhere('i.source = :source', { source: params.source })
+          .andWhere('i.created_at >= :window', { window: windowStart })
+          .andWhere('i.status NOT IN (:...closed)', { closed: ['closed', 'cancelled'] })
+          .orderBy('i.created_at', 'DESC')
+          .getOne();
+      }
+
+      if (existing) {
+        await this.addEventInternal(
+          existing.id,
+          'auto_update',
+          `Evento automático: ${params.description ?? params.title}`,
+          {},
+          params.metadata,
+        );
+        if (params.tenantId) {
+          await this.addAffectedTenant(existing.id, params.tenantId, undefined, params.tenantName, params.tenantSlug);
+        }
+        return;
+      }
+
+      // Create new
+      const incident = this.incidentRepo.create({
+        title: params.title.substring(0, 255),
+        description: params.description ?? null,
+        severity: params.severity as any,
+        status: 'open',
+        service: params.service as any,
+        source: params.source,
+        sourceId: params.sourceId ?? null,
+        detectedAt: new Date(),
+        metadata: params.metadata ? (sanitizeAuditData(params.metadata) as Record<string, unknown>) : null,
+      });
+
+      const saved = await this.incidentRepo.save(incident);
+      await this.addEventInternal(saved.id, 'auto_created', params.description ?? `Incidente criado automaticamente por ${params.source}`, {});
+
+      if (params.tenantId) {
+        await this.addAffectedTenant(saved.id, params.tenantId, undefined, params.tenantName, params.tenantSlug);
+      }
+    } catch (e) {
+      this.logger.warn(`autoCreateOrUpdate failed (non-blocking): ${e.message}`);
+    }
+  }
+
+  // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  private async addEventInternal(
+    incidentId: string,
+    type: string,
+    message: string,
+    actor: { id?: string; email?: string },
+    metadata?: Record<string, unknown>,
+  ): Promise<IncidentEvent> {
+    const event = this.eventRepo.create({
+      incidentId,
+      type,
+      message: message.substring(0, 5000),
+      actorType: actor.email ? 'super_admin' : 'system',
+      actorId: actor.id ?? null,
+      actorEmail: actor.email ?? null,
+      metadata: metadata ? (sanitizeAuditData(metadata) as Record<string, unknown>) : null,
+    });
+    return this.eventRepo.save(event);
+  }
+
+  private notifyAffectedTenantsTimeline(incident: Incident, eventType: string, actor: { id?: string; email?: string }): void {
+    if (!incident.affectedTenants?.length) return;
+    for (const at of incident.affectedTenants) {
+      this.notifyTenantTimeline(at.tenantId, incident.id, incident.title, actor, eventType, incident.severity, incident.status, incident.service);
+    }
+  }
+
+  private notifyTenantTimeline(
+    tenantId: string,
+    incidentId: string,
+    title: string,
+    actor?: { id?: string; email?: string },
+    eventType = 'incident_created',
+    severity?: string,
+    status?: string,
+    service?: string,
+  ): void {
+    const severityMap: Record<string, 'info' | 'success' | 'warning' | 'error' | 'critical'> = {
+      info: 'info', low: 'info', medium: 'warning', high: 'error', critical: 'critical',
+    };
+
+    const validTimelineTypes = ['incident_created', 'incident_updated', 'incident_resolved'] as const;
+    type ValidType = typeof validTimelineTypes[number];
+    const safeType: ValidType = validTimelineTypes.includes(eventType as ValidType)
+      ? (eventType as ValidType)
+      : 'incident_created';
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: safeType,
+      severity: severityMap[severity ?? 'medium'] ?? 'warning',
+      title: `Incidente: ${title}`,
+      description: `Serviço: ${service ?? 'unknown'} | Status: ${status ?? 'open'}`,
+      actorType: actor?.email ? 'super_admin' : 'system',
+      actorId: actor?.id ?? null,
+      actorEmail: actor?.email ?? null,
+      source: 'incident',
+      sourceId: incidentId,
+      metadata: { incidentId, severity, service, status },
+    }).catch((e) => this.logger.warn(`Timeline notification failed: ${e.message}`));
+  }
+}
+
+export interface ServiceHealth {
+  service: string;
+  status: 'ok' | 'degraded' | 'down' | 'unknown';
+  message: string;
+  latencyMs?: number;
+}
+
+export interface PlatformHealth {
+  overallStatus: 'ok' | 'degraded' | 'down' | 'unknown';
+  checkedAt: string;
+  services: ServiceHealth[];
+  openIncidents: number;
+  criticalClientErrorsLastHour: number;
+  criticalTicketsOpen: number;
+}

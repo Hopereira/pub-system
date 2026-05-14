@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { LoggerService } from '../common/logger/logger.service';
+import { BackupMonitorService } from '../modulos/backup-monitor/backup-monitor.service';
+import { IncidentsService } from '../modulos/incidents/incidents.service';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -9,7 +11,11 @@ export class BackupCheckJob {
   private readonly backupDir: string;
   private readonly maxAgeHours: number;
 
-  constructor(private readonly logger: LoggerService) {
+  constructor(
+    private readonly logger: LoggerService,
+    @Optional() private readonly backupMonitorService?: BackupMonitorService,
+    @Optional() private readonly incidentsService?: IncidentsService,
+  ) {
     this.backupDir = process.env.BACKUP_DIR || path.join(__dirname, '../../..', 'backups');
     this.maxAgeHours = parseInt(process.env.BACKUP_MAX_AGE_HOURS || '24', 10);
   }
@@ -20,7 +26,22 @@ export class BackupCheckJob {
     this.logger.log('Iniciando verificação de backups...', 'BackupCheckJob');
 
     try {
-      // Verificar se diretório existe
+      if (this.backupMonitorService) {
+        const status = await this.backupMonitorService.getCurrentStatus();
+        this.logger.log(`Backup status: ${status.status}`, 'BackupCheckJob');
+
+        if (status.status === 'warning' || status.status === 'critical' || status.status === 'unavailable') {
+          this.logger.critical(
+            `Backup ${status.status}: ${status.warnings.join('; ')}`,
+            new Error(`BACKUP_${status.status.toUpperCase()}`),
+            'BackupCheckJob',
+          );
+          await this.maybeCreateIncident(status);
+        }
+        return;
+      }
+
+      // Fallback: original logic (when BackupMonitorService not available)
       if (!fs.existsSync(this.backupDir)) {
         this.logger.critical(
           `Diretório de backup não existe: ${this.backupDir}`,
@@ -30,7 +51,6 @@ export class BackupCheckJob {
         return;
       }
 
-      // Listar arquivos de backup
       const files = fs.readdirSync(this.backupDir).filter((f) => f.endsWith('.sql') || f.endsWith('.sql.gz'));
 
       if (files.length === 0) {
@@ -38,7 +58,6 @@ export class BackupCheckJob {
         return;
       }
 
-      // Verificar backup mais recente
       const latestBackup = files
         .map((f) => ({
           name: f,
@@ -62,7 +81,6 @@ export class BackupCheckJob {
         );
       }
 
-      // Estatísticas
       const totalSize = files.reduce((sum, f) => {
         return sum + fs.statSync(path.join(this.backupDir, f)).size;
       }, 0);
@@ -73,6 +91,40 @@ export class BackupCheckJob {
       );
     } catch (error) {
       this.logger.critical('Erro ao verificar backups', error as Error, 'BackupCheckJob');
+    }
+  }
+
+  private async maybeCreateIncident(status: { status: string; warnings: string[]; lastBackup: any }): Promise<void> {
+    if (!this.incidentsService) return;
+    try {
+      const severity = status.status === 'critical' || status.status === 'unavailable' ? 'critical' : 'high';
+      const title = status.status === 'unavailable'
+        ? 'Diretório de backup indisponível'
+        : status.lastBackup?.isEmpty
+          ? 'Arquivo de backup vazio detectado'
+          : !status.lastBackup?.isRecent
+            ? `Backup desatualizado: ${status.lastBackup?.ageHours?.toFixed(1) ?? '?'}h`
+            : `Alerta de backup: ${status.warnings[0] ?? status.status}`;
+
+      await this.incidentsService.autoCreateOrUpdate({
+        title,
+        service: 'backup',
+        source: 'backup_monitor',
+        severity,
+        description: status.warnings.join('; '),
+        metadata: {
+          backupStatus: status.status,
+          warnings: status.warnings,
+          lastBackup: status.lastBackup ? {
+            fileName: status.lastBackup.fileName,
+            ageHours: status.lastBackup.ageHours,
+            isEmpty: status.lastBackup.isEmpty,
+            isRecent: status.lastBackup.isRecent,
+          } : null,
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`Falha ao criar incidente de backup: ${(e as Error).message}`, 'BackupCheckJob');
     }
   }
 

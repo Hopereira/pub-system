@@ -44,6 +44,11 @@ import { AlertService } from './common/monitoring/alert.service';
 import { EmailModule } from './common/email/email.module';
 import { LegalModule } from './modulos/legal/legal.module';
 import { TenantSettingsModule } from './modulos/tenant-settings/tenant-settings.module';
+import { SupportModule } from './modulos/support/support.module';
+import { ClientErrorsModule } from './modulos/client-errors/client-errors.module';
+import { TenantTimelineModule } from './modulos/tenant-timeline/tenant-timeline.module';
+import { IncidentsModule } from './modulos/incidents/incidents.module';
+import { BackupMonitorModule } from './modulos/backup-monitor/backup-monitor.module';
 
 @Module({
   imports: [
@@ -248,6 +253,11 @@ import { TenantSettingsModule } from './modulos/tenant-settings/tenant-settings.
     EmailModule, // 📧 Email service (Nodemailer)
     LegalModule, // ⚖️ LGPD — aceites jurídicos e solicitações de privacidade
     TenantSettingsModule, // ⚙️ Configurações do Tenant — export, mídias, slug
+    SupportModule, // 🎫 Central de Suporte — tickets, comentários, eventos
+    ClientErrorsModule, // 🐛 Captura de erros frontend — observabilidade
+    TenantTimelineModule, // 📅 Timeline operacional por tenant
+    IncidentsModule, // 🚨 Painel de Incidentes e Alertas 24/7
+    BackupMonitorModule, // 💾 Backup com Validação Operacional
   ],
   controllers: [],
   providers: [

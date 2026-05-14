@@ -87,10 +87,32 @@ export class PaymentService {
   }
 
   /**
-   * Retorna todas as configurações (Super Admin)
+   * Retorna todas as configurações (Super Admin) com secrets mascarados.
+   * Campos sensíveis (accessToken, secretKey, webhookSecret) são mascarados.
+   * publicKey é seguro para exibição parcial.
    */
   async getAllConfigs(): Promise<PaymentConfig[]> {
-    return this.configRepository.find();
+    const configs = await this.configRepository.find();
+    return configs.map((c) => this.maskConfigSecrets(c));
+  }
+
+  /**
+   * Mascara campos sensíveis de uma configuração de gateway.
+   * Retorna objeto com secrets substituídos por '••••••••xxxx'.
+   * Usado apenas para exibição — nunca para uso interno do gateway.
+   */
+  maskConfigSecrets(config: PaymentConfig): PaymentConfig {
+    const masked = { ...config };
+    if (masked.accessToken) {
+      masked.accessToken = '••••••••' + masked.accessToken.slice(-4);
+    }
+    if (masked.secretKey) {
+      masked.secretKey = '••••••••' + masked.secretKey.slice(-4);
+    }
+    if (masked.webhookSecret) {
+      masked.webhookSecret = '••••••••' + masked.webhookSecret.slice(-4);
+    }
+    return masked;
   }
 
   /**
@@ -313,8 +335,19 @@ export class PaymentService {
       });
     }
 
-    // Validar assinatura
+    // Validar assinatura do webhook
+    // Se PAYMENT_WEBHOOK_REQUIRE_SIGNATURE=true (padrão em produção),
+    // rejeitar webhooks sem assinatura quando webhookSecret estiver configurado.
+    const requireSignature = process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE !== 'false';
+    const hasWebhookSecret = !!(config?.webhookSecret);
+
+    if (requireSignature && hasWebhookSecret && !signature) {
+      this.logger.warn(`🚨 Webhook ${gateway} rejeitado: assinatura ausente (PAYMENT_WEBHOOK_REQUIRE_SIGNATURE=true)`);
+      throw new BadRequestException('Assinatura do webhook obrigatória mas não fornecida');
+    }
+
     if (signature && !gatewayInstance.validateWebhookSignature(payload, signature)) {
+      this.logger.warn(`🚨 Webhook ${gateway} rejeitado: assinatura inválida`);
       throw new BadRequestException('Assinatura do webhook inválida');
     }
 

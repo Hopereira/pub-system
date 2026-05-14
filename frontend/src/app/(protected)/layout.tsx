@@ -5,6 +5,8 @@ import { PlanLimitToast } from '@/components/plan/PlanLimitToast';
 import { GuidedHelpProvider } from '@/components/help/GuidedHelpContext';
 import { GuidedHelpOverlay } from '@/components/help/GuidedHelpOverlay';
 import { GuidedHelpInvite } from '@/components/help/GuidedHelpInvite';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { ErrorMonitoringInit } from '@/components/ErrorMonitoringInit';
 
 export default function ProtectedLayout({
   children,
@@ -13,10 +15,13 @@ export default function ProtectedLayout({
 }) {
   return (
     <AuthGuard>
+      <ErrorMonitoringInit />
       <GuidedHelpProvider>
         <DashboardLayout>
           <PlanLimitToast />
-          {children}
+          <ErrorBoundary>
+            {children}
+          </ErrorBoundary>
         </DashboardLayout>
         <GuidedHelpOverlay />
         <GuidedHelpInvite />

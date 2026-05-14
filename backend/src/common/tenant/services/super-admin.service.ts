@@ -1,4 +1,4 @@
-import { Injectable, Logger, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -13,6 +13,10 @@ import { Mesa } from '../../../modulos/mesa/entities/mesa.entity';
 import { Produto } from '../../../modulos/produto/entities/produto.entity';
 import { Empresa } from '../../../modulos/empresa/entities/empresa.entity';
 import { CloudflareDnsService } from './cloudflare-dns.service';
+import { AuditService } from '../../../modulos/audit/audit.service';
+import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
+import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-timeline.service';
+import { Subscription, SubscriptionStatus, BillingCycle } from '../../../modulos/payment/entities/subscription.entity';
 
 /**
  * Métricas globais da plataforma
@@ -131,6 +135,7 @@ export class SuperAdminService {
   private readonly logger = new Logger(SuperAdminService.name);
 
   constructor(
+    private readonly timeline: TenantTimelineService,
     @InjectRepository(Tenant)
     private readonly tenantRepository: Repository<Tenant>,
     @InjectRepository(Funcionario)
@@ -147,8 +152,11 @@ export class SuperAdminService {
     private readonly empresaRepository: Repository<Empresa>,
     @InjectRepository(Produto)
     private readonly produtoRepository: Repository<Produto>,
+    @InjectRepository(Subscription)
+    private readonly subscriptionRepository: Repository<Subscription>,
     private readonly dataSource: DataSource,
     private readonly cloudflareDnsService: CloudflareDnsService,
+    private readonly auditService: AuditService,
   ) {}
 
   /**
@@ -208,17 +216,19 @@ export class SuperAdminService {
     // TODO: Implementar cálculo real via soma dos pedidos das comandas fechadas
     const faturamentoHoje = 0;
 
-    // MRR calculado com preços reais do banco (tabela plans)
-    const plans = await this.planRepository.find({ where: { isActive: true } });
-    const planoValues: Record<string, number> = {};
-    for (const plan of plans) {
-      planoValues[plan.code] = Number(plan.priceMonthly);
-    }
-
+    // MRR calculado via subscriptions reais (ACTIVE) — fonte confiável
+    const activeSubscriptions = await this.subscriptionRepository.find({
+      where: { status: SubscriptionStatus.ACTIVE },
+      select: ['price', 'billingCycle'],
+    });
     let mrr = 0;
-    for (const [plano, count] of Object.entries(tenantsByPlano)) {
-      mrr += (planoValues[plano] || 0) * count;
+    for (const sub of activeSubscriptions) {
+      const price = Number(sub.price) || 0;
+      mrr += sub.billingCycle === BillingCycle.YEARLY
+        ? Math.round((price / 12) * 100) / 100
+        : price;
     }
+    mrr = Math.round(mrr * 100) / 100;
 
     // Novos trials nos últimos 7 dias
     const seteDiasAtras = new Date();
@@ -337,12 +347,44 @@ export class SuperAdminService {
         totalFuncionarios,
         funcionariosAtivos,
         mesasTotal,
-        pagamentoEmDia: true, // TODO: Verificar status real de pagamento
+        pagamentoEmDia: await this.isTenantPaymentEmDia(tenant.id),
         gatewaysAtivos,
       });
     }
 
     return summaries;
+  }
+
+  /**
+   * Verifica se um tenant está com pagamento em dia.
+   * Retorna true se tiver assinatura ACTIVE com currentPeriodEnd no futuro,
+   * ou se for TRIAL sem assinatura (gratuito).
+   * Retorna false se overdue, cancelled, ou sem assinatura (e não TRIAL).
+   */
+  private async isTenantPaymentEmDia(tenantId: string): Promise<boolean> {
+    const tenant = await this.tenantRepository.findOne({
+      where: { id: tenantId },
+      select: ['status'],
+    });
+
+    const subscription = await this.subscriptionRepository.findOne({
+      where: { tenantId },
+      order: { createdAt: 'DESC' },
+    });
+
+    if (!subscription) {
+      return tenant?.status === TenantStatus.TRIAL;
+    }
+
+    if (subscription.status !== SubscriptionStatus.ACTIVE) {
+      return false;
+    }
+
+    if (subscription.currentPeriodEnd && subscription.currentPeriodEnd < new Date()) {
+      return false;
+    }
+
+    return true;
   }
 
   /**
@@ -428,7 +470,11 @@ export class SuperAdminService {
   /**
    * Suspende um tenant (bloqueia acesso)
    */
-  async suspendTenant(tenantId: string, motivo: string): Promise<Tenant> {
+  async suspendTenant(
+    tenantId: string,
+    motivo: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
     this.logger.warn(`⚠️ Suspendendo tenant: ${tenantId} | Motivo: ${motivo}`);
 
     const tenant = await this.tenantRepository.findOne({
@@ -439,6 +485,7 @@ export class SuperAdminService {
       throw new ForbiddenException('Tenant não encontrado');
     }
 
+    const oldStatus = tenant.status;
     tenant.status = TenantStatus.SUSPENSO;
     (tenant.config as any) = {
       ...tenant.config,
@@ -448,7 +495,23 @@ export class SuperAdminService {
 
     await this.tenantRepository.save(tenant);
 
+    await this.auditService.log({
+      action: AuditAction.TENANT_SUSPENDED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { status: oldStatus },
+      newData: { status: TenantStatus.SUSPENSO, motivo },
+      description: `Tenant ${tenant.slug} suspenso. Motivo: ${motivo}`,
+      reason: motivo,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
     this.logger.log(`🔒 Tenant ${tenant.slug} suspenso com sucesso`);
+    this.timeline.recordEvent({ tenantId, type: 'tenant_suspended', severity: 'warning', title: `Tenant suspenso`, description: motivo, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { motivo } });
 
     return tenant;
   }
@@ -456,7 +519,11 @@ export class SuperAdminService {
   /**
    * Reativa um tenant suspenso
    */
-  async reactivateTenant(tenantId: string): Promise<Tenant> {
+  async reactivateTenant(
+    tenantId: string,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
     this.logger.log(`✅ Reativando tenant: ${tenantId}`);
 
     const tenant = await this.tenantRepository.findOne({
@@ -467,6 +534,7 @@ export class SuperAdminService {
       throw new ForbiddenException('Tenant não encontrado');
     }
 
+    const oldStatus = tenant.status;
     tenant.status = TenantStatus.ATIVO;
     if (tenant.config) {
       delete (tenant.config as any).suspensionReason;
@@ -475,7 +543,23 @@ export class SuperAdminService {
 
     await this.tenantRepository.save(tenant);
 
+    await this.auditService.log({
+      action: AuditAction.TENANT_REACTIVATED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { status: oldStatus },
+      newData: { status: TenantStatus.ATIVO },
+      description: `Tenant ${tenant.slug} reativado. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
     this.logger.log(`🔓 Tenant ${tenant.slug} reativado com sucesso`);
+    this.timeline.recordEvent({ tenantId, type: 'tenant_reactivated', severity: 'success', title: `Tenant reativado`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { reason } });
 
     return tenant;
   }
@@ -483,7 +567,12 @@ export class SuperAdminService {
   /**
    * Altera o plano de um tenant
    */
-  async changeTenantPlan(tenantId: string, novoPlano: string): Promise<Tenant> {
+  async changeTenantPlan(
+    tenantId: string,
+    novoPlano: string,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
     this.logger.log(`📦 Alterando plano do tenant ${tenantId} para ${novoPlano}`);
 
     const tenant = await this.tenantRepository.findOne({
@@ -494,8 +583,25 @@ export class SuperAdminService {
       throw new ForbiddenException('Tenant não encontrado');
     }
 
+    const oldPlano = tenant.plano;
     tenant.plano = novoPlano as any;
     await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_PLAN_CHANGED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { plano: oldPlano },
+      newData: { plano: novoPlano },
+      description: `Plano do tenant ${tenant.slug} alterado de ${oldPlano} para ${novoPlano}. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+    this.timeline.recordEvent({ tenantId, type: 'tenant_plan_changed', severity: 'info', title: `Plano alterado de ${oldPlano} para ${novoPlano}`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { oldPlano, novoPlano, reason } });
 
     return tenant;
   }
@@ -503,7 +609,12 @@ export class SuperAdminService {
   /**
    * Atualiza dados de um tenant
    */
-  async updateTenant(tenantId: string, data: { nome?: string; cnpj?: string; config?: any }): Promise<Tenant> {
+  async updateTenant(
+    tenantId: string,
+    data: { nome?: string; cnpj?: string; config?: any },
+    reason?: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
     this.logger.log(`✏️ Atualizando tenant ${tenantId}`);
 
     const tenant = await this.tenantRepository.findOne({
@@ -514,6 +625,8 @@ export class SuperAdminService {
       throw new NotFoundException('Tenant não encontrado');
     }
 
+    const oldData = { nome: tenant.nome, cnpj: tenant.cnpj };
+
     if (data.nome) tenant.nome = data.nome;
     if (data.cnpj) tenant.cnpj = data.cnpj;
     if (data.config) {
@@ -521,7 +634,24 @@ export class SuperAdminService {
     }
 
     await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_UPDATED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData,
+      newData: { nome: tenant.nome, cnpj: tenant.cnpj },
+      description: `Tenant ${tenant.slug} atualizado.${reason ? ` Motivo: ${reason}` : ''}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
     this.logger.log(`✅ Tenant ${tenant.slug} atualizado`);
+    this.timeline.recordEvent({ tenantId, type: 'tenant_updated', severity: 'info', title: `Tenant atualizado`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { oldData, newData: { nome: tenant.nome, cnpj: tenant.cnpj } } });
 
     return tenant;
   }
@@ -529,7 +659,12 @@ export class SuperAdminService {
   /**
    * Reseta a senha do admin de um tenant
    */
-  async resetAdminPassword(tenantId: string, novaSenha: string): Promise<{ success: boolean; email: string }> {
+  async resetAdminPassword(
+    tenantId: string,
+    novaSenha: string,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<{ success: boolean; email: string }> {
     this.logger.log(`🔑 Resetando senha do admin do tenant ${tenantId}`);
 
     const tenant = await this.tenantRepository.findOne({
@@ -578,7 +713,22 @@ export class SuperAdminService {
     admin.senha = hashedPassword;
 
     await this.funcionarioRepository.save(admin);
+
+    await this.auditService.log({
+      action: AuditAction.ADMIN_PASSWORD_RESET,
+      entityName: 'Funcionario',
+      entityId: admin.id,
+      description: `Senha do admin ${admin.email} do tenant ${tenantId} resetada pelo Super Admin. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
     this.logger.log(`✅ Senha do admin ${admin.email} resetada`);
+    this.timeline.recordEvent({ tenantId, type: 'admin_password_reset', severity: 'warning', title: `Senha do administrador resetada`, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { adminEmail: admin.email, reason } });
 
     return { success: true, email: admin.email };
   }
@@ -627,7 +777,11 @@ export class SuperAdminService {
   /**
    * Deleta um tenant (soft delete - muda status para INATIVO)
    */
-  async deleteTenant(tenantId: string): Promise<{ success: boolean; message: string }> {
+  async deleteTenant(
+    tenantId: string,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<{ success: boolean; message: string }> {
     this.logger.warn(`⚠️ Deletando tenant ${tenantId}`);
 
     const tenant = await this.tenantRepository.findOne({
@@ -638,6 +792,7 @@ export class SuperAdminService {
       throw new NotFoundException('Tenant não encontrado');
     }
 
+    const oldStatus = tenant.status;
     tenant.status = TenantStatus.INATIVO;
     (tenant.config as any) = {
       ...tenant.config,
@@ -645,7 +800,24 @@ export class SuperAdminService {
     };
 
     await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_SOFT_DELETED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { status: oldStatus },
+      newData: { status: TenantStatus.INATIVO },
+      description: `Tenant ${tenant.slug} marcado como INATIVO (soft delete). Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
     this.logger.log(`🗑️ Tenant ${tenant.slug} marcado como INATIVO`);
+    this.timeline.recordEvent({ tenantId, type: 'tenant_soft_deleted', severity: 'error', title: `Tenant excluído (soft delete)`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { reason } });
 
     const dnsRemoved = await this.cloudflareDnsService.deleteSubdomain(tenant.slug);
     if (dnsRemoved) {
@@ -658,10 +830,32 @@ export class SuperAdminService {
   }
 
   /**
-   * Hard delete - Remove completamente um tenant e todos os dados relacionados
+   * Hard delete - Remove completamente um tenant e todos os dados relacionados.
    * CUIDADO: Esta ação é irreversível!
+   *
+   * Requer: SUPER_ADMIN_HARD_DELETE_ENABLED=true, reason, confirmSlug, confirmText.
+   * Registra audit log ANTES e DEPOIS da deleção.
+   * Se o audit log antes falhar, a deleção é abortada.
    */
-  async hardDeleteTenant(tenantId: string): Promise<{ success: boolean; message: string; deletedData: any }> {
+  async hardDeleteTenant(
+    tenantId: string,
+    reason: string,
+    confirmSlug: string,
+    confirmText: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<{ success: boolean; message: string; deletedData: any }> {
+    // Feature flag obrigatória
+    const flagEnabled = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED === 'true';
+    if (!flagEnabled) {
+      throw new ForbiddenException('Hard delete is disabled in this environment');
+    }
+
+    if (confirmText !== 'EXCLUIR DEFINITIVAMENTE') {
+      throw new BadRequestException(
+        'Confirmação inválida. Digite exatamente: EXCLUIR DEFINITIVAMENTE',
+      );
+    }
+
     this.logger.warn(`🔴 HARD DELETE do tenant ${tenantId} - IRREVERSÍVEL!`);
 
     const tenant = await this.tenantRepository.findOne({
@@ -671,6 +865,41 @@ export class SuperAdminService {
     if (!tenant) {
       throw new NotFoundException('Tenant não encontrado');
     }
+
+    if (tenant.slug !== confirmSlug) {
+      throw new BadRequestException(
+        `Slug de confirmação inválido. O slug do tenant é "${tenant.slug}".`,
+      );
+    }
+
+    // Snapshot mínimo antes de qualquer deleção
+    const tenantSnapshot = {
+      id: tenant.id,
+      nome: tenant.nome,
+      slug: tenant.slug,
+      plano: tenant.plano,
+      status: tenant.status,
+      createdAt: tenant.createdAt,
+    };
+
+    // Audit log OBRIGATÓRIO antes da deleção — se falhar, abortar
+    const preAudit = await this.auditService.log({
+      action: AuditAction.TENANT_HARD_DELETE_REQUESTED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: tenantSnapshot,
+      description: `Hard delete SOLICITADO para tenant ${tenant.slug}. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
+    // Se AuditService retornou null (modo queue async), o log foi enfileirado — prosseguir.
+    // Se lançar exceção, a operação é abortada (o catch externo deixa propagar).
+    this.logger.warn(`🔴 Audit log de hard delete registrado (id: ${preAudit?.id ?? 'queued'}) para ${tenant.slug}`);
 
     const deletedData = {
       tenant: tenant.slug,
@@ -767,6 +996,22 @@ export class SuperAdminService {
 
     this.logger.log(`🗑️ HARD DELETE concluído para ${tenant.slug}`);
     this.logger.log(`   Dados removidos: ${JSON.stringify(deletedData)}`);
+
+    // Audit log pós-deleção (best-effort)
+    await this.auditService.log({
+      action: AuditAction.TENANT_HARD_DELETED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: tenantSnapshot,
+      newData: deletedData,
+      description: `Hard delete CONCLUÍDO para tenant ${tenant.slug}. Dados removidos: ${JSON.stringify(deletedData)}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
 
     return { 
       success: true, 
@@ -1025,6 +1270,8 @@ export class SuperAdminService {
       email?: string;
       endereco?: string;
     },
+    reason?: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
   ): Promise<Empresa> {
     this.logger.log(`✏️ Atualizando empresa do tenant ${tenantId}`);
 
@@ -1034,6 +1281,15 @@ export class SuperAdminService {
     const empresa = await this.empresaRepository.findOne({ where: { slug: tenant.slug } });
     if (!empresa) throw new NotFoundException('Empresa não encontrada para este tenant');
 
+    const oldData = {
+      nomeFantasia: empresa.nomeFantasia,
+      razaoSocial: empresa.razaoSocial,
+      cnpj: empresa.cnpj,
+      telefone: empresa.telefone,
+      email: empresa.email,
+      endereco: empresa.endereco,
+    };
+
     if (data.nomeFantasia !== undefined) empresa.nomeFantasia = data.nomeFantasia;
     if (data.razaoSocial !== undefined) empresa.razaoSocial = data.razaoSocial;
     if (data.cnpj !== undefined) empresa.cnpj = data.cnpj;
@@ -1042,6 +1298,22 @@ export class SuperAdminService {
     if (data.endereco !== undefined) empresa.endereco = data.endereco;
 
     await this.empresaRepository.save(empresa);
+
+    await this.auditService.log({
+      action: AuditAction.EMPRESA_UPDATED,
+      entityName: 'Empresa',
+      entityId: empresa.id,
+      oldData,
+      newData: data,
+      description: `Empresa do tenant ${tenant.slug} atualizada.${reason ? ` Motivo: ${reason}` : ''}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
     this.logger.log(`✅ Empresa do tenant ${tenant.slug} atualizada`);
     return empresa;
   }

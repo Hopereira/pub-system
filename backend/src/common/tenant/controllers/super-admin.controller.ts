@@ -7,9 +7,11 @@ import {
   Delete,
   Param,
   Body,
+  Req,
   UseGuards,
   ForbiddenException,
 } from '@nestjs/common';
+import { Request } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../../auth/decorators/current-user.decorator';
@@ -21,6 +23,9 @@ import { PasswordResetType } from '../../../auth/entities/password-reset.entity'
 import { SkipThrottle } from '@nestjs/throttler';
 import { SkipTenantGuard } from '../guards/tenant.guard';
 import { SkipRateLimit } from '../guards/tenant-rate-limit.guard';
+import { validateReason, HARD_DELETE_CONFIRM_TEXT } from '../dto/super-admin-critical-actions.dto';
+import { AuditService } from '../../../modulos/audit/audit.service';
+import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 
 /**
  * SuperAdminController - Endpoints para gestão da plataforma
@@ -44,7 +49,17 @@ export class SuperAdminController {
     private readonly provisioningService: TenantProvisioningService,
     private readonly passwordResetService: PasswordResetService,
     private readonly emailService: EmailService,
+    private readonly auditService: AuditService,
   ) {}
+
+  private getActor(user: any, req: Request) {
+    return {
+      id: user.id ?? user.sub ?? '',
+      email: user.email ?? '',
+      ip: (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ?? req.socket?.remoteAddress ?? '',
+      userAgent: req.headers['user-agent'] ?? '',
+    };
+  }
 
   /**
    * Verifica se o usuário é SUPER_ADMIN
@@ -114,14 +129,17 @@ export class SuperAdminController {
   @Post('tenants/:id/suspend')
   @ApiOperation({ summary: 'Suspende um tenant' })
   @ApiResponse({ status: 200, description: 'Tenant suspenso' })
+  @ApiResponse({ status: 400, description: 'Motivo obrigatório' })
   @ApiResponse({ status: 403, description: 'Acesso negado' })
   async suspendTenant(
     @CurrentUser() user: any,
     @Param('id') id: string,
-    @Body('motivo') motivo: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
   ) {
     this.checkSuperAdmin(user);
-    return this.superAdminService.suspendTenant(id, motivo);
+    const validReason = validateReason(reason);
+    return this.superAdminService.suspendTenant(id, validReason, this.getActor(user, req));
   }
 
   /**
@@ -130,10 +148,17 @@ export class SuperAdminController {
   @Post('tenants/:id/reactivate')
   @ApiOperation({ summary: 'Reativa um tenant suspenso' })
   @ApiResponse({ status: 200, description: 'Tenant reativado' })
+  @ApiResponse({ status: 400, description: 'Motivo obrigatório' })
   @ApiResponse({ status: 403, description: 'Acesso negado' })
-  async reactivateTenant(@CurrentUser() user: any, @Param('id') id: string) {
+  async reactivateTenant(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
+  ) {
     this.checkSuperAdmin(user);
-    return this.superAdminService.reactivateTenant(id);
+    const validReason = validateReason(reason);
+    return this.superAdminService.reactivateTenant(id, validReason, this.getActor(user, req));
   }
 
   /**
@@ -142,14 +167,18 @@ export class SuperAdminController {
   @Patch('tenants/:id/plan')
   @ApiOperation({ summary: 'Altera o plano de um tenant' })
   @ApiResponse({ status: 200, description: 'Plano alterado' })
+  @ApiResponse({ status: 400, description: 'Motivo obrigatório' })
   @ApiResponse({ status: 403, description: 'Acesso negado' })
   async changePlan(
     @CurrentUser() user: any,
     @Param('id') id: string,
     @Body('plano') plano: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
   ) {
     this.checkSuperAdmin(user);
-    return this.superAdminService.changeTenantPlan(id, plano);
+    const validReason = validateReason(reason);
+    return this.superAdminService.changeTenantPlan(id, plano, validReason, this.getActor(user, req));
   }
 
   /**
@@ -176,10 +205,12 @@ export class SuperAdminController {
   async updateTenant(
     @CurrentUser() user: any,
     @Param('id') id: string,
-    @Body() data: { nome?: string; cnpj?: string; config?: any },
+    @Body() data: { nome?: string; cnpj?: string; config?: any; reason?: string },
+    @Req() req: Request,
   ) {
     this.checkSuperAdmin(user);
-    return this.superAdminService.updateTenant(id, data);
+    const { reason, ...tenantData } = data;
+    return this.superAdminService.updateTenant(id, tenantData, reason, this.getActor(user, req));
   }
 
   /**
@@ -188,15 +219,19 @@ export class SuperAdminController {
   @Post('tenants/:id/reset-admin-password')
   @ApiOperation({ summary: 'Reseta a senha do admin de um tenant' })
   @ApiResponse({ status: 200, description: 'Senha resetada' })
+  @ApiResponse({ status: 400, description: 'Motivo obrigatório' })
   @ApiResponse({ status: 403, description: 'Acesso negado' })
   @ApiResponse({ status: 404, description: 'Tenant ou admin não encontrado' })
   async resetAdminPassword(
     @CurrentUser() user: any,
     @Param('id') id: string,
     @Body('novaSenha') novaSenha: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
   ) {
     this.checkSuperAdmin(user);
-    return this.superAdminService.resetAdminPassword(id, novaSenha);
+    const validReason = validateReason(reason);
+    return this.superAdminService.resetAdminPassword(id, novaSenha, validReason, this.getActor(user, req));
   }
 
   /**
@@ -217,10 +252,17 @@ export class SuperAdminController {
   @Delete('tenants/:id')
   @ApiOperation({ summary: 'Deleta um tenant (soft delete)' })
   @ApiResponse({ status: 200, description: 'Tenant deletado' })
+  @ApiResponse({ status: 400, description: 'Motivo obrigatório' })
   @ApiResponse({ status: 403, description: 'Acesso negado' })
-  async deleteTenant(@CurrentUser() user: any, @Param('id') id: string) {
+  async deleteTenant(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
+  ) {
     this.checkSuperAdmin(user);
-    return this.superAdminService.deleteTenant(id);
+    const validReason = validateReason(reason);
+    return this.superAdminService.deleteTenant(id, validReason, this.getActor(user, req));
   }
 
   /**
@@ -231,7 +273,12 @@ export class SuperAdminController {
   @ApiResponse({ status: 200, description: 'Email reenviado' })
   @ApiResponse({ status: 403, description: 'Acesso negado' })
   @ApiResponse({ status: 404, description: 'Tenant não encontrado' })
-  async resendWelcomeEmail(@CurrentUser() user: any, @Param('id') id: string) {
+  async resendWelcomeEmail(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason?: string,
+    @Req() req?: Request,
+  ) {
     this.checkSuperAdmin(user);
     const details = await this.superAdminService.getTenantDetails(id);
     if (!details.admin) {
@@ -242,6 +289,18 @@ export class SuperAdminController {
       nomeEstabelecimento: details.nome,
       slug: details.slug,
       nomeAdmin: details.admin.nome,
+    });
+    await this.auditService.log({
+      action: AuditAction.WELCOME_EMAIL_RESENT,
+      entityName: 'Tenant',
+      entityId: id,
+      description: `E-mail de boas-vindas reenviado para ${details.admin.email} (tenant: ${details.slug})`,
+      reason,
+      tenantId: id,
+      funcionarioEmail: user.email ?? '',
+      actorId: user.id ?? user.sub ?? '',
+      ipAddress: req ? ((req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ?? req.socket?.remoteAddress ?? '') : '',
+      userAgent: req?.headers['user-agent'] ?? '',
     });
     return { success: true, emailStatus: result.status };
   }
@@ -258,6 +317,8 @@ export class SuperAdminController {
     @CurrentUser() user: any,
     @Param('id') id: string,
     @Body('funcionarioId') funcionarioId?: string,
+    @Body('reason') reason?: string,
+    @Req() req?: Request,
   ) {
     this.checkSuperAdmin(user);
     const details = await this.superAdminService.getTenantDetails(id);
@@ -274,6 +335,18 @@ export class SuperAdminController {
       targetId,
       PasswordResetType.SETUP,
     );
+    await this.auditService.log({
+      action: AuditAction.PASSWORD_LINK_GENERATED,
+      entityName: 'Funcionario',
+      entityId: targetId,
+      description: `Link de definição de senha gerado para funcionario ${targetId} (tenant: ${details.slug})`,
+      reason,
+      tenantId: id,
+      funcionarioEmail: user.email ?? '',
+      actorId: user.id ?? user.sub ?? '',
+      ipAddress: req ? ((req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ?? req.socket?.remoteAddress ?? '') : '',
+      userAgent: req?.headers['user-agent'] ?? '',
+    });
     return { success: true, url, emailSent };
   }
 
@@ -308,10 +381,13 @@ export class SuperAdminController {
       telefone?: string;
       email?: string;
       endereco?: string;
+      reason?: string;
     },
+    @Req() req: Request,
   ) {
     this.checkSuperAdmin(user);
-    return this.superAdminService.updateEmpresaByTenantId(id, data);
+    const { reason, ...empresaData } = data;
+    return this.superAdminService.updateEmpresaByTenantId(id, empresaData, reason, this.getActor(user, req));
   }
 
   /**
@@ -352,15 +428,31 @@ export class SuperAdminController {
   }
 
   /**
-   * Hard delete - Remove completamente um tenant e todos os dados
+   * Hard delete - Remove completamente um tenant e todos os dados.
    * CUIDADO: Esta ação é irreversível!
+   * Requer: SUPER_ADMIN_HARD_DELETE_ENABLED=true, reason, confirmSlug, confirmText.
    */
   @Delete('tenants/:id/hard')
   @ApiOperation({ summary: 'Remove permanentemente um tenant e todos os dados (IRREVERSÍVEL)' })
   @ApiResponse({ status: 200, description: 'Tenant removido permanentemente' })
-  @ApiResponse({ status: 403, description: 'Acesso negado' })
-  async hardDeleteTenant(@CurrentUser() user: any, @Param('id') id: string) {
+  @ApiResponse({ status: 400, description: 'Confirmação inválida' })
+  @ApiResponse({ status: 403, description: 'Acesso negado ou feature flag desabilitada' })
+  async hardDeleteTenant(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Body('confirmSlug') confirmSlug: string,
+    @Body('confirmText') confirmText: string,
+    @Req() req: Request,
+  ) {
     this.checkSuperAdmin(user);
-    return this.superAdminService.hardDeleteTenant(id);
+    const validReason = validateReason(reason);
+    return this.superAdminService.hardDeleteTenant(
+      id,
+      validReason,
+      confirmSlug,
+      confirmText,
+      this.getActor(user, req),
+    );
   }
 }

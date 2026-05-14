@@ -32,6 +32,15 @@ import {
   Filter,
 } from 'lucide-react';
 
+type QuickActionModal = {
+  title: string;
+  description: string;
+  variant: 'danger' | 'warning';
+  requirePlan?: boolean;
+  currentPlan?: string;
+  onConfirm: (reason: string, plan?: string) => Promise<void>;
+};
+
 export default function SuperAdminPage() {
   const { user } = useAuth();
   const router = useRouter();
@@ -45,6 +54,50 @@ export default function SuperAdminPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [backup, setBackup] = useState<BackupStatus | null>(null);
+
+  const [quickModal, setQuickModal] = useState<QuickActionModal | null>(null);
+  const [quickReason, setQuickReason] = useState('');
+  const [quickPlan, setQuickPlan] = useState('');
+  const [quickRunning, setQuickRunning] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
+
+  const openQuickModal = (cfg: QuickActionModal) => {
+    setQuickModal(cfg);
+    setQuickReason('');
+    setQuickPlan(cfg.currentPlan || '');
+    setQuickRunning(false);
+    setQuickError(null);
+  };
+
+  const closeQuickModal = () => {
+    setQuickModal(null);
+    setQuickError(null);
+  };
+
+  const handleQuickSubmit = async () => {
+    if (!quickModal) return;
+    if (quickReason.trim().length < 5) {
+      setQuickError('O motivo deve ter pelo menos 5 caracteres.');
+      return;
+    }
+    if (quickModal.requirePlan) {
+      const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
+      if (!planos.includes(quickPlan.toUpperCase())) {
+        setQuickError(`Plano inválido. Opções: ${planos.join(', ')}`);
+        return;
+      }
+    }
+    setQuickRunning(true);
+    setQuickError(null);
+    try {
+      await quickModal.onConfirm(quickReason.trim(), quickPlan.toUpperCase());
+      closeQuickModal();
+    } catch (err: any) {
+      setQuickError(err?.response?.data?.message || err?.message || 'Erro ao executar ação');
+    } finally {
+      setQuickRunning(false);
+    }
+  };
 
   useEffect(() => {
     if (user && user.cargo !== 'SUPER_ADMIN') {
@@ -74,46 +127,57 @@ export default function SuperAdminPage() {
     }
   };
 
-  const handleSuspend = async (tenant: TenantSummary) => {
-    const motivo = prompt('Motivo da suspensão:');
-    if (!motivo) return;
-    try {
-      setActionLoading(tenant.id);
-      await superAdminService.suspendTenant(tenant.id, motivo);
-      await loadData();
-    } catch (err) {
-      alert('Erro ao suspender tenant');
-    } finally {
-      setActionLoading(null);
-    }
+  const handleSuspend = (tenant: TenantSummary) => {
+    openQuickModal({
+      title: `Suspender "${tenant.nome}"`,
+      description: `O tenant será marcado como SUSPENSO. Todos os usuários perderão acesso até reativação. A ação será registrada no log de auditoria.`,
+      variant: 'danger',
+      onConfirm: async (reason) => {
+        setActionLoading(tenant.id);
+        try {
+          await superAdminService.suspendTenant(tenant.id, reason);
+          await loadData();
+        } finally {
+          setActionLoading(null);
+        }
+      },
+    });
   };
 
-  const handleReactivate = async (tenant: TenantSummary) => {
-    if (!confirm(`Reativar ${tenant.nome}?`)) return;
-    try {
-      setActionLoading(tenant.id);
-      await superAdminService.reactivateTenant(tenant.id);
-      await loadData();
-    } catch (err) {
-      alert('Erro ao reativar tenant');
-    } finally {
-      setActionLoading(null);
-    }
+  const handleReactivate = (tenant: TenantSummary) => {
+    openQuickModal({
+      title: `Reativar "${tenant.nome}"`,
+      description: `O tenant voltará ao status ATIVO e os usuários recuperarão acesso. A ação será registrada no log de auditoria.`,
+      variant: 'warning',
+      onConfirm: async (reason) => {
+        setActionLoading(tenant.id);
+        try {
+          await superAdminService.reactivateTenant(tenant.id, reason);
+          await loadData();
+        } finally {
+          setActionLoading(null);
+        }
+      },
+    });
   };
 
-  const handleChangePlan = async (tenant: TenantSummary) => {
-    const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
-    const novoPlano = prompt(`Novo plano para ${tenant.nome}:\n\nOpções: ${planos.join(', ')}\n\nAtual: ${tenant.plano}`);
-    if (!novoPlano || !planos.includes(novoPlano.toUpperCase())) return;
-    try {
-      setActionLoading(tenant.id);
-      await superAdminService.changePlan(tenant.id, novoPlano.toUpperCase());
-      await loadData();
-    } catch (err) {
-      alert('Erro ao alterar plano');
-    } finally {
-      setActionLoading(null);
-    }
+  const handleChangePlan = (tenant: TenantSummary) => {
+    openQuickModal({
+      title: `Alterar Plano de "${tenant.nome}"`,
+      description: `Plano atual: ${tenant.plano}. Selecione o novo plano e informe o motivo. A ação será registrada no log de auditoria.`,
+      variant: 'warning',
+      requirePlan: true,
+      currentPlan: tenant.plano,
+      onConfirm: async (reason, plan) => {
+        setActionLoading(tenant.id);
+        try {
+          await superAdminService.changePlan(tenant.id, plan!, reason);
+          await loadData();
+        } finally {
+          setActionLoading(null);
+        }
+      },
+    });
   };
 
   const filteredTenants = tenants.filter((t) => {
@@ -485,6 +549,80 @@ export default function SuperAdminPage() {
         </div>
       </div>
 
+      {/* Quick Action Modal */}
+      {quickModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-xl w-full max-w-md shadow-xl">
+            <div className={`p-4 rounded-t-xl ${
+              quickModal.variant === 'danger'
+                ? 'bg-red-50 dark:bg-red-900/20 border-b border-red-200 dark:border-red-800'
+                : 'bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800'
+            }`}>
+              <div className="flex items-center gap-3">
+                <AlertTriangle className={`h-5 w-5 ${quickModal.variant === 'danger' ? 'text-red-600' : 'text-amber-600'}`} />
+                <h3 className="font-semibold text-gray-900 dark:text-gray-100">{quickModal.title}</h3>
+              </div>
+              <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">{quickModal.description}</p>
+            </div>
+            <div className="p-4 space-y-4">
+              {quickModal.requirePlan && (
+                <div>
+                  <label className="block text-sm font-medium mb-1">Novo Plano *</label>
+                  <select
+                    value={quickPlan}
+                    onChange={(e) => setQuickPlan(e.target.value)}
+                    className="w-full px-3 py-2 border rounded-lg text-sm"
+                  >
+                    {['FREE', 'BASIC', 'PRO', 'ENTERPRISE'].map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block text-sm font-medium mb-1">Motivo / Justificativa *</label>
+                <textarea
+                  value={quickReason}
+                  onChange={(e) => setQuickReason(e.target.value)}
+                  placeholder="Mínimo 5 caracteres — será registrado no log de auditoria"
+                  rows={3}
+                  className="w-full px-3 py-2 border rounded-lg text-sm resize-none"
+                  maxLength={500}
+                />
+                <p className="text-xs text-gray-400 mt-1">{quickReason.length}/500</p>
+              </div>
+              {quickError && (
+                <div className="p-3 bg-red-50 text-red-700 rounded-lg text-sm flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                  {quickError}
+                </div>
+              )}
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={closeQuickModal}
+                  disabled={quickRunning}
+                  className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 text-sm"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={handleQuickSubmit}
+                  disabled={quickRunning || quickReason.trim().length < 5}
+                  className={`flex-1 px-4 py-2 text-white rounded-lg disabled:opacity-50 text-sm flex items-center justify-center gap-2 ${
+                    quickModal.variant === 'danger'
+                      ? 'bg-red-600 hover:bg-red-700'
+                      : 'bg-amber-600 hover:bg-amber-700'
+                  }`}
+                >
+                  {quickRunning && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Confirmar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tenant Details Modal */}
       {selectedTenantId && (
         <TenantDetailsModal
@@ -510,6 +648,7 @@ export default function SuperAdminPage() {
 
 function CreateTenantModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [form, setForm] = useState<CreateTenantDto>({
     nome: '',
     slug: '',
@@ -522,13 +661,13 @@ function CreateTenantModal({ onClose, onSuccess }: { onClose: () => void; onSucc
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreateError(null);
     try {
       setLoading(true);
       await superAdminService.createTenant(form);
-      alert('Estabelecimento criado com sucesso!');
       onSuccess();
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Erro ao criar estabelecimento');
+      setCreateError(err.response?.data?.message || 'Erro ao criar estabelecimento');
     } finally {
       setLoading(false);
     }
@@ -553,6 +692,12 @@ function CreateTenantModal({ onClose, onSuccess }: { onClose: () => void; onSucc
           </button>
         </div>
         <form onSubmit={handleSubmit} className="p-4 space-y-4">
+          {createError && (
+            <div className="p-3 bg-red-50 text-red-700 rounded-lg text-sm flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+              {createError}
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium mb-1">Nome do Bar *</label>
             <input
