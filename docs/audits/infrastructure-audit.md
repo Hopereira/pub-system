@@ -1,5 +1,7 @@
 # Auditoria de Infraestrutura — Pub System
 
+> **Nota de alinhamento (2026-05-14):** Documento histórico de 2026-03-06. Versões mencionadas (ex.: Next.js 16.x específico) podem estar desatualizadas. Fonte atual: [`docs/architecture/frontend-stack.md`](../architecture/frontend-stack.md) ou `frontend/package.json`.
+
 **Data:** 2026-03-06
 **Auditor:** Arquiteto de Software (Docker, CI/CD, Cloud, NestJS, Next.js)
 **Escopo:** docker-compose files, Dockerfiles, CI/CD, nginx, scripts, docs de deploy, dependencias

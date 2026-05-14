@@ -4,7 +4,7 @@
 
 O Pub System opera em arquitetura hibrida com os seguintes componentes:
 
-- **Frontend**: Next.js 15 hospedado na Vercel
+- **Frontend**: Next.js 16.2.4 hospedado na Vercel
 - **Backend**: NestJS em container Docker na VM Oracle (Always Free)
 - **Banco de dados**: PostgreSQL 17 em container Docker na mesma VM
 - **Proxy reverso**: Nginx instalado no host da VM
@@ -17,7 +17,7 @@ O Pub System opera em arquitetura hibrida com os seguintes componentes:
 graph TD
     USER[Usuario] --> CF[Cloudflare DNS/Proxy]
     CF -->|HTTPS| NGINX[Nginx - Host VM Oracle]
-    CF -->|CNAME| VERCEL[Vercel - Frontend Next.js 15]
+    CF -->|CNAME| VERCEL[Vercel - Frontend Next.js 16.2.4]
 
     subgraph VM Oracle - Docker
         NGINX -->|proxy_pass :3000| BACKEND[pub-backend - NestJS]

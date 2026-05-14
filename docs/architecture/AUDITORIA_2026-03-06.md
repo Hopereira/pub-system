@@ -1,5 +1,7 @@
 # Auditoria Completa — Pub System
 
+> **Nota de alinhamento (2026-05-14):** Este é um documento histórico referente ao estado do sistema em 2026-03-06. Versões de stack mencionadas aqui (ex.: Next.js 15) estão desatualizadas. Para a stack atual consulte [`docs/architecture/frontend-stack.md`](frontend-stack.md) ou `frontend/package.json`.
+
 **Data:** 2026-03-06
 **Auditor:** Arquiteto de Software
 **Escopo:** Codigo, Infraestrutura, Docker, CI/CD, Documentacao, Seguranca

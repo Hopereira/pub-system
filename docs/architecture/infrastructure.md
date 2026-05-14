@@ -13,7 +13,7 @@ O Pub System usa uma arquitetura hibrida 100% gratuita:
 
 | Componente | Servico | Tecnologia | Custo |
 |-----------|---------|------------|-------|
-| **Frontend** | Vercel (Hobby) | Next.js 16 / React 19 | Gratuito |
+| **Frontend** | Vercel (Hobby) | Next.js 16.2.4 / React 19.1.0 | Gratuito |
 | **Backend** | Oracle Cloud VM | NestJS (Docker) | Gratuito (Always Free) |
 | **Banco** | Docker na Oracle VM | PostgreSQL 17 | Gratuito |
 | **DNS/SSL** | Cloudflare (Free) | Modo Flexivel | Gratuito |
@@ -37,7 +37,7 @@ O Pub System usa uma arquitetura hibrida 100% gratuita:
                               │                   │
                     ┌─────────▼─────────┐ ┌───────▼───────────────┐
                     │   CLOUDFLARE      │ │   VERCEL               │
-                    │   DNS + SSL       │ │   Frontend Next.js 16  │
+                    │   DNS + SSL       │ │   Frontend Next.js 16.2.4 │
                     │   Modo: Flexivel  │ │   pubsystem.com.br     │
                     │                   │ │   pub-system.vercel.app│
                     │   api.pubsystem   │ │                        │
@@ -120,10 +120,10 @@ O Pub System usa uma arquitetura hibrida 100% gratuita:
 |------|-------|
 | **URL producao** | https://pubsystem.com.br |
 | **URL Vercel** | https://pub-system.vercel.app |
-| **Framework** | Next.js 16.1.6 (App Router + Turbopack) |
+| **Framework** | Next.js 16.2.4 (App Router; Turbopack ativo no `build`, não no `dev`) |
 | **React** | 19.1.0 |
 | **Deploy** | Automatico via Git push para `main` |
-| **Build** | `npm run build` (Turbopack) |
+| **Build** | `next build --turbopack` (script: `npm run build`) |
 | **Node.js** | 20 |
 
 **Variaveis de ambiente (Vercel Dashboard):**

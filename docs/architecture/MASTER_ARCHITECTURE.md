@@ -33,7 +33,7 @@ tenant_id (UUID)
 ```
 Usuário
   └─ Cloudflare (DNS + DDoS + SSL)
-       ├─ pubsystem.com.br ──→ Vercel (Next.js 15 — SSR/CSR)
+       ├─ pubsystem.com.br ──→ Vercel (Next.js 16.2.4 — SSR/CSR)
        └─ api.pubsystem.com.br ──→ Nginx (VM Oracle)
                                        └─ Docker Network: pub-network
                                             ├─ pub-backend (NestJS 11, porta 3000)
@@ -156,7 +156,7 @@ Para toda mudança de schema: criar nova migration.
 
 ---
 
-## 4. Frontend — Next.js 15
+## 4. Frontend — Next.js 16.2.4
 
 ### 4.1 Estrutura de Rotas
 

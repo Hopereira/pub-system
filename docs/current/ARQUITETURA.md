@@ -66,7 +66,7 @@
 ### Frontend
 | Tecnologia | Versão | Uso |
 |-----------|--------|-----|
-| Next.js | 16.2.2 | Framework (App Router + Turbopack) — atualizado CVE-2025-66478 |
+| Next.js | 16.2.4 | Framework (App Router; Turbopack no `build`) — atualizado CVE-2025-66478 |
 | React | 19.1.0 | UI |
 | TypeScript | — | Linguagem |
 | Tailwind CSS | 4 | Estilização |
@@ -315,7 +315,7 @@ Ambos herdam `BaseTenantGateway` — isolamento por room `tenant_{tenantId}`.
 **Fonte:** `frontend/src/app/`, `frontend/src/middleware.ts`
 
 ### Stack
-Next.js 16 (App Router + Turbopack), React 19, Tailwind CSS 4, shadcn/ui, Socket.IO Client, React Hook Form + Zod, Axios.
+Next.js 16.2.4 (App Router; Turbopack ativo no `build`, não no `dev`), React 19.1.0, Tailwind CSS 4, shadcn/ui, Socket.IO Client, React Hook Form + Zod, Axios.
 
 ### Rotas principais
 | Rota | Auth | Descrição |

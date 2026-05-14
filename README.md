@@ -6,7 +6,7 @@ Pedidos em tempo real via WebSocket, isolamento de dados por tenant, Super Admin
 [![CI/CD](https://github.com/Hopereira/pub-system/actions/workflows/ci.yml/badge.svg)](https://github.com/Hopereira/pub-system/actions/workflows/ci.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue)
 ![NestJS](https://img.shields.io/badge/NestJS-11-red)
-![Next.js](https://img.shields.io/badge/Next.js-15-black)
+![Next.js](https://img.shields.io/badge/Next.js-16.2.4-black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue)
 
 ---
@@ -29,7 +29,7 @@ O **Super Admin** gerencia toda a plataforma: provisiona novos tenants, monitora
 
 | Camada | Tecnologia | Hospedagem |
 |--------|-----------|------------|
-| Frontend | Next.js 15, React 19, Tailwind CSS 4, shadcn/ui | Vercel |
+| Frontend | Next.js 16.2.4, React 19.1.0, Tailwind CSS 4, shadcn/ui | Vercel |
 | Backend | NestJS 11, TypeORM, Socket.IO, JWT + Passport | Docker — VM Oracle |
 | Banco de Dados | PostgreSQL 17 | Docker — VM Oracle |
 | Cache / Filas | Redis 7, BullMQ | Docker — VM Oracle |
@@ -128,7 +128,7 @@ pub-system/
 │           ├── migrations/   # 15 migrations oficiais (TypeORM)
 │           └── data-source.ts
 │
-├── frontend/                 # Next.js 15 — App Router
+├── frontend/                 # Next.js 16.2.4 — App Router (Turbopack no build)
 │   └── src/
 │       ├── app/
 │       │   ├── (protected)/  # Dashboard, Super Admin
