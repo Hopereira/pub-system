@@ -102,7 +102,7 @@ withSentryConfig(nextConfig, {
 - ❌ Logging (`enableLogs: false`)
 - ❌ Profiling
 - ❌ Application Metrics
-- ❌ `sendDefaultPii` (`false`)
+- 🔒 Envio de PII desativado (`sendDefaultPii: false`)
 
 ---
 
