@@ -1,0 +1,239 @@
+'use client';
+
+import React, { useEffect, useState, useCallback } from 'react';
+import { useAuth } from '@/context/AuthContext';
+import { useRouter } from 'next/navigation';
+import superAdminBackupService, {
+  BackupCurrentStatus, BackupRecord, BackupValidationEvent, BackupStatus,
+  ScanResult, ValidationResult, BACKUP_STATUS_CONFIG, INTEGRITY_STATUS_CONFIG,
+  RESTORE_TEST_STATUS_CONFIG, IntegrityStatus,
+} from '@/services/superAdminBackupService';
+import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X } from 'lucide-react';
+
+function formatBytes(b: number | null): string {
+  if (!b) return '0 B';
+  const s = ['B','KB','MB','GB']; const i = Math.floor(Math.log(b)/Math.log(1024));
+  return `${(b/Math.pow(1024,i)).toFixed(1)} ${s[i]}`;
+}
+function formatAge(h: number | null): string {
+  if (h===null) return '-';
+  if (h<1) return `${Math.round(h*60)}min`;
+  if (h<24) return `${h.toFixed(1)}h atras`;
+  return `${(h/24).toFixed(1)}d atras`;
+}
+function formatDate(dt: string | null): string { if (!dt) return '-'; return new Date(dt).toLocaleString('pt-BR'); }
+function StatusBadge({ status }: { status: BackupStatus }) {
+  const cfg = BACKUP_STATUS_CONFIG[status] ?? BACKUP_STATUS_CONFIG.unknown;
+  return <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${cfg.className}`}>{cfg.label}</span>;
+}
+function IntegrityBadge({ status }: { status: IntegrityStatus }) {
+  const cfg = INTEGRITY_STATUS_CONFIG[status] ?? INTEGRITY_STATUS_CONFIG.unknown;
+  return <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${cfg.className}`}>{cfg.label}</span>;
+}
+function StatusIcon({ status }: { status: BackupStatus }) {
+  if (status==='ok') return <CheckCircle className="w-5 h-5 text-green-500" />;
+  if (status==='warning') return <AlertTriangle className="w-5 h-5 text-yellow-500" />;
+  if (status==='critical'||status==='unavailable') return <XCircle className="w-5 h-5 text-red-500" />;
+  return <HelpCircle className="w-5 h-5 text-gray-400" />;
+}
+function restoreLabel(s: string): string {
+  return RESTORE_TEST_STATUS_CONFIG[s as keyof typeof RESTORE_TEST_STATUS_CONFIG]?.label ?? s;
+}
+
+export default function BackupsPage() {
+  const { user } = useAuth();
+  const router = useRouter();
+  const [activeTab, setActiveTab] = useState<'status'|'records'|'events'>('status');
+  const [loading, setLoading] = useState(true);
+  const [scanLoading, setScanLoading] = useState(false);
+  const [validateLoading, setValidateLoading] = useState<string|null>(null);
+  const [error, setError] = useState<string|null>(null);
+  const [currentStatus, setCurrentStatus] = useState<BackupCurrentStatus|null>(null);
+  const [records, setRecords] = useState<BackupRecord[]>([]);
+  const [recordsTotal, setRecordsTotal] = useState(0);
+  const [recordsPage, setRecordsPage] = useState(1);
+  const [recordsSearch, setRecordsSearch] = useState('');
+  const [rsf, setRsf] = useState<BackupStatus|''>('');
+  const [selectedRecord, setSelectedRecord] = useState<BackupRecord|null>(null);
+  const [lastValidation, setLastValidation] = useState<ValidationResult|null>(null);
+  const [events, setEvents] = useState<BackupValidationEvent[]>([]);
+  const [eventsTotal, setEventsTotal] = useState(0);
+  const [eventsPage, setEventsPage] = useState(1);
+  const [etf, setEtf] = useState('');
+  const [scanResult, setScanResult] = useState<ScanResult|null>(null);
+
+  useEffect(() => { if (!user||user.cargo!=='SUPER_ADMIN') router.push('/dashboard'); }, [user, router]);
+
+  const loadStatus = useCallback(async () => {
+    try { setCurrentStatus(await superAdminBackupService.getBackupStatus()); }
+    catch { setError('Erro ao carregar status'); }
+  }, []);
+
+  const loadRecords = useCallback(async () => {
+    try {
+      const r = await superAdminBackupService.listBackupRecords({ search: recordsSearch||undefined, status: (rsf as BackupStatus)||undefined, page: recordsPage, limit: 20 });
+      setRecords(r.items); setRecordsTotal(r.total);
+    } catch { setError('Erro ao carregar registros'); }
+  }, [recordsSearch, rsf, recordsPage]);
+
+  const loadEvents = useCallback(async () => {
+    try {
+      const e = await superAdminBackupService.listBackupEvents({ eventType: etf||undefined, page: eventsPage, limit: 20 });
+      setEvents(e.items); setEventsTotal(e.total);
+    } catch { setError('Erro ao carregar eventos'); }
+  }, [etf, eventsPage]);
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setLoading(true); Promise.all([loadStatus(),loadRecords(),loadEvents()]).finally(()=>setLoading(false)); }, []);
+  useEffect(() => { if (activeTab==='records') loadRecords(); }, [activeTab, recordsPage, rsf, loadRecords]);
+  useEffect(() => { if (activeTab==='events') loadEvents(); }, [activeTab, eventsPage, etf, loadEvents]);
+
+  const handleScan = async () => {
+    setScanLoading(true); setScanResult(null); setError(null);
+    try { const r = await superAdminBackupService.scanBackups(); setScanResult(r); await Promise.all([loadStatus(),loadRecords(),loadEvents()]); }
+    catch { setError('Erro ao escanear'); } finally { setScanLoading(false); }
+  };
+
+  const handleValidate = async (rec: BackupRecord) => {
+    setValidateLoading(rec.id); setLastValidation(null); setError(null);
+    try { const r = await superAdminBackupService.validateBackupRecord(rec.id); setLastValidation(r); await loadRecords(); }
+    catch { setError(`Erro ao validar: ${rec.fileName}`); } finally { setValidateLoading(null); }
+  };
+
+  const handleSearch = (e: React.FormEvent) => { e.preventDefault(); setRecordsPage(1); loadRecords(); };
+  if (!user||user.cargo!=='SUPER_ADMIN') return null;
+  const rp = Math.ceil(recordsTotal/20); const ep = Math.ceil(eventsTotal/20);
+
+  return (
+    <div className="p-6 max-w-7xl mx-auto space-y-6">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Database className="w-7 h-7 text-blue-600" />
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Monitor de Backup</h1>
+            <p className="text-sm text-gray-500">Validacao operacional 24/7</p>
+          </div>
+        </div>
+        <button onClick={handleScan} disabled={scanLoading} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 text-sm">
+          <RefreshCw className={`w-4 h-4 ${scanLoading?'animate-spin':''}`} />
+          {scanLoading?'Escaneando...':'Escanear Diretorio'}
+        </button>
+      </div>
+      {error&&(<div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"><XCircle className="w-4 h-4" />{error}<button onClick={()=>setError(null)} className="ml-auto"><X className="w-4 h-4" /></button></div>)}
+      {scanResult&&(<div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm"><p className="font-medium text-blue-800">Scan: {BACKUP_STATUS_CONFIG[scanResult.status]?.label}</p><p className="text-blue-700">{scanResult.scanned} escaneados, {scanResult.created} novos</p></div>)}
+      <div className="border-b border-gray-200">
+        <nav className="flex -mb-px">
+          {(['status','records','events'] as const).map(tab=>(
+            <button key={tab} onClick={()=>setActiveTab(tab)} className={`px-5 py-2.5 text-sm font-medium border-b-2 ${activeTab===tab?'border-blue-600 text-blue-600':'border-transparent text-gray-500'}`}>
+              {tab==='status'?'Status Atual':tab==='records'?'Registros':'Historico'}
+            </button>
+          ))}
+        </nav>
+      </div>
+      {loading?<div className="text-center py-12 text-gray-500">Carregando...</div>:(
+      <>
+        {activeTab==='status'&&currentStatus&&(
+          <div className="space-y-4">
+            <div className={`rounded-xl border-2 p-6 ${currentStatus.status==='ok'?'border-green-200 bg-green-50':currentStatus.status==='warning'?'border-yellow-200 bg-yellow-50':'border-red-200 bg-red-50'}`}>
+              <div className="flex items-center gap-3 mb-4">
+                <StatusIcon status={currentStatus.status} />
+                <div>
+                  <h2 className="text-lg font-semibold">Status: <StatusBadge status={currentStatus.status} /></h2>
+                  <p className="text-xs text-gray-500 mt-0.5">Verificado: {formatDate(currentStatus.checkedAt)} | Max {currentStatus.maxAgeHours}h</p>
+                </div>
+              </div>
+              {currentStatus.warnings.length>0&&(<ul className="space-y-1 mb-4">{currentStatus.warnings.map((w,i)=>(<li key={i} className="flex items-start gap-2 text-sm text-yellow-800"><AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />{w}</li>))}</ul>)}
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-4">
+                {[{l:'Total',v:currentStatus.summary.totalFiles,c:'text-gray-700'},{l:'Validos',v:currentStatus.summary.validFiles,c:'text-green-700'},{l:'Antigos',v:currentStatus.summary.oldFiles,c:'text-yellow-700'},{l:'Vazios',v:currentStatus.summary.emptyFiles,c:'text-orange-700'},{l:'Ilegiveis',v:currentStatus.summary.unreadableFiles,c:'text-red-700'}].map(s=>(
+                  <div key={s.l} className="bg-white rounded-lg p-3 text-center shadow-sm"><div className={`text-2xl font-bold ${s.c}`}>{s.v}</div><div className="text-xs text-gray-500">{s.l}</div></div>
+                ))}
+              </div>
+            </div>
+            {currentStatus.lastBackup&&(
+              <div className="bg-white rounded-xl border border-gray-200 p-5">
+                <h3 className="font-semibold mb-3 flex items-center gap-2"><FileText className="w-4 h-4" />Backup Mais Recente</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                  <div><span className="text-gray-500">Arquivo:</span><span className="ml-2 font-mono text-xs break-all">{currentStatus.lastBackup.fileName}</span></div>
+                  <div><span className="text-gray-500">Tamanho:</span> {formatBytes(currentStatus.lastBackup.fileSizeBytes)}</div>
+                  <div><span className="text-gray-500">Modificado:</span> {formatDate(currentStatus.lastBackup.lastModifiedAt)} ({formatAge(currentStatus.lastBackup.ageHours)})</div>
+                  <div><span className="text-gray-500">Integridade:</span><span className="ml-2"><IntegrityBadge status={currentStatus.lastBackup.integrityStatus} /></span></div>
+                  <div><span className="text-gray-500">Restore Test:</span> {restoreLabel(currentStatus.lastBackup.restoreTestStatus)}</div>
+                  {currentStatus.lastBackup.checksumSha256&&(<div className="md:col-span-2"><span className="text-gray-500">SHA-256:</span><span className="ml-2 font-mono text-xs break-all">{currentStatus.lastBackup.checksumSha256}</span></div>)}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {activeTab==='records'&&(
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-3 items-center">
+              <form onSubmit={handleSearch} className="flex items-center gap-2">
+                <div className="relative"><Search className="w-4 h-4 absolute left-2.5 top-2.5 text-gray-400" /><input type="text" placeholder="Buscar..." value={recordsSearch} onChange={e=>setRecordsSearch(e.target.value)} className="pl-8 pr-3 py-2 border border-gray-300 rounded-lg text-sm w-48" /></div>
+                <button type="submit" className="px-3 py-2 bg-gray-100 rounded-lg text-sm hover:bg-gray-200">Buscar</button>
+              </form>
+              <select value={rsf} onChange={e=>{setRsf(e.target.value as BackupStatus|'');setRecordsPage(1);}} className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white">
+                <option value="">Todos</option><option value="ok">OK</option><option value="warning">Atencao</option><option value="critical">Critico</option><option value="unavailable">Indisponivel</option>
+              </select>
+            </div>
+            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50"><tr>{['Arquivo','Status','Tamanho','Modificado','Integridade','Acoes'].map(h=>(<th key={h} className="text-left px-4 py-3 text-gray-500 font-medium">{h}</th>))}</tr></thead>
+                <tbody className="divide-y divide-gray-100">
+                  {records.length===0?(<tr><td colSpan={6} className="text-center py-8 text-gray-400">Nenhum registro</td></tr>):records.map(rec=>(
+                    <React.Fragment key={rec.id}>
+                      <tr className="hover:bg-gray-50 cursor-pointer" onClick={()=>setSelectedRecord(selectedRecord?.id===rec.id?null:rec)}>
+                        <td className="px-4 py-3"><div className="flex items-center gap-2"><FileText className="w-4 h-4 text-gray-400" /><span className="font-mono text-xs truncate max-w-xs" title={rec.fileName}>{rec.fileName}</span></div></td>
+                        <td className="px-4 py-3"><StatusBadge status={rec.status} /></td>
+                        <td className="px-4 py-3 text-gray-600">{formatBytes(rec.fileSizeBytes)}</td>
+                        <td className="px-4 py-3 text-gray-600"><div>{formatDate(rec.lastModifiedAt)}</div><div className="text-xs text-gray-400">{formatAge(rec.ageHours)}</div></td>
+                        <td className="px-4 py-3"><IntegrityBadge status={rec.integrityStatus} /></td>
+                        <td className="px-4 py-3"><button onClick={e=>{e.stopPropagation();handleValidate(rec);}} disabled={validateLoading===rec.id} className="flex items-center gap-1 px-2 py-1 bg-blue-50 text-blue-700 rounded text-xs hover:bg-blue-100 disabled:opacity-60"><Shield className="w-3 h-3" />{validateLoading===rec.id?'...':'Validar'}</button></td>
+                      </tr>
+                      {selectedRecord?.id===rec.id&&(
+                        <tr className="bg-blue-50/50"><td colSpan={6} className="px-4 py-3 text-xs text-gray-600">
+                          <div className="font-medium mb-1">Detalhes</div>
+                          <div className="grid grid-cols-3 gap-2">
+                            <div>Tipo: {rec.backupType}</div><div>Ext: {rec.extension||'-'}</div><div>Legivel: {rec.isReadable?'Sim':'Nao'}</div>
+                            <div>Vazio: {rec.isEmpty?'Sim':'Nao'}</div><div>Recente: {rec.isRecent?'Sim':'Nao'}</div><div>Restore: {restoreLabel(rec.restoreTestStatus)}</div>
+                          </div>
+                          {rec.checksumSha256&&<div className="mt-1">SHA-256:<span className="font-mono ml-1 text-xs break-all">{rec.checksumSha256}</span></div>}
+                          {lastValidation&&validateLoading===null&&(<div className="mt-2 pt-2 border-t border-blue-100"><div className="font-medium mb-1">Ultima Validacao</div><ul>{lastValidation.details.map((d,i)=><li key={i}>- {d}</li>)}</ul></div>)}
+                        </td></tr>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {rp>1&&(<div className="flex items-center justify-between text-sm text-gray-500"><span>{recordsTotal} registros</span><div className="flex gap-2"><button onClick={()=>setRecordsPage(p=>Math.max(1,p-1))} disabled={recordsPage===1} className="p-1.5 border rounded disabled:opacity-50"><ChevronLeft className="w-4 h-4" /></button><span>{recordsPage}/{rp}</span><button onClick={()=>setRecordsPage(p=>Math.min(rp,p+1))} disabled={recordsPage===rp} className="p-1.5 border rounded disabled:opacity-50"><ChevronRight className="w-4 h-4" /></button></div></div>)}
+          </div>
+        )}
+        {activeTab==='events'&&(
+          <div className="space-y-4">
+            <select value={etf} onChange={e=>{setEtf(e.target.value);setEventsPage(1);}} className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white">
+              <option value="">Todos os tipos</option>
+              {['backup_detected','backup_missing','backup_old','backup_empty','backup_unreadable','backup_integrity_checked','manual_validation','scan_completed','scan_error'].map(t=>(<option key={t} value={t}>{t}</option>))}
+            </select>
+            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50"><tr>{['Tipo','Status','Mensagem','Data'].map(h=>(<th key={h} className="text-left px-4 py-3 text-gray-500 font-medium">{h}</th>))}</tr></thead>
+                <tbody className="divide-y divide-gray-100">
+                  {events.length===0?(<tr><td colSpan={4} className="text-center py-8 text-gray-400">Nenhum evento</td></tr>):events.map(evt=>(
+                    <tr key={evt.id} className="hover:bg-gray-50">
+                      <td className="px-4 py-3"><code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded">{evt.eventType}</code></td>
+                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded text-xs font-medium ${evt.status==='ok'?'bg-green-100 text-green-700':evt.status==='warning'?'bg-yellow-100 text-yellow-700':evt.status==='critical'?'bg-red-100 text-red-700':'bg-gray-100 text-gray-600'}`}>{evt.status}</span></td>
+                      <td className="px-4 py-3 text-gray-600 max-w-xs truncate" title={evt.message??''}>{evt.message??'-'}</td>
+                      <td className="px-4 py-3 text-gray-500"><div className="flex items-center gap-1"><Clock className="w-3 h-3" />{formatDate(evt.createdAt)}</div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {ep>1&&(<div className="flex items-center justify-between text-sm text-gray-500"><span>{eventsTotal} eventos</span><div className="flex gap-2"><button onClick={()=>setEventsPage(p=>Math.max(1,p-1))} disabled={eventsPage===1} className="p-1.5 border rounded disabled:opacity-50"><ChevronLeft className="w-4 h-4" /></button><span>{eventsPage}/{ep}</span><button onClick={()=>setEventsPage(p=>Math.min(ep,p+1))} disabled={eventsPage===ep} className="p-1.5 border rounded disabled:opacity-50"><ChevronRight className="w-4 h-4" /></button></div></div>)}
+          </div>
+        )}
+      </>
+      )}
+    </div>
+  );
+}
