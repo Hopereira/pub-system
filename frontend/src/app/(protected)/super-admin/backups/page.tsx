@@ -5,10 +5,10 @@ import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import superAdminBackupService, {
   BackupCurrentStatus, BackupRecord, BackupValidationEvent, BackupStatus,
-  ScanResult, ValidationResult, BACKUP_STATUS_CONFIG, INTEGRITY_STATUS_CONFIG,
+  ScanResult, ValidationResult, CreateBackupResult, BACKUP_STATUS_CONFIG, INTEGRITY_STATUS_CONFIG,
   RESTORE_TEST_STATUS_CONFIG, IntegrityStatus,
 } from '@/services/superAdminBackupService';
-import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X } from 'lucide-react';
+import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X, Plus, Terminal, Info } from 'lucide-react';
 
 function formatBytes(b: number | null): string {
   if (!b) return '0 B';
@@ -61,6 +61,9 @@ export default function BackupsPage() {
   const [eventsPage, setEventsPage] = useState(1);
   const [etf, setEtf] = useState('');
   const [scanResult, setScanResult] = useState<ScanResult|null>(null);
+  const [createLoading, setCreateLoading] = useState(false);
+  const [createModal, setCreateModal] = useState(false);
+  const [createResult, setCreateResult] = useState<CreateBackupResult|null>(null);
 
   useEffect(() => { if (!user||user.cargo!=='SUPER_ADMIN') router.push('/dashboard'); }, [user, router]);
 
@@ -101,11 +104,38 @@ export default function BackupsPage() {
   };
 
   const handleSearch = (e: React.FormEvent) => { e.preventDefault(); setRecordsPage(1); loadRecords(); };
+
+  const handleCreateBackup = async () => {
+    setCreateModal(false); setCreateLoading(true); setCreateResult(null); setError(null);
+    try {
+      const r = await superAdminBackupService.createBackup();
+      setCreateResult(r);
+      await Promise.all([loadStatus(), loadRecords(), loadEvents()]);
+    } catch (e: any) {
+      setError(e?.response?.data?.message ?? 'Erro ao criar backup');
+    } finally { setCreateLoading(false); }
+  };
   if (!user||user.cargo!=='SUPER_ADMIN') return null;
   const rp = Math.ceil(recordsTotal/20); const ep = Math.ceil(eventsTotal/20);
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
+      {createModal&&(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-xl shadow-xl p-6 max-w-md w-full mx-4">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center"><Plus className="w-5 h-5 text-green-600" /></div>
+              <div><h2 className="font-semibold text-gray-900">Criar Backup Agora</h2><p className="text-xs text-gray-500">pg_dump → .sql.gz comprimido</p></div>
+            </div>
+            <p className="text-sm text-gray-600 mb-2">Isso irá executar <code className="bg-gray-100 px-1 rounded text-xs">pg_dump</code> no banco de dados atual e salvar um arquivo <code className="bg-gray-100 px-1 rounded text-xs">.sql.gz</code> no diretório de backups.</p>
+            <p className="text-sm text-yellow-700 bg-yellow-50 border border-yellow-200 rounded p-2 mb-4">⚠️ A operação pode demorar alguns segundos dependendo do tamanho do banco. Não feche a janela.</p>
+            <div className="flex gap-3 justify-end">
+              <button onClick={()=>setCreateModal(false)} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+              <button onClick={handleCreateBackup} className="px-4 py-2 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700">Criar Backup</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Database className="w-7 h-7 text-blue-600" />
@@ -114,13 +144,33 @@ export default function BackupsPage() {
             <p className="text-sm text-gray-500">Validacao operacional 24/7</p>
           </div>
         </div>
-        <button onClick={handleScan} disabled={scanLoading} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 text-sm">
-          <RefreshCw className={`w-4 h-4 ${scanLoading?'animate-spin':''}`} />
-          {scanLoading?'Escaneando...':'Escanear Diretorio'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={()=>setCreateModal(true)} disabled={createLoading} className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-60 text-sm">
+            <Plus className={`w-4 h-4 ${createLoading?'animate-spin':''}`} />
+            {createLoading?'Criando...':'Criar Backup'}
+          </button>
+          <button onClick={handleScan} disabled={scanLoading} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 text-sm">
+            <RefreshCw className={`w-4 h-4 ${scanLoading?'animate-spin':''}`} />
+            {scanLoading?'Escaneando...':'Escanear Diretorio'}
+          </button>
+        </div>
       </div>
       {error&&(<div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"><XCircle className="w-4 h-4" />{error}<button onClick={()=>setError(null)} className="ml-auto"><X className="w-4 h-4" /></button></div>)}
+      {createResult&&(<div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm flex items-start gap-2"><CheckCircle className="w-4 h-4 text-green-600 flex-shrink-0 mt-0.5" /><div><p className="font-medium text-green-800">Backup criado com sucesso!</p><p className="text-green-700 font-mono text-xs break-all">{createResult.fileName}</p><p className="text-green-600 text-xs">{(createResult.fileSizeBytes/1024).toFixed(1)} KB · {createResult.durationMs}ms</p></div><button onClick={()=>setCreateResult(null)} className="ml-auto"><X className="w-4 h-4 text-green-500" /></button></div>)}
       {scanResult&&(<div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm"><p className="font-medium text-blue-800">Scan: {BACKUP_STATUS_CONFIG[scanResult.status]?.label}</p><p className="text-blue-700">{scanResult.scanned} escaneados, {scanResult.created} novos</p></div>)}
+      <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
+        <div className="flex items-center gap-2 mb-2"><Terminal className="w-4 h-4 text-gray-500" /><span className="font-medium text-sm text-gray-700">Restauração de Backup</span><span className="ml-auto"><Info className="w-4 h-4 text-gray-400" /></span></div>
+        <p className="text-xs text-gray-500 mb-2">A restauração é uma operação crítica e deve ser feita manualmente via SSH na VM Oracle para evitar perda acidental de dados.</p>
+        <div className="bg-gray-900 rounded-lg p-3 font-mono text-xs text-green-400 space-y-1">
+          <div><span className="text-gray-500"># 1. Acesse a VM</span></div>
+          <div>ssh ubuntu@134.65.248.235</div>
+          <div><span className="text-gray-500"># 2. Liste os backups disponíveis</span></div>
+          <div>ls -lh ~/pub-system/backups/</div>
+          <div><span className="text-gray-500"># 3. Restaure (substitua ARQUIVO.sql.gz)</span></div>
+          <div>{'gunzip -c backups/ARQUIVO.sql.gz | docker exec -i pub-postgres psql -U pubuser pubsystem'}</div>
+        </div>
+        <p className="text-xs text-red-600 mt-2">⚠️ Nunca restaure em produção sem antes parar o backend e criar um novo backup do estado atual.</p>
+      </div>
       <div className="border-b border-gray-200">
         <nav className="flex -mb-px">
           {(['status','records','events'] as const).map(tab=>(

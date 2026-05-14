@@ -49,6 +49,27 @@ export class BackupMonitorController {
     }
   }
 
+  // POST /super-admin/backups/create
+  @Post('super-admin/backups/create')
+  async createBackup(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+
+    this.auditService.log({
+      action: AuditAction.BACKUP_CREATED,
+      entityName: 'BackupMonitor',
+      entityId: 'global',
+      actorId: user?.sub ?? user?.id,
+      funcionarioEmail: user?.email,
+      description: `Backup manual solicitado por ${user?.email}`,
+    }).catch(() => {});
+
+    try {
+      return await this.backupService.createBackup();
+    } catch (e) {
+      throw new BadRequestException(`Backup falhou: ${(e as Error).message}`);
+    }
+  }
+
   // POST /super-admin/backups/scan
   @Post('super-admin/backups/scan')
   async scan(@CurrentUser() user: any) {

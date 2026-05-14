@@ -100,6 +100,12 @@ export interface ScanResult {
   status: BackupStatus;
 }
 
+export interface CreateBackupResult {
+  fileName: string;
+  fileSizeBytes: number;
+  durationMs: number;
+}
+
 export interface ValidationResult {
   integrityStatus: IntegrityStatus;
   checksumSha256: string | null;
@@ -156,6 +162,11 @@ const superAdminBackupService = {
 
   async getBackupRecord(id: string): Promise<BackupRecord> {
     const { data } = await api.get(`/super-admin/backups/records/${id}`);
+    return data;
+  },
+
+  async createBackup(): Promise<CreateBackupResult> {
+    const { data } = await api.post('/super-admin/backups/create');
     return data;
   },
 

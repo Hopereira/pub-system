@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as zlib from 'zlib';
+import { execFile } from 'child_process';
 import { BackupRecord, BackupStatus, IntegrityStatus } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
 import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backups-query.dto';
@@ -321,6 +322,71 @@ export class BackupMonitorService {
 
     const currentStatus = await this.getCurrentStatus();
     return { scanned, created, updated, skipped, status: currentStatus.status };
+  }
+
+  // ─── createBackup ─────────────────────────────────────────────────────────
+
+  async createBackup(): Promise<{ fileName: string; fileSizeBytes: number; durationMs: number }> {
+    if (!fs.existsSync(this.backupDir)) {
+      fs.mkdirSync(this.backupDir, { recursive: true });
+      this.logger.log(`Diretório de backup criado: ${this.backupDir}`);
+    }
+
+    const host     = process.env.DB_HOST     || 'localhost';
+    const port     = process.env.DB_PORT     || '5432';
+    const user     = process.env.DB_USER     || 'pubuser';
+    const password = process.env.DB_PASSWORD || '';
+    const database = process.env.DB_DATABASE || 'pubsystem';
+
+    if (!password) throw new Error('DB_PASSWORD não configurado');
+
+    const ts       = new Date().toISOString().replace(/[:.]/g, '-');
+    const fileName = `backup_${database}_${ts}.sql.gz`;
+    const filePath = path.join(this.backupDir, fileName);
+
+    const startMs = Date.now();
+
+    await new Promise<void>((resolve, reject) => {
+      const env = { ...process.env, PGPASSWORD: password };
+
+      const pgDump = execFile(
+        'pg_dump',
+        ['-h', host, '-p', port, '-U', user, '-d', database, '--no-password', '-Fp'],
+        { env, maxBuffer: 512 * 1024 * 1024 },
+        (err) => { if (err) reject(new Error(`pg_dump falhou: ${err.message}`)); },
+      );
+
+      const gzip   = zlib.createGzip({ level: 6 });
+      const output = fs.createWriteStream(filePath);
+
+      pgDump.stdout!.pipe(gzip).pipe(output);
+
+      output.on('finish', resolve);
+      output.on('error', (e) => reject(new Error(`Erro ao escrever backup: ${e.message}`)));
+      pgDump.stderr!.on('data', (d: Buffer) => {
+        const msg = d.toString().trim();
+        if (msg) this.logger.warn(`pg_dump stderr: ${msg}`);
+      });
+    });
+
+    let fileSizeBytes = 0;
+    try {
+      fileSizeBytes = fs.statSync(filePath).size;
+    } catch { /* ignore */ }
+
+    const durationMs = Date.now() - startMs;
+
+    await this.recordValidationEvent({
+      eventType: 'backup_created',
+      status: 'ok',
+      message: `Backup criado manualmente: ${fileName} (${(fileSizeBytes / 1024).toFixed(1)} KB em ${durationMs}ms)`,
+      details: { fileName, fileSizeBytes, durationMs },
+    });
+
+    await this.scanBackupDirectory();
+
+    this.logger.log(`Backup criado: ${fileName} (${fileSizeBytes} bytes, ${durationMs}ms)`);
+    return { fileName, fileSizeBytes, durationMs };
   }
 
   // ─── validateBackupFile ───────────────────────────────────────────────────
