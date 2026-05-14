@@ -81,6 +81,8 @@ secrets.yml
 *.dump
 *.bak
 backups/
+# Exceção: rotas Next.js frontend não são backups de banco
+!frontend/src/**/backups/
 
 # Temporários
 *.tmp
