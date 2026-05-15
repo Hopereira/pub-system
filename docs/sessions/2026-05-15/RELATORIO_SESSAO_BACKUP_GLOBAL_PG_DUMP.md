@@ -139,12 +139,31 @@ find ~/pub-system/backups -type f -size 0 -name "*.sql.gz" -delete
 
 ---
 
+## Validação pós-deploy em produção — 2026-05-15T14:17 UTC
+
+Deploy via CI/CD (commit `8cdfc74`) concluído com **success**. Validação executada diretamente na Oracle VM `134.65.248.235`:
+
+| Verificação | Resultado |
+|-------------|-----------|
+| `pg_dump --version` | `pg_dump (PostgreSQL) 18.4` ✅ |
+| Volume `/backups` gravável | `BACKUPS_WRITABLE` ✅ |
+| 3 arquivos vazios de falhas anteriores removidos | ✅ |
+| `POST /super-admin/backups/scan` | `{"scanned":0,"created":0,"updated":0,"skipped":0,"status":"critical"}` ✅ |
+| `POST /super-admin/backups/create` | **201** — `backup_pubsystem_2026-05-15T14-17-11-760Z.sql.gz` (87.341 bytes = 86K) ✅ |
+| `GET /super-admin/backups/status` | `"status":"ok"` ✅ |
+| `isEmpty: false` / `isRecent: true` / `isReadable: true` | ✅ |
+| `totalFiles:1` / `validFiles:1` / `emptyFiles:0` | ✅ |
+
+**Conclusão: `spawn pg_dump ENOENT` eliminado. Backup global funcional em produção.**
+
+---
+
 ## Estado final
 
 | Item | Status |
 |------|--------|
-| `pg_dump` disponível no container | ✅ (após deploy) |
-| `spawn pg_dump ENOENT` eliminado | ✅ |
+| `pg_dump` disponível no container | ✅ CONFIRMADO em produção |
+| `spawn pg_dump ENOENT` eliminado | ✅ CONFIRMADO em produção |
 | Arquivo parcial removido em falha | ✅ |
 | Arquivo vazio não registrado como sucesso | ✅ |
 | Erro estruturado com código legível | ✅ |
