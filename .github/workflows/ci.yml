@@ -267,6 +267,7 @@ jobs:
           SENTRY_ENABLED: "true"
           SENTRY_ENVIRONMENT: "production"
           SENTRY_TRACES_SAMPLE_RATE: "0"
+          SENTRY_TEST_ENDPOINT_ENABLED: ${{ secrets.SENTRY_TEST_ENDPOINT_ENABLED }}
         run: |
           echo "🚀 Deploying backend to staging..."
           mkdir -p ~/.ssh
@@ -316,7 +317,7 @@ jobs:
             [ -n '$SENTRY_ENABLED' ] && set_env SENTRY_ENABLED '$SENTRY_ENABLED'
             set_env SENTRY_ENVIRONMENT '$SENTRY_ENVIRONMENT'
             set_env SENTRY_TRACES_SAMPLE_RATE '$SENTRY_TRACES_SAMPLE_RATE'
-            set_env SENTRY_TEST_ENDPOINT_ENABLED 'false'
+            [ -n '$SENTRY_TEST_ENDPOINT_ENABLED' ] && set_env SENTRY_TEST_ENDPOINT_ENABLED '$SENTRY_TEST_ENDPOINT_ENABLED'
             echo '✅ Variáveis de email, Cloudflare e Sentry atualizadas no .env'
           "
 
