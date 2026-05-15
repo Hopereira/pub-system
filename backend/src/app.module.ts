@@ -49,6 +49,7 @@ import { ClientErrorsModule } from './modulos/client-errors/client-errors.module
 import { TenantTimelineModule } from './modulos/tenant-timeline/tenant-timeline.module';
 import { IncidentsModule } from './modulos/incidents/incidents.module';
 import { BackupMonitorModule } from './modulos/backup-monitor/backup-monitor.module';
+import { SentryTestModule } from './modulos/sentry-test/sentry-test.module';
 
 @Module({
   imports: [
@@ -136,8 +137,12 @@ import { BackupMonitorModule } from './modulos/backup-monitor/backup-monitor.mod
         SOCKET_IO_REDIS_ENABLED: Joi.string().valid('true', 'false').default('false'),
 
         // Sentry (opcional - error tracking)
+        SENTRY_ENABLED: Joi.string().valid('true', 'false').default('false'),
         SENTRY_DSN: Joi.string().uri().optional(),
-        SENTRY_TRACES_SAMPLE_RATE: Joi.number().min(0).max(1).default(0.1),
+        SENTRY_ENVIRONMENT: Joi.string().optional(),
+        SENTRY_RELEASE: Joi.string().optional(),
+        SENTRY_TRACES_SAMPLE_RATE: Joi.number().min(0).max(1).default(0),
+        SENTRY_TEST_ENDPOINT_ENABLED: Joi.string().valid('true', 'false').default('false'),
 
         // Slow query monitoring
         SLOW_QUERY_THRESHOLD_MS: Joi.number().default(200),
@@ -258,6 +263,7 @@ import { BackupMonitorModule } from './modulos/backup-monitor/backup-monitor.mod
     TenantTimelineModule, // 📅 Timeline operacional por tenant
     IncidentsModule, // 🚨 Painel de Incidentes e Alertas 24/7
     BackupMonitorModule, // 💾 Backup com Validação Operacional
+    SentryTestModule, // 🧪 Teste Sentry backend (remover após validação)
   ],
   controllers: [],
   providers: [

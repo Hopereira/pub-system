@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { LoggerService } from '../common/logger/logger.service';
+import { SentryService } from '../common/monitoring/sentry.service';
 import { BackupMonitorService } from '../modulos/backup-monitor/backup-monitor.service';
 import { IncidentsService } from '../modulos/incidents/incidents.service';
 import * as fs from 'fs';
@@ -15,6 +16,7 @@ export class BackupCheckJob {
     private readonly logger: LoggerService,
     @Optional() private readonly backupMonitorService?: BackupMonitorService,
     @Optional() private readonly incidentsService?: IncidentsService,
+    @Optional() private readonly sentryService?: SentryService,
   ) {
     this.backupDir = process.env.BACKUP_DIR || path.join(__dirname, '../../..', 'backups');
     this.maxAgeHours = parseInt(process.env.BACKUP_MAX_AGE_HOURS || '24', 10);
@@ -91,6 +93,7 @@ export class BackupCheckJob {
       );
     } catch (error) {
       this.logger.critical('Erro ao verificar backups', error as Error, 'BackupCheckJob');
+      this.sentryService?.captureJobException(error as Error, 'BackupCheckJob');
     }
   }
 
