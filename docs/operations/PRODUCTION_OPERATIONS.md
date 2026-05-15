@@ -87,6 +87,37 @@ ls -lh ~/pub-system/backups/
 # BACKUP_DIR=/backups deve estar configurado no .env (mapeado para ~/pub-system/backups)
 ```
 
+### Requisito: pg_dump no container backend
+
+O backup global do Super Admin executa `pg_dump` dentro do `pub-backend`.
+A imagem deve ter `postgresql-client` instalado (`Dockerfile.micro` / `Dockerfile.prod`).
+
+```bash
+# Verificar após cada deploy
+docker exec -it pub-backend sh -lc "pg_dump --version"
+# Esperado: pg_dump (PostgreSQL) 17.x
+
+docker exec -it pub-backend sh -lc "test -w /backups && echo BACKUPS_WRITABLE"
+# Esperado: BACKUPS_WRITABLE
+
+docker exec -it pub-backend sh -lc "ls -lh /backups"
+```
+
+Se `pg_dump --version` falhar: a imagem não tem `postgresql-client`. Corrigir `Dockerfile.micro` e fazer novo deploy via CI/CD.
+
+### Limpar arquivos vazios de falhas anteriores
+
+```bash
+# Inspecionar antes de deletar
+find ~/pub-system/backups -type f -size 0 -name "*.sql.gz" -print
+
+# Deletar se confirmado que são falhas (após pg_dump funcionar)
+find ~/pub-system/backups -type f -size 0 -name "*.sql.gz" -delete
+
+# Rodar scan para atualizar registros
+# POST /super-admin/backups/scan  (ou botão "Escanear Diretório" na tela)
+```
+
 ### Cron de backup (verificar)
 
 ```bash

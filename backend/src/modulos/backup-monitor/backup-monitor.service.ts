@@ -370,6 +370,9 @@ export class BackupMonitorService {
       });
     }
 
+    // Verify pg_dump binary exists before creating file
+    await this.assertPgDumpAvailable();
+
     const host     = process.env.DB_HOST     || 'localhost';
     const port     = process.env.DB_PORT     || '5432';
     const user     = process.env.DB_USER     || 'pubuser';
@@ -384,33 +387,63 @@ export class BackupMonitorService {
 
     const startMs = Date.now();
 
-    await new Promise<void>((resolve, reject) => {
-      const env = { ...process.env, PGPASSWORD: password };
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const env = { ...process.env, PGPASSWORD: password };
 
-      const pgDump = execFile(
-        'pg_dump',
-        ['-h', host, '-p', port, '-U', user, '-d', database, '--no-password', '-Fp'],
-        { env, maxBuffer: 512 * 1024 * 1024 },
-        (err) => { if (err) reject(new Error(`pg_dump falhou: ${err.message}`)); },
-      );
+        const pgDump = execFile(
+          'pg_dump',
+          ['-h', host, '-p', port, '-U', user, '-d', database, '--no-password', '-Fp'],
+          { env, maxBuffer: 512 * 1024 * 1024 },
+          (err) => { if (err) reject(new Error(`pg_dump falhou: ${err.message}`)); },
+        );
 
-      const gzip   = zlib.createGzip({ level: 6 });
-      const output = fs.createWriteStream(filePath);
+        const gzip   = zlib.createGzip({ level: 6 });
+        const output = fs.createWriteStream(filePath);
 
-      pgDump.stdout!.pipe(gzip).pipe(output);
+        pgDump.stdout!.pipe(gzip).pipe(output);
 
-      output.on('finish', resolve);
-      output.on('error', (e) => reject(new Error(`Erro ao escrever backup: ${e.message}`)));
-      pgDump.stderr!.on('data', (d: Buffer) => {
-        const msg = d.toString().trim();
-        if (msg) this.logger.warn(`pg_dump stderr: ${msg}`);
+        output.on('finish', resolve);
+        output.on('error', (e) => reject(new Error(`Erro ao escrever backup: ${e.message}`)));
+        pgDump.stderr!.on('data', (d: Buffer) => {
+          const msg = d.toString().trim();
+          if (msg) this.logger.warn(`pg_dump stderr: ${msg}`);
+        });
       });
-    });
+    } catch (err) {
+      this.safeUnlink(filePath);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      await this.recordValidationEvent({
+        eventType: 'backup_failed',
+        status: 'critical',
+        message: `Backup falhou: ${errMsg}`,
+        details: { fileName, error: errMsg },
+      });
+      throw new BadRequestException({
+        message: `Backup falhou: ${errMsg}`,
+        code: 'BACKUP_FAILED',
+      });
+    }
 
+    // Validate final file size — do not register as success if empty
     let fileSizeBytes = 0;
     try {
       fileSizeBytes = fs.statSync(filePath).size;
     } catch { /* ignore */ }
+
+    if (fileSizeBytes === 0) {
+      this.safeUnlink(filePath);
+      await this.recordValidationEvent({
+        eventType: 'backup_failed',
+        status: 'critical',
+        message: `Backup gerou arquivo vazio: ${fileName}`,
+        details: { fileName, fileSizeBytes: 0 },
+      });
+      throw new BadRequestException({
+        message: 'Backup gerou arquivo vazio. Verifique as credenciais do banco e a conectividade entre os containers.',
+        code: 'BACKUP_EMPTY_FILE',
+      });
+    }
 
     const durationMs = Date.now() - startMs;
 
@@ -617,6 +650,37 @@ export class BackupMonitorService {
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
+
+  private async assertPgDumpAvailable(): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      execFile('pg_dump', ['--version'], (error, stdout) => {
+        if (error) {
+          reject(
+            new BadRequestException({
+              message:
+                'pg_dump não encontrado no container backend. Instale postgresql-client na imagem Docker e faça novo deploy.',
+              code: 'PG_DUMP_NOT_FOUND',
+              details: error.message,
+            }),
+          );
+          return;
+        }
+        this.logger.log(`pg_dump disponível: ${stdout?.trim()}`);
+        resolve();
+      });
+    });
+  }
+
+  private safeUnlink(filePath: string): void {
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        this.logger.warn(`Backup parcial removido: ${filePath}`);
+      }
+    } catch (error) {
+      this.logger.warn(`Falha ao remover backup parcial: ${filePath}`, error);
+    }
+  }
 
   isAllowedExtension(fileName: string): boolean {
     return fileName.endsWith('.sql') || fileName.endsWith('.sql.gz') || fileName.endsWith('.dump');

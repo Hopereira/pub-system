@@ -24,7 +24,8 @@ RUN npm prune --production --force
 FROM node:20-alpine AS production
 
 # Instalar apenas o necessário
-RUN apk add --no-cache wget
+# postgresql-client: fornece pg_dump para backup global do Super Admin
+RUN apk add --no-cache wget postgresql-client
 
 WORKDIR /app
 

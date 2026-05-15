@@ -33,6 +33,9 @@ LABEL description="Backend API - NestJS"
 LABEL version="1.0.0"
 
 # Adiciona usuário não-root para segurança
+# postgresql-client: fornece pg_dump para backup global do Super Admin
+RUN apk add --no-cache wget postgresql-client
+
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S nestjs -u 1001
 

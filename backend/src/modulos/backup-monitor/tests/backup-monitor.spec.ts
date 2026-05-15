@@ -4,12 +4,15 @@ import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as childProcess from 'child_process';
 import { BackupMonitorService } from '../backup-monitor.service';
 import { BackupRecord } from '../entities/backup-record.entity';
 import { BackupValidationEvent } from '../entities/backup-validation-event.entity';
 
 jest.mock('fs');
+jest.mock('child_process');
 const mockFs = fs as jest.Mocked<typeof fs>;
+const mockChildProcess = childProcess as jest.Mocked<typeof childProcess>;
 
 const makeRepo = () => ({
   findOne: jest.fn(),
@@ -227,6 +230,104 @@ describe('BackupMonitorService', () => {
     } catch (e: any) {
       expect(e.response?.code).toBe('BACKUP_DIR_NOT_WRITABLE');
     }
+  });
+
+  it('createBackup throws PG_DUMP_NOT_FOUND when pg_dump binary is missing', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.writeFileSync.mockReturnValue(undefined);
+    mockFs.unlinkSync.mockReturnValue(undefined);
+    // Simulate pg_dump --version failing (ENOENT)
+    mockChildProcess.execFile.mockImplementation((_cmd: any, _args: any, cb?: any) => {
+      const callback = typeof _args === 'function' ? _args : cb;
+      if (typeof callback === 'function') {
+        callback(new Error('spawn pg_dump ENOENT'), '', '');
+      }
+      return {} as any;
+    });
+    await expect(service.createBackup()).rejects.toThrow(BadRequestException);
+    try {
+      await service.createBackup();
+    } catch (e: any) {
+      expect(e.response?.code).toBe('PG_DUMP_NOT_FOUND');
+      expect(e.response?.message).toContain('pg_dump');
+    }
+  });
+
+  it('createBackup removes partial file and throws BACKUP_FAILED when pg_dump errors mid-stream', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.writeFileSync.mockReturnValue(undefined);
+    mockFs.unlinkSync.mockReturnValue(undefined);
+    // Mock execFile: --version succeeds; real dump call fails
+    mockChildProcess.execFile.mockImplementation((_cmd: any, args: any, optsOrCb?: any, cb?: any) => {
+      const isVersionCheck = Array.isArray(args) && args[0] === '--version';
+      if (isVersionCheck) {
+        const callback = typeof optsOrCb === 'function' ? optsOrCb : cb;
+        if (typeof callback === 'function') callback(null, 'pg_dump (PostgreSQL) 17.0', '');
+        return {} as any;
+      }
+      // Real pg_dump call: fire callback with error
+      const callback = typeof optsOrCb === 'function' ? optsOrCb : cb;
+      const fakeProc: any = {
+        stdout: { pipe: jest.fn().mockReturnThis() },
+        stderr: { on: jest.fn() },
+      };
+      if (typeof callback === 'function') {
+        setImmediate(() => callback(new Error('pg_dump falhou: authentication failed'), '', ''));
+      }
+      return fakeProc;
+    });
+    process.env.DB_PASSWORD = 'test';
+    try {
+      await service.createBackup();
+      fail('should have thrown');
+    } catch (e: any) {
+      expect(e).toBeInstanceOf(BadRequestException);
+      expect(e.response?.code).toBe('BACKUP_FAILED');
+    }
+    delete process.env.DB_PASSWORD;
+  });
+
+  it('createBackup throws BACKUP_EMPTY_FILE and removes file when output is 0 bytes', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.writeFileSync.mockReturnValue(undefined);
+    mockFs.unlinkSync.mockReturnValue(undefined);
+    // Mock execFile: --version succeeds; real dump call succeeds but produces empty file
+    mockChildProcess.execFile.mockImplementation((_cmd: any, args: any, optsOrCb?: any, cb?: any) => {
+      const isVersionCheck = Array.isArray(args) && args[0] === '--version';
+      if (isVersionCheck) {
+        const callback = typeof optsOrCb === 'function' ? optsOrCb : cb;
+        if (typeof callback === 'function') callback(null, 'pg_dump (PostgreSQL) 17.0', '');
+        return {} as any;
+      }
+      // Real pg_dump call: returns a fake process, no error — output stream will fire 'finish'
+      const fakeProc: any = {
+        stdout: { pipe: jest.fn().mockReturnThis() },
+        stderr: { on: jest.fn() },
+      };
+      return fakeProc;
+    });
+    // WriteStream fires 'finish' immediately (simulating empty write)
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const EventEmitter = require('events');
+    const fakeStream = new EventEmitter();
+    const originalOn = fakeStream.on.bind(fakeStream);
+    fakeStream.on = jest.fn((event: string, handler: any) => {
+      if (event === 'finish') setImmediate(handler);
+      return originalOn(event, handler);
+    });
+    mockFs.createWriteStream.mockReturnValue(fakeStream as any);
+    // File stat returns 0 bytes
+    mockFs.statSync.mockReturnValue({ size: 0, mtime: new Date() } as any);
+    process.env.DB_PASSWORD = 'test';
+    try {
+      await service.createBackup();
+      fail('should have thrown');
+    } catch (e: any) {
+      expect(e).toBeInstanceOf(BadRequestException);
+      expect(e.response?.code).toBe('BACKUP_EMPTY_FILE');
+    }
+    expect(mockFs.unlinkSync).toHaveBeenCalled();
+    delete process.env.DB_PASSWORD;
   });
 
   // ─── validateBackupFile ───────────────────────────────────────────────────
