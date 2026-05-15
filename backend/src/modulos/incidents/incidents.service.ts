@@ -47,8 +47,8 @@ export class IncidentsService {
       .createQueryBuilder('i')
       .leftJoinAndSelect('i.affectedTenants', 'at')
       .orderBy('i.detected_at', 'DESC')
-      .skip(skip)
-      .take(limit);
+      .offset(skip)
+      .limit(limit);
 
     if (query.status) qb.andWhere('i.status = :status', { status: query.status });
     if (query.severity) qb.andWhere('i.severity = :severity', { severity: query.severity });

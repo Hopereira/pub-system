@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -61,6 +62,15 @@ describe('BackupMonitorService', () => {
   afterEach(() => jest.clearAllMocks());
 
   // ─── getCurrentStatus ────────────────────────────────────────────────────
+
+  it('returns unavailable with message when BACKUP_DIR is not configured (empty string)', async () => {
+    (service as any).backupDir = '';
+    const result = await service.getCurrentStatus();
+    expect(result.status).toBe('unavailable');
+    expect(result.lastBackup).toBeNull();
+    expect(result.warnings[0]).toContain('BACKUP_DIR não configurado');
+    expect(result.backupDir).toBe('');
+  });
 
   it('returns unavailable if BACKUP_DIR does not exist', async () => {
     mockFs.existsSync.mockReturnValue(false);
@@ -183,6 +193,40 @@ describe('BackupMonitorService', () => {
     const result = await service.scanBackupDirectory();
     expect(result.status).toBe('unavailable');
     expect(result.scanned).toBe(0);
+  });
+
+  // ─── createBackup ─────────────────────────────────────────────────────────
+
+  it('createBackup throws BACKUP_DIR_NOT_CONFIGURED when backupDir is empty', async () => {
+    (service as any).backupDir = '';
+    await expect(service.createBackup()).rejects.toThrow(BadRequestException);
+    try {
+      await service.createBackup();
+    } catch (e: any) {
+      expect(e.response?.code).toBe('BACKUP_DIR_NOT_CONFIGURED');
+    }
+  });
+
+  it('createBackup throws BACKUP_DIR_NOT_FOUND when dir does not exist', async () => {
+    mockFs.existsSync.mockReturnValue(false);
+    await expect(service.createBackup()).rejects.toThrow(BadRequestException);
+    try {
+      await service.createBackup();
+    } catch (e: any) {
+      expect(e.response?.code).toBe('BACKUP_DIR_NOT_FOUND');
+    }
+  });
+
+  it('createBackup throws BACKUP_DIR_NOT_WRITABLE when dir not writable', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.writeFileSync.mockImplementation(() => { throw new Error('EACCES: permission denied'); });
+    eventRepo.save.mockResolvedValue({ id: 'ev-perm', eventType: 'backup_permission_error', status: 'critical' });
+    await expect(service.createBackup()).rejects.toThrow(BadRequestException);
+    try {
+      await service.createBackup();
+    } catch (e: any) {
+      expect(e.response?.code).toBe('BACKUP_DIR_NOT_WRITABLE');
+    }
   });
 
   // ─── validateBackupFile ───────────────────────────────────────────────────

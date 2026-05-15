@@ -318,7 +318,12 @@ jobs:
             set_env SENTRY_ENVIRONMENT '$SENTRY_ENVIRONMENT'
             set_env SENTRY_TRACES_SAMPLE_RATE '$SENTRY_TRACES_SAMPLE_RATE'
             [ -n '$SENTRY_TEST_ENDPOINT_ENABLED' ] && set_env SENTRY_TEST_ENDPOINT_ENABLED '$SENTRY_TEST_ENDPOINT_ENABLED'
-            echo '✅ Variáveis de email, Cloudflare e Sentry atualizadas no .env'
+            set_env BACKUP_DIR '/backups'
+            echo '✅ Variáveis de email, Cloudflare, Sentry e Backup atualizadas no .env'
+            sudo mkdir -p /opt/pub-system/backups
+            sudo chown -R 1001:1001 /opt/pub-system/backups
+            sudo chmod 750 /opt/pub-system/backups
+            echo '✅ Diretório /opt/pub-system/backups criado com permissões uid=1001'
           "
 
           # Enviar imagem via scp (mais robusto que pipe SSH para arquivos grandes)
@@ -346,6 +351,8 @@ jobs:
                -e DB_PASSWORD=\${POSTGRES_PASSWORD} \
                -e DB_DATABASE=\${POSTGRES_DB:-pubsystem} \
                -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
+               -v /opt/pub-system/backups:/backups \
+               -e BACKUP_DIR=/backups \
                --restart unless-stopped \
                pub-backend:latest && \
              echo '✅ Backend reiniciado'"

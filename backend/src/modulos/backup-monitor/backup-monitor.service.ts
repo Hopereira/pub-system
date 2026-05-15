@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import * as fs from 'fs';
@@ -55,7 +55,7 @@ export class BackupMonitorService {
     private readonly eventRepo: Repository<BackupValidationEvent>,
     private readonly dataSource: DataSource,
   ) {
-    this.backupDir = process.env.BACKUP_DIR || path.join(process.cwd(), 'backups');
+    this.backupDir = process.env.BACKUP_DIR || '';
     this.maxAgeHours = parseInt(process.env.BACKUP_MAX_AGE_HOURS || '24', 10);
   }
 
@@ -64,6 +64,18 @@ export class BackupMonitorService {
   async getCurrentStatus(): Promise<BackupCurrentStatus> {
     const checkedAt = new Date().toISOString();
     const warnings: string[] = [];
+
+    if (!this.backupDir) {
+      return {
+        status: 'unavailable',
+        checkedAt,
+        backupDir: '',
+        maxAgeHours: this.maxAgeHours,
+        lastBackup: null,
+        summary: { totalFiles: 0, validFiles: 0, oldFiles: 0, emptyFiles: 0, unreadableFiles: 0 },
+        warnings: ['BACKUP_DIR não configurado. Configure a variável de ambiente BACKUP_DIR.'],
+      };
+    }
 
     if (!fs.existsSync(this.backupDir)) {
       await this.recordValidationEvent({
@@ -327,9 +339,35 @@ export class BackupMonitorService {
   // ─── createBackup ─────────────────────────────────────────────────────────
 
   async createBackup(): Promise<{ fileName: string; fileSizeBytes: number; durationMs: number }> {
+    if (!this.backupDir) {
+      throw new BadRequestException({
+        message: 'Backup directory is not configured. Set BACKUP_DIR environment variable pointing to a writable persistent volume.',
+        code: 'BACKUP_DIR_NOT_CONFIGURED',
+      });
+    }
+
     if (!fs.existsSync(this.backupDir)) {
-      fs.mkdirSync(this.backupDir, { recursive: true });
-      this.logger.log(`Diretório de backup criado: ${this.backupDir}`);
+      throw new BadRequestException({
+        message: 'Backup directory does not exist. Create it and ensure it is writable by the container process.',
+        code: 'BACKUP_DIR_NOT_FOUND',
+      });
+    }
+
+    // Verify write permission before attempting backup
+    try {
+      const testFile = path.join(this.backupDir, '.write_test');
+      fs.writeFileSync(testFile, '');
+      fs.unlinkSync(testFile);
+    } catch {
+      await this.recordValidationEvent({
+        eventType: 'backup_permission_error',
+        status: 'critical',
+        message: `BACKUP_DIR sem permissão de escrita: ${this.backupDir}`,
+      });
+      throw new BadRequestException({
+        message: 'Backup directory is not writable. Configure BACKUP_DIR with a writable persistent volume.',
+        code: 'BACKUP_DIR_NOT_WRITABLE',
+      });
     }
 
     const host     = process.env.DB_HOST     || 'localhost';

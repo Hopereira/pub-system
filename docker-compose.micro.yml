@@ -77,10 +77,13 @@ services:
       - CLOUDFLARE_ZONE_ID=${CLOUDFLARE_ZONE_ID:-}
       - CLOUDFLARE_BASE_DOMAIN=${CLOUDFLARE_BASE_DOMAIN:-pubsystem.com.br}
       - CLOUDFLARE_TARGET_IP=${CLOUDFLARE_TARGET_IP}
+      - BACKUP_DIR=/backups
+      - BACKUP_MAX_AGE_HOURS=${BACKUP_MAX_AGE_HOURS:-24}
     env_file:
       - ./.env
     volumes:
       - ./gcs-credentials.json:/app/gcs-credentials.json:ro
+      - pub_backups:/backups
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
@@ -125,6 +128,12 @@ services:
 volumes:
   infra_postgres_data:
     external: true
+  pub_backups:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /opt/pub-system/backups
 
 networks:
   pub-network:

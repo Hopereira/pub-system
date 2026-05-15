@@ -1,6 +1,6 @@
 import {
   Controller, Get, Post, Param, Query, UseGuards,
-  ForbiddenException, BadRequestException, NotFoundException,
+  ForbiddenException, BadRequestException, NotFoundException, HttpException,
 } from '@nestjs/common';
 import { BackupMonitorService } from './backup-monitor.service';
 import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backups-query.dto';
@@ -66,6 +66,7 @@ export class BackupMonitorController {
     try {
       return await this.backupService.createBackup();
     } catch (e) {
+      if (e instanceof HttpException) throw e;
       throw new BadRequestException(`Backup falhou: ${(e as Error).message}`);
     }
   }

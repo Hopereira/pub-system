@@ -130,10 +130,10 @@ export class AuditLog extends TenantAwareEntity {
   @Column({ type: 'text', nullable: true })
   reason: string;
 
-  @Column({ type: 'varchar', length: 255, nullable: true })
+  @Column({ type: 'varchar', length: 255, nullable: true, name: 'actor_id' })
   actorId: string;
 
-  @Column({ type: 'varchar', length: 128, nullable: true })
+  @Column({ type: 'varchar', length: 128, nullable: true, name: 'request_id' })
   requestId: string;
 
   @Column({ type: 'varchar', length: 32, nullable: true, default: 'info' })

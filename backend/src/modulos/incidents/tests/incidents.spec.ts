@@ -69,8 +69,8 @@ const makeRepo = () => ({
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
-    skip: jest.fn().mockReturnThis(),
-    take: jest.fn().mockReturnThis(),
+    offset: jest.fn().mockReturnThis(),
+    limit: jest.fn().mockReturnThis(),
     leftJoinAndSelect: jest.fn().mockReturnThis(),
     getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
     getOne: jest.fn().mockResolvedValue(null),
@@ -146,6 +146,13 @@ describe('IncidentsService', () => {
       incidentRepo.createQueryBuilder().getManyAndCount.mockResolvedValue([[], 0]);
       const result = await service.findAll({ page: 1, limit: 999 });
       expect(result.limit).toBe(100);
+    });
+
+    it('uses offset/limit (not skip/take) for pagination', async () => {
+      incidentRepo.createQueryBuilder().getManyAndCount.mockResolvedValue([[], 0]);
+      await service.findAll({ page: 2, limit: 20 });
+      expect(incidentRepo.createQueryBuilder().offset).toHaveBeenCalledWith(20);
+      expect(incidentRepo.createQueryBuilder().limit).toHaveBeenCalledWith(20);
     });
 
     it('filters by status', async () => {
