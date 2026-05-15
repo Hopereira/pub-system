@@ -133,7 +133,7 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: /opt/pub-system/backups
+      device: ${HOME}/pub-system/backups
 
 networks:
   pub-network:
