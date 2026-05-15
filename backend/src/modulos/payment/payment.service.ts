@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { PaymentConfig, PaymentGateway } from './entities/payment-config.entity';
@@ -16,6 +16,7 @@ import {
   SubscriptionResult,
   WebhookData,
 } from './interfaces/payment-gateway.interface';
+import { SentryService } from '../../common/monitoring/sentry.service';
 
 /**
  * Preços dos planos
@@ -44,6 +45,7 @@ export class PaymentService {
     private readonly mercadoPagoGateway: MercadoPagoGateway,
     private readonly pagSeguroGateway: PagSeguroGateway,
     private readonly picPayGateway: PicPayGateway,
+    @Optional() private readonly sentryService?: SentryService,
   ) {
     this.gateways.set(PaymentGateway.MERCADO_PAGO, mercadoPagoGateway);
     this.gateways.set(PaymentGateway.PAGSEGURO, pagSeguroGateway);
@@ -352,7 +354,16 @@ export class PaymentService {
     }
 
     // Processar webhook
-    const webhookData = await gatewayInstance.processWebhook(payload);
+    let webhookData: WebhookData;
+    try {
+      webhookData = await gatewayInstance.processWebhook(payload);
+    } catch (err) {
+      this.sentryService?.captureWebhookException(err as Error, {
+        gateway: String(gateway),
+        eventType: payload?.type || payload?.action || 'unknown',
+      });
+      throw err;
+    }
     this.logger.log(`📥 Webhook ${gateway}: ${webhookData.event} - ${webhookData.status}`);
 
     // Atualizar transação se existir

@@ -10,6 +10,7 @@ import {
 import { BaseExceptionFilter } from '@nestjs/core';
 import { AlertService } from './alert.service';
 import { ObservabilityEvent } from './events';
+import { buildSentryRequestContext } from './sentry.utils';
 
 /**
  * SentryExceptionFilter — Captura exceções e envia para o Sentry
@@ -38,55 +39,30 @@ export class SentryExceptionFilter extends BaseExceptionFilter {
         : HttpStatus.INTERNAL_SERVER_ERROR;
 
     // Reportar ao Sentry (se inicializado)
+    // Nunca envia: Authorization, cookies, body, senha, tokens
     if (this.sentry && exception instanceof Error) {
       const ctx = host.switchToHttp();
       const request = ctx.getRequest();
 
-      // Ignorar erros esperados (4xx + 409 Conflict)
-      const ignoredStatuses = [400, 401, 403, 404, 409, 429];
-      if (ignoredStatuses.includes(httpStatus)) {
-        // Não reportar ao Sentry
-      } else {
+      // Ignorar erros esperados (4xx)
+      const ignoredStatuses = [400, 401, 403, 404, 409, 422, 429];
+      if (!ignoredStatuses.includes(httpStatus)) {
         try {
+          const { tags, extras } = buildSentryRequestContext(request);
+
           this.sentry.withScope((scope: any) => {
-            // Contexto do tenant
-            const tenantId =
-              request?.tenant?.id ||
-              request?.user?.tenantId ||
-              request?.headers?.['x-tenant-id'];
-            if (tenantId) {
-              scope.setTag('tenantId', tenantId);
-            }
+            // Tags do contexto request/tenant/user (via utils sanitizado)
+            Object.entries(tags).forEach(([k, v]) => scope.setTag(k, v));
+            Object.entries(extras).forEach(([k, v]) => scope.setExtra(k, v));
 
-            // Info do usuário
-            if (request?.user) {
-              scope.setUser({
-                id: request.user.sub || request.user.id,
-                email: request.user.email,
-              });
-              scope.setTag('role', request.user.cargo || request.user.role || 'unknown');
-            }
-
-            // RequestId
-            const requestId = request?.requestId || request?.headers?.['x-request-id'];
-            if (requestId) {
-              scope.setTag('requestId', requestId);
-            }
-
-            // Contexto da requisição
-            scope.setTag('method', request?.method);
-            scope.setTag('url', request?.url);
-            scope.setTag('statusCode', String(httpStatus));
-            scope.setExtra('ip', request?.ip);
+            scope.setTag('status_code', String(httpStatus));
             scope.setTag('version', process.env.npm_package_version || '0.0.1');
-
-            // Nível de severidade
             scope.setLevel(httpStatus >= 500 ? 'error' : 'warning');
 
             this.sentry.captureException(exception);
           });
         } catch (sentryError) {
-          this.logger.debug(`Sentry capture failed: ${sentryError.message}`);
+          this.logger.debug(`Sentry capture failed: ${(sentryError as Error).message}`);
         }
       }
     }
