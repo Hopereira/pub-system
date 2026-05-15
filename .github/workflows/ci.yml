@@ -263,6 +263,10 @@ jobs:
           FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENABLED: "true"
+          SENTRY_ENVIRONMENT: "production"
+          SENTRY_TRACES_SAMPLE_RATE: "0"
         run: |
           echo "🚀 Deploying backend to staging..."
           mkdir -p ~/.ssh
@@ -308,7 +312,12 @@ jobs:
             [ -n '$FRONTEND_URL' ]        && set_env FRONTEND_URL        '$FRONTEND_URL'
             [ -n '$CLOUDFLARE_API_TOKEN' ] && set_env CLOUDFLARE_API_TOKEN '$CLOUDFLARE_API_TOKEN'
             [ -n '$CLOUDFLARE_ZONE_ID' ]   && set_env CLOUDFLARE_ZONE_ID   '$CLOUDFLARE_ZONE_ID'
-            echo '✅ Variáveis de email e Cloudflare atualizadas no .env'
+            [ -n '$SENTRY_DSN' ]     && set_env SENTRY_DSN     '$SENTRY_DSN'
+            [ -n '$SENTRY_ENABLED' ] && set_env SENTRY_ENABLED '$SENTRY_ENABLED'
+            set_env SENTRY_ENVIRONMENT '$SENTRY_ENVIRONMENT'
+            set_env SENTRY_TRACES_SAMPLE_RATE '$SENTRY_TRACES_SAMPLE_RATE'
+            set_env SENTRY_TEST_ENDPOINT_ENABLED 'false'
+            echo '✅ Variáveis de email, Cloudflare e Sentry atualizadas no .env'
           "
 
           # Enviar imagem via scp (mais robusto que pipe SSH para arquivos grandes)
