@@ -1,5 +1,7 @@
 # Sprint 2 — Performance & Otimização
 
+> **⚠️ DOCUMENTO HISTÓRICO (2026-05-15):** Relatório de sprint. Não usar como referência de configuração atual. Para operação em produção consulte [`PRODUCTION_OPERATIONS.md`](PRODUCTION_OPERATIONS.md) e [`performance-monitoring.md`](performance-monitoring.md).
+
 **Branch:** `sprint-2-performance`
 **Data:** 2026-04-24
 

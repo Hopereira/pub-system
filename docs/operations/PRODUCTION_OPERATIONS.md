@@ -62,7 +62,7 @@ docker stats pub-backend pub-postgres --no-stream
 ```bash
 docker exec pub-postgres pg_dump \
   -U $DB_USER -d $DB_DATABASE -F c \
-  > ~/backups/pubsystem-$(date +%Y%m%d-%H%M).dump
+  > ~/pub-system/backups/pubsystem-$(date +%Y%m%d-%H%M).dump
 ```
 
 ### Restore
@@ -78,11 +78,13 @@ docker exec -i pub-postgres pg_restore \
 ### Verificar backup automático
 
 ```bash
-# Ver backups existentes
-ls -lh ~/backups/
+# Ver backups existentes (volume montado em ~/pub-system/backups)
+ls -lh ~/pub-system/backups/
 
 # O job roda diariamente — verificar no Super Admin Dashboard
 # GET /super-admin/backups/status
+
+# BACKUP_DIR=/backups deve estar configurado no .env (mapeado para ~/pub-system/backups)
 ```
 
 ### Cron de backup (verificar)
@@ -113,6 +115,8 @@ docker run -d --name pub-backend \
   -e NODE_ENV=production \
   -e DB_HOST=postgres \
   -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
+  -v ~/pub-system/backups:/backups \
+  -e BACKUP_DIR=/backups \
   --restart unless-stopped \
   pub-backend:latest
 

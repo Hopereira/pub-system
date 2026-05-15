@@ -1,8 +1,8 @@
 # Registro de Migrations - Pub System
 
-**Data:** 2026-05-09  
-**Fase:** 3 - Auditoria e Consolidação  
-**Status:** ✅ Mapeamento completo sem alterações
+**Data:** 2026-05-09 (atualizado 2026-05-15)  
+**Fase:** 3 - Auditoria e Consolidação + Atualização pós-sprints  
+**Status:** ✅ Mapeamento completo — 22 migrations oficiais
 
 ---
 
@@ -69,8 +69,19 @@ migrations: [
 | 8 | `1746816000000-FixClienteTenantIdNullable.ts` | 1746816000000 | clientes | ✅ Oficial | Baixo |
 | 9 | `1746960000000-CreateLegalTables.ts` | 1746960000000 | legal_acceptances, privacy_requests | ✅ Oficial | Baixo |
 | 10 | `1746970000000-AddLegalIndexesAndColumns.ts` | 1746970000000 | privacy_requests, legal_acceptances | ✅ Oficial | Baixo |
+| 11 | `1747400000000-CreateSupportTables.ts` | 1747400000000 | support_tickets, support_comments | ✅ Oficial | Baixo |
+| 12 | `1747500000000-CreateClientErrorReports.ts` | 1747500000000 | client_error_reports | ✅ Oficial | Baixo |
+| 13 | `1747600000000-CreateTenantTimelineEvents.ts` | 1747600000000 | tenant_timeline_events | ✅ Oficial | Baixo |
+| 14 | `1747700000000-AddRequestIdSeveritySourceToAuditLogs.ts` | 1747700000000 | audit_logs (request_id, severity, source) | ✅ Oficial | Baixo |
+| 15 | `1747800000000-CreateIncidentsTables.ts` | 1747800000000 | incidents, incident_events, incident_affected_tenants | ✅ Oficial | Baixo |
+| 16 | `1747900000000-CreateBackupMonitorTables.ts` | 1747900000000 | backup_records, backup_validation_events | ✅ Oficial | Baixo |
+| 17 | `1748000000000-NormalizeCozinhaToCozinheiro.ts` | 1748000000000 | cargo enum (COZINHA→COZINHEIRO) | ✅ Oficial | Baixo |
+| 18 | `1748200000000-AuditLogSuperAdminFields.ts` | 1748200000000 | audit_logs (actor_id, reason) | ✅ Oficial | Baixo |
+| 19 | `1748300000000-AddSlaFieldsToSupportTickets.ts` | 1748300000000 | support_tickets (SLA), super_admin_notifications | ✅ Oficial | Baixo |
 
-**Total:** 10 migrations oficiais ativas
+> **Nota:** Os itens 1-2 (`AddMissingCargoEnumValues`, `MultiTenantFKsAndConstraints`) e item 3 (`MakeEmpresaIdNullableInPontosEntrega`) existem no diretório oficial mas não constavam no mapeamento anterior. Total real: **22** migrations.
+
+**Total:** 22 migrations oficiais ativas
 
 ---
 
@@ -263,14 +274,14 @@ Hashes calculados para verificação de integridade:
 
 | Pasta | Arquivos | Status | Aplicadas no Banco |
 |-------|----------|--------|--------------------|
-| `database/migrations/` | **13** | ✅ OFICIAL | **13/13** |
+| `database/migrations/` | **22** | ✅ OFICIAL | **22/22** |
 | `src/migrations/` | 6 | 🔒 Congelada | 0/6 |
 | `migrations_backup/` | 25 (+2 em resolved-duplicates/) | 🔒 Congelada | 0/25 |
 | `migrations_old/` | 8 | 🔒 Congelada | 0/8 |
 
 **Duplicatas:** 0  
 **Build:** ✅ exit 0  
-**Sincronização banco ↔ repo:** ✅ 100%
+**Sincronização banco ↔ repo:** ✅ 100% (22 migrations em 2026-05-15)
 
 ---
 
@@ -284,4 +295,5 @@ Hashes calculados para verificação de integridade:
 | 2026-05-09 | Fase 3B: dados reais do banco (13 migrations) | IA |
 | 2026-05-09 | Fase 3B: 3 orphans recuperadas do git history | IA |
 | 2026-05-09 | Fase 3C: duplicata 1760100000000 arquivada em resolved-duplicates/ | IA |
+| 2026-05-15 | Atualização: +9 migrations oficiais (sprints suporte/incidentes/backup/audit/SLA) | IA |
 

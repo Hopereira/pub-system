@@ -6,7 +6,7 @@ Pedidos em tempo real via WebSocket, isolamento de dados por tenant, Super Admin
 [![CI/CD](https://github.com/Hopereira/pub-system/actions/workflows/ci.yml/badge.svg)](https://github.com/Hopereira/pub-system/actions/workflows/ci.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue)
 ![NestJS](https://img.shields.io/badge/NestJS-11-red)
-![Next.js](https://img.shields.io/badge/Next.js-16.2.4-black)
+![Next.js](https://img.shields.io/badge/Next.js-16.2.6-black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue)
 
 ---
@@ -29,7 +29,7 @@ O **Super Admin** gerencia toda a plataforma: provisiona novos tenants, monitora
 
 | Camada | Tecnologia | Hospedagem |
 |--------|-----------|------------|
-| Frontend | Next.js 16.2.4, React 19.1.0, Tailwind CSS 4, shadcn/ui | Vercel |
+| Frontend | Next.js 16.2.6, React 19.1.0, Tailwind CSS 4, shadcn/ui | Vercel |
 | Backend | NestJS 11, TypeORM, Socket.IO, JWT + Passport | Docker — VM Oracle |
 | Banco de Dados | PostgreSQL 17 | Docker — VM Oracle |
 | Cache / Filas | Redis 7, BullMQ | Docker — VM Oracle |
@@ -117,18 +117,24 @@ pub-system/
 │       │   ├── monitoring/   # AlertService, Sentry, observabilidade
 │       │   ├── email/        # Nodemailer com fallback EMAIL_ENABLED
 │       │   └── ...
-│       ├── modulos/          # 20 módulos de domínio
+│       ├── modulos/          # 27 módulos de domínio
 │       │   ├── pedido/       # WebSocket gateway
 │       │   ├── caixa/        # Abertura, fechamento, sangrias
 │       │   ├── legal/        # LGPD
-│       │   ├── payment/      # Gateways de pagamento
+│       │   ├── payment/      # Gateways e reconciliação de pagamento
+│       │   ├── support/      # Tickets de suporte + SLA por plano
+│       │   ├── incidents/    # Gestão de incidentes de plataforma
+│       │   ├── backup-monitor/ # Monitoramento e validação de backups
+│       │   ├── client-errors/  # Relatórios de erros de clientes
+│       │   ├── tenant-timeline/ # Timeline de eventos por tenant
+│       │   ├── audit/        # Logs de auditoria super admin
 │       │   └── ...
 │       ├── jobs/             # BackupCheckJob (BullMQ)
 │       └── database/
-│           ├── migrations/   # 15 migrations oficiais (TypeORM)
+│           ├── migrations/   # 22 migrations oficiais (TypeORM)
 │           └── data-source.ts
 │
-├── frontend/                 # Next.js 16.2.4 — App Router (Turbopack no build)
+├── frontend/                 # Next.js 16.2.6 — App Router (Turbopack no build)
 │   └── src/
 │       ├── app/
 │       │   ├── (protected)/  # Dashboard, Super Admin
@@ -212,7 +218,7 @@ cd backend && npx tsc --noEmit
 cd frontend && npx tsc --noEmit
 ```
 
-**Estado atual:** 382 testes, 32 suites — todos passando.
+**Estado atual:** 675 testes, 45 suites — todos passando.
 
 ---
 

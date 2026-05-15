@@ -1,6 +1,6 @@
 # Arquitetura do Pub System
 
-**Última atualização:** 2026-04-30  
+**Última atualização:** 2026-05-15  
 **Fonte da verdade:** `backend/src/app.module.ts`, `docker-compose.yml`, `frontend/src/app/`  
 **Status:** Ativo
 
@@ -11,7 +11,7 @@
 ```
 ┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
 │   FRONTEND      │     │   BACKEND        │     │   BANCO         │
-│   Next.js 16    │────▶│   NestJS v10/v11 │────▶│   PostgreSQL 15 │
+│   Next.js 16    │────▶│   NestJS v11     │────▶│   PostgreSQL 17 │
 │   :3001         │     │   :3000          │     │   :5432         │
 └─────────────────┘     └────────┬─────────┘     └─────────────────┘
         │                        │
@@ -52,7 +52,7 @@
 | NestJS | @nestjs/common@11 / @nestjs/core@11 | Framework principal |
 | TypeScript | 5.1.3 | Linguagem |
 | TypeORM | 0.3.27 | ORM |
-| PostgreSQL | 15 (dev) / 17 (prod) | Banco de dados |
+| PostgreSQL | 17 (prod/dev) | Banco de dados |
 | Socket.IO | 4.7.4 | WebSocket (tempo real) |
 | Redis | 7 (alpine) | Cache — apenas desenvolvimento |
 | Passport.js | — | Autenticação JWT |
@@ -66,7 +66,7 @@
 ### Frontend
 | Tecnologia | Versão | Uso |
 |-----------|--------|-----|
-| Next.js | 16.2.4 | Framework (App Router; Turbopack no `build`) — atualizado CVE-2025-66478 |
+| Next.js | 16.2.6 | Framework (App Router; Turbopack no `build`) |
 | React | 19.1.0 | UI |
 | TypeScript | — | Linguagem |
 | Tailwind CSS | 4 | Estilização |
@@ -93,7 +93,7 @@
 
 **Fonte:** `backend/src/app.module.ts`
 
-O sistema é composto por 20 módulos NestJS organizados em `src/modulos/` e `src/common/`:
+O sistema é composto por 27 módulos NestJS organizados em `src/modulos/` e `src/common/`:
 
 ### Módulos de Negócio (`src/modulos/`)
 | Módulo | Controller | Feature Guard | Descrição |
@@ -116,7 +116,14 @@ O sistema é composto por 20 módulos NestJS organizados em `src/modulos/` e `sr
 | `plan` | PlanController | — | Gestão de planos de assinatura |
 | `ponto-entrega` | PontoEntregaController | PONTOS_ENTREGA (BASIC) | Pontos de entrega |
 | `produto` | ProdutoController | — | Cardápio e produtos |
-| `turno` | TurnoController | TURNOS (PRO) | Check-in/out de funcionários |
+| `turno` | TurnoController | TURNOS (PRO) | Check-in/out de funcionários (sessão máx 8h) |
+| `legal` | LegalController | — | LGPD — aceite de termos, portabilidade, exclusão |
+| `support` | SupportController + SuperAdminNotificationsController | — | Tickets de suporte + SLA por plano |
+| `incidents` | IncidentsController | — | Gestão de incidentes de plataforma |
+| `backup-monitor` | BackupMonitorController | — | Monitoramento e validação de backups |
+| `client-errors` | ClientErrorsController | — | Relatórios de erros de clientes |
+| `tenant-timeline` | TenantTimelineController | — | Timeline de eventos por tenant |
+| `tenant-settings` | TenantSettingsController | — | Configurações por tenant |
 
 ### Módulos de Infraestrutura
 | Módulo | Localização | Descrição |
@@ -315,7 +322,7 @@ Ambos herdam `BaseTenantGateway` — isolamento por room `tenant_{tenantId}`.
 **Fonte:** `frontend/src/app/`, `frontend/src/middleware.ts`
 
 ### Stack
-Next.js 16.2.4 (App Router; Turbopack ativo no `build`, não no `dev`), React 19.1.0, Tailwind CSS 4, shadcn/ui, Socket.IO Client, React Hook Form + Zod, Axios.
+Next.js 16.2.6 (App Router; Turbopack ativo no `build`, não no `dev`), React 19.1.0, Tailwind CSS 4, shadcn/ui, Socket.IO Client, React Hook Form + Zod, Axios.
 
 ### Rotas principais
 | Rota | Auth | Descrição |

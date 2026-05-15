@@ -1,5 +1,7 @@
 # Sprint 4 — Maturidade & Enterprise
 
+> **⚠️ DOCUMENTO HISTÓRICO (2026-05-15):** Relatório de sprint. Para arquitetura enterprise atual (RLS, Sentry, CI/CD) consulte [`MASTER_ARCHITECTURE.md`](MASTER_ARCHITECTURE.md).
+
 **Branch:** `sprint-4-enterprise`
 **Data:** 2026-04-24
 

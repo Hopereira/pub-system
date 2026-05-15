@@ -1,5 +1,7 @@
 # Sprint 3 — Escalabilidade
 
+> **⚠️ DOCUMENTO HISTÓRICO (2026-05-15):** Relatório de sprint. Para arquitetura atual de escala consulte [`MASTER_ARCHITECTURE.md`](MASTER_ARCHITECTURE.md) e [`scale-plan.md`](scale-plan.md).
+
 **Branch:** `sprint-3-scalability`
 **Data:** 2026-04-24
 

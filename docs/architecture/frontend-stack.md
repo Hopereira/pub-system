@@ -1,6 +1,7 @@
 # Stack Real do Frontend
 
 **Criado:** 2026-05-14  
+**Última atualização:** 2026-05-15  
 **Fonte da verdade:** `frontend/package.json` + `frontend/next.config.ts`  
 **Atualizar este arquivo** sempre que houver bump de versão no `frontend/package.json`.
 
@@ -19,7 +20,7 @@ A versão real do frontend deve ser conferida em:
 
 | Pacote | Versão |
 |--------|--------|
-| **Next.js** | 16.2.4 |
+| **Next.js** | 16.2.6 |
 | **React** | 19.1.0 |
 | **React DOM** | 19.1.0 |
 | **TypeScript** | ^5 (devDependency) |
@@ -94,6 +95,6 @@ Os documentos abaixo foram corrigidos para refletir Next.js 16.2.4 em 2026-05-14
 | `docs/infra/arquitetura-atual.md` | Ativo — corrigido |
 | `docs/architecture/AUDITORIA_2026-03-06.md` | **Histórico** — nota adicionada |
 | `docs/audits/infrastructure-audit.md` | **Histórico** — nota adicionada |
-| `docs/architecture/current-system.md` | Ativo (já correto: 16.2.3→real 16.2.4, ver abaixo) |
+| `docs/architecture/current-system.md` | Ativo (16.2.6 confirmado em `package.json`) |
 
-> `docs/architecture/current-system.md` mencionava 16.2.3; a versão real instalada é 16.2.4 conforme `package.json`.
+> Em 2026-05-15: bump 16.2.4 → 16.2.6 conforme `frontend/package.json` linha 47.

@@ -9,9 +9,9 @@
 
 **Pub System** — plataforma SaaS multi-tenant para bares, pubs e restaurantes.
 - Backend: NestJS 11, TypeORM, PostgreSQL 17, Redis, BullMQ, Socket.IO
-- Frontend: Next.js 16.2.4 (App Router; Turbopack no build), React 19.1.0, Tailwind CSS 4, shadcn/ui
+- Frontend: Next.js 16.2.6 (App Router; Turbopack no build), React 19.1.0, Tailwind CSS 4, shadcn/ui
 - Infra: Docker, Nginx, Vercel, Oracle VM, Cloudflare, GitHub Actions CI/CD
-- 382 testes passando, 32 suites, em produção
+- 675 testes passando, 45 suites, em produção
 
 ---
 

@@ -1,7 +1,7 @@
 # Arquitetura Mestre — Pub System
 
-**Última atualização:** 2026-05-09  
-**Versão:** Sistema em produção, 382 testes passando
+**Última atualização:** 2026-05-15  
+**Versão:** Sistema em produção, 675 testes passando
 
 ---
 
@@ -33,7 +33,7 @@ tenant_id (UUID)
 ```
 Usuário
   └─ Cloudflare (DNS + DDoS + SSL)
-       ├─ pubsystem.com.br ──→ Vercel (Next.js 16.2.4 — SSR/CSR)
+       ├─ pubsystem.com.br ──→ Vercel (Next.js 16.2.6 — SSR/CSR)
        └─ api.pubsystem.com.br ──→ Nginx (VM Oracle)
                                        └─ Docker Network: pub-network
                                             ├─ pub-backend (NestJS 11, porta 3000)
@@ -62,24 +62,30 @@ docker compose up -d
 |--------|-----------------|
 | `ambiente` | Ambientes de preparo (Cozinha, Bar) e atendimento (Salão) |
 | `analytics` | Métricas de vendas, produtos populares, horários de pico |
-| `audit` | Log de ações críticas por tenant |
+| `audit` | Log de ações de super admin (actor_id, request_id snake_case) |
 | `avaliacao` | Avaliações de clientes por comanda |
+| `backup-monitor` | Monitoramento de backups — status, validação, `BACKUP_DIR` |
 | `caixa` | Abertura/fechamento de caixa, sangrias, movimentações |
+| `client-errors` | Relatórios de erros de clientes (4xx/5xx) |
 | `cliente` | Cadastro de clientes com busca por CPF |
 | `comanda` | Ciclo de vida da comanda (ABERTA → FECHADA → PAGA) |
 | `empresa` | Dados do estabelecimento, endereço, logo |
 | `evento` | Agenda de eventos com valor de entrada |
 | `funcionario` | Gestão de usuários e roles por tenant |
+| `incidents` | Gestão de incidentes de plataforma (paginação com `.offset().limit()`) |
 | `legal` | LGPD — aceite de termos, portabilidade, exclusão |
 | `medalha` | Sistema de gamificação para garçons |
 | `mesa` | Layout de mesas com status e mapa visual |
 | `pagina-evento` | Landing pages públicas com slug customizável |
-| `payment` | Integrações com gateways de pagamento |
+| `payment` | Integrações, gateways, reconciliação de pagamento |
 | `pedido` | Itens de pedido + **WebSocket gateway** |
 | `plan` | Planos SaaS (FREE, BASIC, PRO, ENTERPRISE) com feature gating |
 | `ponto-entrega` | Pontos de retirada de pedidos |
 | `produto` | Cardápio com imagens (Google Cloud Storage) |
-| `turno` | Check-in/check-out de funcionários |
+| `support` | Tickets de suporte com SLA por plano (cron a cada 15min) |
+| `tenant-settings` | Configurações por tenant |
+| `tenant-timeline` | Timeline de eventos/ações por tenant |
+| `turno` | Check-in/check-out de funcionários (sessão máx 8h para operacional) |
 
 ### 3.2 Módulos Comuns (`src/common/`)
 
@@ -145,9 +151,36 @@ Multi-node: SOCKET_IO_REDIS_ENABLED=true → RedisIoAdapter
 
 ### 3.6 Migrations
 
-**Localização oficial:** `backend/src/database/migrations/` (15 migrations)  
+**Localização oficial:** `backend/src/database/migrations/` (22 migrations)  
 **Comando:** `npm run typeorm:migration:run`  
 **DataSource:** `backend/src/database/data-source.ts`
+
+**Migrations oficiais (ordem cronológica):**
+
+| Timestamp | Migration |
+|-----------|----------|
+| 1707660000000 | AddMissingCargoEnumValues |
+| 1709766000000 | MultiTenantFKsAndConstraints |
+| 1743868800000 | MakeEmpresaIdNullableInPontosEntrega |
+| 1744900000000 | AllowNullTenantInFuncionarios |
+| 1745000000000 | RemoveUniqueCnpjFromEmpresas |
+| 1745520000000 | EnableRowLevelSecurity |
+| 1745600000000 | TenantOnboardingV2 |
+| 1745700000000 | CreateSuperAdminIfMissing |
+| 1746180000000 | FixClienteCpfUniqueGlobal |
+| 1746614400000 | AddTemaPaginaEvento |
+| 1746816000000 | FixClienteTenantIdNullable |
+| 1746960000000 | CreateLegalTables |
+| 1746970000000 | AddLegalIndexesAndColumns |
+| 1747400000000 | CreateSupportTables |
+| 1747500000000 | CreateClientErrorReports |
+| 1747600000000 | CreateTenantTimelineEvents |
+| 1747700000000 | AddRequestIdSeveritySourceToAuditLogs |
+| 1747800000000 | CreateIncidentsTables |
+| 1747900000000 | CreateBackupMonitorTables |
+| 1748000000000 | NormalizeCozinhaToCozinheiro |
+| 1748200000000 | AuditLogSuperAdminFields |
+| 1748300000000 | AddSlaFieldsToSupportTickets |
 
 ```
 Nunca alterar ou remover migrations já executadas em produção.
@@ -156,14 +189,14 @@ Para toda mudança de schema: criar nova migration.
 
 ---
 
-## 4. Frontend — Next.js 16.2.4
+## 4. Frontend — Next.js 16.2.6
 
 ### 4.1 Estrutura de Rotas
 
 ```
 src/app/
 ├── page.tsx                    # Login (raiz)
-├── (auth)/                     # Primeiro acesso, definir senha
+├── (auth)/login/               # Login com banner SESSION_EXPIRED_OPERATIONAL
 ├── (protected)/
 │   ├── layout.tsx              # Middleware de auth + layout
 │   ├── dashboard/              # Dashboard principal do tenant
@@ -173,27 +206,49 @@ src/app/
 │   │   │   ├── caixa/          # Terminal de caixa
 │   │   │   ├── mesas/          # Mapa de mesas
 │   │   │   └── gestaopedidos/  # Visão unificada por role
+│   │   ├── suporte/            # Suporte por tenant (com SLA)
 │   │   └── admin/              # Configurações do tenant
 │   ├── super-admin/            # Painel do Super Admin
+│   │   ├── tenants/            # Gestão de tenants
+│   │   ├── planos/             # Planos + gestao/
+│   │   ├── pagamentos/         # Reconciliação de pagamentos
+│   │   ├── suporte/            # Tickets + filtros SLA
+│   │   ├── incidentes/         # Gestão de incidentes
+│   │   ├── backups/            # Status de backups
+│   │   ├── auditoria/          # Logs de auditoria
+│   │   ├── erros/              # Client error reports
+│   │   ├── notificacoes/       # Notificações internas (SLA breach)
+│   │   └── configuracoes/      # Configurações da plataforma
 │   ├── garcom/                 # Interface do garçom
 │   └── caixa/                  # Terminal de caixa dedicado
-├── (public)/                   # Comanda QR, entrada pública
+├── (cliente)/                  # Comanda QR, cardápio, portal do cliente
+├── (legal)/                    # Termos, privacidade, cookies, SLA, LGPD
 ├── evento/[slug]/              # Landing page de evento
 └── api/                        # BFF routes (Next.js API routes)
-    ├── auth/                   # Proxy de autenticação
-    └── ...
+    └── auth/                   # Proxy de autenticação (evita 504 Cloudflare)
 ```
 
 ### 4.2 Serviços e Comunicação
 
 ```
 src/services/
-  api.ts               ← Axios instance com interceptors (JWT, refresh, 401)
-  authService.ts       ← Login, logout, refresh token
-  superAdminService.ts ← Gestão da plataforma (tenants, planos, backup)
-  pedidoService.ts     ← Pedidos + validação UUID
-  comandaService.ts    ← Ciclo de vida da comanda
-  ...                  ← 1 service por módulo de domínio
+  api.ts                          ← Axios instance (JWT, refresh, SESSION_EXPIRED_OPERATIONAL)
+  authService.ts                  ← Login via BFF /api/auth/login, logout, refresh
+  superAdminService.ts            ← Gestão de tenants, planos, saúde
+  superAdminAuditService.ts       ← Logs de auditoria
+  superAdminBackupService.ts      ← Status e criação de backups
+  superAdminClientErrorService.ts ← Relatórios de erros
+  superAdminIncidentService.ts    ← Gestão de incidentes
+  superAdminNotificationService.ts← Notificações internas (SLA)
+  superAdminPaymentService.ts     ← Reconciliação de pagamentos
+  superAdminSupportService.ts     ← Tickets de suporte
+  supportService.ts               ← Suporte pelo tenant (com SLA tier/status)
+  planService.ts                  ← Planos e feature gating
+  tenantTimelineService.ts        ← Timeline de eventos do tenant
+  pedidoService.ts                ← Pedidos + validação UUID
+  comandaService.ts               ← Ciclo de vida da comanda
+  paymentService.ts               ← Gateway de pagamento
+  ...                             ← 1 service por módulo de domínio
 ```
 
 ### 4.3 Hooks Críticos

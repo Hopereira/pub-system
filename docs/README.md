@@ -1,0 +1,135 @@
+# Documentação Pub System
+
+**Última atualização:** 2026-05-15  
+**Sistema:** SaaS multi-tenant — bares, pubs e restaurantes  
+**Ambiente produção:** Oracle VM + Docker + PostgreSQL 17 + Vercel
+
+> Leia este arquivo antes de qualquer tarefa de desenvolvimento ou operação em produção.
+
+---
+
+## Fontes Oficiais Atuais
+
+| Tema | Documento | Status |
+|------|-----------|--------|
+| Visão geral do projeto | [`../README.md`](../README.md) | ✅ Oficial |
+| Arquitetura mestre (módulos, fluxos, decisões) | [`architecture/MASTER_ARCHITECTURE.md`](architecture/MASTER_ARCHITECTURE.md) | ✅ Oficial |
+| Arquitetura resumida operacional | [`current/ARQUITETURA.md`](current/ARQUITETURA.md) | ✅ Oficial |
+| Stack frontend real | [`architecture/frontend-stack.md`](architecture/frontend-stack.md) | ✅ Oficial |
+| Permissões e roles | [`current/PERMISSOES.md`](current/PERMISSOES.md) | ✅ Oficial |
+| Variáveis de ambiente | [`current/ENV_VARS.md`](current/ENV_VARS.md) | ✅ Oficial |
+| Segurança | [`current/SEGURANCA.md`](current/SEGURANCA.md) | ✅ Oficial |
+| Troubleshooting | [`current/TROUBLESHOOTING.md`](current/TROUBLESHOOTING.md) | ✅ Oficial |
+| Setup local | [`current/SETUP_LOCAL.md`](current/SETUP_LOCAL.md) | ✅ Oficial |
+| API endpoints | [`current/API.md`](current/API.md) | ✅ Oficial |
+| Regras de negócio | [`current/REGRAS_NEGOCIO.md`](current/REGRAS_NEGOCIO.md) | ✅ Oficial |
+| Operação em produção (runbook) | [`operations/PRODUCTION_OPERATIONS.md`](operations/PRODUCTION_OPERATIONS.md) | ✅ Oficial |
+| Deploy na Oracle VM | [`infra/deploy-vm.md`](infra/deploy-vm.md) | ✅ Oficial |
+| Registro de migrations | [`database/migration-registry.md`](database/migration-registry.md) | ✅ Oficial |
+| Schema do banco | [`database/schema.md`](database/schema.md) | ✅ Oficial |
+| Mudanças seguras (guia) | [`architecture/SAFE_CHANGE_GUIDE.md`](architecture/SAFE_CHANGE_GUIDE.md) | ✅ Oficial |
+| Índice da documentação (este arquivo) | [`README.md`](README.md) | ✅ Oficial |
+
+---
+
+## Documentos por Tema
+
+### Infraestrutura e Deploy
+
+| Documento | Descrição |
+|-----------|-----------|
+| [`infra/deploy-vm.md`](infra/deploy-vm.md) | Deploy completo na Oracle VM |
+| [`infra/cloudflare.md`](infra/cloudflare.md) | Configuração DNS Cloudflare |
+| [`infra/banco-de-dados.md`](infra/banco-de-dados.md) | PostgreSQL 17 na VM |
+| [`infra/backup-e-restore.md`](infra/backup-e-restore.md) | Backup com `BACKUP_DIR=/backups` |
+| [`infra/arquitetura-atual.md`](infra/arquitetura-atual.md) | Diagrama infra atual |
+| [`deploy/DEPLOYMENT_GUIDE.md`](deploy/DEPLOYMENT_GUIDE.md) | Guia CI/CD completo |
+
+### Banco de Dados e Migrations
+
+| Documento | Descrição |
+|-----------|-----------|
+| [`database/migration-registry.md`](database/migration-registry.md) | **22 migrations oficiais** em `backend/src/database/migrations/` |
+| [`database/migration-freeze-policy.md`](database/migration-freeze-policy.md) | Política de congelamento de migrations |
+| [`database/schema.md`](database/schema.md) | Schema completo com todas as tabelas |
+| [`database/production-db-checklist.md`](database/production-db-checklist.md) | Checklist pré/pós-deploy |
+
+### Segurança e Multi-tenancy
+
+| Documento | Descrição |
+|-----------|-----------|
+| [`current/SEGURANCA.md`](current/SEGURANCA.md) | JWT, RLS, rate limiting, guards |
+| [`current/PERMISSOES.md`](current/PERMISSOES.md) | Roles: SUPER_ADMIN, ADMIN, GERENTE, CAIXA, GARCOM, COZINHEIRO |
+| [`security/`](security/) | RLS, hardening, auditoria de acesso |
+| [`auth/`](auth/) | Sessão 8h operacional, password reset |
+
+### Observabilidade
+
+| Documento | Descrição |
+|-----------|-----------|
+| [`observability/`](observability/) | Sentry backend + frontend, health checks, alertas |
+
+### Super Admin
+
+| Documento | Descrição |
+|-----------|-----------|
+| [`super-admin/`](super-admin/) | Painel Super Admin: auditoria, backup, incidentes, suporte, pagamentos |
+| [`incidents.md`](incidents.md) | Documentação do módulo de incidentes |
+
+### Sessões de Trabalho
+
+| Documento | Descrição |
+|-----------|-----------|
+| [`sessions/CONVENCAO.md`](sessions/CONVENCAO.md) | Convenção e histórico completo de sessões |
+| [`sessions/2026-05-15/RELATORIO_SESSAO.md`](sessions/2026-05-15/RELATORIO_SESSAO.md) | Sessão mais recente — fix incidents/backup/audit |
+
+---
+
+## Documentos Históricos
+
+Documentos antigos foram movidos para [`archive/`](archive/).  
+**Não usar como referência atual sem validar no código.**
+
+---
+
+## Estado Atual do Sistema (2026-05-15)
+
+| Item | Valor |
+|------|-------|
+| Backend | NestJS 11 (@nestjs/common@11.1.x) |
+| Frontend | Next.js **16.2.6**, React 19.1.0 |
+| Banco | PostgreSQL **17** (Docker na Oracle VM) |
+| Testes | **675 testes, 45 suites** — todos passando |
+| Migrations oficiais | **22** em `backend/src/database/migrations/` |
+| Módulos backend | **27** em `backend/src/modulos/` |
+| Deploy | Push `main` → CI GitHub Actions → Oracle VM |
+
+---
+
+## Regras Críticas (Não Violar)
+
+| Regra | Motivo |
+|-------|--------|
+| Nunca apagar migrations já executadas | Banco em produção sincronizado com elas |
+| Nunca usar `docker system prune --volumes` | Remove `infra_postgres_data` — perda total de dados |
+| Nunca buildar Docker diretamente na VM Oracle | VM tem apenas 1 vCPU/1GB RAM — build feito no CI |
+| Nunca remover `sessionStorage['access_token']` | Isolamento por aba depende disso |
+| `BACKUP_DIR=/backups` deve estar no `.env` | Sem isso o backup retorna erro 400 |
+| Volume `-v ~/pub-system/backups:/backups` no `docker run` | `/opt` é read-only na VM Oracle |
+| `Bearer Token` tem prioridade sobre cookie | Cookie é fallback/refresh, não substituto |
+
+---
+
+## Leitura Obrigatória Antes de Desenvolver
+
+1. [`../README.md`](../README.md) — visão geral
+2. [`architecture/MASTER_ARCHITECTURE.md`](architecture/MASTER_ARCHITECTURE.md) — módulos e fluxos
+3. [`current/SEGURANCA.md`](current/SEGURANCA.md) — guards e isolamento
+4. [`architecture/SAFE_CHANGE_GUIDE.md`](architecture/SAFE_CHANGE_GUIDE.md) — checklist pré-dev
+5. [`sessions/CONVENCAO.md`](sessions/CONVENCAO.md) — histórico de sessões
+
+## Leitura Obrigatória Para Operação em Produção
+
+1. [`operations/PRODUCTION_OPERATIONS.md`](operations/PRODUCTION_OPERATIONS.md) — runbook
+2. [`infra/deploy-vm.md`](infra/deploy-vm.md) — deploy manual
+3. [`database/production-db-checklist.md`](database/production-db-checklist.md) — banco
