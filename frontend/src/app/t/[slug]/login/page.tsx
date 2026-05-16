@@ -60,10 +60,43 @@ export default function TenantLoginPage() {
       if (tenant) localStorage.setItem('tenant_id', tenant.id);
       
       // Passa o slug diretamente — não depende de extração do hostname
-      await authLogin({ email, senha, tenantSlug: slug });
+      const loginResponse = await authLogin({ email, senha, tenantSlug: slug });
 
       toast.success('Login realizado com sucesso!');
-      router.push('/dashboard');
+
+      // Redirecionar por cargo (fonte: backend) para evitar flicker no RoleGuard
+      const cargo = loginResponse?.user?.cargo;
+      const token = loginResponse?.access_token;
+      let ambienteId = null;
+      if (token && typeof token === 'string' && token.includes('.')) {
+        try {
+          const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+          ambienteId = payload.ambienteId;
+        } catch { /* ignora erro de decode */ }
+      }
+
+      switch (cargo) {
+        case 'SUPER_ADMIN':
+          router.push('/super-admin');
+          break;
+        case 'GARCOM':
+          router.push('/garcom');
+          break;
+        case 'CAIXA':
+          router.replace('/caixa');
+          break;
+        case 'COZINHA':
+        case 'COZINHEIRO':
+        case 'BARTENDER':
+          if (ambienteId) {
+            router.replace(`/dashboard/operacional/${ambienteId}`);
+          } else {
+            router.replace('/cozinha');
+          }
+          break;
+        default:
+          router.replace('/dashboard');
+      }
     } catch (error: any) {
       toast.error(error.message || 'Erro ao fazer login');
     } finally {

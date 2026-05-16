@@ -195,7 +195,10 @@ api.interceptors.response.use(
             const sessionToken = typeof window !== 'undefined' ? sessionStorage.getItem('access_token') : null;
             if (sessionToken) {
               processQueue(null, null);
-              logger.warn('Token desta aba expirado — redirecionando para login (sessão isolada)', { module: 'API' });
+              logger.warn('Token desta aba expirado — redirecionando para login (sessão isolada)', {
+                module: 'API',
+                data: { url: originalRequest?.url, method: originalRequest?.method, responseData: error.response.data },
+              });
               sessionStorage.removeItem('access_token');
               window.location.href = '/login';
               return Promise.reject(new Error('Sessão expirada'));
@@ -228,7 +231,10 @@ api.interceptors.response.use(
         }
 
         // Fallback: se é rota de auth ou já tentou retry
-        logger.warn('Sessão expirada - Token inválido', { module: 'API' });
+        logger.warn('Sessão expirada - Token inválido', {
+          module: 'API',
+          data: { url: originalRequest?.url, method: originalRequest?.method, responseData: error.response.data },
+        });
         if (!isServer) {
           window.location.href = '/login';
         }
