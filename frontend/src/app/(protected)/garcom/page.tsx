@@ -9,6 +9,7 @@ import * as pedidoService from '@/services/pedidoService';
 import { Pedido } from '@/types/pedido';
 import { PedidoStatus } from '@/types/pedido-status.enum';
 import { useAuth } from '@/context/AuthContext';
+import { useTurno } from '@/context/TurnoContext';
 import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
 import {
   upsertPedido,
@@ -32,6 +33,7 @@ import {
 
 export default function GarcomPage() {
   const { user } = useAuth();
+  const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const [pedidosProntos, setPedidosProntos] = useState<Pedido[]>([]);
   const [pedidosEntregues, setPedidosEntregues] = useState<Pedido[]>([]);
   const [horaAtual, setHoraAtual] = useState<string>('');
@@ -170,7 +172,19 @@ export default function GarcomPage() {
         funcionarioNome={user.nome}
       />
 
-      {/* Ações Rápidas */}
+      {/* Bloqueio: sem check-in ativo, não permite operar o painel */}
+      {!verificandoTurno && !temCheckIn && (
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+          <Clock className="h-16 w-16 text-amber-400" />
+          <h2 className="text-2xl font-bold text-gray-700 dark:text-gray-200">Check-in obrigatório</h2>
+          <p className="text-gray-500 dark:text-gray-400 max-w-sm">
+            Faça seu check-in acima para começar a trabalhar e visualizar os pedidos.
+          </p>
+        </div>
+      )}
+
+      {/* Ações Rápidas — visível apenas com check-in ativo */}
+      {temCheckIn && (<div className="contents">
       <Card>
         <CardHeader>
           <CardTitle>Ações Rápidas</CardTitle>
@@ -418,6 +432,7 @@ export default function GarcomPage() {
           </CardContent>
         </Card>
       )}
+      </div>)}
     </div>
   );
 }

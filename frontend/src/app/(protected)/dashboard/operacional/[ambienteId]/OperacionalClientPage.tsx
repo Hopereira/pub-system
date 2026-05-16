@@ -15,9 +15,11 @@ import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { useAuth } from '@/context/AuthContext';
+import { useTurno } from '@/context/TurnoContext';
 
 export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
   const { user } = useAuth();
+  const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const router = useRouter();
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [ambiente, setAmbiente] = useState<Ambiente | null>(null);
@@ -179,6 +181,20 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
         </div>
       )}
 
+      {/* Bloqueio: sem check-in ativo, não permite operar o painel */}
+      {!verificandoTurno && !temCheckIn && (
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+          <Clock className="h-16 w-16 text-amber-400" />
+          <h2 className="text-2xl font-bold text-gray-700 dark:text-gray-200">Check-in obrigatório</h2>
+          <p className="text-gray-500 dark:text-gray-400 max-w-sm">
+            Faça seu check-in acima para começar a trabalhar e visualizar os pedidos deste painel.
+          </p>
+        </div>
+      )}
+
+      {/* Painel operacional — visível apenas com check-in ativo */}
+      {temCheckIn && (<>
+
       {/* Cards de Ambientes de Preparo */}
       <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 mb-4">
         {ambientes.map(amb => {
@@ -252,6 +268,7 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
           </div>
         ))}
       </div>
+      </>)}
     </>
   );
 }
