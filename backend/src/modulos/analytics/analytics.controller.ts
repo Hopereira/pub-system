@@ -11,8 +11,6 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { AnalyticsService } from './analytics.service';
-import { PedidoAnalyticsService } from '../pedido/pedido-analytics.service';
-import { FiltroRelatorioDto } from '../pedido/dto/analytics.dto';
 import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 
 /**
@@ -26,78 +24,7 @@ import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 @RequireFeature(Feature.ANALYTICS)
 @Controller('analytics')
 export class AnalyticsController {
-  constructor(
-    private readonly analyticsService: AnalyticsService,
-    private readonly pedidoAnalyticsService: PedidoAnalyticsService,
-  ) {}
-
-  /**
-   * @deprecated ROTA DUPLICADA — Não remover ainda (ver plano abaixo).
-   *
-   * Este endpoint conflita com PedidoAnalyticsController (@Controller('analytics/pedidos'))
-   * que define a mesma rota GET /analytics/pedidos/relatorio-geral usando PedidoAnalyticsService.
-   *
-   * Controller canônico: PedidoAnalyticsController
-   *   Arquivo: src/modulos/pedido/pedido-analytics.controller.ts
-   *
-   * Plano de remoção (fase futura):
-   *   1. Confirmar em produção qual controller está sendo servido (log de diagnóstico).
-   *   2. Migrar frontend para apontar explicitamente para o canônico se necessário.
-   *   3. Remover este método após validação.
-   *
-   * Ref: docs/integration/frontend-backend-endpoints.md — R-01
-   */
-  @Get('pedidos/relatorio-geral')
-  @Roles(Cargo.ADMIN, Cargo.GERENTE)
-  @ApiOperation({ summary: 'Relatório geral de pedidos com todas as métricas' })
-  @ApiResponse({ status: 200, description: 'Relatório gerado com sucesso' })
-  @ApiQuery({ name: 'dataInicio', required: false, type: String })
-  @ApiQuery({ name: 'dataFim', required: false, type: String })
-  @ApiQuery({ name: 'ambienteId', required: false, type: String })
-  @ApiQuery({ name: 'funcionarioId', required: false, type: String })
-  @ApiQuery({ name: 'limite', required: false, type: Number })
-  async getRelatorioGeral(
-    @Query('dataInicio') dataInicio?: string,
-    @Query('dataFim') dataFim?: string,
-    @Query('ambienteId') ambienteId?: string,
-    @Query('funcionarioId') funcionarioId?: string,
-    @Query('limite') limite?: string,
-  ) {
-    const filtro: FiltroRelatorioDto = {
-      dataInicio: dataInicio ? new Date(dataInicio) : undefined,
-      dataFim: dataFim ? new Date(dataFim) : undefined,
-      ambienteId,
-      funcionarioId,
-      limite: limite ? parseInt(limite, 10) : undefined,
-    };
-    return this.pedidoAnalyticsService.gerarRelatorioGeral(filtro);
-  }
-
-  /**
-   * @deprecated ROTA DUPLICADA — Não remover ainda (ver plano acima).
-   *
-   * Controller canônico: PedidoAnalyticsController
-   *   Arquivo: src/modulos/pedido/pedido-analytics.controller.ts
-   */
-  @Get('pedidos/tempos')
-  @Roles(Cargo.ADMIN, Cargo.GERENTE)
-  @ApiOperation({ summary: 'Tempos detalhados de pedidos' })
-  @ApiResponse({ status: 200, description: 'Tempos carregados com sucesso' })
-  @ApiQuery({ name: 'dataInicio', required: false, type: String })
-  @ApiQuery({ name: 'dataFim', required: false, type: String })
-  @ApiQuery({ name: 'limite', required: false, type: Number })
-  async getTemposPedidos(
-    @Query('dataInicio') dataInicio?: string,
-    @Query('dataFim') dataFim?: string,
-    @Query('limite') limite?: string,
-  ) {
-    const filtro: FiltroRelatorioDto = {
-      dataInicio: dataInicio ? new Date(dataInicio) : undefined,
-      dataFim: dataFim ? new Date(dataFim) : undefined,
-      limite: limite ? parseInt(limite, 10) : undefined,
-    };
-    return this.pedidoAnalyticsService.getTemposPedidos(filtro);
-  }
+  constructor(private readonly analyticsService: AnalyticsService) {}
 
   @Get('garcons/performance')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)

@@ -8,16 +8,9 @@ import { Cargo } from '../funcionario/enums/cargo.enum';
 import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 
 /**
- * PedidoAnalyticsController — Controller CANÔNICO para /analytics/pedidos/*
+ * PedidoAnalyticsController — Controller canônico para /analytics/pedidos/*
  *
  * 🔒 Requer plano PRO ou superior (Feature.ANALYTICS)
- *
- * ATENÇÃO: AnalyticsController (@Controller('analytics')) também define
- * as rotas GET pedidos/relatorio-geral e GET pedidos/tempos, gerando conflito.
- * Este é o controller canônico. O AnalyticsController tem os métodos
- * marcados como @deprecated para remoção futura.
- *
- * Ref: docs/integration/frontend-backend-endpoints.md — R-01
  */
 @Controller('analytics/pedidos')
 @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
