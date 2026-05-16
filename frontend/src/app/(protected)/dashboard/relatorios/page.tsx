@@ -13,7 +13,8 @@ import {
   ChefHat,
   RefreshCw,
   Calendar,
-  Download
+  Download,
+  BarChart2,
 } from 'lucide-react';
 import { getRelatorioGeral } from '@/services/analyticsService';
 import { RelatorioGeral } from '@/types/analytics';
@@ -21,26 +22,58 @@ import { toast } from 'sonner';
 import { logger } from '@/lib/logger';
 import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 
+type PeriodoSelecionado = 'hoje' | '7d' | '30d' | 'mesAtual';
+
+const PERIODO_LABELS: Record<PeriodoSelecionado, string> = {
+  hoje: 'Hoje',
+  '7d': 'Últimos 7 dias',
+  '30d': 'Últimos 30 dias',
+  mesAtual: 'Mês atual',
+};
+
+function getPeriodoRange(periodo: PeriodoSelecionado): { dataInicio: Date; dataFim: Date } {
+  const fim = new Date();
+  const inicio = new Date();
+
+  switch (periodo) {
+    case 'hoje':
+      inicio.setHours(0, 0, 0, 0);
+      break;
+    case '7d':
+      inicio.setDate(inicio.getDate() - 7);
+      break;
+    case '30d':
+      inicio.setDate(inicio.getDate() - 30);
+      break;
+    case 'mesAtual':
+      inicio.setDate(1);
+      inicio.setHours(0, 0, 0, 0);
+      break;
+  }
+
+  return { dataInicio: inicio, dataFim: fim };
+}
+
 function RelatoriosPageContent() {
   const [relatorio, setRelatorio] = useState<RelatorioGeral | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [periodoSelecionado, setPeriodoSelecionado] = useState<PeriodoSelecionado>('30d');
 
   useEffect(() => {
-    loadRelatorio();
-  }, []);
+    loadRelatorio(periodoSelecionado);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [periodoSelecionado]);
 
-  const loadRelatorio = async () => {
+  const loadRelatorio = async (periodo: PeriodoSelecionado) => {
     try {
       setIsLoading(true);
       
-      // Últimos 30 dias por padrão
-      const dataInicio = new Date();
-      dataInicio.setDate(dataInicio.getDate() - 30);
+      const { dataInicio, dataFim } = getPeriodoRange(periodo);
       
       const data = await getRelatorioGeral({
         dataInicio,
-        dataFim: new Date(),
+        dataFim,
         limite: 10,
       });
       
@@ -59,9 +92,13 @@ function RelatoriosPageContent() {
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    await loadRelatorio();
+    await loadRelatorio(periodoSelecionado);
     setIsRefreshing(false);
     toast.success('Relatório atualizado!');
+  };
+
+  const handleExportar = () => {
+    toast.info('Exportação de relatórios será disponibilizada em breve.');
   };
 
   const formatCurrency = (value: number) => {
@@ -87,23 +124,26 @@ function RelatoriosPageContent() {
       <div className="flex items-center justify-center h-[calc(100vh-200px)]">
         <div className="text-center space-y-4">
           <p className="text-destructive font-medium">Erro ao carregar relatório</p>
-          <Button onClick={loadRelatorio}>Tentar Novamente</Button>
+          <Button onClick={() => loadRelatorio(periodoSelecionado)}>Tentar Novamente</Button>
         </div>
       </div>
     );
   }
 
+  const maxPedidosPorHora = Math.max(...relatorio.pedidosPorHora.map((h) => h.quantidade), 1);
+  const maxPedidosPorDia = Math.max(...relatorio.pedidosPorDiaSemana.map((d) => d.quantidade), 1);
+
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Relatórios e Analytics</h1>
           <p className="text-muted-foreground">
             Análise detalhada de pedidos, vendas e performance
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
           <Button
             variant="outline"
             size="sm"
@@ -113,22 +153,37 @@ function RelatoriosPageContent() {
             <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
             Atualizar
           </Button>
-          <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" onClick={handleExportar}>
             <Download className="h-4 w-4 mr-2" />
             Exportar
           </Button>
         </div>
       </div>
 
-      {/* Período */}
+      {/* Filtro de período */}
       <Card>
         <CardContent className="pt-6">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Calendar className="h-4 w-4" />
-            <span>
-              Período: {new Date(relatorio.periodo.inicio).toLocaleDateString('pt-BR')} até{' '}
-              {new Date(relatorio.periodo.fim).toLocaleDateString('pt-BR')}
-            </span>
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Calendar className="h-4 w-4 flex-shrink-0" />
+              <span>
+                {new Date(relatorio.periodo.inicio).toLocaleDateString('pt-BR')} até{' '}
+                {new Date(relatorio.periodo.fim).toLocaleDateString('pt-BR')}
+              </span>
+            </div>
+            <div className="flex gap-1 flex-wrap ml-auto">
+              {(Object.keys(PERIODO_LABELS) as PeriodoSelecionado[]).map((p) => (
+                <Button
+                  key={p}
+                  variant={periodoSelecionado === p ? 'default' : 'outline'}
+                  size="sm"
+                  className="text-xs h-7 px-2"
+                  onClick={() => setPeriodoSelecionado(p)}
+                >
+                  {PERIODO_LABELS[p]}
+                </Button>
+              ))}
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -156,7 +211,7 @@ function RelatoriosPageContent() {
         <MetricCard
           title="Tempo Médio de Preparo"
           value={`${relatorio.resumo.tempoMedioPreparo} min`}
-          subtitle="Últimos 10 pedidos"
+          subtitle="Baseado em itens com registro"
           icon={Clock}
           iconColor="text-orange-600"
           iconBgColor="bg-orange-100"
@@ -172,6 +227,81 @@ function RelatoriosPageContent() {
         />
       </div>
 
+      {/* Movimento por Hora e por Dia da Semana */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Pedidos por Hora */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <BarChart2 className="h-5 w-5" />
+              Pedidos por Hora
+            </CardTitle>
+            <CardDescription>Distribuição dos pedidos no período</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {relatorio.pedidosPorHora.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-4 text-center">
+                Nenhum pedido registrado por hora neste período.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {relatorio.pedidosPorHora.map((item) => (
+                  <div key={item.hora} className="space-y-1">
+                    <div className="flex justify-between text-sm">
+                      <span className="font-mono text-muted-foreground">
+                        {String(item.hora).padStart(2, '0')}h
+                      </span>
+                      <span className="font-medium">{item.quantidade} pedido{item.quantidade !== 1 ? 's' : ''}</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-secondary">
+                      <div
+                        className="h-2 rounded-full bg-primary transition-all"
+                        style={{ width: `${(item.quantidade / maxPedidosPorHora) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Pedidos por Dia da Semana */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <BarChart2 className="h-5 w-5" />
+              Pedidos por Dia da Semana
+            </CardTitle>
+            <CardDescription>Distribuição dos pedidos no período</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {relatorio.pedidosPorDiaSemana.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-4 text-center">
+                Nenhum pedido registrado por dia da semana neste período.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {relatorio.pedidosPorDiaSemana.map((item) => (
+                  <div key={item.dia} className="space-y-1">
+                    <div className="flex justify-between text-sm">
+                      <span className="font-medium">{item.dia}</span>
+                      <span className="text-muted-foreground">{item.quantidade} pedido{item.quantidade !== 1 ? 's' : ''}</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-secondary">
+                      <div
+                        className="h-2 rounded-full bg-blue-500 transition-all"
+                        style={{ width: `${(item.quantidade / maxPedidosPorDia) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
       {/* Produtos Mais Vendidos */}
       <Card>
         <CardHeader>
@@ -179,34 +309,40 @@ function RelatoriosPageContent() {
           <CardDescription>Top {relatorio.produtosMaisVendidos.length} do período</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="space-y-4">
-            {relatorio.produtosMaisVendidos.map((produto, index) => (
-              <div key={produto.produtoId} className="flex items-center gap-4">
-                <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center font-bold text-primary">
-                  {index + 1}
-                </div>
-                <div className="flex-1">
-                  <div className="flex items-center justify-between mb-1">
-                    <p className="font-medium">{produto.produtoNome}</p>
-                    <p className="text-sm font-medium">{produto.quantidadeVendida} un</p>
+          {relatorio.produtosMaisVendidos.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-4 text-center">
+              Nenhum produto vendido neste período.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {relatorio.produtosMaisVendidos.map((produto, index) => (
+                <div key={produto.produtoId} className="flex items-center gap-4">
+                  <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center font-bold text-primary">
+                    {index + 1}
                   </div>
-                  <div className="w-full bg-secondary rounded-full h-2">
-                    <div
-                      className="bg-primary h-2 rounded-full transition-all"
-                      style={{
-                        width: `${(produto.quantidadeVendida / relatorio.produtosMaisVendidos[0].quantidadeVendida) * 100}%`,
-                      }}
-                    />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between mb-1">
+                      <p className="font-medium truncate">{produto.produtoNome}</p>
+                      <p className="text-sm font-medium ml-2 flex-shrink-0">{produto.quantidadeVendida} un</p>
+                    </div>
+                    <div className="w-full bg-secondary rounded-full h-2">
+                      <div
+                        className="bg-primary h-2 rounded-full transition-all"
+                        style={{
+                          width: `${(produto.quantidadeVendida / relatorio.produtosMaisVendidos[0].quantidadeVendida) * 100}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="text-right flex-shrink-0">
+                    <p className="text-sm font-medium text-muted-foreground">
+                      {formatCurrency(produto.valorTotal)}
+                    </p>
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-medium text-muted-foreground">
-                    {formatCurrency(produto.valorTotal)}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -222,32 +358,44 @@ function RelatoriosPageContent() {
             <CardDescription>Entregas realizadas no período</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
-              {relatorio.garcons.slice(0, 5).map((garcom, index) => (
-                <div key={garcom.funcionarioId} className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm ${
-                      index === 0 ? 'bg-yellow-100 text-yellow-700' :
-                      index === 1 ? 'bg-gray-100 text-gray-700' :
-                      index === 2 ? 'bg-orange-100 text-orange-700' :
-                      'bg-secondary text-secondary-foreground'
-                    }`}>
-                      {index + 1}
+            {relatorio.garcons.length === 0 ? (
+              <div className="py-6 text-center space-y-2">
+                <Users className="h-8 w-8 mx-auto text-muted-foreground/40" />
+                <p className="text-sm text-muted-foreground">
+                  Nenhuma entrega de garçom encontrada no período.
+                </p>
+                <p className="text-xs text-muted-foreground/70">
+                  Os dados de performance dependem de pedidos entregues com garçom responsável registrado.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {relatorio.garcons.slice(0, 5).map((garcom, index) => (
+                  <div key={garcom.funcionarioId} className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0 ${
+                        index === 0 ? 'bg-yellow-100 text-yellow-700' :
+                        index === 1 ? 'bg-gray-100 text-gray-700' :
+                        index === 2 ? 'bg-orange-100 text-orange-700' :
+                        'bg-secondary text-secondary-foreground'
+                      }`}>
+                        {index + 1}
+                      </div>
+                      <div>
+                        <p className="font-medium">{garcom.funcionarioNome}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Tempo médio: {garcom.tempoMedioEntregaMinutos} min
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-medium">{garcom.funcionarioNome}</p>
-                      <p className="text-xs text-muted-foreground">
-                        Tempo médio: {garcom.tempoMedioEntregaMinutos} min
-                      </p>
+                    <div className="text-right">
+                      <p className="font-bold text-primary">{garcom.totalPedidosEntregues}</p>
+                      <p className="text-xs text-muted-foreground">entregas</p>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="font-bold text-primary">{garcom.totalPedidosEntregues}</p>
-                    <p className="text-xs text-muted-foreground">entregas</p>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -261,35 +409,43 @@ function RelatoriosPageContent() {
             <CardDescription>Pedidos preparados no período</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
-              {relatorio.ambientes.map((ambiente, index) => (
-                <div key={ambiente.ambienteId} className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm ${
-                      index === 0 ? 'bg-green-100 text-green-700' :
-                      'bg-secondary text-secondary-foreground'
-                    }`}>
-                      {index + 1}
+            {relatorio.ambientes.length === 0 ? (
+              <div className="py-6 text-center">
+                <p className="text-sm text-muted-foreground">
+                  Nenhum ambiente com pedidos preparados no período.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {relatorio.ambientes.map((ambiente, index) => (
+                  <div key={ambiente.ambienteId} className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0 ${
+                        index === 0 ? 'bg-green-100 text-green-700' :
+                        'bg-secondary text-secondary-foreground'
+                      }`}>
+                        {index + 1}
+                      </div>
+                      <div>
+                        <p className="font-medium">{ambiente.ambienteNome}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Tempo médio: {ambiente.tempoMedioPreparoMinutos} min
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-medium">{ambiente.ambienteNome}</p>
-                      <p className="text-xs text-muted-foreground">
-                        Tempo médio: {ambiente.tempoMedioPreparoMinutos} min
-                      </p>
+                    <div className="text-right">
+                      <p className="font-bold text-primary">{ambiente.totalPedidosPreparados}</p>
+                      <p className="text-xs text-muted-foreground">preparados</p>
+                      {ambiente.pedidosEmPreparo > 0 && (
+                        <p className="text-xs text-orange-600 font-medium">
+                          {ambiente.pedidosEmPreparo} em preparo
+                        </p>
+                      )}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="font-bold text-primary">{ambiente.totalPedidosPreparados}</p>
-                    <p className="text-xs text-muted-foreground">preparados</p>
-                    {ambiente.pedidosEmPreparo > 0 && (
-                      <p className="text-xs text-orange-600 font-medium">
-                        {ambiente.pedidosEmPreparo} em preparo
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -308,13 +464,13 @@ function RelatoriosPageContent() {
                   key={produto.produtoId}
                   className="flex items-center justify-between p-3 rounded-lg border"
                 >
-                  <div>
-                    <p className="font-medium text-sm">{produto.produtoNome}</p>
+                  <div className="min-w-0 flex-1 mr-2">
+                    <p className="font-medium text-sm truncate">{produto.produtoNome}</p>
                     <p className="text-xs text-muted-foreground">
                       {formatCurrency(produto.valorTotal)}
                     </p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right flex-shrink-0">
                     <p className="text-lg font-bold text-muted-foreground">
                       {produto.quantidadeVendida}
                     </p>
