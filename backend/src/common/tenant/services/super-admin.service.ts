@@ -926,63 +926,83 @@ export class SuperAdminService {
       }
     };
 
-    // Deletar em ordem para respeitar foreign keys
-    // 1. Itens de pedido
+    // Deletar em ordem para respeitar todas as foreign keys:
+    // item_pedido → pedidos → comanda_agregados → comandas → mesas
+    // → produtos → pontos_entrega → ambientes → clientes
+    // → turnos → funcionarios → empresa → tenant
+
+    // 1. Itens de pedido (FK: pedido_id → pedidos)
     await safeQuery(`
       DELETE FROM item_pedido 
       WHERE pedido_id IN (SELECT id FROM pedidos WHERE tenant_id = $1)
     `, [tenantId], 'Deletar itens de pedido');
 
-    // 2. Pedidos
-    try {
-      const pedidosResult = await this.pedidoRepository.delete({ tenantId });
-      deletedData.pedidos = pedidosResult.affected || 0;
-    } catch (error) {
-      this.logger.warn(`⚠️ Erro ao deletar pedidos: ${error.message}`);
-    }
+    // 2. Pedidos (FK: comandaId → comandas)
+    const pedidosResult = await safeQuery(`
+      DELETE FROM pedidos WHERE tenant_id = $1
+    `, [tenantId], 'Deletar pedidos');
+    deletedData.pedidos = pedidosResult[1] || 0;
 
-    // 3. Comandas
-    try {
-      const comandasResult = await this.comandaRepository.delete({ tenantId });
-      deletedData.comandas = comandasResult.affected || 0;
-    } catch (error) {
-      this.logger.warn(`⚠️ Erro ao deletar comandas: ${error.message}`);
-    }
+    // 3. Agregados de comanda (FK: comanda_id → comandas — onDelete CASCADE mas deletamos explicitamente)
+    await safeQuery(`
+      DELETE FROM comanda_agregados
+      WHERE comanda_id IN (SELECT id FROM comandas WHERE tenant_id = $1)
+    `, [tenantId], 'Deletar comanda_agregados');
 
-    // 4. Mesas (via ambiente)
+    // 4. Comandas (FK: mesa_id → mesas, ponto_entrega_id → pontos_entrega)
+    const comandasResult = await safeQuery(`
+      DELETE FROM comandas WHERE tenant_id = $1
+    `, [tenantId], 'Deletar comandas');
+    deletedData.comandas = comandasResult[1] || 0;
+
+    // 5. Mesas (FK: ambiente_id → ambientes)
     await safeQuery(`
       DELETE FROM mesas 
       WHERE ambiente_id IN (SELECT id FROM ambientes WHERE tenant_id = $1)
     `, [tenantId], 'Deletar mesas');
 
-    // 5. Produtos (via ambiente)
+    // 6. Produtos (FK: ambiente_id → ambientes)
     await safeQuery(`
       DELETE FROM produtos 
       WHERE ambiente_id IN (SELECT id FROM ambientes WHERE tenant_id = $1)
     `, [tenantId], 'Deletar produtos');
 
-    // 6. Ambientes
+    // 7. Pontos de entrega
+    await safeQuery(`
+      DELETE FROM pontos_entrega WHERE tenant_id = $1
+    `, [tenantId], 'Deletar pontos_entrega');
+
+    // 8. Ambientes
     const ambientesResult = await safeQuery(`
       DELETE FROM ambientes WHERE tenant_id = $1
     `, [tenantId], 'Deletar ambientes');
     deletedData.ambientes = ambientesResult[1] || 0;
 
-    // 7. Funcionários (por tenantId ou empresaId ou via empresa.slug)
+    // 9. Clientes
+    await safeQuery(`
+      DELETE FROM clientes WHERE tenant_id = $1
+    `, [tenantId], 'Deletar clientes');
+
+    // 10. Turnos dos funcionários
+    await safeQuery(`
+      DELETE FROM turnos WHERE tenant_id = $1
+    `, [tenantId], 'Deletar turnos');
+
+    // 11. Funcionários
     const funcionariosResult = await safeQuery(`
       DELETE FROM funcionarios 
       WHERE tenant_id = $1 
-         OR empresa_id = $1 
          OR empresa_id IN (SELECT id FROM empresas WHERE slug = $2)
     `, [tenantId, tenant.slug], 'Deletar funcionários');
     deletedData.funcionarios = funcionariosResult[1] || 0;
 
-    // 8. Empresa
+    // 12. Empresa
     const empresaResult = await safeQuery(`
       DELETE FROM empresas WHERE slug = $1
     `, [tenant.slug], 'Deletar empresa');
     deletedData.empresa = (empresaResult[1] || 0) > 0;
 
-    // 9. Tenant
+    // 13. Tenant
     await this.tenantRepository.delete({ id: tenantId });
 
     // 10. Remover DNS no Cloudflare (best effort)
