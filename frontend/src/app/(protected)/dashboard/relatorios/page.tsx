@@ -98,7 +98,83 @@ function RelatoriosPageContent() {
   };
 
   const handleExportar = () => {
-    toast.info('Exportação de relatórios será disponibilizada em breve.');
+    if (!relatorio) {
+      toast.warning('Nenhum relatório carregado para exportar.');
+      return;
+    }
+
+    const escapeCsv = (value: string | number | undefined | null): string => {
+      const str = String(value ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const rows: string[] = [];
+
+    rows.push('Seção,Campo,Valor');
+    rows.push(`Resumo,Período início,${escapeCsv(new Date(relatorio.periodo.inicio).toLocaleDateString('pt-BR'))}`);
+    rows.push(`Resumo,Período fim,${escapeCsv(new Date(relatorio.periodo.fim).toLocaleDateString('pt-BR'))}`);
+    rows.push(`Resumo,Total de Pedidos,${relatorio.resumo.totalPedidos}`);
+    rows.push(`Resumo,Total de Itens,${relatorio.resumo.totalItens}`);
+    rows.push(`Resumo,Vendas do Período,${relatorio.resumo.valorTotal.toFixed(2)}`);
+    rows.push(`Resumo,Tempo Médio de Preparo (min),${relatorio.resumo.tempoMedioPreparo}`);
+    rows.push(`Resumo,Tempo Médio de Entrega (min),${relatorio.resumo.tempoMedioEntrega}`);
+
+    rows.push('');
+    rows.push('Produtos Mais Vendidos,Produto,Quantidade,Valor Total (R$)');
+    relatorio.produtosMaisVendidos.forEach((p) => {
+      rows.push(`Produtos Mais Vendidos,${escapeCsv(p.produtoNome)},${p.quantidadeVendida},${p.valorTotal.toFixed(2)}`);
+    });
+
+    rows.push('');
+    rows.push('Produtos Menos Vendidos,Produto,Quantidade,Valor Total (R$)');
+    relatorio.produtosMenosVendidos.forEach((p) => {
+      rows.push(`Produtos Menos Vendidos,${escapeCsv(p.produtoNome)},${p.quantidadeVendida},${p.valorTotal.toFixed(2)}`);
+    });
+
+    rows.push('');
+    rows.push('Performance de Garçons,Nome,Total Entregas,Tempo Médio (min)');
+    if (relatorio.garcons.length === 0) {
+      rows.push('Performance de Garçons,Sem dados no período,,');
+    } else {
+      relatorio.garcons.forEach((g) => {
+        rows.push(`Performance de Garçons,${escapeCsv(g.funcionarioNome)},${g.totalPedidosEntregues},${g.tempoMedioEntregaMinutos}`);
+      });
+    }
+
+    rows.push('');
+    rows.push('Performance de Ambientes,Ambiente,Total Preparados,Tempo Médio (min),Em Preparo');
+    relatorio.ambientes.forEach((a) => {
+      rows.push(`Performance de Ambientes,${escapeCsv(a.ambienteNome)},${a.totalPedidosPreparados},${a.tempoMedioPreparoMinutos},${a.pedidosEmPreparo}`);
+    });
+
+    rows.push('');
+    rows.push('Pedidos por Hora,Hora,Quantidade');
+    relatorio.pedidosPorHora.forEach((h) => {
+      rows.push(`Pedidos por Hora,${String(h.hora).padStart(2, '0')}h,${h.quantidade}`);
+    });
+
+    rows.push('');
+    rows.push('Pedidos por Dia da Semana,Dia,Quantidade');
+    relatorio.pedidosPorDiaSemana.forEach((d) => {
+      rows.push(`Pedidos por Dia da Semana,${escapeCsv(d.dia)},${d.quantidade}`);
+    });
+
+    const csvContent = '\uFEFF' + rows.join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dataStr = new Date().toISOString().split('T')[0];
+    link.href = url;
+    link.setAttribute('download', `relatorio-admin-${dataStr}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    toast.success('Relatório exportado com sucesso!');
   };
 
   const formatCurrency = (value: number) => {

@@ -133,15 +133,46 @@ export class PedidoAnalyticsService {
 
   /**
    * Performance dos garçons
+   * Usa pedido.entreguePor (FK entregue_por_id) e pedido.tempoTotalMinutos.
    */
   private async getGarcomPerformance(
     dataInicio: Date,
     dataFim: Date,
     limite: number,
   ): Promise<GarcomPerformanceDto[]> {
-    // TODO: ItemPedido não tem relação com funcionário
-    // Retorna array vazio por enquanto
-    return [];
+    // 🔒 Usa andWhere para NÃO sobrescrever filtro de tenant do BaseTenantRepository
+    const query = this.pedidoRepository
+      .createQueryBuilder('pedido')
+      .innerJoin('pedido.entreguePor', 'garcom')
+      .andWhere('pedido.data BETWEEN :dataInicio AND :dataFim', {
+        dataInicio,
+        dataFim,
+      })
+      .andWhere('pedido.entreguePorId IS NOT NULL')
+      .select('garcom.id', 'funcionarioId')
+      .addSelect('garcom.nome', 'funcionarioNome')
+      .addSelect('COUNT(DISTINCT pedido.id)', 'totalPedidosEntregues')
+      .addSelect(
+        'AVG(CASE WHEN pedido.tempoTotalMinutos IS NOT NULL THEN pedido.tempoTotalMinutos END)',
+        'tempoMedioEntregaMinutos',
+      )
+      .addSelect('MAX(pedido.entregueEm)', 'ultimaEntrega')
+      .groupBy('garcom.id')
+      .addGroupBy('garcom.nome')
+      .orderBy('"totalPedidosEntregues"', 'DESC')
+      .limit(limite);
+
+    const result = await query.getRawMany();
+
+    return result.map((r) => ({
+      funcionarioId: r.funcionarioId,
+      funcionarioNome: r.funcionarioNome,
+      totalPedidosEntregues: parseInt(r.totalPedidosEntregues, 10),
+      tempoMedioEntregaMinutos: Math.round(
+        parseFloat(r.tempoMedioEntregaMinutos) || 0,
+      ),
+      ultimaEntrega: r.ultimaEntrega ?? undefined,
+    }));
   }
 
   /**

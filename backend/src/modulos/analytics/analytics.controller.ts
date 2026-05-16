@@ -11,6 +11,8 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { AnalyticsService } from './analytics.service';
+import { PedidoAnalyticsService } from '../pedido/pedido-analytics.service';
+import { FiltroRelatorioDto } from '../pedido/dto/analytics.dto';
 import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 
 /**
@@ -24,7 +26,10 @@ import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 @RequireFeature(Feature.ANALYTICS)
 @Controller('analytics')
 export class AnalyticsController {
-  constructor(private readonly analyticsService: AnalyticsService) {}
+  constructor(
+    private readonly analyticsService: AnalyticsService,
+    private readonly pedidoAnalyticsService: PedidoAnalyticsService,
+  ) {}
 
   /**
    * @deprecated ROTA DUPLICADA — Não remover ainda (ver plano abaixo).
@@ -58,13 +63,14 @@ export class AnalyticsController {
     @Query('funcionarioId') funcionarioId?: string,
     @Query('limite') limite?: string,
   ) {
-    return this.analyticsService.getRelatorioGeral({
+    const filtro: FiltroRelatorioDto = {
       dataInicio: dataInicio ? new Date(dataInicio) : undefined,
       dataFim: dataFim ? new Date(dataFim) : undefined,
       ambienteId,
       funcionarioId,
       limite: limite ? parseInt(limite, 10) : undefined,
-    });
+    };
+    return this.pedidoAnalyticsService.gerarRelatorioGeral(filtro);
   }
 
   /**
@@ -85,11 +91,12 @@ export class AnalyticsController {
     @Query('dataFim') dataFim?: string,
     @Query('limite') limite?: string,
   ) {
-    return this.analyticsService.getTemposPedidos({
+    const filtro: FiltroRelatorioDto = {
       dataInicio: dataInicio ? new Date(dataInicio) : undefined,
       dataFim: dataFim ? new Date(dataFim) : undefined,
       limite: limite ? parseInt(limite, 10) : undefined,
-    });
+    };
+    return this.pedidoAnalyticsService.getTemposPedidos(filtro);
   }
 
   @Get('garcons/performance')

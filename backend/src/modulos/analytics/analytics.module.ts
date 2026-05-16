@@ -6,7 +6,7 @@ import { ComandaModule } from '../comanda/comanda.module';
 
 @Module({
   imports: [
-    PedidoModule, // Fornece PedidoRepository e ItemPedidoRepository
+    PedidoModule, // Fornece PedidoRepository, ItemPedidoRepository e PedidoAnalyticsService
     ComandaModule, // Fornece ComandaRepository
   ],
   controllers: [AnalyticsController],
