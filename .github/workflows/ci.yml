@@ -319,7 +319,8 @@ jobs:
             set_env SENTRY_TRACES_SAMPLE_RATE '$SENTRY_TRACES_SAMPLE_RATE'
             [ -n '$SENTRY_TEST_ENDPOINT_ENABLED' ] && set_env SENTRY_TEST_ENDPOINT_ENABLED '$SENTRY_TEST_ENDPOINT_ENABLED'
             set_env BACKUP_DIR /backups
-            echo '✅ Variáveis de email, Cloudflare, Sentry e Backup atualizadas no .env'
+            set_env SUPER_ADMIN_HARD_DELETE_ENABLED true
+            echo '✅ Variáveis de email, Cloudflare, Sentry, Backup e SuperAdmin atualizadas no .env'
             mkdir -p ~/pub-system/backups
             chmod 750 ~/pub-system/backups
             echo '✅ Diretório ~/pub-system/backups criado'
