@@ -13,6 +13,9 @@ import {
   Settings,
   BarChart2,
   Bell,
+  Crown,
+  Building2,
+  LifeBuoy,
   LucideIcon 
 } from 'lucide-react';
 
@@ -56,6 +59,15 @@ const preparoTabs: TabItem[] = [
   { label: 'Perfil', icon: User, href: '/dashboard/perfil' },
 ];
 
+// Tabs para SUPER_ADMIN
+const superAdminTabs: TabItem[] = [
+  { label: 'SaaS', icon: Crown, href: '/super-admin' },
+  { label: 'Empresas', icon: Building2, href: '/super-admin/tenants' },
+  { label: 'Planos', icon: BarChart2, href: '/super-admin/planos/gestao' },
+  { label: 'Suporte', icon: LifeBuoy, href: '/super-admin/suporte' },
+  { label: 'Config', icon: Settings, href: '/super-admin/configuracoes' },
+];
+
 // Tabs padrão
 const defaultTabs: TabItem[] = [
   { label: 'Início', icon: Home, href: '/dashboard' },
@@ -70,6 +82,8 @@ export function TabBar() {
   // Seleciona tabs baseado no cargo
   const getTabs = (): TabItem[] => {
     switch (user?.cargo) {
+      case 'SUPER_ADMIN':
+        return superAdminTabs;
       case 'ADMIN':
       case 'GERENTE':
         return adminTabs;
@@ -77,6 +91,7 @@ export function TabBar() {
         return garcomTabs;
       case 'CAIXA':
         return caixaTabs;
+      case 'COZINHA':
       case 'COZINHEIRO':
       case 'BARTENDER':
         return preparoTabs;

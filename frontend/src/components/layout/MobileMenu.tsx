@@ -10,7 +10,8 @@ import {
   Home, Users, UtensilsCrossed, BookOpen, ClipboardList, BarChart2,
   Settings, Building2, DoorOpen, ChefHat, Landmark, Presentation,
   Calendar, MapPin, Package, Map, QrCode, Search, Receipt, Calculator,
-  Menu, Lock, X
+  Menu, Lock, X, Crown, LifeBuoy, Bug, ShieldCheck, AlertTriangle,
+  Database, User, Link2, Download, ImageIcon
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
@@ -49,13 +50,29 @@ const FEATURE_PLAN_INFO: Record<string, { minPlan: string; trialDias: number }> 
   [Feature.WHITE_LABEL]:          { minPlan: 'Enterprise', trialDias: 0  },
   [Feature.MULTI_UNIDADE]:        { minPlan: 'Enterprise', trialDias: 0  },
   [Feature.SUPORTE_PRIORITARIO]:  { minPlan: 'Enterprise', trialDias: 0  },
+  [Feature.SLUG_URL]:             { minPlan: 'Pro',        trialDias: 7  },
+  [Feature.BACKUP_EXPORT]:        { minPlan: 'Pro',        trialDias: 7  },
+  [Feature.MEDIA_MANAGER]:        { minPlan: 'Pro',        trialDias: 7  },
 };
 
 const baseNavLinks: NavLink[] = [
+  // --- Super Admin (apenas SUPER_ADMIN) ---
+  { href: '/super-admin', label: 'Dashboard SaaS', icon: Crown, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/tenants', label: 'Gestão de Empresas', icon: Building2, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/pagamentos', label: 'Config. Pagamentos', icon: Settings, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/planos', label: 'Planos e Faturamento', icon: BarChart2, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/planos/gestao', label: 'Gestão de Planos', icon: Settings, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/configuracoes', label: 'Configurações', icon: User, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/suporte', label: 'Central de Suporte', icon: LifeBuoy, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/erros', label: 'Erros Frontend', icon: Bug, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/auditoria', label: 'Auditoria', icon: ShieldCheck, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/incidentes', label: 'Incidentes', icon: AlertTriangle, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/backups', label: 'Backups', icon: Database, roles: ['SUPER_ADMIN'] },
+
   // --- Área do Garçom ---
   { href: '/garcom', label: 'Área do Garçom', icon: Home, roles: ['GARCOM'] },
-  { href: '/dashboard/mapa/visualizar', label: 'Mapa Visual', icon: Map, roles: ['GARCOM'] },
-  { href: '/dashboard/gestaopedidos', label: 'Gestão de Pedidos', icon: Package, roles: ['GARCOM'] },
+  { href: '/garcom/mapa-visual', label: 'Mapa Visual', icon: Map, roles: ['GARCOM'] },
+  { href: '/dashboard/operacional/pedidos-prontos', label: 'Pedidos Prontos', icon: Package, roles: ['GARCOM'] },
   { href: '/garcom/qrcode-comanda', label: 'Gerar QR Code', icon: QrCode, roles: ['GARCOM'] },
   
   // --- Área do Caixa ---
@@ -72,7 +89,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/dashboard/gestaopedidos', label: 'Gestão de Pedidos', icon: Package, roles: ['ADMIN', 'GERENTE'] },
   { href: '/dashboard/operacional/mesas', label: 'Mapa de Mesas', icon: UtensilsCrossed, roles: ['ADMIN', 'GERENTE'] },
   { href: '/dashboard/operacional/pedidos-prontos', label: 'Pedidos Prontos', icon: ClipboardList, roles: ['ADMIN', 'GERENTE'] },
-  
+
   // --- Links de Administração ---
   { href: '/dashboard/admin/mesas', label: 'Gerir Mesas', icon: Settings, roles: ['ADMIN'] },
   { href: '/dashboard/admin/cardapio', label: 'Gerir Cardápio', icon: BookOpen, roles: ['ADMIN'] },
@@ -82,7 +99,15 @@ const baseNavLinks: NavLink[] = [
   { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN'], feature: Feature.EVENTOS },
   { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN'], feature: Feature.CARDAPIO_DIGITAL },
   { href: '/dashboard/admin/empresa', label: 'Empresa', icon: Building2, roles: ['ADMIN'] },
+  { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'], feature: Feature.SLUG_URL },
+  { href: '/dashboard/admin/configuracoes/backup', label: 'Backup / Exportação', icon: Download, roles: ['ADMIN'], feature: Feature.BACKUP_EXPORT },
+  { href: '/dashboard/admin/configuracoes/midias', label: 'Mídias e Fotos', icon: ImageIcon, roles: ['ADMIN'], feature: Feature.MEDIA_MANAGER },
   { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN'], feature: Feature.ANALYTICS },
+  { href: '/dashboard/configuracoes/plano', label: 'Meu Plano', icon: Crown, roles: ['ADMIN'] },
+
+  // --- Suporte e Perfil (todos os roles tenant) ---
+  { href: '/dashboard/suporte', label: 'Reportar Problema', icon: LifeBuoy, roles: ['ADMIN', 'GERENTE', 'GARCOM', 'CAIXA', 'COZINHA', 'COZINHEIRO', 'BARTENDER'] },
+  { href: '/dashboard/perfil', label: 'Meu Perfil', icon: User, roles: ['ADMIN', 'GERENTE', 'GARCOM', 'CAIXA', 'COZINHA', 'COZINHEIRO', 'BARTENDER'] },
 ];
 
 export function MobileMenu() {
@@ -101,7 +126,7 @@ export function MobileMenu() {
         
         let dynamicLinks = ambientes.filter(ambiente => ambiente.tipo === 'PREPARO');
         
-        if (['COZINHEIRO', 'BARTENDER'].includes(user?.cargo || '')) {
+        if (['COZINHA', 'COZINHEIRO', 'BARTENDER'].includes(user?.cargo || '')) {
           if (user?.ambienteId) {
             dynamicLinks = dynamicLinks.filter(ambiente => ambiente.id === user.ambienteId);
           } else {
@@ -113,7 +138,7 @@ export function MobileMenu() {
           href: `/dashboard/operacional/${ambiente.id}`,
           label: `Painel ${ambiente.nome}`,
           icon: ChefHat,
-          roles: ['ADMIN', 'COZINHEIRO', 'BARTENDER'],
+          roles: ['ADMIN', 'COZINHA', 'COZINHEIRO', 'BARTENDER'],
         }));
         
         setOperationalLinks(links);
@@ -122,7 +147,7 @@ export function MobileMenu() {
       }
     };
 
-    if (user?.cargo && ['ADMIN', 'COZINHEIRO', 'BARTENDER'].includes(user.cargo)) {
+    if (user?.cargo && ['ADMIN', 'COZINHA', 'COZINHEIRO', 'BARTENDER'].includes(user.cargo)) {
       fetchOperationalLinks();
     } else {
       setOperationalLinks([]);
@@ -133,7 +158,10 @@ export function MobileMenu() {
     const combinedLinks = [...baseNavLinks];
     
     if (operationalLinks.length > 0) {
-      const insertIndexOp = combinedLinks.findIndex(link => link.href.includes('Pedidos')) + 1;
+      const pedidosIndex = combinedLinks.findIndex(
+        link => link.href === '/dashboard/gestaopedidos'
+      );
+      const insertIndexOp = pedidosIndex >= 0 ? pedidosIndex + 1 : combinedLinks.length;
       combinedLinks.splice(insertIndexOp, 0, ...operationalLinks);
     }
 
@@ -201,6 +229,13 @@ export function MobileMenu() {
             </div>
           )}
 
+          {roleLinks.length === 0 && (
+            <div className="m-2 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-900 dark:border-yellow-800 dark:bg-yellow-950 dark:text-yellow-100">
+              Nenhum item de menu disponível para este perfil.
+              <br />
+              Cargo detectado: {user?.cargo ?? 'não identificado'}
+            </div>
+          )}
           {roleLinks.map(link => {
             const isLocked = !!link.feature && !hasFeature(link.feature);
             if (isLocked) {
