@@ -79,6 +79,7 @@ services:
       - CLOUDFLARE_TARGET_IP=${CLOUDFLARE_TARGET_IP}
       - BACKUP_DIR=/backups
       - BACKUP_MAX_AGE_HOURS=${BACKUP_MAX_AGE_HOURS:-24}
+      - SUPER_ADMIN_HARD_DELETE_ENABLED=${SUPER_ADMIN_HARD_DELETE_ENABLED:-true}
     env_file:
       - ./.env
     volumes:
