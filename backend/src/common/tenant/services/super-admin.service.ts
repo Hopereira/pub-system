@@ -958,10 +958,10 @@ export class SuperAdminService {
       WHERE comanda_id IN (SELECT id FROM comandas WHERE tenant_id = $1)
     `, [tenantId], 'Deletar comanda_agregados');
 
-    // 5. Avaliações (FK: comanda_id → comandas — sem CASCADE)
+    // 5. Avaliações (FK: "comandaId" → comandas — sem CASCADE; coluna é camelCase no banco)
     await safeQuery(`
       DELETE FROM avaliacoes
-      WHERE comanda_id IN (SELECT id FROM comandas WHERE tenant_id = $1)
+      WHERE tenant_id = $1
     `, [tenantId], 'Deletar avaliacoes');
 
     // 6. Comandas (FK: mesa_id → mesas, ponto_entrega_id → pontos_entrega)
