@@ -573,8 +573,8 @@ export default function PlanUpgradePage() {
 
       {/* Gateway Selection Modal */}
       {showGatewayModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl max-w-md w-full p-6">
+        <div className="fixed inset-0 bg-black/50 flex items-end justify-center z-50 p-4 sm:items-center">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 max-h-[calc(100dvh-6rem)] overflow-y-auto sm:max-h-[calc(100dvh-4rem)]">
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-xl font-bold text-gray-900">Escolha o método de pagamento</h3>
               <button
