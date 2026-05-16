@@ -2,7 +2,6 @@ import {
   Injectable,
   CanActivate,
   ExecutionContext,
-  UnauthorizedException,
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -12,17 +11,20 @@ import {
   isOperationalCargo,
   isEmployeeSessionExpired,
   getEmployeeSessionExpiresAt,
-  SESSION_EXPIRED_CODE,
 } from '../helpers/employee-session.helper';
 
 /**
  * EmployeeSessionGuard
  *
- * Aplica a política de sessão operacional de 8 horas:
- * - Só bloqueia cargos operacionais (CAIXA, GARCOM, COZINHEIRO, COZINHA, BARTENDER)
- * - Só bloqueia se houver turno ativo com checkIn há mais de 8 horas
- * - ADMIN, GERENTE, SUPER_ADMIN sempre passam
- * - Funcionário sem turno ativo passa (regra só conta após check-in)
+ * Aplica a política de turno operacional de 8 horas:
+ * - Só afeta cargos operacionais (CAIXA, GARCOM, COZINHEIRO, COZINHA, BARTENDER)
+ * - Se o turno ativo atingiu 8h desde o check-in → faz checkout automático do turno
+ * - O funcionário permanece logado no sistema — apenas o turno é encerrado
+ * - ADMIN, GERENTE, SUPER_ADMIN sempre passam sem verificação
+ * - Funcionário sem turno ativo passa normalmente
+ *
+ * Regra de negócio: login e sessão HTTP são independentes do turno de trabalho.
+ * O limite de 8h controla o turno (check-in/check-out), não o acesso ao sistema.
  *
  * Deve ser usado APÓS JwtAuthGuard (depende de req.user populado).
  */
@@ -64,12 +66,17 @@ export class EmployeeSessionGuard implements CanActivate {
     if (isEmployeeSessionExpired(turno.checkIn)) {
       const expiresAt = getEmployeeSessionExpiresAt(turno.checkIn);
       this.logger.warn(
-        `🔒 Sessão operacional expirada | funcionarioId=${user.id} | cargo=${user.cargo} | tenantId=${user.tenantId} | checkIn=${turno.checkIn.toISOString()} | expiresAt=${expiresAt.toISOString()}`,
+        `⏰ Turno encerrado automaticamente após 8h | funcionarioId=${user.id} | cargo=${user.cargo} | tenantId=${user.tenantId} | checkIn=${turno.checkIn.toISOString()} | expiresAt=${expiresAt.toISOString()}`,
       );
-      throw new UnauthorizedException({
-        statusCode: 401,
-        message: 'Sessão expirada. Faça login novamente.',
-        code: SESSION_EXPIRED_CODE,
+      // Checkout automático do turno — funcionário continua logado no sistema
+      const checkOutTime = new Date();
+      const horasTrabalhadas = Math.round(
+        (checkOutTime.getTime() - turno.checkIn.getTime()) / 60000,
+      );
+      await this.turnoRepository.update(turno.id, {
+        checkOut: checkOutTime,
+        horasTrabalhadas,
+        ativo: false,
       });
     }
 

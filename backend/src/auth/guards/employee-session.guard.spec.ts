@@ -1,9 +1,9 @@
-import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { ExecutionContext } from '@nestjs/common';
 import { EmployeeSessionGuard } from './employee-session.guard';
-import { SESSION_EXPIRED_CODE } from '../helpers/employee-session.helper';
 
 const makeTurnoRepo = (turno: any) => ({
   findOne: jest.fn().mockResolvedValue(turno),
+  update: jest.fn().mockResolvedValue(undefined),
 });
 
 const makeContext = (user: any): ExecutionContext =>
@@ -55,42 +55,50 @@ describe('EmployeeSessionGuard', () => {
     expect(await guard.canActivate(ctx)).toBe(true);
   });
 
-  it('bloqueia GARCOM com turno ativo há 8h01min', async () => {
+  it('faz checkout automático e retorna true para GARCOM com turno há 8h01min', async () => {
     const checkIn = new Date(Date.now() - (8 * 60 * 60 * 1000 + 60 * 1000));
     const repo = makeTurnoRepo({ id: 'turno-1', checkIn });
     const guard = new EmployeeSessionGuard(repo as any);
     const ctx = makeContext({ id: funcionarioId, cargo: 'GARCOM', tenantId });
 
-    await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+    const result = await guard.canActivate(ctx);
+    expect(result).toBe(true);
+    expect(repo.update).toHaveBeenCalledWith('turno-1', expect.objectContaining({
+      ativo: false,
+      checkOut: expect.any(Date),
+      horasTrabalhadas: expect.any(Number),
+    }));
   });
 
-  it('resposta 401 contém code SESSION_EXPIRED_OPERATIONAL', async () => {
+  it('faz checkout automático e retorna true para COZINHEIRO com turno expirado', async () => {
     const checkIn = new Date(Date.now() - (8 * 60 * 60 * 1000 + 60 * 1000));
     const repo = makeTurnoRepo({ id: 'turno-1', checkIn });
     const guard = new EmployeeSessionGuard(repo as any);
     const ctx = makeContext({ id: funcionarioId, cargo: 'COZINHEIRO', tenantId });
 
-    try {
-      await guard.canActivate(ctx);
-      fail('deveria ter lançado exceção');
-    } catch (e: any) {
-      expect(e).toBeInstanceOf(UnauthorizedException);
-      expect(e.response?.code).toBe(SESSION_EXPIRED_CODE);
-    }
+    const result = await guard.canActivate(ctx);
+    expect(result).toBe(true);
+    expect(repo.update).toHaveBeenCalled();
   });
 
-  it('bloqueia CAIXA com sessão expirada', async () => {
+  it('faz checkout automático para CAIXA com turno expirado', async () => {
     const checkIn = new Date(Date.now() - 9 * 60 * 60 * 1000);
-    const guard = new EmployeeSessionGuard(makeTurnoRepo({ id: 'turno-1', checkIn }) as any);
+    const repo = makeTurnoRepo({ id: 'turno-1', checkIn });
+    const guard = new EmployeeSessionGuard(repo as any);
     const ctx = makeContext({ id: funcionarioId, cargo: 'CAIXA', tenantId });
-    await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+    const result = await guard.canActivate(ctx);
+    expect(result).toBe(true);
+    expect(repo.update).toHaveBeenCalled();
   });
 
-  it('bloqueia BARTENDER com sessão expirada', async () => {
+  it('faz checkout automático para BARTENDER com turno expirado', async () => {
     const checkIn = new Date(Date.now() - 9 * 60 * 60 * 1000);
-    const guard = new EmployeeSessionGuard(makeTurnoRepo({ id: 'turno-1', checkIn }) as any);
+    const repo = makeTurnoRepo({ id: 'turno-1', checkIn });
+    const guard = new EmployeeSessionGuard(repo as any);
     const ctx = makeContext({ id: funcionarioId, cargo: 'BARTENDER', tenantId });
-    await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+    const result = await guard.canActivate(ctx);
+    expect(result).toBe(true);
+    expect(repo.update).toHaveBeenCalled();
   });
 
   it('passa para COZINHA (alias legado) com turno há 7h59min', async () => {

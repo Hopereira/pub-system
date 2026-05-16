@@ -156,18 +156,6 @@ api.interceptors.response.use(
       
       // Logs específicos por tipo de erro
       if (error.response.status === 401) {
-        // Sessão operacional de 8h expirada — tratamento específico
-        const responseData = error.response.data as any;
-        if (responseData?.code === 'SESSION_EXPIRED_OPERATIONAL' && !isServer) {
-          sessionStorage.removeItem('access_token');
-          sessionStorage.setItem(
-            'session_expired_message',
-            'Sua sessão de trabalho expirou após 8 horas. Faça login novamente.',
-          );
-          window.location.href = '/login';
-          return Promise.reject(error);
-        }
-
         const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
         // Não tentar refresh em rotas de auth (evita loop)
