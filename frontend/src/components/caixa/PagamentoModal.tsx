@@ -59,15 +59,15 @@ export function PagamentoModal({ isOpen, onClose, total, onConfirmar }: Pagament
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-[500px]">
-        <DialogHeader>
+      <DialogContent className="flex flex-col p-0 gap-0 w-[calc(100vw-2rem)] max-w-[500px] max-h-[calc(100dvh-6rem)] sm:max-h-[calc(100dvh-4rem)] overflow-hidden">
+        <DialogHeader className="flex-shrink-0 border-b px-5 py-4">
           <DialogTitle className="text-2xl">💳 Processar Pagamento</DialogTitle>
           <DialogDescription>
             Selecione a forma de pagamento para fechar a comanda
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-6 py-4">
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
           {/* Total a Pagar */}
           <div className="bg-gradient-to-r from-blue-50 to-blue-100 p-6 rounded-lg border-2 border-blue-200">
             <p className="text-sm text-gray-600 mb-1">Total a Pagar</p>
@@ -109,27 +109,27 @@ export function PagamentoModal({ isOpen, onClose, total, onConfirmar }: Pagament
               </div>
             </RadioGroup>
           </div>
+        </div>
 
-          {/* Botões */}
-          <div className="flex gap-3 pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleClose}
-              disabled={loading}
-              className="flex-1"
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="button"
-              onClick={handleConfirmar}
-              disabled={loading || !formaSelecionada}
-              className="flex-1 bg-blue-600 hover:bg-blue-700"
-            >
-              {loading ? 'Processando...' : 'Confirmar Pagamento'}
-            </Button>
-          </div>
+        {/* Footer sticky — botões sempre visíveis */}
+        <div className="flex flex-shrink-0 flex-col-reverse gap-3 border-t bg-background px-5 py-4 sm:flex-row">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleClose}
+            disabled={loading}
+            className="w-full sm:flex-1"
+          >
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            onClick={handleConfirmar}
+            disabled={loading || !formaSelecionada}
+            className="w-full sm:flex-1 bg-blue-600 hover:bg-blue-700"
+          >
+            {loading ? 'Processando...' : 'Confirmar Pagamento'}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
