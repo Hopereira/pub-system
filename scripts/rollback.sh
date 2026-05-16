@@ -214,15 +214,21 @@ rebuild_container() {
 
     # Parar container atual (sem docker compose para nao ter problema de rede)
     log_info "Parando containers..."
-    docker kill pub-backend 2>/dev/null; docker rm pub-backend 2>/dev/null || true
+    docker kill pub-backend 2>/dev/null || true
+    docker rm pub-backend 2>/dev/null || true
 
     # Garantir rede e alias postgres
     docker network inspect pub-network &>/dev/null || docker network create pub-network
     docker network connect --alias postgres pub-network pub-postgres 2>/dev/null || true
 
-    # Build da imagem sem docker compose (evita problema de labels de rede)
-    log_info "Reconstruindo imagem..."
-    docker build -f backend/Dockerfile.micro -t pub-backend:rollback ./backend 2>&1 | tail -5
+    # Escolher imagem disponivel — nao fazer build no rollback (lento e falivel)
+    # Prefere pub-backend:latest (ultima enviada pelo CI) ou pub-backend:rollback se existir
+    local IMAGE="pub-backend:latest"
+    if ! docker image inspect "$IMAGE" &>/dev/null; then
+        log_error "Imagem $IMAGE nao encontrada — rollback de imagem impossivel"
+        exit 1
+    fi
+    log_info "Usando imagem: $IMAGE"
 
     # Resolver variaveis DB (suporta POSTGRES_* e DB_*)
     local DB_USER_VAL="${DB_USER:-${POSTGRES_USER:-pubuser}}"
@@ -243,8 +249,10 @@ rebuild_container() {
         -e "DB_PASSWORD=${DB_PASS_VAL}" \
         -e "DB_DATABASE=${DB_NAME_VAL}" \
         -v "${PROJECT_DIR}/gcs-credentials.json:/app/gcs-credentials.json:ro" \
+        -v "${PROJECT_DIR}/backups:/backups" \
+        -e BACKUP_DIR=/backups \
         --restart unless-stopped \
-        pub-backend:rollback
+        "$IMAGE"
 }
 
 health_check() {
