@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/select';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { useAuth } from '@/context/AuthContext';
+import { useTurno } from '@/context/TurnoContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 interface CozinhaPageClientProps {
@@ -31,6 +32,7 @@ interface CozinhaPageClientProps {
 
 export default function CozinhaPageClient({ ambienteId: initialAmbienteId }: CozinhaPageClientProps) {
   const { user } = useAuth();
+  const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [todosPedidos, setTodosPedidos] = useState<Pedido[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -173,6 +175,25 @@ export default function CozinhaPageClient({ ambienteId: initialAmbienteId }: Coz
         <Skeleton className="h-12 w-64 mb-6" />
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-64" />)}
+        </div>
+      </div>
+    );
+  }
+
+  if (!verificandoTurno && !temCheckIn) {
+    return (
+      <div className="container mx-auto p-4">
+        {user && (
+          <div className="mb-6">
+            <CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} />
+          </div>
+        )}
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+          <Clock className="h-16 w-16 text-amber-400" />
+          <h2 className="text-2xl font-bold text-gray-700 dark:text-gray-200">Check-in obrigatório</h2>
+          <p className="text-gray-500 dark:text-gray-400 max-w-sm">
+            Faça seu check-in acima para começar a trabalhar e visualizar os pedidos.
+          </p>
         </div>
       </div>
     );

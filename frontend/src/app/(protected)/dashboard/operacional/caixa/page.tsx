@@ -16,11 +16,16 @@ import { useDebounce } from 'use-debounce';
 import Link from 'next/link';
 import { Card, CardDescription, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Search, Users, Table2, X } from 'lucide-react';
+import { Search, Users, Table2, X, Clock } from 'lucide-react';
+import { useTurno } from '@/context/TurnoContext';
+import { useAuth } from '@/context/AuthContext';
+import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
 
 const CaixaPage = () => {
+  const { user } = useAuth();
+  const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
   
@@ -87,6 +92,19 @@ const CaixaPage = () => {
     };
     buscar();
   }, [debouncedSearchTerm]);
+
+  if (!verificandoTurno && !temCheckIn) {
+    return (
+      <div className="p-6">
+        {user && <div className="mb-4"><CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} /></div>}
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+          <Clock className="h-16 w-16 text-amber-400" />
+          <h2 className="text-2xl font-bold text-gray-700 dark:text-gray-200">Check-in obrigatório</h2>
+          <p className="text-gray-500 dark:text-gray-400 max-w-sm">Faça seu check-in para começar a trabalhar e acessar este painel.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">

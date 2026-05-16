@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { RefreshCw, Package, Filter, Clock, Flame, CheckCircle, AlertCircle, Ban } from 'lucide-react';
+import { useTurno } from '@/context/TurnoContext';
+import { useAuth } from '@/context/AuthContext';
+import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { getPedidosPorAmbiente } from '@/services/pedidoService';
 import { getAmbientes } from '@/services/ambienteService';
 import { Ambiente } from '@/types/ambiente';
@@ -24,6 +27,8 @@ import { toast } from 'sonner';
 import Link from 'next/link';
 
 const TodosPedidosPage = () => {
+  const { user } = useAuth();
+  const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [ambientes, setAmbientes] = useState<Ambiente[]>([]);
   const [ambienteSelecionado, setAmbienteSelecionado] = useState<string>('todos');
@@ -128,6 +133,19 @@ const TodosPedidosPage = () => {
     return (
       <div className="flex items-center justify-center h-96">
         <div className="text-lg">Carregando pedidos...</div>
+      </div>
+    );
+  }
+
+  if (!verificandoTurno && !temCheckIn) {
+    return (
+      <div className="p-6">
+        {user && <div className="mb-4"><CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} /></div>}
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+          <Clock className="h-16 w-16 text-amber-400" />
+          <h2 className="text-2xl font-bold text-gray-700 dark:text-gray-200">Check-in obrigatório</h2>
+          <p className="text-gray-500 dark:text-gray-400 max-w-sm">Faça seu check-in para começar a trabalhar e acessar este painel.</p>
+        </div>
       </div>
     );
   }

@@ -8,6 +8,9 @@ import { Pedido, ItemPedido, PedidoStatus } from '@/types/pedido';
 import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
 import { Clock, User, MapPin, AlertCircle } from 'lucide-react';
+import { useTurno } from '@/context/TurnoContext';
+import { useAuth } from '@/context/AuthContext';
+import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { socket } from '@/lib/socket';
@@ -25,6 +28,8 @@ interface ItemPendente {
 }
 
 export default function PedidosPendentesPage() {
+  const { user } = useAuth();
+  const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const [itensPendentes, setItensPendentes] = useState<ItemPendente[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -104,6 +109,19 @@ export default function PedidosPendentesPage() {
       socket.off('item_pronto');
     };
   }, []);
+
+  if (!verificandoTurno && !temCheckIn) {
+    return (
+      <div className="p-6">
+        {user && <div className="mb-4"><CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} /></div>}
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+          <Clock className="h-16 w-16 text-amber-400" />
+          <h2 className="text-2xl font-bold text-gray-700 dark:text-gray-200">Check-in obrigatório</h2>
+          <p className="text-gray-500 dark:text-gray-400 max-w-sm">Faça seu check-in para começar a trabalhar e acessar este painel.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (
