@@ -197,7 +197,7 @@ export default function ComandaDetalhePage() {
       )}
       
       {isGarcom && comanda.status === 'ABERTA' && (
-        <Button onClick={() => setIsDrawerOpen(true)} className="fixed bottom-6 right-6 h-16 w-16 rounded-full shadow-lg">
+        <Button onClick={() => setIsDrawerOpen(true)} className="fixed bottom-24 right-4 z-40 h-14 w-14 md:bottom-6 md:right-6 md:h-16 md:w-16 rounded-full shadow-lg">
           <PlusCircle className="h-8 w-8" />
         </Button>
       )}
