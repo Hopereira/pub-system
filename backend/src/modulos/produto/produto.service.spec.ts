@@ -153,7 +153,17 @@ describe('ProdutoService', () => {
       const result = await service.create(createDto, mockFile);
 
       expect(result.urlImagem).toBe(urlImagem);
-      expect(mockStorageService.uploadFile).toHaveBeenCalledWith(mockFile);
+      expect(mockStorageService.uploadFile).toHaveBeenCalledWith(mockFile, 'produtos', 'tenant-uuid');
+    });
+
+    it('create() sem imagem não deve chamar uploadFile', async () => {
+      mockAmbienteRepository.findOne.mockResolvedValue(mockAmbiente);
+      mockProdutoRepository.create.mockReturnValue({ ...mockProduto, urlImagem: null });
+      mockProdutoRepository.save.mockResolvedValue(mockProduto);
+
+      await service.create(createDto);
+
+      expect(mockStorageService.uploadFile).not.toHaveBeenCalled();
     });
 
     it('deve lançar NotFoundException se ambiente não existir', async () => {
@@ -259,8 +269,30 @@ describe('ProdutoService', () => {
       const result = await service.update(mockProduto.id, updateDto, mockFile);
 
       expect(mockStorageService.deleteFile).toHaveBeenCalledWith(urlImagemAntiga);
-      expect(mockStorageService.uploadFile).toHaveBeenCalledWith(mockFile);
+      expect(mockStorageService.uploadFile).toHaveBeenCalledWith(mockFile, 'produtos', 'tenant-uuid');
       expect(result.urlImagem).toBe(novaUrl);
+    });
+
+    it('update() sem imagem não deve chamar uploadFile', async () => {
+      mockProdutoRepository.preload.mockResolvedValue({ ...mockProduto, ...updateDto });
+      mockProdutoRepository.save.mockResolvedValue({ ...mockProduto, ...updateDto });
+
+      await service.update(mockProduto.id, updateDto);
+
+      expect(mockStorageService.uploadFile).not.toHaveBeenCalled();
+    });
+
+    it('produto existente com urlImagem em global/ não deve ser alterado sem nova imagem', async () => {
+      const urlLegada = 'https://storage.googleapis.com/pub-system-media-storage/global/geral/1234-antigo.jpg';
+      const produtoLegado = { ...mockProduto, urlImagem: urlLegada };
+      mockProdutoRepository.preload.mockResolvedValue(produtoLegado);
+      mockProdutoRepository.save.mockResolvedValue(produtoLegado);
+
+      const result = await service.update(mockProduto.id, updateDto);
+
+      expect(result.urlImagem).toBe(urlLegada);
+      expect(mockStorageService.uploadFile).not.toHaveBeenCalled();
+      expect(mockStorageService.deleteFile).not.toHaveBeenCalled();
     });
 
     it('deve atualizar ambiente do produto', async () => {

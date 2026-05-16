@@ -87,7 +87,7 @@ export class ProdutoService {
 
     // Se uma imagem foi enviada, faz o upload para o GCS e salva a URL
     if (imagemFile) {
-      produto.urlImagem = await this.storageService.uploadFile(imagemFile);
+      produto.urlImagem = await this.storageService.uploadFile(imagemFile, 'produtos', tenantId ?? undefined);
       this.logger.log(`Upload para GCS concluído. URL: ${produto.urlImagem}`);
     }
 
@@ -105,6 +105,7 @@ export class ProdutoService {
     updateProdutoDto: UpdateProdutoDto,
     imagemFile?: Express.Multer.File,
   ): Promise<Produto> {
+    const tenantId = this.getTenantId();
     const produto = await this.produtoRepository.preload({
       id: id,
       ...updateProdutoDto,
@@ -131,7 +132,7 @@ export class ProdutoService {
         }
       }
       // Faz o upload da nova imagem e atualiza a URL
-      produto.urlImagem = await this.storageService.uploadFile(imagemFile);
+      produto.urlImagem = await this.storageService.uploadFile(imagemFile, 'produtos', tenantId ?? undefined);
       this.logger.log(`Nova URL de imagem do GCS: ${produto.urlImagem}`);
     }
 
