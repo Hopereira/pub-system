@@ -47,6 +47,8 @@ export interface TenantSummary {
   createdAt: Date;
   trialEndsAt?: Date | null;
   trialExpiresAt?: Date;
+  suspendedAt?: Date | null;
+  scheduledDeletionAt?: Date | null;
   pedidosHoje: number;
   pedidos24h: number;
   comandasAbertas: number;
@@ -359,6 +361,8 @@ export class SuperAdminService {
         createdAt: tenant.createdAt,
         trialEndsAt: tenant.trialEndsAt ?? null,
         trialExpiresAt,
+        suspendedAt: tenant.suspendedAt ?? null,
+        scheduledDeletionAt: tenant.scheduledDeletionAt ?? null,
         pedidosHoje,
         pedidos24h,
         comandasAbertas,

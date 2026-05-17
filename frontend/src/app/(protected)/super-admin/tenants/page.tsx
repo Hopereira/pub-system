@@ -19,6 +19,7 @@ import {
   ShieldOff,
   CalendarPlus,
   XCircle,
+  Trash2,
 } from 'lucide-react';
 import TenantDetailsModal from '@/components/super-admin/TenantDetailsModal';
 
@@ -413,6 +414,15 @@ export default function TenantsPage() {
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-300">
                           <Shield className="h-3 w-3" />
                           DEMO
+                        </span>
+                      )}
+                      {tenant.scheduledDeletionAt && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300"
+                          title={`Exclusão agendada: ${new Date(tenant.scheduledDeletionAt).toLocaleDateString('pt-BR')}`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          DEL {new Date(tenant.scheduledDeletionAt).toLocaleDateString('pt-BR')}
                         </span>
                       )}
                     </div>

@@ -26,6 +26,8 @@ export interface TenantSummary {
   createdAt: string;
   trialEndsAt?: string | null;
   trialExpiresAt?: string;
+  suspendedAt?: string | null;
+  scheduledDeletionAt?: string | null;
   pedidosHoje: number;
   pedidos24h: number;
   comandasAbertas: number;

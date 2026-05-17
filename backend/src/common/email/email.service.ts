@@ -244,6 +244,135 @@ export class EmailService {
     });
   }
 
+  async sendTrialExpiringEmail(params: {
+    to: string;
+    nomeEstabelecimento: string;
+    nomeAdmin: string;
+    daysLeft: number;
+    trialEndsAt: Date;
+  }): Promise<SendEmailResult> {
+    const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
+    const dataFormatada = params.trialEndsAt.toLocaleDateString('pt-BR');
+    const isToday = params.daysLeft === 0;
+    const urgency = isToday
+      ? '⚠️ Hoje é o último dia do seu trial!'
+      : `⏳ Seu trial vence em ${params.daysLeft} dia${params.daysLeft === 1 ? '' : 's'}`;
+
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background: #f9fafb;">
+  <div style="background: white; border-radius: 12px; padding: 32px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+    <div style="text-align: center; margin-bottom: 24px;">
+      <h1 style="color: #f59e0b; margin: 0;">🍺 Pub System</h1>
+    </div>
+    <h2 style="color: #dc2626;">${urgency}</h2>
+    <p style="color: #4b5563; line-height: 1.6;">
+      Olá <strong>${params.nomeAdmin}</strong>, seu período de trial do <strong>${params.nomeEstabelecimento}</strong> vence em <strong>${dataFormatada}</strong>.
+    </p>
+    <div style="background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; padding: 16px; margin: 20px 0;">
+      <p style="color: #7f1d1d; margin: 0;">Após o vencimento, sua conta será suspensa e você perderá o acesso até regularizar sua assinatura.</p>
+    </div>
+    <div style="text-align: center; margin: 24px 0;">
+      <a href="${frontendUrl}" style="display: inline-block; background: #f59e0b; color: #000; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px;">
+        💳 Assinar Agora
+      </a>
+    </div>
+    <div style="text-align: center; margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb;">
+      <p style="color: #9ca3af; font-size: 12px;">Pub System · <a href="${frontendUrl}" style="color: #f59e0b;">pubsystem.com.br</a></p>
+    </div>
+  </div>
+</body></html>`;
+
+    const subject = isToday
+      ? `⚠️ Último dia de trial — ${params.nomeEstabelecimento}`
+      : `⏳ Seu trial vence em ${params.daysLeft} dia${params.daysLeft === 1 ? '' : 's'} — ${params.nomeEstabelecimento}`;
+
+    return this.send({ to: params.to, subject, html });
+  }
+
+  async sendTrialSuspendedEmail(params: {
+    to: string;
+    nomeEstabelecimento: string;
+    nomeAdmin: string;
+    suspendedAt: Date;
+  }): Promise<SendEmailResult> {
+    const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
+    const dataFormatada = params.suspendedAt.toLocaleDateString('pt-BR');
+
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background: #f9fafb;">
+  <div style="background: white; border-radius: 12px; padding: 32px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+    <div style="text-align: center; margin-bottom: 24px;">
+      <h1 style="color: #f59e0b; margin: 0;">🍺 Pub System</h1>
+    </div>
+    <h2 style="color: #dc2626;">🔒 Conta suspensa por trial vencido</h2>
+    <p style="color: #4b5563; line-height: 1.6;">
+      Olá <strong>${params.nomeAdmin}</strong>, a conta de <strong>${params.nomeEstabelecimento}</strong> foi suspensa em ${dataFormatada} por vencimento do período de trial.
+    </p>
+    <div style="background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; padding: 16px; margin: 20px 0;">
+      <p style="color: #7f1d1d; margin: 0;">Para reativar o acesso, assine um dos planos disponíveis. Seus dados estão preservados.</p>
+    </div>
+    <div style="text-align: center; margin: 24px 0;">
+      <a href="${frontendUrl}" style="display: inline-block; background: #f59e0b; color: #000; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px;">
+        💳 Reativar Conta
+      </a>
+    </div>
+    <div style="text-align: center; margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb;">
+      <p style="color: #9ca3af; font-size: 12px;">Pub System · <a href="${frontendUrl}" style="color: #f59e0b;">pubsystem.com.br</a></p>
+    </div>
+  </div>
+</body></html>`;
+
+    return this.send({
+      to: params.to,
+      subject: `🔒 Conta suspensa — ${params.nomeEstabelecimento}`,
+      html,
+    });
+  }
+
+  async sendScheduledDeletionWarningEmail(params: {
+    to: string;
+    nomeEstabelecimento: string;
+    nomeAdmin: string;
+    scheduledDeletionAt: Date;
+  }): Promise<SendEmailResult> {
+    const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
+    const dataFormatada = params.scheduledDeletionAt.toLocaleDateString('pt-BR');
+
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background: #f9fafb;">
+  <div style="background: white; border-radius: 12px; padding: 32px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+    <div style="text-align: center; margin-bottom: 24px;">
+      <h1 style="color: #f59e0b; margin: 0;">🍺 Pub System</h1>
+    </div>
+    <h2 style="color: #dc2626;">⚠️ Exclusão de dados programada</h2>
+    <p style="color: #4b5563; line-height: 1.6;">
+      Olá <strong>${params.nomeAdmin}</strong>, a conta de <strong>${params.nomeEstabelecimento}</strong> está suspensa há mais de 30 dias.
+    </p>
+    <div style="background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 16px; margin: 20px 0;">
+      <p style="color: #7c2d12; font-weight: bold; margin: 0 0 8px;">Os dados da conta serão removidos em: <span style="color: #dc2626;">${dataFormatada}</span></p>
+      <p style="color: #7c2d12; margin: 0;">Para evitar a exclusão definitiva, reative sua conta assinando um plano antes desta data.</p>
+    </div>
+    <div style="text-align: center; margin: 24px 0;">
+      <a href="${frontendUrl}" style="display: inline-block; background: #f59e0b; color: #000; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px;">
+        🚑 Reativar e Salvar Dados
+      </a>
+    </div>
+    <div style="text-align: center; margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb;">
+      <p style="color: #9ca3af; font-size: 12px;">Pub System · <a href="${frontendUrl}" style="color: #f59e0b;">pubsystem.com.br</a></p>
+    </div>
+  </div>
+</body></html>`;
+
+    return this.send({
+      to: params.to,
+      subject: `⚠️ Dados programados para exclusão em ${dataFormatada} — ${params.nomeEstabelecimento}`,
+      html,
+    });
+  }
+
   isEnabled(): boolean {
     return this.enabled && !!this.transporter;
   }
