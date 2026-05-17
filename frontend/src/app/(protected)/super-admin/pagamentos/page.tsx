@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import paymentService, { PaymentConfig, PaymentGateway } from '@/services/paymentService';
 import superAdminPaymentService, { PaymentSummary } from '@/services/superAdminPaymentService';
+import superAdminService, { TrialMetrics } from '@/services/superAdminService';
 import {
   CreditCard,
   Settings,
@@ -24,6 +25,9 @@ import {
   Users,
   AlertTriangle,
   Info,
+  Clock,
+  XCircle,
+  Ban,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -57,6 +61,8 @@ export default function PaymentConfigPage() {
   const [editingConfig, setEditingConfig] = useState<Partial<PaymentConfig> | null>(null);
   const [summary, setSummary] = useState<PaymentSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
+  const [trialMetrics, setTrialMetrics] = useState<TrialMetrics | null>(null);
+  const [trialMetricsLoading, setTrialMetricsLoading] = useState(true);
 
   // Verificar se é SUPER_ADMIN
   useEffect(() => {
@@ -68,6 +74,7 @@ export default function PaymentConfigPage() {
   useEffect(() => {
     loadConfigs();
     loadSummary();
+    loadTrialMetrics();
   }, []);
 
   const loadSummary = async () => {
@@ -79,6 +86,18 @@ export default function PaymentConfigPage() {
       // silencioso — não bloqueia a página
     } finally {
       setSummaryLoading(false);
+    }
+  };
+
+  const loadTrialMetrics = async () => {
+    try {
+      setTrialMetricsLoading(true);
+      const data = await superAdminService.getTrialMetrics();
+      setTrialMetrics(data);
+    } catch {
+      // silencioso
+    } finally {
+      setTrialMetricsLoading(false);
     }
   };
 
@@ -587,6 +606,71 @@ export default function PaymentConfigPage() {
             </div>
           );
         })}
+      </div>
+
+      {/* Cards de Lifecycle / Trial */}
+      <div className="mb-8">
+        <div className="flex items-center gap-2 mb-4">
+          <Clock className="h-5 w-5 text-purple-600" />
+          <h2 className="text-lg font-semibold text-gray-900">Controle de Trial</h2>
+        </div>
+
+        {trialMetricsLoading ? (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="bg-white border border-gray-200 rounded-xl p-4 animate-pulse">
+                <div className="h-3 bg-gray-200 rounded w-20 mb-3" />
+                <div className="h-7 bg-gray-200 rounded w-12" />
+              </div>
+            ))}
+          </div>
+        ) : trialMetrics ? (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {/* Trials Ativos */}
+            <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <Clock className="h-4 w-4 text-yellow-600" />
+                <span className="text-xs text-yellow-700 font-medium uppercase tracking-wide">Trials Ativos</span>
+              </div>
+              <span className="text-3xl font-bold text-yellow-700">{trialMetrics.trialsAtivos}</span>
+              <p className="text-xs text-yellow-600 mt-1">Em trial, dentro do prazo</p>
+            </div>
+
+            {/* Trials Vencidos */}
+            <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <XCircle className="h-4 w-4 text-red-500" />
+                <span className="text-xs text-red-600 font-medium uppercase tracking-wide">Trials Vencidos</span>
+              </div>
+              <span className="text-3xl font-bold text-red-600">{trialMetrics.trialsVencidos}</span>
+              <p className="text-xs text-red-500 mt-1">Ainda em TRIAL mas prazo expirado</p>
+            </div>
+
+            {/* Suspensos por Trial */}
+            <div className="bg-orange-50 border border-orange-200 rounded-xl p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <Ban className="h-4 w-4 text-orange-600" />
+                <span className="text-xs text-orange-700 font-medium uppercase tracking-wide">Suspensos (Trial)</span>
+              </div>
+              <span className="text-3xl font-bold text-orange-700">{trialMetrics.suspensosPorTrial}</span>
+              <p className="text-xs text-orange-600 mt-1">Suspensos por trial vencido</p>
+            </div>
+
+            {/* Demos Internos */}
+            <div className="bg-purple-50 border border-purple-200 rounded-xl p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <Shield className="h-4 w-4 text-purple-600" />
+                <span className="text-xs text-purple-700 font-medium uppercase tracking-wide">Demos Internos</span>
+              </div>
+              <span className="text-3xl font-bold text-purple-700">{trialMetrics.demosInternos}</span>
+              <p className="text-xs text-purple-600 mt-1">Protegidos contra suspend/delete</p>
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-500">
+            Não foi possível carregar as métricas de trial.
+          </div>
+        )}
       </div>
 
       {/* Security Notice */}

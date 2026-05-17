@@ -176,6 +176,13 @@ export interface BackupStatus {
   backupDir: string;
 }
 
+export interface TrialMetrics {
+  trialsAtivos: number;
+  trialsVencidos: number;
+  suspensosPorTrial: number;
+  demosInternos: number;
+}
+
 export interface DashboardSummary {
   tenants: {
     total: number;
@@ -384,6 +391,35 @@ const superAdminService = {
   async getDashboardSummary(): Promise<DashboardSummary> {
     const response = await api.get('/super-admin/dashboard/summary');
     return response.data;
+  },
+
+  /**
+   * Retorna métricas de trial para os cards de Pagamentos SaaS
+   */
+  async getTrialMetrics(): Promise<TrialMetrics> {
+    const response = await api.get('/super-admin/trial-metrics');
+    return response.data;
+  },
+
+  /**
+   * Estende o trial de um tenant por N dias
+   */
+  async extendTrial(tenantId: string, days: number, reason: string): Promise<void> {
+    await api.post(`/super-admin/tenants/${tenantId}/extend-trial`, { days, reason });
+  },
+
+  /**
+   * Encerra o trial de um tenant manualmente (→ INATIVO)
+   */
+  async endTrial(tenantId: string, reason: string): Promise<void> {
+    await api.post(`/super-admin/tenants/${tenantId}/end-trial`, { reason });
+  },
+
+  /**
+   * Suspende um tenant por trial vencido
+   */
+  async suspendByTrial(tenantId: string, reason: string): Promise<void> {
+    await api.post(`/super-admin/tenants/${tenantId}/suspend-by-trial`, { reason });
   },
 
   /**

@@ -105,6 +105,13 @@ export interface BackupStatus {
   backupDir: string;
 }
 
+export interface TrialMetrics {
+  trialsAtivos: number;
+  trialsVencidos: number;
+  suspensosPorTrial: number;
+  demosInternos: number;
+}
+
 export interface DashboardSummary {
   tenants: {
     total: number;
@@ -558,9 +565,11 @@ export class SuperAdminService {
     tenant.status = TenantStatus.ATIVO;
     tenant.suspendedAt = null;
     tenant.suspensionReason = null;
+    tenant.scheduledDeletionAt = null;
     if (tenant.config) {
       delete (tenant.config as any).suspensionReason;
       delete (tenant.config as any).suspendedAt;
+      delete (tenant.config as any).scheduledDeletionAt;
     }
 
     await this.tenantRepository.save(tenant);
@@ -1316,6 +1325,256 @@ export class SuperAdminService {
         tenantSecurityMode: process.env.TENANT_SECURITY_MODE ?? 'legacy',
       },
     };
+  }
+
+  /**
+   * Estende o trial de um tenant por N dias a partir de hoje ou de trialEndsAt atual.
+   * Só permitido para tenants com status TRIAL e lifecycleType NORMAL.
+   */
+  async extendTrial(
+    tenantId: string,
+    days: number,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
+    this.logger.log(`📅 Estendendo trial do tenant ${tenantId} por ${days} dias`);
+
+    if (!days || days < 1 || days > 365) {
+      throw new BadRequestException('Número de dias deve ser entre 1 e 365.');
+    }
+
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      throw new ForbiddenException('Tenant Demo Interno não tem trial controlado.');
+    }
+
+    if (tenant.status !== TenantStatus.TRIAL) {
+      throw new BadRequestException(`Tenant não está em TRIAL (status atual: ${tenant.status}).`);
+    }
+
+    const oldTrialEndsAt = tenant.trialEndsAt;
+    const base = tenant.trialEndsAt && tenant.trialEndsAt > new Date()
+      ? new Date(tenant.trialEndsAt)
+      : new Date();
+    base.setDate(base.getDate() + days);
+    tenant.trialEndsAt = base;
+
+    await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_UPDATED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { trialEndsAt: oldTrialEndsAt },
+      newData: { trialEndsAt: tenant.trialEndsAt, days },
+      description: `Trial do tenant ${tenant.slug} estendido por ${days} dias. Nova data: ${tenant.trialEndsAt.toISOString()}. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_updated',
+      severity: 'info',
+      title: `Trial estendido por ${days} dias`,
+      description: reason,
+      actorType: 'super_admin',
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      metadata: { days, oldTrialEndsAt, newTrialEndsAt: tenant.trialEndsAt, reason },
+    });
+
+    this.logger.log(`✅ Trial do tenant ${tenant.slug} estendido até ${tenant.trialEndsAt.toISOString()}`);
+    return tenant;
+  }
+
+  /**
+   * Encerra o trial de um tenant manualmente → status INATIVO.
+   * Útil quando o Super Admin decide encerrar o período gratuitamente sem conversão.
+   */
+  async endTrial(
+    tenantId: string,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
+    this.logger.warn(`⛔ Encerrando trial manualmente do tenant ${tenantId}`);
+
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      throw new ForbiddenException('Tenant Demo Interno não pode ter trial encerrado.');
+    }
+
+    if (tenant.status !== TenantStatus.TRIAL) {
+      throw new BadRequestException(`Tenant não está em TRIAL (status atual: ${tenant.status}).`);
+    }
+
+    const oldStatus = tenant.status;
+    const now = new Date();
+    tenant.status = TenantStatus.INATIVO;
+    tenant.trialEndsAt = now;
+    tenant.deletedAt = now;
+    (tenant.config as any) = {
+      ...tenant.config,
+      trialEndedManually: true,
+      trialEndedAt: now.toISOString(),
+    };
+
+    await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_UPDATED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { status: oldStatus },
+      newData: { status: TenantStatus.INATIVO, trialEndedManually: true },
+      description: `Trial do tenant ${tenant.slug} encerrado manualmente. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_updated',
+      severity: 'warning',
+      title: 'Trial encerrado manualmente',
+      description: reason,
+      actorType: 'super_admin',
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      metadata: { reason, trialEndedAt: now.toISOString() },
+    });
+
+    this.logger.warn(`✅ Trial do tenant ${tenant.slug} encerrado manualmente`);
+    return tenant;
+  }
+
+  /**
+   * Suspende um tenant explicitamente por trial vencido (suspensão manual por vencimento).
+   * Usa a mesma coluna suspension_reason com valor padronizado 'TRIAL_EXPIRED'.
+   * Só permitido para tenants TRIAL com trialEndsAt no passado.
+   */
+  async suspendByTrial(
+    tenantId: string,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
+    this.logger.warn(`🔒 Suspendendo tenant ${tenantId} por trial vencido`);
+
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      throw new ForbiddenException('Tenant Demo Interno não pode ser suspenso.');
+    }
+
+    if (tenant.status !== TenantStatus.TRIAL) {
+      throw new BadRequestException(`Tenant não está em TRIAL (status atual: ${tenant.status}).`);
+    }
+
+    const now = new Date();
+    if (tenant.trialEndsAt && tenant.trialEndsAt > now) {
+      throw new BadRequestException(
+        `Trial ainda não venceu. Vence em ${tenant.trialEndsAt.toISOString()}.`,
+      );
+    }
+
+    const oldStatus = tenant.status;
+    tenant.status = TenantStatus.SUSPENSO;
+    tenant.suspendedAt = now;
+    tenant.suspensionReason = `TRIAL_EXPIRED: ${reason}`;
+    (tenant.config as any) = {
+      ...tenant.config,
+      suspensionReason: `TRIAL_EXPIRED: ${reason}`,
+      suspendedAt: now.toISOString(),
+      suspendedByTrialExpiration: true,
+    };
+
+    await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_SUSPENDED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { status: oldStatus },
+      newData: { status: TenantStatus.SUSPENSO, suspensionReason: 'TRIAL_EXPIRED' },
+      description: `Tenant ${tenant.slug} suspenso por trial vencido. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_suspended',
+      severity: 'warning',
+      title: 'Suspenso por trial vencido',
+      description: reason,
+      actorType: 'super_admin',
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      metadata: { reason, suspendedByTrialExpiration: true, trialEndsAt: tenant.trialEndsAt },
+    });
+
+    this.logger.warn(`✅ Tenant ${tenant.slug} suspenso por trial vencido`);
+    return tenant;
+  }
+
+  /**
+   * Retorna métricas de trial para os cards do painel Pagamentos SaaS.
+   * Exclui DEMO_INTERNAL de todas as contagens.
+   */
+  async getTrialMetrics(): Promise<TrialMetrics> {
+    const now = new Date();
+
+    const [trialsAtivos, trialsVencidos, suspensosPorTrial, demosInternos] = await Promise.all([
+      // Trials ativos: TRIAL + trial não vencido + NORMAL
+      this.tenantRepository
+        .createQueryBuilder('t')
+        .where('t.status = :status', { status: TenantStatus.TRIAL })
+        .andWhere('t.lifecycle_type = :normal', { normal: LifecycleType.NORMAL })
+        .andWhere('(t.trial_ends_at IS NULL OR t.trial_ends_at > :now)', { now })
+        .getCount(),
+
+      // Trials vencidos: TRIAL + trial vencido + NORMAL
+      this.tenantRepository
+        .createQueryBuilder('t')
+        .where('t.status = :status', { status: TenantStatus.TRIAL })
+        .andWhere('t.lifecycle_type = :normal', { normal: LifecycleType.NORMAL })
+        .andWhere('t.trial_ends_at IS NOT NULL')
+        .andWhere('t.trial_ends_at <= :now', { now })
+        .getCount(),
+
+      // Suspensos por trial: SUSPENSO + suspension_reason LIKE 'TRIAL_EXPIRED%'
+      this.tenantRepository
+        .createQueryBuilder('t')
+        .where('t.status = :status', { status: TenantStatus.SUSPENSO })
+        .andWhere('t.lifecycle_type = :normal', { normal: LifecycleType.NORMAL })
+        .andWhere("t.suspension_reason LIKE 'TRIAL_EXPIRED%'")
+        .getCount(),
+
+      // Demos internos: qualquer status com DEMO_INTERNAL
+      this.tenantRepository
+        .createQueryBuilder('t')
+        .where('t.lifecycle_type = :demo', { demo: LifecycleType.DEMO_INTERNAL })
+        .getCount(),
+    ]);
+
+    return { trialsAtivos, trialsVencidos, suspensosPorTrial, demosInternos };
   }
 
   /**

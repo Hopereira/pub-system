@@ -17,6 +17,8 @@ import {
   Filter,
   Shield,
   ShieldOff,
+  CalendarPlus,
+  XCircle,
 } from 'lucide-react';
 import TenantDetailsModal from '@/components/super-admin/TenantDetailsModal';
 
@@ -30,6 +32,7 @@ export default function TenantsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterPlano, setFilterPlano] = useState<string>('all');
+  const [filterLifecycle, setFilterLifecycle] = useState<string>('all');
   const [actionLoading, setActionLoading] = useState(false);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
 
@@ -58,14 +61,26 @@ export default function TenantsPage() {
     }
   };
 
+  // Helper: verifica se trial está vencido
+  const isTrialExpired = (t: TenantSummary): boolean => {
+    const dateStr = t.trialEndsAt ?? t.trialExpiresAt;
+    if (!dateStr || t.status !== 'TRIAL') return false;
+    return new Date(dateStr) <= new Date();
+  };
+
   // Filtrar tenants
   const filteredTenants = tenants.filter((t) => {
-    const matchesSearch = 
+    const matchesSearch =
       t.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.slug.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = filterStatus === 'all' || t.status === filterStatus;
     const matchesPlano = filterPlano === 'all' || t.plano === filterPlano;
-    return matchesSearch && matchesStatus && matchesPlano;
+    let matchesLifecycle = true;
+    if (filterLifecycle === 'DEMO') matchesLifecycle = t.lifecycleType === 'DEMO_INTERNAL';
+    else if (filterLifecycle === 'TRIAL_ATIVO') matchesLifecycle = t.status === 'TRIAL' && t.lifecycleType === 'NORMAL' && !isTrialExpired(t);
+    else if (filterLifecycle === 'TRIAL_VENCIDO') matchesLifecycle = t.status === 'TRIAL' && t.lifecycleType === 'NORMAL' && isTrialExpired(t);
+    else if (filterLifecycle === 'SUSPENSO') matchesLifecycle = t.status === 'SUSPENSO';
+    return matchesSearch && matchesStatus && matchesPlano && matchesLifecycle;
   });
 
   // Suspender tenant
@@ -95,6 +110,63 @@ export default function TenantsPage() {
       await loadTenants();
     } catch (err: any) {
       alert(err.response?.data?.message || 'Erro ao reativar tenant');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Estender trial
+  const handleExtendTrial = async (tenant: TenantSummary) => {
+    const daysStr = window.prompt(`Quantos dias deseja adicionar ao trial de "${tenant.nome}"? (1-365)`);
+    if (!daysStr) return;
+    const days = parseInt(daysStr, 10);
+    if (isNaN(days) || days < 1 || days > 365) {
+      alert('Número de dias inválido (1-365).');
+      return;
+    }
+    const reason = window.prompt('Motivo para estender o trial (obrigatório):');
+    if (!reason || reason.trim().length < 5) return;
+
+    try {
+      setActionLoading(true);
+      await superAdminService.extendTrial(tenant.id, days, reason.trim());
+      await loadTenants();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao estender trial');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Encerrar trial manualmente
+  const handleEndTrial = async (tenant: TenantSummary) => {
+    if (!window.confirm(`Encerrar o trial de "${tenant.nome}" e tornar INATIVO? Esta ação é irreversível.`)) return;
+    const reason = window.prompt('Motivo para encerrar o trial (obrigatório):');
+    if (!reason || reason.trim().length < 5) return;
+
+    try {
+      setActionLoading(true);
+      await superAdminService.endTrial(tenant.id, reason.trim());
+      await loadTenants();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao encerrar trial');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Suspender por trial vencido
+  const handleSuspendByTrial = async (tenant: TenantSummary) => {
+    if (!window.confirm(`Suspender "${tenant.nome}" por trial vencido?`)) return;
+    const reason = window.prompt('Motivo (obrigatório):');
+    if (!reason || reason.trim().length < 5) return;
+
+    try {
+      setActionLoading(true);
+      await superAdminService.suspendByTrial(tenant.id, reason.trim());
+      await loadTenants();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao suspender por trial');
     } finally {
       setActionLoading(false);
     }
@@ -249,6 +321,18 @@ export default function TenantsPage() {
             <option value="ATIVO">Ativo</option>
             <option value="SUSPENSO">Suspenso</option>
             <option value="TRIAL">Trial</option>
+            <option value="INATIVO">Inativo</option>
+          </select>
+          <select
+            value={filterLifecycle}
+            onChange={(e) => setFilterLifecycle(e.target.value)}
+            className="px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+          >
+            <option value="all">Lifecycle: Todos</option>
+            <option value="DEMO">🛡 Demo Interno</option>
+            <option value="TRIAL_ATIVO">⏳ Trial Ativo</option>
+            <option value="TRIAL_VENCIDO">🔴 Trial Vencido</option>
+            <option value="SUSPENSO">🚫 Suspensos</option>
           </select>
           <select
             value={filterPlano}
@@ -406,6 +490,36 @@ export default function TenantsPage() {
                         >
                           <Shield className="h-4 w-4 text-purple-500" />
                         </button>
+                      )}
+                      {tenant.status === 'TRIAL' && tenant.lifecycleType === 'NORMAL' && (
+                        <>
+                          <button
+                            onClick={() => handleExtendTrial(tenant)}
+                            disabled={actionLoading}
+                            className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg"
+                            title="Estender trial"
+                          >
+                            <CalendarPlus className="h-4 w-4 text-blue-500" />
+                          </button>
+                          {isTrialExpired(tenant) && (
+                            <button
+                              onClick={() => handleSuspendByTrial(tenant)}
+                              disabled={actionLoading}
+                              className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg"
+                              title="Suspender por trial vencido"
+                            >
+                              <Ban className="h-4 w-4 text-red-500" />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleEndTrial(tenant)}
+                            disabled={actionLoading}
+                            className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg"
+                            title="Encerrar trial (→ INATIVO)"
+                          >
+                            <XCircle className="h-4 w-4 text-gray-500" />
+                          </button>
+                        </>
                       )}
                       {tenant.status === 'ATIVO' || tenant.status === 'TRIAL' ? (
                         <button

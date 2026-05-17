@@ -428,6 +428,79 @@ export class SuperAdminController {
   }
 
   /**
+   * Retorna métricas de trial (trials ativos, vencidos, suspensos, demos)
+   */
+  @Get('trial-metrics')
+  @ApiOperation({ summary: 'Métricas de trial para cards do painel Pagamentos SaaS' })
+  @ApiResponse({ status: 200, description: 'Métricas de trial' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  async getTrialMetrics(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+    return this.superAdminService.getTrialMetrics();
+  }
+
+  /**
+   * Estende o trial de um tenant por N dias
+   */
+  @Post('tenants/:id/extend-trial')
+  @ApiOperation({ summary: 'Estende o trial de um tenant por N dias' })
+  @ApiResponse({ status: 200, description: 'Trial estendido' })
+  @ApiResponse({ status: 400, description: 'Dias inválidos ou tenant não está em TRIAL' })
+  @ApiResponse({ status: 403, description: 'Acesso negado ou tenant DEMO_INTERNAL' })
+  @ApiResponse({ status: 404, description: 'Tenant não encontrado' })
+  async extendTrial(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('days') days: number,
+    @Body('reason') reason: string,
+    @Req() req: Request,
+  ) {
+    this.checkSuperAdmin(user);
+    const validReason = validateReason(reason);
+    return this.superAdminService.extendTrial(id, Number(days), validReason, this.getActor(user, req));
+  }
+
+  /**
+   * Encerra o trial de um tenant manualmente → INATIVO
+   */
+  @Post('tenants/:id/end-trial')
+  @ApiOperation({ summary: 'Encerra o trial de um tenant manualmente (→ INATIVO)' })
+  @ApiResponse({ status: 200, description: 'Trial encerrado' })
+  @ApiResponse({ status: 400, description: 'Tenant não está em TRIAL' })
+  @ApiResponse({ status: 403, description: 'Acesso negado ou tenant DEMO_INTERNAL' })
+  @ApiResponse({ status: 404, description: 'Tenant não encontrado' })
+  async endTrial(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
+  ) {
+    this.checkSuperAdmin(user);
+    const validReason = validateReason(reason);
+    return this.superAdminService.endTrial(id, validReason, this.getActor(user, req));
+  }
+
+  /**
+   * Suspende um tenant por trial vencido (manual)
+   */
+  @Post('tenants/:id/suspend-by-trial')
+  @ApiOperation({ summary: 'Suspende tenant por trial vencido (apenas se trial já expirou)' })
+  @ApiResponse({ status: 200, description: 'Tenant suspenso por trial vencido' })
+  @ApiResponse({ status: 400, description: 'Trial ainda não venceu ou tenant não está em TRIAL' })
+  @ApiResponse({ status: 403, description: 'Acesso negado ou tenant DEMO_INTERNAL' })
+  @ApiResponse({ status: 404, description: 'Tenant não encontrado' })
+  async suspendByTrial(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
+  ) {
+    this.checkSuperAdmin(user);
+    const validReason = validateReason(reason);
+    return this.superAdminService.suspendByTrial(id, validReason, this.getActor(user, req));
+  }
+
+  /**
    * Marca um tenant como DEMO_INTERNAL (protegido contra suspend/delete)
    */
   @Post('tenants/:id/mark-as-demo')
