@@ -17,6 +17,7 @@ import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../../auth/decorators/current-user.decorator';
 import { SuperAdminService, TenantHealth, BackupStatus, DashboardSummary } from '../services/super-admin.service';
 import { TenantProvisioningService, CreateTenantDto } from '../services/tenant-provisioning.service';
+import { TenantDeletionService } from '../services/tenant-deletion.service';
 import { PasswordResetService } from '../../../auth/password-reset.service';
 import { EmailService } from '../../../common/email/email.service';
 import { PasswordResetType } from '../../../auth/entities/password-reset.entity';
@@ -50,6 +51,7 @@ export class SuperAdminController {
     private readonly passwordResetService: PasswordResetService,
     private readonly emailService: EmailService,
     private readonly auditService: AuditService,
+    private readonly tenantDeletionService: TenantDeletionService,
   ) {}
 
   private getActor(user: any, req: Request) {
@@ -541,30 +543,44 @@ export class SuperAdminController {
   }
 
   /**
-   * Hard delete - Remove completamente um tenant e todos os dados.
-   * CUIDADO: Esta ação é irreversível!
-   * Requer: SUPER_ADMIN_HARD_DELETE_ENABLED=true, reason, confirmSlug, confirmText.
+   * Relatório de exclusão (dry-run) — mostra o que seria apagado sem executar
+   */
+  @Get('tenants/:id/deletion-report')
+  @ApiOperation({ summary: 'Gera relatório dry-run do que seria excluído (sem alterar dados)' })
+  @ApiResponse({ status: 200, description: 'Relatório gerado' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  async getDeletionReport(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+  ) {
+    this.checkSuperAdmin(user);
+    return this.tenantDeletionService.generateDeletionReport(id, true);
+  }
+
+  /**
+   * Hard delete controlado — exige confirmationToken = slug exato do tenant.
+   * Bloqueado por: DEMO_INTERNAL, assinatura ativa, scheduledDeletionAt futuro.
    */
   @Delete('tenants/:id/hard')
-  @ApiOperation({ summary: 'Remove permanentemente um tenant e todos os dados (IRREVERSÍVEL)' })
+  @ApiOperation({ summary: 'Hard delete controlado de tenant (IRREVERSÍVEL) — requer confirmationToken = slug' })
   @ApiResponse({ status: 200, description: 'Tenant removido permanentemente' })
-  @ApiResponse({ status: 400, description: 'Confirmação inválida' })
-  @ApiResponse({ status: 403, description: 'Acesso negado ou feature flag desabilitada' })
+  @ApiResponse({ status: 400, description: 'Confirmação inválida ou tenant não encontrado' })
+  @ApiResponse({ status: 403, description: 'Acesso negado ou bloqueio ativo' })
   async hardDeleteTenant(
     @CurrentUser() user: any,
     @Param('id') id: string,
     @Body('reason') reason: string,
-    @Body('confirmSlug') confirmSlug: string,
-    @Body('confirmText') confirmText: string,
+    @Body('confirmationToken') confirmationToken: string,
     @Req() req: Request,
   ) {
     this.checkSuperAdmin(user);
-    const validReason = validateReason(reason);
-    return this.superAdminService.hardDeleteTenant(
+    validateReason(reason);
+    if (!confirmationToken) {
+      throw new ForbiddenException('confirmationToken obrigatório (deve ser o slug exato do tenant)');
+    }
+    return this.tenantDeletionService.executeHardDelete(
       id,
-      validReason,
-      confirmSlug,
-      confirmText,
+      confirmationToken,
       this.getActor(user, req),
     );
   }

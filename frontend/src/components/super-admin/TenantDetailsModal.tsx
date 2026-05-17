@@ -375,11 +375,10 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
       onConfirm: async (reason, extra) => {
         const result = await superAdminService.hardDeleteTenant(
           tenantId,
-          reason,
           extra?.slug ?? '',
-          extra?.confirmText ?? '',
+          reason,
         );
-        setActionMsg({ type: 'success', text: result.message });
+        setActionMsg({ type: 'success', text: `Tenant "${result.tenantNome}" excluído permanentemente.` });
         onUpdate();
         onClose();
       },

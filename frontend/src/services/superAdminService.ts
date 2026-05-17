@@ -178,6 +178,26 @@ export interface BackupStatus {
   backupDir: string;
 }
 
+export interface DeletionReportItem {
+  table: string;
+  count: number;
+  sample?: string[];
+}
+
+export interface DeletionReport {
+  tenantId: string;
+  tenantSlug: string;
+  tenantNome: string;
+  scheduledDeletionAt: string | null;
+  suspendedAt: string | null;
+  dryRun: boolean;
+  blocked: boolean;
+  blockReason?: string;
+  items: DeletionReportItem[];
+  totalRows: number;
+  generatedAt: string;
+}
+
 export interface TrialMetrics {
   trialsAtivos: number;
   trialsVencidos: number;
@@ -307,18 +327,17 @@ const superAdminService = {
   },
 
   /**
-   * Hard delete com confirmação tripla
+   * Hard delete controlado — confirmationToken deve ser o slug exato do tenant
    */
   async hardDeleteTenant(
     tenantId: string,
+    confirmationToken: string,
     reason: string,
-    confirmSlug: string,
-    confirmText: string,
-  ): Promise<{ success: boolean; message: string; deletedData: any }> {
-    const response = await api.delete(`/super-admin/tenants/${tenantId}/hard`, {
-      data: { reason, confirmSlug, confirmText },
+  ): Promise<DeletionReport> {
+    const res = await api.delete(`/super-admin/tenants/${tenantId}/hard`, {
+      data: { confirmationToken, reason },
     });
-    return response.data;
+    return res.data;
   },
 
   /**
@@ -436,6 +455,11 @@ const superAdminService = {
    */
   async unmarkAsDemo(tenantId: string, reason: string): Promise<void> {
     await api.post(`/super-admin/tenants/${tenantId}/unmark-as-demo`, { reason });
+  },
+
+  async getDeletionReport(tenantId: string): Promise<DeletionReport> {
+    const res = await api.get(`/super-admin/tenants/${tenantId}/deletion-report`);
+    return res.data;
   },
 };
 

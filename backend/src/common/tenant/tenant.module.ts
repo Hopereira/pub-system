@@ -14,6 +14,7 @@ import { TenantRlsMiddleware } from './tenant-rls.middleware';
 import { FeatureGuard } from './guards/feature.guard';
 import { TenantProvisioningService } from './services/tenant-provisioning.service';
 import { SuperAdminService } from './services/super-admin.service';
+import { TenantDeletionService } from './services/tenant-deletion.service';
 import { PlanFeaturesService } from './services/plan-features.service';
 import { CloudflareDnsService } from './services/cloudflare-dns.service';
 import { SuperAdminController } from './controllers/super-admin.controller';
@@ -73,6 +74,7 @@ import { Subscription } from '../../modulos/payment/entities/subscription.entity
     FeatureGuard,
     TenantProvisioningService,
     SuperAdminService,
+    TenantDeletionService,
     PlanFeaturesService,
     CloudflareDnsService,
     TenantRlsSubscriber,
@@ -110,6 +112,7 @@ import { Subscription } from '../../modulos/payment/entities/subscription.entity
     FeatureGuard,
     TenantProvisioningService,
     SuperAdminService,
+    TenantDeletionService,
     PlanFeaturesService,
     CloudflareDnsService,
     TenantRlsSubscriber,
