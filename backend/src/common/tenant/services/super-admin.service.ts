@@ -927,23 +927,24 @@ export class SuperAdminService {
     };
 
     // Deletar em ordem para respeitar todas as foreign keys:
-    // retiradas_itens → item_pedido → pedidos → comanda_agregados → avaliacoes → comandas
+    // retiradas_itens → itens_pedido → pedidos → comanda_agregados → avaliacoes → comandas
     // → mesas → produtos → pontos_entrega → ambientes → clientes
     // → turnos → funcionarios → empresa → tenant
+    // ATENÇÃO: nomes de colunas camelCase no banco (ex: "ambienteId", "pedidoId") — usar tenant_id sempre que disponível
 
-    // 1. Retiradas de itens (FK: item_pedido_id → item_pedido — sem CASCADE)
+    // 1. Retiradas de itens (FK: item_pedido_id → itens_pedido — com CASCADE, mas deletamos explicitamente)
     await safeQuery(`
       DELETE FROM retiradas_itens
       WHERE item_pedido_id IN (
-        SELECT id FROM item_pedido 
-        WHERE pedido_id IN (SELECT id FROM pedidos WHERE tenant_id = $1)
+        SELECT id FROM itens_pedido
+        WHERE tenant_id = $1
       )
     `, [tenantId], 'Deletar retiradas_itens');
 
-    // 2. Itens de pedido (FK: pedido_id → pedidos)
+    // 2. Itens de pedido (tabela real: itens_pedido; coluna FK: "pedidoId" camelCase — usar tenant_id)
     await safeQuery(`
-      DELETE FROM item_pedido 
-      WHERE pedido_id IN (SELECT id FROM pedidos WHERE tenant_id = $1)
+      DELETE FROM itens_pedido
+      WHERE tenant_id = $1
     `, [tenantId], 'Deletar itens de pedido');
 
     // 3. Pedidos (FK: comandaId → comandas)
@@ -976,10 +977,10 @@ export class SuperAdminService {
       WHERE ambiente_id IN (SELECT id FROM ambientes WHERE tenant_id = $1)
     `, [tenantId], 'Deletar mesas');
 
-    // 8. Produtos (FK: ambiente_id → ambientes)
+    // 8. Produtos (FK: "ambienteId" camelCase → ambientes — usar tenant_id)
     await safeQuery(`
-      DELETE FROM produtos 
-      WHERE ambiente_id IN (SELECT id FROM ambientes WHERE tenant_id = $1)
+      DELETE FROM produtos
+      WHERE tenant_id = $1
     `, [tenantId], 'Deletar produtos');
 
     // 9. Pontos de entrega
