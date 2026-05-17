@@ -1,6 +1,6 @@
 # Documentação Pub System
 
-**Última atualização:** 2026-05-15  
+**Última atualização:** 2026-05-16  
 **Sistema:** SaaS multi-tenant — bares, pubs e restaurantes  
 **Ambiente produção:** Oracle VM + Docker + PostgreSQL 17 + Vercel
 
@@ -81,7 +81,8 @@
 | Documento | Descrição |
 |-----------|-----------|
 | [`sessions/CONVENCAO.md`](sessions/CONVENCAO.md) | Convenção e histórico completo de sessões |
-| [`sessions/2026-05-15/RELATORIO_SESSAO.md`](sessions/2026-05-15/RELATORIO_SESSAO.md) | Sessão mais recente — fix incidents/backup/audit |
+| [`sessions/2026-05-15/RELATORIO_SESSAO.md`](sessions/2026-05-15/RELATORIO_SESSAO.md) | Sessão 2026-05-15 — fix incidents/backup/audit |
+| [`sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md`](sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md) | Sessão mais recente — fix hard delete FK order (itens_pedido, ambienteId camelCase) |
 
 ---
 
@@ -92,14 +93,14 @@ Documentos antigos foram movidos para [`archive/`](archive/).
 
 ---
 
-## Estado Atual do Sistema (2026-05-15)
+## Estado Atual do Sistema (2026-05-16)
 
 | Item | Valor |
 |------|-------|
 | Backend | NestJS 11 (@nestjs/common@11.1.x) |
 | Frontend | Next.js **16.2.6**, React 19.1.0 |
 | Banco | PostgreSQL **17** (Docker na Oracle VM) |
-| Testes | **675 testes, 45 suites** — todos passando |
+| Testes | **690 testes, 46 suites** — todos passando |
 | Migrations oficiais | **22** em `backend/src/database/migrations/` |
 | Módulos backend | **27** em `backend/src/modulos/` |
 | Deploy | Push `main` → CI GitHub Actions → Oracle VM |
