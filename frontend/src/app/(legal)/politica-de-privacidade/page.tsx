@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 };
 
 export default function PoliticaDePrivacidadePage() {
-  const lastUpdate = '08 de maio de 2026';
+  const lastUpdate = '17 de maio de 2026';
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -27,7 +27,7 @@ export default function PoliticaDePrivacidadePage() {
           <div className="flex items-start gap-4 mb-2">
             <div>
               <h1 className="text-3xl font-bold">Política de Privacidade</h1>
-              <p className="text-sm text-gray-500 mt-1">Última atualização: {lastUpdate} — Versão 1.0</p>
+              <p className="text-sm text-gray-500 mt-1">Última atualização: {lastUpdate} — Versão 1.1</p>
             </div>
           </div>
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-8 text-sm text-blue-800">
@@ -147,12 +147,59 @@ export default function PoliticaDePrivacidadePage() {
             <section>
               <h2 className="text-xl font-semibold text-gray-900 mb-3">5. Retenção de Dados</h2>
               <ul className="list-disc pl-6 space-y-1">
-                <li>Dados de conta ativa: enquanto houver contrato vigente</li>
-                <li>Após cancelamento: 30 dias para exportação, depois exclusão permanente</li>
-                <li>Logs de auditoria: 12 meses (obrigação legal)</li>
-                <li>Tokens JWT: expiração em 1 hora (access token)</li>
-                <li>Cookies de sessão: expiração com o fechamento do navegador (session cookies)</li>
+                <li><strong>Conta ativa:</strong> dados preservados enquanto houver contrato vigente</li>
+                <li><strong>Trial vencido sem assinatura:</strong> conta suspensa, dados preservados integralmente durante a suspensão</li>
+                <li><strong>Após 30 dias suspenso:</strong> e-mail de aviso enviado com data de exclusão programada (~15 dias após o aviso)</li>
+                <li><strong>Exclusão programada:</strong> dados do estabelecimento removidos na data agendada após aviso prévio formal</li>
+                <li><strong>Logs de auditoria:</strong> retidos por mínimo 12 meses independentemente do status da conta (obrigação legal)</li>
+                <li><strong>Tokens JWT:</strong> expiração em 1 hora (access token); refresh token via cookie httpOnly</li>
+                <li><strong>Cookies de sessão:</strong> expiração com o fechamento do navegador</li>
               </ul>
+
+              <h3 className="font-semibold mt-4 mb-2">5.1 Ciclo de Vida e Notificações Automáticas</h3>
+              <p>O sistema envia e-mails automáticos ao administrador da conta nos seguintes eventos de lifecycle:</p>
+              <div className="overflow-x-auto mt-2">
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50">
+                      <th className="text-left p-2 border">Evento</th>
+                      <th className="text-left p-2 border">Prazo</th>
+                      <th className="text-left p-2 border">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="p-2 border">Trial expirando</td>
+                      <td className="p-2 border">3 dias antes do vencimento</td>
+                      <td className="p-2 border">E-mail de aviso antecipado enviado ao admin</td>
+                    </tr>
+                    <tr className="bg-gray-50">
+                      <td className="p-2 border">Trial vencendo hoje</td>
+                      <td className="p-2 border">No dia do vencimento</td>
+                      <td className="p-2 border">E-mail de último aviso enviado ao admin</td>
+                    </tr>
+                    <tr>
+                      <td className="p-2 border">Conta suspensa</td>
+                      <td className="p-2 border">No momento da suspensão</td>
+                      <td className="p-2 border">E-mail de notificação de suspensão; dados preservados</td>
+                    </tr>
+                    <tr className="bg-gray-50">
+                      <td className="p-2 border">Suspensão prolongada</td>
+                      <td className="p-2 border">Após 30 dias suspenso</td>
+                      <td className="p-2 border">E-mail de aviso de exclusão futura com data exata</td>
+                    </tr>
+                    <tr>
+                      <td className="p-2 border">Exclusão agendada</td>
+                      <td className="p-2 border">~15 dias após aviso</td>
+                      <td className="p-2 border">Remoção permanente dos dados operacionais</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-sm text-gray-500 mt-2">
+                A reativação da conta mediante assinatura de um plano cancela imediatamente qualquer exclusão programada
+                e restaura o acesso integral aos dados preservados.
+              </p>
             </section>
 
             <section>

@@ -92,7 +92,38 @@ const sections = [
       {
         title: 'Backup e exportação',
         content:
-          'Acesse Configurações → Backup. O administrador pode exportar os dados do estabelecimento. Os dados ficam disponíveis por 30 dias após o encerramento da conta.',
+          'Acesse Configurações → Backup. O administrador pode exportar todos os dados do estabelecimento a qualquer momento enquanto a conta estiver ativa ou suspensa. Após a exclusão permanente, os dados operacionais não podem ser recuperados. Veja a seção "Trial e Ciclo de Vida" para entender os prazos.',
+      },
+    ],
+  },
+  {
+    id: 'trial-lifecycle',
+    title: 'Trial e Ciclo de Vida',
+    items: [
+      {
+        title: 'Período de teste (Trial)',
+        content:
+          'Toda conta nova recebe 14 dias de trial gratuito com acesso completo às funcionalidades do plano escolhido. O contador inicia no momento do cadastro. Durante o trial, o sistema envia avisos automáticos por e-mail 3 dias antes do vencimento e no próprio dia do vencimento para que você possa assinar um plano antes da suspensão.',
+      },
+      {
+        title: 'Suspensão por fim do trial',
+        content:
+          'Quando o trial vence sem assinatura ativa, a conta é automaticamente suspensa. Durante a suspensão, o acesso ao painel fica bloqueado, mas todos os dados são preservados integralmente. Um e-mail de notificação é enviado ao administrador no momento da suspensão. Para reativar, basta assinar um plano — o acesso é restaurado imediatamente.',
+      },
+      {
+        title: 'Preservação temporária dos dados',
+        content:
+          'Durante todo o período de suspensão, seus dados (comandas, produtos, clientes, funcionários, mesas, configurações) ficam preservados sem qualquer modificação. A suspensão não apaga nada. Você pode reativar a conta a qualquer momento e retomar de onde parou.',
+      },
+      {
+        title: 'Aviso de exclusão futura',
+        content:
+          'Se a conta permanecer suspensa por mais de 30 dias corridos, o sistema agenda uma data de exclusão futura (aproximadamente 15 dias após o aviso) e envia um e-mail formal com a data exata. A exclusão não é automática: você recebe aviso prévio formal e ainda pode reativar ou exportar seus dados antes da data agendada.',
+      },
+      {
+        title: 'Exportação antes da exclusão',
+        content:
+          'Enquanto a conta estiver ativa ou suspensa (antes da data de exclusão programada), o administrador pode exportar todos os dados do estabelecimento em Configurações → Backup. Os dados são fornecidos em formato estruturado. Após a exclusão permanente, não é possível recuperar os dados operacionais — apenas logs de auditoria são retidos por 12 meses por exigência legal.',
       },
     ],
   },

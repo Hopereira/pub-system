@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 };
 
 export default function TermosDeUsoPage() {
-  const lastUpdate = '08 de maio de 2026';
+  const lastUpdate = '17 de maio de 2026';
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -25,7 +25,7 @@ export default function TermosDeUsoPage() {
       <main className="max-w-4xl mx-auto px-4 py-10">
         <div className="bg-white rounded-xl shadow-sm border p-8">
           <h1 className="text-3xl font-bold mb-2">Termos de Uso</h1>
-          <p className="text-sm text-gray-500 mb-8">Última atualização: {lastUpdate} — Versão 1.0</p>
+          <p className="text-sm text-gray-500 mb-8">Última atualização: {lastUpdate} — Versão 1.1</p>
 
           <div className="prose prose-gray max-w-none space-y-6 text-gray-700 leading-relaxed">
 
@@ -72,7 +72,7 @@ export default function TermosDeUsoPage() {
             </section>
 
             <section>
-              <h2 className="text-xl font-semibold text-gray-900 mb-3">4. Planos e Assinaturas</h2>
+              <h2 className="text-xl font-semibold text-gray-900 mb-3">4. Planos, Assinaturas e Período de Teste</h2>
               <p>
                 O Pub System oferece diferentes planos de assinatura (FREE, BASIC, PRO, ENTERPRISE). Ao assinar
                 um plano pago:
@@ -83,6 +83,19 @@ export default function TermosDeUsoPage() {
                 <li>O cancelamento pode ser realizado a qualquer momento; o acesso permanece até o fim do período pago</li>
                 <li>Não há reembolso proporcional para cancelamentos antes do fim do período</li>
                 <li>O plano FREE é gratuito e pode ser descontinuado com aviso prévio de 60 dias</li>
+              </ul>
+
+              <h3 className="font-semibold mt-4 mb-2">4.1 Período de Teste (Trial)</h3>
+              <p>
+                Novos estabelecimentos cadastrados recebem automaticamente um <strong>período de teste gratuito de 14 dias</strong>,
+                durante o qual todas as funcionalidades do plano selecionado ficam disponíveis sem cobrança.
+              </p>
+              <ul className="list-disc pl-6 space-y-1 mt-2">
+                <li>O período de teste inicia na data de criação da conta e tem duração de <strong>14 dias corridos</strong></li>
+                <li>Avisos por e-mail são enviados <strong>3 dias antes</strong> do vencimento e <strong>no próprio dia</strong> do vencimento</li>
+                <li>Ao final do período de teste sem assinatura ativa, a conta é automaticamente <strong>suspensa</strong></li>
+                <li>O período de teste pode ser estendido a critério da Pub System mediante solicitação justificada</li>
+                <li>Contas do tipo &ldquo;Demo Interno&rdquo; são isentas dos ciclos de trial e suspensão automática</li>
               </ul>
             </section>
 
@@ -133,20 +146,49 @@ export default function TermosDeUsoPage() {
             </section>
 
             <section>
-              <h2 className="text-xl font-semibold text-gray-900 mb-3">8. Suspensão e Encerramento</h2>
+              <h2 className="text-xl font-semibold text-gray-900 mb-3">8. Suspensão, Encerramento e Ciclo de Vida da Conta</h2>
               <p>
                 Reservamo-nos o direito de suspender ou encerrar sua conta, a nosso exclusivo critério, nas
                 seguintes situações:
               </p>
               <ul className="list-disc pl-6 space-y-1 mt-2">
                 <li>Violação destes Termos de Uso</li>
+                <li>Vencimento do período de teste sem assinatura ativa</li>
                 <li>Inadimplência no pagamento do plano contratado</li>
                 <li>Uso fraudulento ou abusivo do Serviço</li>
                 <li>Solicitação judicial ou determinação regulatória</li>
               </ul>
-              <p className="mt-2">
-                Após o encerramento, seus dados ficam disponíveis para exportação por 30 dias, após os quais
-                serão permanentemente deletados.
+
+              <h3 className="font-semibold mt-4 mb-2">8.1 Suspensão por Trial Vencido</h3>
+              <p>
+                Quando o período de teste expira sem assinatura ativa, a conta entra em estado <strong>suspenso</strong>.
+                Durante a suspensão:
+              </p>
+              <ul className="list-disc pl-6 space-y-1 mt-2">
+                <li>O acesso ao painel e às funcionalidades operacionais é bloqueado</li>
+                <li>Os dados do estabelecimento são <strong>preservados integralmente</strong></li>
+                <li>É possível reativar a conta a qualquer momento mediante assinatura de um plano</li>
+                <li>Um e-mail de notificação é enviado ao administrador no momento da suspensão</li>
+              </ul>
+
+              <h3 className="font-semibold mt-4 mb-2">8.2 Aviso de Exclusão Futura</h3>
+              <p>
+                Contas que permanecerem suspensas por <strong>mais de 30 dias corridos</strong> receberão um
+                e-mail de aviso informando que os dados estão programados para exclusão em uma data futura
+                (aproximadamente 15 dias após o aviso).
+              </p>
+              <ul className="list-disc pl-6 space-y-1 mt-2">
+                <li>A exclusão <strong>não é automática</strong> nesta fase — é precedida por aviso formal por e-mail</li>
+                <li>É possível exportar todos os dados do estabelecimento antes da data programada</li>
+                <li>A reativação mediante assinatura cancela qualquer exclusão programada</li>
+                <li>Logs de auditoria obrigatórios são retidos por <strong>12 meses</strong> independentemente do cancelamento</li>
+              </ul>
+
+              <h3 className="font-semibold mt-4 mb-2">8.3 Exportação de Dados</h3>
+              <p>
+                Enquanto a conta estiver ativa ou suspensa (antes da data de exclusão programada), o administrador
+                pode exportar todos os dados do estabelecimento acessando <strong>Configurações → Backup</strong>.
+                Os dados são fornecidos em formato estruturado e padronizado.
               </p>
             </section>
 
