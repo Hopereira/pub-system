@@ -428,6 +428,46 @@ export class SuperAdminController {
   }
 
   /**
+   * Marca um tenant como DEMO_INTERNAL (protegido contra suspend/delete)
+   */
+  @Post('tenants/:id/mark-as-demo')
+  @ApiOperation({ summary: 'Marca tenant como Demo Interno (protegido contra suspend/delete)' })
+  @ApiResponse({ status: 200, description: 'Tenant marcado como DEMO_INTERNAL' })
+  @ApiResponse({ status: 400, description: 'Motivo obrigatório ou tenant já é DEMO_INTERNAL' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  @ApiResponse({ status: 404, description: 'Tenant não encontrado' })
+  async markAsDemo(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
+  ) {
+    this.checkSuperAdmin(user);
+    const validReason = validateReason(reason);
+    return this.superAdminService.markAsDemo(id, validReason, this.getActor(user, req));
+  }
+
+  /**
+   * Remove a proteção DEMO_INTERNAL de um tenant
+   */
+  @Post('tenants/:id/unmark-as-demo')
+  @ApiOperation({ summary: 'Remove proteção Demo Interno de um tenant' })
+  @ApiResponse({ status: 200, description: 'Proteção DEMO_INTERNAL removida' })
+  @ApiResponse({ status: 400, description: 'Motivo obrigatório ou tenant não é DEMO_INTERNAL' })
+  @ApiResponse({ status: 403, description: 'Acesso negado' })
+  @ApiResponse({ status: 404, description: 'Tenant não encontrado' })
+  async unmarkAsDemo(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Req() req: Request,
+  ) {
+    this.checkSuperAdmin(user);
+    const validReason = validateReason(reason);
+    return this.superAdminService.unmarkAsDemo(id, validReason, this.getActor(user, req));
+  }
+
+  /**
    * Hard delete - Remove completamente um tenant e todos os dados.
    * CUIDADO: Esta ação é irreversível!
    * Requer: SUPER_ADMIN_HARD_DELETE_ENABLED=true, reason, confirmSlug, confirmText.

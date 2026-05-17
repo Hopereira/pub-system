@@ -15,6 +15,8 @@ import {
   RefreshCw,
   Loader2,
   Filter,
+  Shield,
+  ShieldOff,
 } from 'lucide-react';
 import TenantDetailsModal from '@/components/super-admin/TenantDetailsModal';
 
@@ -98,6 +100,38 @@ export default function TenantsPage() {
     }
   };
 
+  // Marcar como Demo Interno
+  const handleMarkAsDemo = async (tenant: TenantSummary) => {
+    const reason = window.prompt(`Motivo para marcar "${tenant.nome}" como Demo Interno:`);
+    if (!reason || reason.trim().length < 5) return;
+
+    try {
+      setActionLoading(true);
+      await superAdminService.markAsDemo(tenant.id, reason.trim());
+      await loadTenants();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao marcar tenant como Demo Interno');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Remover proteção Demo Interno
+  const handleUnmarkAsDemo = async (tenant: TenantSummary) => {
+    const reason = window.prompt(`Motivo para remover proteção Demo de "${tenant.nome}" (esta ação permite suspend/delete):`);
+    if (!reason || reason.trim().length < 5) return;
+
+    try {
+      setActionLoading(true);
+      await superAdminService.unmarkAsDemo(tenant.id, reason.trim());
+      await loadTenants();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao remover proteção Demo Interno');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   // Alterar plano
   const handleChangePlan = async (tenant: TenantSummary) => {
     const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
@@ -124,8 +158,20 @@ export default function TenantsPage() {
       ATIVO: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',
       SUSPENSO: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',
       TRIAL: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300',
+      INATIVO: 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400',
     };
     return styles[status] || 'bg-gray-100 text-gray-800';
+  };
+
+  const formatTrialEndsAt = (tenant: TenantSummary): string | null => {
+    const dateStr = tenant.trialEndsAt ?? tenant.trialExpiresAt;
+    if (!dateStr || tenant.status !== 'TRIAL') return null;
+    const date = new Date(dateStr);
+    const now = new Date();
+    const daysLeft = Math.ceil((date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    if (daysLeft < 0) return 'Expirado';
+    if (daysLeft === 0) return 'Expira hoje';
+    return `${daysLeft}d`;
   };
 
   const getPlanoBadge = (plano: string) => {
@@ -243,6 +289,9 @@ export default function TenantsPage() {
                 Plano
               </th>
               <th className="px-4 py-3 text-left text-sm font-medium text-gray-600 dark:text-gray-300">
+                Trial
+              </th>
+              <th className="px-4 py-3 text-left text-sm font-medium text-gray-600 dark:text-gray-300">
                 Funcionários
               </th>
               <th className="px-4 py-3 text-left text-sm font-medium text-gray-600 dark:text-gray-300">
@@ -259,15 +308,30 @@ export default function TenantsPage() {
           <tbody className="divide-y dark:divide-gray-700">
             {filteredTenants.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
                   Nenhum tenant encontrado
                 </td>
               </tr>
             ) : (
               filteredTenants.map((tenant) => (
-                <tr key={tenant.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                <tr
+                  key={tenant.id}
+                  className={`hover:bg-gray-50 dark:hover:bg-gray-700/50 ${
+                    tenant.lifecycleType === 'DEMO_INTERNAL'
+                      ? 'bg-purple-50/50 dark:bg-purple-900/10'
+                      : ''
+                  }`}
+                >
                   <td className="px-4 py-3">
-                    <div className="font-medium">{tenant.nome}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">{tenant.nome}</span>
+                      {tenant.lifecycleType === 'DEMO_INTERNAL' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-300">
+                          <Shield className="h-3 w-3" />
+                          DEMO
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-400">
                     {tenant.slug}
@@ -282,8 +346,27 @@ export default function TenantsPage() {
                       {tenant.plano}
                     </span>
                   </td>
+                  <td className="px-4 py-3 text-sm">
+                    {(() => {
+                      if (tenant.lifecycleType === 'DEMO_INTERNAL') {
+                        return <span className="text-purple-500 text-xs">—</span>;
+                      }
+                      const label = formatTrialEndsAt(tenant);
+                      if (!label) return <span className="text-gray-400 text-xs">—</span>;
+                      const isExpired = label === 'Expirado';
+                      const isUrgent = label.startsWith('Expira') || (label.endsWith('d') && parseInt(label) <= 3);
+                      return (
+                        <span className={`text-xs font-medium ${
+                          isExpired ? 'text-red-600' : isUrgent ? 'text-orange-500' : 'text-yellow-600'
+                        }`}>
+                          {label}
+                        </span>
+                      );
+                    })()}
+                  </td>
                   <td className="px-4 py-3 text-sm">{tenant.totalFuncionarios}</td>
                   <td className="px-4 py-3 text-sm">{tenant.mesasTotal}</td>
+
                   <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-400">
                     {new Date(tenant.createdAt).toLocaleDateString('pt-BR')}
                   </td>
@@ -291,26 +374,45 @@ export default function TenantsPage() {
                     <div className="flex items-center justify-end gap-1">
                       <button
                         onClick={() => handleChangePlan(tenant)}
-                        disabled={actionLoading}
-                        className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg"
-                        title="Alterar Plano"
+                        disabled={actionLoading || tenant.lifecycleType === 'DEMO_INTERNAL'}
+                        className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={tenant.lifecycleType === 'DEMO_INTERNAL' ? 'Demo Interno — plano não alterável' : 'Alterar Plano'}
                       >
                         <ArrowUpCircle className="h-4 w-4 text-purple-600" />
                       </button>
                       <button
-                          onClick={() => setSelectedTenantId(tenant.id)}
+                        onClick={() => setSelectedTenantId(tenant.id)}
+                        disabled={actionLoading}
+                        className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg"
+                        title="Ver Detalhes"
+                      >
+                        <Eye className="h-4 w-4 text-blue-600" />
+                      </button>
+                      {tenant.lifecycleType === 'DEMO_INTERNAL' ? (
+                        <button
+                          onClick={() => handleUnmarkAsDemo(tenant)}
                           disabled={actionLoading}
                           className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg"
-                          title="Ver Detalhes"
+                          title="Remover proteção Demo Interno"
                         >
-                          <Eye className="h-4 w-4 text-blue-600" />
+                          <ShieldOff className="h-4 w-4 text-orange-500" />
                         </button>
-                      {tenant.status === 'ATIVO' ? (
+                      ) : (
+                        <button
+                          onClick={() => handleMarkAsDemo(tenant)}
+                          disabled={actionLoading}
+                          className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg"
+                          title="Marcar como Demo Interno"
+                        >
+                          <Shield className="h-4 w-4 text-purple-500" />
+                        </button>
+                      )}
+                      {tenant.status === 'ATIVO' || tenant.status === 'TRIAL' ? (
                         <button
                           onClick={() => handleSuspend(tenant)}
-                          disabled={actionLoading}
-                          className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg"
-                          title="Suspender"
+                          disabled={actionLoading || tenant.lifecycleType === 'DEMO_INTERNAL'}
+                          className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={tenant.lifecycleType === 'DEMO_INTERNAL' ? 'Demo Interno — não pode ser suspenso' : 'Suspender'}
                         >
                           <Ban className="h-4 w-4 text-red-600" />
                         </button>

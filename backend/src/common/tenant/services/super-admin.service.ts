@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
-import { Tenant, TenantStatus } from '../entities/tenant.entity';
+import { Tenant, TenantStatus, LifecycleType } from '../entities/tenant.entity';
 import { Funcionario } from '../../../modulos/funcionario/entities/funcionario.entity';
 import { Pedido } from '../../../modulos/pedido/entities/pedido.entity';
 import { Comanda } from '../../../modulos/comanda/entities/comanda.entity';
@@ -43,7 +43,9 @@ export interface TenantSummary {
   slug: string;
   status: TenantStatus;
   plano: string;
+  lifecycleType: LifecycleType;
   createdAt: Date;
+  trialEndsAt?: Date | null;
   trialExpiresAt?: Date;
   pedidosHoje: number;
   pedidos24h: number;
@@ -234,9 +236,11 @@ export class SuperAdminService {
     const seteDiasAtras = new Date();
     seteDiasAtras.setDate(seteDiasAtras.getDate() - 7);
     
+    // Excluir DEMO_INTERNAL de qualquer contagem de trial
     const novosTrials7dias = await this.tenantRepository
       .createQueryBuilder('tenant')
       .where('tenant.status = :status', { status: TenantStatus.TRIAL })
+      .andWhere('tenant.lifecycle_type != :demo', { demo: LifecycleType.DEMO_INTERNAL })
       .andWhere('tenant.createdAt >= :seteDiasAtras', { seteDiasAtras })
       .getCount();
 
@@ -326,11 +330,16 @@ export class SuperAdminService {
         if (gateways.stripe?.enabled) gatewaysAtivos.push('Stripe');
       }
 
-      // Trial expira em 14 dias após criação (se status TRIAL)
+      // Usar trialEndsAt da coluna real (backfill garante que TRIAL terá valor)
+      // Manter trialExpiresAt como fallback para compatibilidade de API
       let trialExpiresAt: Date | undefined;
       if (tenant.status === TenantStatus.TRIAL) {
-        trialExpiresAt = new Date(tenant.createdAt);
-        trialExpiresAt.setDate(trialExpiresAt.getDate() + 14);
+        if (tenant.trialEndsAt) {
+          trialExpiresAt = new Date(tenant.trialEndsAt);
+        } else {
+          trialExpiresAt = new Date(tenant.createdAt);
+          trialExpiresAt.setDate(trialExpiresAt.getDate() + 14);
+        }
       }
 
       summaries.push({
@@ -339,7 +348,9 @@ export class SuperAdminService {
         slug: tenant.slug,
         status: tenant.status,
         plano: tenant.plano,
+        lifecycleType: tenant.lifecycleType ?? LifecycleType.NORMAL,
         createdAt: tenant.createdAt,
+        trialEndsAt: tenant.trialEndsAt ?? null,
         trialExpiresAt,
         pedidosHoje,
         pedidos24h,
@@ -485,12 +496,21 @@ export class SuperAdminService {
       throw new ForbiddenException('Tenant não encontrado');
     }
 
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      throw new ForbiddenException(
+        'Tenant de demonstração interna não pode ser suspenso. Remova a proteção DEMO_INTERNAL primeiro.',
+      );
+    }
+
     const oldStatus = tenant.status;
+    const now = new Date();
     tenant.status = TenantStatus.SUSPENSO;
+    tenant.suspendedAt = now;
+    tenant.suspensionReason = motivo;
     (tenant.config as any) = {
       ...tenant.config,
       suspensionReason: motivo,
-      suspendedAt: new Date().toISOString(),
+      suspendedAt: now.toISOString(),
     };
 
     await this.tenantRepository.save(tenant);
@@ -536,6 +556,8 @@ export class SuperAdminService {
 
     const oldStatus = tenant.status;
     tenant.status = TenantStatus.ATIVO;
+    tenant.suspendedAt = null;
+    tenant.suspensionReason = null;
     if (tenant.config) {
       delete (tenant.config as any).suspensionReason;
       delete (tenant.config as any).suspendedAt;
@@ -792,11 +814,19 @@ export class SuperAdminService {
       throw new NotFoundException('Tenant não encontrado');
     }
 
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      throw new ForbiddenException(
+        'Tenant de demonstração interna não pode ser excluído. Remova a proteção DEMO_INTERNAL primeiro.',
+      );
+    }
+
     const oldStatus = tenant.status;
+    const now = new Date();
     tenant.status = TenantStatus.INATIVO;
+    tenant.deletedAt = now;
     (tenant.config as any) = {
       ...tenant.config,
-      deletedAt: new Date().toISOString(),
+      deletedAt: now.toISOString(),
     };
 
     await this.tenantRepository.save(tenant);
@@ -864,6 +894,12 @@ export class SuperAdminService {
 
     if (!tenant) {
       throw new NotFoundException('Tenant não encontrado');
+    }
+
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      throw new ForbiddenException(
+        'Tenant de demonstração interna não pode ser permanentemente excluído. Remova a proteção DEMO_INTERNAL primeiro.',
+      );
     }
 
     if (tenant.slug !== confirmSlug) {
@@ -1243,9 +1279,11 @@ export class SuperAdminService {
 
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+    // Excluir DEMO_INTERNAL de qualquer contagem de trial vencendo
     const trialExpirando7d = await this.tenantRepository
       .createQueryBuilder('t')
       .where('t.status = :status', { status: TenantStatus.TRIAL })
+      .andWhere('t.lifecycle_type != :demo', { demo: LifecycleType.DEMO_INTERNAL })
       .andWhere('t.createdAt <= :cutoff', { cutoff: sevenDaysAgo })
       .getCount();
 
@@ -1278,6 +1316,119 @@ export class SuperAdminService {
         tenantSecurityMode: process.env.TENANT_SECURITY_MODE ?? 'legacy',
       },
     };
+  }
+
+  /**
+   * Marca um tenant como DEMO_INTERNAL (protegido contra suspend/delete automático).
+   * Define billing_enabled=false, auto_suspend_enabled=false, auto_delete_enabled=false.
+   */
+  async markAsDemo(
+    tenantId: string,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
+    this.logger.log(`🔒 Marcando tenant ${tenantId} como DEMO_INTERNAL`);
+
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      throw new BadRequestException('Tenant já está marcado como DEMO_INTERNAL.');
+    }
+
+    const oldLifecycle = tenant.lifecycleType;
+    tenant.lifecycleType = LifecycleType.DEMO_INTERNAL;
+    tenant.billingEnabled = false;
+    tenant.autoSuspendEnabled = false;
+    tenant.autoDeleteEnabled = false;
+
+    await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_UPDATED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { lifecycleType: oldLifecycle },
+      newData: { lifecycleType: LifecycleType.DEMO_INTERNAL, billingEnabled: false, autoSuspendEnabled: false, autoDeleteEnabled: false },
+      description: `Tenant ${tenant.slug} marcado como DEMO_INTERNAL. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_updated',
+      severity: 'info',
+      title: 'Tenant marcado como Demo Interno',
+      description: reason,
+      actorType: 'super_admin',
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      metadata: { lifecycleType: LifecycleType.DEMO_INTERNAL, billingEnabled: false, reason },
+    });
+
+    this.logger.log(`✅ Tenant ${tenant.slug} marcado como DEMO_INTERNAL`);
+    return tenant;
+  }
+
+  /**
+   * Remove a proteção DEMO_INTERNAL de um tenant, tornando-o NORMAL novamente.
+   * Restaura billing_enabled=true, auto_suspend_enabled=true (auto_delete permanece false).
+   */
+  async unmarkAsDemo(
+    tenantId: string,
+    reason: string,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<Tenant> {
+    this.logger.log(`🔓 Removendo proteção DEMO_INTERNAL do tenant ${tenantId}`);
+
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    if (tenant.lifecycleType !== LifecycleType.DEMO_INTERNAL) {
+      throw new BadRequestException('Tenant não está marcado como DEMO_INTERNAL.');
+    }
+
+    const oldLifecycle = tenant.lifecycleType;
+    tenant.lifecycleType = LifecycleType.NORMAL;
+    tenant.billingEnabled = true;
+    tenant.autoSuspendEnabled = true;
+
+    await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_UPDATED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { lifecycleType: oldLifecycle },
+      newData: { lifecycleType: LifecycleType.NORMAL, billingEnabled: true, autoSuspendEnabled: true },
+      description: `Tenant ${tenant.slug} removido de DEMO_INTERNAL → NORMAL. Motivo: ${reason}`,
+      reason,
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_updated',
+      severity: 'warning',
+      title: 'Proteção Demo Interno removida',
+      description: reason,
+      actorType: 'super_admin',
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      metadata: { lifecycleType: LifecycleType.NORMAL, billingEnabled: true, reason },
+    });
+
+    this.logger.log(`✅ Tenant ${tenant.slug} voltou para lifecycle NORMAL`);
+    return tenant;
   }
 
   /**

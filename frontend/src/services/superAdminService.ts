@@ -22,7 +22,9 @@ export interface TenantSummary {
   slug: string;
   status: 'ATIVO' | 'TRIAL' | 'SUSPENSO' | 'INATIVO';
   plano: 'FREE' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+  lifecycleType: 'NORMAL' | 'DEMO_INTERNAL';
   createdAt: string;
+  trialEndsAt?: string | null;
   trialExpiresAt?: string;
   pedidosHoje: number;
   pedidos24h: number;
@@ -382,6 +384,20 @@ const superAdminService = {
   async getDashboardSummary(): Promise<DashboardSummary> {
     const response = await api.get('/super-admin/dashboard/summary');
     return response.data;
+  },
+
+  /**
+   * Marca um tenant como Demo Interno (DEMO_INTERNAL)
+   */
+  async markAsDemo(tenantId: string, reason: string): Promise<void> {
+    await api.post(`/super-admin/tenants/${tenantId}/mark-as-demo`, { reason });
+  },
+
+  /**
+   * Remove a proteção Demo Interno de um tenant
+   */
+  async unmarkAsDemo(tenantId: string, reason: string): Promise<void> {
+    await api.post(`/super-admin/tenants/${tenantId}/unmark-as-demo`, { reason });
   },
 };
 

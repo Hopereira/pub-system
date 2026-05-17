@@ -1,7 +1,7 @@
 import { Injectable, Logger, BadRequestException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
-import { Tenant, TenantStatus, TenantPlano } from '../entities/tenant.entity';
+import { Tenant, TenantStatus, TenantPlano, LifecycleType } from '../entities/tenant.entity';
 import { Empresa } from '../../../modulos/empresa/entities/empresa.entity';
 import { Ambiente } from '../../../modulos/ambiente/entities/ambiente.entity';
 import { Mesa, MesaStatus } from '../../../modulos/mesa/entities/mesa.entity';
@@ -150,13 +150,20 @@ export class TenantProvisioningService {
     try {
       // 1. Criar Tenant (sem config hardcoded — limites vêm da tabela `plans`)
       const plano = dto.plano || TenantPlano.FREE;
+      const trialEndsAt = new Date();
+      trialEndsAt.setDate(trialEndsAt.getDate() + 14);
       const tenant = queryRunner.manager.create(Tenant, {
         nome: dto.nome,
         slug: dto.slug,
         cnpj: dto.cnpj,
         status: TenantStatus.TRIAL,
+        lifecycleType: LifecycleType.NORMAL,
         plano,
         config: {},
+        trialEndsAt,
+        billingEnabled: true,
+        autoSuspendEnabled: true,
+        autoDeleteEnabled: false,
       });
       await queryRunner.manager.save(tenant);
       this.logger.log(`✅ Tenant criado: ${tenant.id} (plano: ${plano})`);
