@@ -77,14 +77,23 @@ export function useTurno(funcionarioId?: string) {
       return turno;
     } catch (error: unknown) {
       const err = error as { response?: { data?: { message?: string } } };
+      const msg = err.response?.data?.message || '';
+      if (msg.includes('Nenhum check-in ativo encontrado')) {
+        setTurnoAtivo(null);
+        await verificarTurnoAtivo();
+        toast.info('Turno encerrado automaticamente', {
+          description: 'Seu turno foi encerrado após 8h de trabalho. Faça check-in para iniciar um novo turno.',
+        });
+        return null;
+      }
       toast.error('Erro ao fazer check-out', {
-        description: err.response?.data?.message || 'Tente novamente',
+        description: msg || 'Tente novamente',
       });
       return null;
     } finally {
       setLoading(false);
     }
-  }, [funcionarioId]);
+  }, [funcionarioId, verificarTurnoAtivo]);
 
   const formatarTempo = (minutos: number): string => {
     const horas = Math.floor(minutos / 60);

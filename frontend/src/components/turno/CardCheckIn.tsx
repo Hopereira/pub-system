@@ -8,6 +8,8 @@ import { toast } from 'sonner';
 import turnoService from '@/services/turnoService';
 import { useTurno } from '@/context/TurnoContext';
 
+const MSG_SEM_CHECKIN = 'Nenhum check-in ativo encontrado';
+
 interface CardCheckInProps {
   funcionarioId: string;
   funcionarioNome: string;
@@ -111,10 +113,19 @@ export function CardCheckIn({
         description: `Até logo, ${funcionarioNome}! Você trabalhou ${formatarTempo(turno.horasTrabalhadas || 0)}`,
       });
     } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } };
-      toast.error('Erro ao fazer check-out', {
-        description: err.response?.data?.message || 'Tente novamente',
-      });
+      const err = error as { response?: { data?: { message?: string; statusCode?: number } } };
+      const msg = err.response?.data?.message || '';
+      if (msg.includes(MSG_SEM_CHECKIN)) {
+        setTurnoAtivo(null);
+        await verificarTurno();
+        toast.info('Turno encerrado automaticamente', {
+          description: 'Seu turno foi encerrado após 8h de trabalho. Faça check-in para iniciar um novo turno.',
+        });
+      } else {
+        toast.error('Erro ao fazer check-out', {
+          description: msg || 'Tente novamente',
+        });
+      }
     } finally {
       setLoading(false);
     }
