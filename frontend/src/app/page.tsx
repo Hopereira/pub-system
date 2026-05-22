@@ -332,12 +332,6 @@ export default function LandingPage() {
                 {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
               </button>
               <Link 
-                href="/login" 
-                className={`${themeClasses.textMuted} hover:opacity-80 transition`}
-              >
-                Entrar
-              </Link>
-              <Link 
                 href="/login"
                 className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-black font-semibold rounded-lg transition"
               >

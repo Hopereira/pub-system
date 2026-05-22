@@ -26,8 +26,8 @@ export default function TenantLoginPage() {
   const [loadingTenant, setLoadingTenant] = useState(true);
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const isDemo = slug === 'pub-demo';
-  const [email, setEmail] = useState(slug === 'pub-demo' ? 'admin@admin.com' : '');
-  const [senha, setSenha] = useState(slug === 'pub-demo' ? '123456' : '');
+  const [email, setEmail] = useState('');
+  const [senha, setSenha] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
