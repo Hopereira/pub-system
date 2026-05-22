@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
-import { Loader2, Beer, ArrowLeft, Eye, EyeOff, Info } from 'lucide-react';
+import { Loader2, Beer, ArrowLeft, Eye, EyeOff, Info, Zap } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 interface TenantInfo {
@@ -26,9 +26,12 @@ export default function TenantLoginPage() {
   const [loadingTenant, setLoadingTenant] = useState(true);
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const isDemo = slug === 'pub-demo';
+  const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL || 'admin@admin.com';
+  const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD || '123456';
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
 
   useEffect(() => {
     async function loadTenant() {
@@ -49,6 +52,37 @@ export default function TenantLoginPage() {
     }
     if (slug) loadTenant();
   }, [slug]);
+
+  const handleDemoLogin = async () => {
+    setDemoLoading(true);
+    try {
+      localStorage.setItem('tenant_slug', slug);
+      if (tenant) localStorage.setItem('tenant_id', tenant.id);
+      const loginResponse = await authLogin({ email: DEMO_EMAIL, senha: DEMO_PASSWORD, tenantSlug: slug });
+      toast.success('Bem-vindo ao Pub Demo!');
+      const cargo = loginResponse?.user?.cargo;
+      const token = loginResponse?.access_token;
+      let ambienteId = null;
+      if (token && typeof token === 'string' && token.includes('.')) {
+        try {
+          const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+          ambienteId = payload.ambienteId;
+        } catch { /* ignora erro de decode */ }
+      }
+      switch (cargo) {
+        case 'GARCOM': router.push('/garcom'); break;
+        case 'CAIXA': router.replace('/caixa'); break;
+        case 'COZINHA': case 'COZINHEIRO': case 'BARTENDER':
+          router.replace(ambienteId ? `/dashboard/operacional/${ambienteId}` : '/cozinha');
+          break;
+        default: router.replace('/dashboard');
+      }
+    } catch (error: any) {
+      toast.error(error.message || 'Erro ao acessar demo');
+    } finally {
+      setDemoLoading(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,12 +170,23 @@ export default function TenantLoginPage() {
 
         <CardContent>
             {isDemo && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800 mb-4">
-              <Info className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />
-              <div>
-                <p className="font-semibold">Ambiente de demonstração</p>
-                <p className="text-xs mt-0.5">Credenciais já preenchidas. Explore o sistema à vontade!</p>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800 mb-4 space-y-2">
+              <div className="flex items-start gap-2">
+                <Info className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />
+                <div>
+                  <p className="font-semibold">Ambiente de demonstração</p>
+                  <p className="text-xs mt-0.5">Clique no botão abaixo para entrar instantaneamente.</p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={handleDemoLogin}
+                disabled={demoLoading || loadingTenant}
+                className="w-full flex items-center justify-center gap-2 py-2 px-4 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition"
+              >
+                {demoLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
+                Entrar na demonstração
+              </button>
             </div>
           )}
           <form onSubmit={handleLogin} className="space-y-4">

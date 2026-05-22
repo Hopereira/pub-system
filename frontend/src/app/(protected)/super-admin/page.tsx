@@ -453,13 +453,13 @@ export default function SuperAdminPage() {
             <tbody className="divide-y">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center">
+                  <td colSpan={8} className="px-4 py-8 text-center">
                     <Loader2 className="h-6 w-6 animate-spin mx-auto text-gray-400" />
                   </td>
                 </tr>
               ) : filteredTenants.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
                     Nenhum estabelecimento encontrado
                   </td>
                 </tr>

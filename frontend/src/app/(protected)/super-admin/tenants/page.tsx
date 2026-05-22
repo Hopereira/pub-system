@@ -555,7 +555,7 @@ export default function TenantsPage() {
                           <FileSearch className="h-4 w-4 text-red-700" />
                         </button>
                       )}
-                      {tenant.status === 'ATIVO' || tenant.status === 'TRIAL' ? (
+                      {(tenant.status === 'ATIVO' || tenant.status === 'TRIAL') ? (
                         <button
                           onClick={() => handleSuspend(tenant)}
                           disabled={actionLoading || tenant.lifecycleType === 'DEMO_INTERNAL'}
