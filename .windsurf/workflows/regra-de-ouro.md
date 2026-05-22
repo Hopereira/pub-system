@@ -80,7 +80,7 @@ Cada sessão de trabalho deve gerar um relatório em:
 docs/sessions/YYYY-MM-DD/RELATORIO_SESSAO.md
 ```
 
-Padrão observado (ver `docs/2026-04-01/`, `docs/2026-04-02/`, `docs/sessions/2026-04-04/`):
+Padrão observado (ver `docs/2026-04-01/`, `docs/2026-04-02/`, `docs/sessions/2026-04-04/`, `docs/sessions/2026-05-22/`):
 
 | Seção | Conteúdo |
 |-------|---------|

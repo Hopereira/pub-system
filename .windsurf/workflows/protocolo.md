@@ -152,7 +152,7 @@ Antes de tocar em código, verifique se a mudança afeta estas áreas de RISCO:
 
 Antes de refatorar, confirme se a documentação está correta vs código real:
 
-**Status da documentação (atualizado 2026-04-16 — sessão deploy infra):**
+**Status da documentação (atualizado 2026-05-22):**
 
 | Documento | Status |
 |-----------|--------|
@@ -161,6 +161,8 @@ Antes de refatorar, confirme se a documentação está correta vs código real:
 | `docs/architecture/infrastructure.md` | ✅ Atualizado (2026-04-16) |
 | `docs/current/ARQUITETURA.md` | ✅ Atualizado (2026-04-16) |
 | `docs/sessions/2026-04-16/` | ✅ Auditoria completa + sessão deploy infra |
+| `docs/sessions/2026-05-21/` | ✅ Landing/login fix, lifecycle unificação, insertBefore fix, demo login fix |
+| `docs/sessions/2026-05-22/` | ✅ insertBefore (commit) + checkout automático 8h gracioso |
 | `regra-de-ouro.md` | ✅ Atualizado com regras 6-13 (2026-04-16) |
 
 **Padrões atuais confirmados:**
