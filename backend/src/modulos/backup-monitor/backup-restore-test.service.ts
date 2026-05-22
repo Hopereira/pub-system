@@ -328,30 +328,37 @@ export class BackupRestoreTestService {
       const { spawn } = require('child_process');
       const gunzip = spawn('gunzip', ['-c', filePath]);
       const psql = spawn('psql', ['-d', dbUrl, '--quiet']);
+      let settled = false;
+
+      const settle = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      };
 
       gunzip.stdout.pipe(psql.stdin);
 
       const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
         gunzip.kill('SIGTERM');
         psql.kill('SIGTERM');
         reject(new Error(`Timeout após ${Math.round(timeoutMs / 1000)}s no restore`));
       }, timeoutMs);
 
-      let stderrOutput = '';
-      psql.stderr.on('data', (d: Buffer) => { stderrOutput += d.toString().substring(0, 1000); });
-      gunzip.stderr.on('data', (d: Buffer) => { stderrOutput += d.toString().substring(0, 200); });
+      psql.stderr.on('data', (d: Buffer) => { /* silencioso — não acumular em memória */ void d; });
+      gunzip.stderr.on('data', (d: Buffer) => { void d; });
 
       psql.on('close', (code: number) => {
-        clearTimeout(timer);
-        if (code !== 0) {
-          reject(new Error(`Restore falhou (exit ${code})`));
-        } else {
-          resolve();
-        }
+        settle(() => {
+          if (code !== 0) reject(new Error(`Restore falhou (exit ${code})`));
+          else resolve();
+        });
       });
 
-      gunzip.on('error', (err: Error) => { clearTimeout(timer); reject(new Error(`gunzip erro: ${err.message}`)); });
-      psql.on('error', (err: Error) => { clearTimeout(timer); reject(new Error(`psql erro: ${err.message}`)); });
+      gunzip.on('error', (err: Error) => { settle(() => reject(new Error(`gunzip erro: ${err.message}`))); });
+      psql.on('error', (err: Error) => { settle(() => reject(new Error(`psql erro: ${err.message}`))); });
     });
   }
 

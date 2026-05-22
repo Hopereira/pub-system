@@ -1,5 +1,5 @@
 import {
-  Controller, Get, Post, Param, Query, UseGuards,
+  Controller, Get, Post, Param, Query, UseGuards, Optional,
   ForbiddenException, BadRequestException, NotFoundException, HttpException,
 } from '@nestjs/common';
 import { BackupMonitorService } from './backup-monitor.service';
@@ -10,6 +10,7 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
+import { IncidentsService } from '../incidents/incidents.service';
 import * as path from 'path';
 
 @Controller()
@@ -20,6 +21,7 @@ export class BackupMonitorController {
     private readonly backupService: BackupMonitorService,
     private readonly restoreTestService: BackupRestoreTestService,
     private readonly auditService: AuditService,
+    @Optional() private readonly incidentsService?: IncidentsService,
   ) {}
 
   private checkSuperAdmin(user: any): void {
@@ -173,6 +175,20 @@ export class BackupMonitorController {
         actorId: user?.sub ?? user?.id,
         funcionarioEmail: user?.email,
         description: `Restore test falhou`,
+      }).catch(() => {});
+
+      this.incidentsService?.autoCreateOrUpdate({
+        title: 'Restore test de backup falhou (manual)',
+        service: 'backup',
+        source: 'backup_restore_test',
+        severity: 'critical',
+        description: result.safeErrorMessage ?? 'Restore test manual falhou sem mensagem de erro',
+        metadata: {
+          backupFileName: result.backupFileName,
+          durationMs: result.durationMs,
+          safeErrorMessage: result.safeErrorMessage,
+          triggeredBy: user?.email,
+        },
       }).catch(() => {});
     }
 
