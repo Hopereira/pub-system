@@ -4,7 +4,7 @@ import api from './api';
 
 export type BackupStatus = 'ok' | 'warning' | 'critical' | 'unavailable' | 'unknown';
 export type IntegrityStatus = 'unknown' | 'not_checked' | 'valid' | 'invalid' | 'empty' | 'unreadable';
-export type RestoreTestStatus = 'not_configured' | 'not_tested' | 'passed' | 'failed' | 'running';
+export type RestoreTestStatus = 'not_configured' | 'not_tested' | 'passed' | 'failed' | 'running' | 'disabled' | 'skipped';
 
 export interface LastBackupSummary {
   fileName: string;
@@ -114,6 +114,17 @@ export interface ValidationResult {
   details: string[];
 }
 
+export interface RestoreTestResult {
+  status: RestoreTestStatus;
+  backupFileName: string | null;
+  backupSizeBytes: number | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  safeErrorMessage: string | null;
+  sanityCounts: Record<string, number> | null;
+}
+
 // ─── Label configs ────────────────────────────────────────────────────────────
 
 export const BACKUP_STATUS_CONFIG: Record<BackupStatus, { label: string; className: string }> = {
@@ -136,9 +147,11 @@ export const INTEGRITY_STATUS_CONFIG: Record<IntegrityStatus, { label: string; c
 export const RESTORE_TEST_STATUS_CONFIG: Record<RestoreTestStatus, { label: string; className: string }> = {
   not_configured: { label: 'Não configurado', className: 'text-gray-500 bg-gray-100' },
   not_tested:     { label: 'Não testado',     className: 'text-yellow-600 bg-yellow-50' },
-  passed:         { label: 'Passou',          className: 'text-green-700 bg-green-100' },
+  passed:         { label: 'Passou ✓',        className: 'text-green-700 bg-green-100' },
   failed:         { label: 'Falhou',          className: 'text-red-700 bg-red-100' },
-  running:        { label: 'Rodando',         className: 'text-blue-700 bg-blue-100' },
+  running:        { label: 'Rodando...',      className: 'text-blue-700 bg-blue-100' },
+  disabled:       { label: 'Desabilitado',    className: 'text-gray-400 bg-gray-100' },
+  skipped:        { label: 'Ignorado',        className: 'text-yellow-600 bg-yellow-50' },
 };
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -187,6 +200,24 @@ const superAdminBackupService = {
     if (filters.page)           params.set('page', String(filters.page));
     if (filters.limit)          params.set('limit', String(filters.limit));
     const { data } = await api.get(`/super-admin/backups/events?${params.toString()}`);
+    return data;
+  },
+
+  async getRestoreTestStatus(): Promise<RestoreTestResult> {
+    const { data } = await api.get('/super-admin/backups/restore-test/status');
+    return data;
+  },
+
+  async runRestoreTest(): Promise<RestoreTestResult> {
+    const { data } = await api.post('/super-admin/backups/restore-test/run');
+    return data;
+  },
+
+  async listRestoreTestEvents(filters: BackupEventFilters = {}): Promise<PaginatedResult<BackupValidationEvent>> {
+    const params = new URLSearchParams();
+    if (filters.page)  params.set('page', String(filters.page));
+    if (filters.limit) params.set('limit', String(filters.limit));
+    const { data } = await api.get(`/super-admin/backups/restore-test/events?${params.toString()}`);
     return data;
   },
 };

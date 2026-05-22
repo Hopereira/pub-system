@@ -12,9 +12,18 @@ export const BACKUP_EVENT_TYPES = [
   'backup_unreadable',
   'backup_integrity_checked',
   'restore_test_not_configured',
+  'restore_test_disabled',
+  'restore_test_started',
+  'restore_test_passed',
+  'restore_test_failed',
+  'restore_test_skipped',
+  'restore_test_safety_blocked',
   'manual_validation',
   'scan_completed',
   'scan_error',
+  'backup_created',
+  'backup_failed',
+  'backup_permission_error',
 ] as const;
 export type BackupEventType = (typeof BACKUP_EVENT_TYPES)[number];
 

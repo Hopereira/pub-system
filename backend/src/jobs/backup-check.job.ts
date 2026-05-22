@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { LoggerService } from '../common/logger/logger.service';
 import { SentryService } from '../common/monitoring/sentry.service';
 import { BackupMonitorService } from '../modulos/backup-monitor/backup-monitor.service';
+import { BackupRestoreTestService, BackupRestoreTestStatus } from '../modulos/backup-monitor/backup-restore-test.service';
 import { IncidentsService } from '../modulos/incidents/incidents.service';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -15,6 +16,7 @@ export class BackupCheckJob {
   constructor(
     private readonly logger: LoggerService,
     @Optional() private readonly backupMonitorService?: BackupMonitorService,
+    @Optional() private readonly restoreTestService?: BackupRestoreTestService,
     @Optional() private readonly incidentsService?: IncidentsService,
     @Optional() private readonly sentryService?: SentryService,
   ) {
@@ -128,6 +130,40 @@ export class BackupCheckJob {
       });
     } catch (e) {
       this.logger.warn(`Falha ao criar incidente de backup: ${(e as Error).message}`, 'BackupCheckJob');
+    }
+  }
+
+  // Executa toda segunda-feira às 3h (semanal)
+  @Cron('0 3 * * 1')
+  async runScheduledRestoreTest() {
+    if (!this.restoreTestService?.isEnabled()) {
+      this.logger.log('Restore test desabilitado por env. Pulando job semanal.', 'BackupCheckJob');
+      return;
+    }
+    this.logger.log('Iniciando restore test agendado (semanal)...', 'BackupCheckJob');
+    try {
+      const result = await this.restoreTestService.runRestoreTest('scheduled');
+      this.logger.log(`Restore test concluído: ${result.status} (${result.durationMs}ms)`, 'BackupCheckJob');
+
+      if (result.status === BackupRestoreTestStatus.FAILED && this.incidentsService) {
+        await this.incidentsService.autoCreateOrUpdate({
+          title: 'Restore test de backup falhou',
+          service: 'backup',
+          source: 'backup_restore_test',
+          severity: 'critical',
+          description: result.safeErrorMessage ?? 'Restore test falhou sem mensagem de erro',
+          metadata: {
+            backupFileName: result.backupFileName,
+            durationMs: result.durationMs,
+            safeErrorMessage: result.safeErrorMessage,
+          },
+        }).catch((e: Error) => {
+          this.logger.warn(`Falha ao criar incidente de restore test: ${e.message}`, 'BackupCheckJob');
+        });
+      }
+    } catch (error) {
+      this.logger.critical('Erro no job de restore test', error as Error, 'BackupCheckJob');
+      this.sentryService?.captureJobException(error as Error, 'BackupCheckJob.runScheduledRestoreTest');
     }
   }
 

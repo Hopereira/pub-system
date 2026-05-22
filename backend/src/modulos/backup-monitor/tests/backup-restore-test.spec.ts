@@ -1,0 +1,241 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { BackupRestoreTestService, BackupRestoreTestStatus } from '../backup-restore-test.service';
+import { BackupRecord } from '../entities/backup-record.entity';
+import { BackupValidationEvent } from '../entities/backup-validation-event.entity';
+
+const makeRepo = <T>(overrides: Partial<Repository<T>> = {}): jest.Mocked<Repository<T>> =>
+  ({
+    findOne: jest.fn(),
+    find: jest.fn(),
+    create: jest.fn().mockImplementation((data) => data),
+    save: jest.fn().mockImplementation((e) => Promise.resolve(e)),
+    update: jest.fn().mockResolvedValue({}),
+    ...overrides,
+  } as unknown as jest.Mocked<Repository<T>>);
+
+describe('BackupRestoreTestService', () => {
+  let service: BackupRestoreTestService;
+  let recordRepo: jest.Mocked<Repository<BackupRecord>>;
+  let eventRepo: jest.Mocked<Repository<BackupValidationEvent>>;
+
+  beforeEach(async () => {
+    recordRepo = makeRepo<BackupRecord>();
+    eventRepo = makeRepo<BackupValidationEvent>();
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        BackupRestoreTestService,
+        { provide: getRepositoryToken(BackupRecord), useValue: recordRepo },
+        { provide: getRepositoryToken(BackupValidationEvent), useValue: eventRepo },
+      ],
+    }).compile();
+
+    service = module.get<BackupRestoreTestService>(BackupRestoreTestService);
+
+    // Reset env vars antes de cada teste
+    delete process.env.BACKUP_RESTORE_TEST_ENABLED;
+    delete process.env.BACKUP_RESTORE_TEST_DATABASE_URL;
+    delete process.env.BACKUP_RESTORE_TEST_TIMEOUT_SECONDS;
+    delete process.env.BACKUP_RESTORE_TEST_MAX_BACKUP_SIZE_MB;
+    delete process.env.DB_HOST;
+    delete process.env.DB_DATABASE;
+    delete process.env.DB_PORT;
+    delete process.env.DB_USER;
+  });
+
+  afterEach(() => {
+    jest.resetAllMocks();
+  });
+
+  // ─── isEnabled ─────────────────────────────────────────────────────────────
+
+  describe('isEnabled()', () => {
+    it('retorna false quando env não está definida', () => {
+      expect(service.isEnabled()).toBe(false);
+    });
+
+    it('retorna true quando BACKUP_RESTORE_TEST_ENABLED=true', () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      expect(service.isEnabled()).toBe(true);
+    });
+
+    it('retorna false quando BACKUP_RESTORE_TEST_ENABLED=false', () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'false';
+      expect(service.isEnabled()).toBe(false);
+    });
+  });
+
+  // ─── getTimeoutMs ──────────────────────────────────────────────────────────
+
+  describe('getTimeoutMs()', () => {
+    it('retorna 300000ms por padrão', () => {
+      expect(service.getTimeoutMs()).toBe(300_000);
+    });
+
+    it('converte segundos para ms corretamente', () => {
+      process.env.BACKUP_RESTORE_TEST_TIMEOUT_SECONDS = '60';
+      expect(service.getTimeoutMs()).toBe(60_000);
+    });
+
+    it('usa padrão em caso de valor inválido', () => {
+      process.env.BACKUP_RESTORE_TEST_TIMEOUT_SECONDS = 'abc';
+      expect(service.getTimeoutMs()).toBe(300_000);
+    });
+  });
+
+  // ─── runRestoreTest — disabled ─────────────────────────────────────────────
+
+  describe('runRestoreTest() — desabilitado', () => {
+    it('retorna DISABLED quando env não configurada', async () => {
+      const result = await service.runRestoreTest('scheduled');
+      expect(result.status).toBe(BackupRestoreTestStatus.DISABLED);
+      expect(eventRepo.save).toHaveBeenCalled();
+    });
+
+    it('retorna DISABLED quando BACKUP_RESTORE_TEST_ENABLED=false', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'false';
+      const result = await service.runRestoreTest('manual');
+      expect(result.status).toBe(BackupRestoreTestStatus.DISABLED);
+    });
+
+    it('não cria incidente quando desabilitado', async () => {
+      const result = await service.runRestoreTest('scheduled');
+      expect(result.status).toBe(BackupRestoreTestStatus.DISABLED);
+      expect(result.safeErrorMessage).toBeNull();
+    });
+  });
+
+  // ─── runRestoreTest — not_configured ──────────────────────────────────────
+
+  describe('runRestoreTest() — não configurado', () => {
+    it('retorna NOT_CONFIGURED quando URL ausente', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      const result = await service.runRestoreTest('scheduled');
+      expect(result.status).toBe(BackupRestoreTestStatus.NOT_CONFIGURED);
+    });
+
+    it('registra evento not_configured', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      await service.runRestoreTest('scheduled');
+      expect(eventRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ eventType: 'restore_test_not_configured' }),
+      );
+    });
+  });
+
+  // ─── validateRestoreUrlSafety ──────────────────────────────────────────────
+
+  describe('validateRestoreUrlSafety()', () => {
+    it('bloqueia quando URL é igual à DATABASE_URL de produção', () => {
+      process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/pubsystem';
+      const err = service.validateRestoreUrlSafety('postgresql://user:pass@localhost:5432/pubsystem');
+      expect(err).toContain('DATABASE_URL');
+      delete process.env.DATABASE_URL;
+    });
+
+    it('bloqueia quando URL aponta para mesmo host/porta/banco/user que produção', () => {
+      process.env.DB_HOST = 'localhost';
+      process.env.DB_PORT = '5432';
+      process.env.DB_DATABASE = 'pubsystem';
+      process.env.DB_USER = 'pubuser';
+      const err = service.validateRestoreUrlSafety('postgresql://pubuser:pass@localhost:5432/pubsystem');
+      expect(err).toContain('mesmo banco de produção');
+    });
+
+    it('permite URL diferente do banco de produção', () => {
+      process.env.DB_HOST = 'localhost';
+      process.env.DB_PORT = '5432';
+      process.env.DB_DATABASE = 'pubsystem';
+      process.env.DB_USER = 'pubuser';
+      const err = service.validateRestoreUrlSafety('postgresql://pubuser:pass@localhost:5433/restore_test');
+      expect(err).toBeNull();
+    });
+
+    it('retorna erro para URL inválida', () => {
+      const err = service.validateRestoreUrlSafety('nao_e_uma_url_valida');
+      expect(err).toContain('inválida');
+    });
+  });
+
+  // ─── runRestoreTest — bloqueio por segurança ──────────────────────────────
+
+  describe('runRestoreTest() — bloqueio de segurança', () => {
+    it('retorna FAILED quando URL aponta para banco de produção', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://pubuser:pass@localhost:5432/pubsystem';
+      process.env.DB_HOST = 'localhost';
+      process.env.DB_PORT = '5432';
+      process.env.DB_DATABASE = 'pubsystem';
+      process.env.DB_USER = 'pubuser';
+      const result = await service.runRestoreTest('manual');
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(result.safeErrorMessage).toContain('mesmo banco de produção');
+    });
+  });
+
+  // ─── runRestoreTest — execução concorrente ────────────────────────────────
+
+  describe('runRestoreTest() — proteção contra execução concorrente', () => {
+    it('retorna RUNNING quando já há execução em andamento', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@otherhost:5432/test';
+      // Simular que isRunning=true internamente
+      (service as any).isRunning = true;
+      const result = await service.runRestoreTest('manual');
+      expect(result.status).toBe(BackupRestoreTestStatus.RUNNING);
+      (service as any).isRunning = false;
+    });
+  });
+
+  // ─── safeguardError ────────────────────────────────────────────────────────
+
+  describe('safeguardError()', () => {
+    it('mascara connection string PostgreSQL', () => {
+      const err = new Error('Falhou: postgresql://user:senha@localhost:5432/db');
+      expect(service.safeguardError(err)).toContain('[DB_URL_MASKED]');
+      expect(service.safeguardError(err)).not.toContain('senha');
+    });
+
+    it('mascara PGPASSWORD', () => {
+      const err = new Error('PGPASSWORD=minha_senha_secreta falhou');
+      expect(service.safeguardError(err)).toContain('[PGPASSWORD_MASKED]');
+      expect(service.safeguardError(err)).not.toContain('minha_senha_secreta');
+    });
+
+    it('mascara path /app/', () => {
+      const err = new Error('Arquivo /app/dist/main.js não encontrado');
+      expect(service.safeguardError(err)).toContain('[PATH_MASKED]');
+    });
+
+    it('trata erro não-Error', () => {
+      expect(service.safeguardError('string error')).toBe('Erro inesperado no restore test');
+      expect(service.safeguardError(null)).toBe('Erro inesperado no restore test');
+    });
+
+    it('trunca mensagens longas em 500 chars', () => {
+      const err = new Error('x'.repeat(1000));
+      expect(service.safeguardError(err).length).toBeLessThanOrEqual(500);
+    });
+  });
+
+  // ─── runRestoreTest — sem backup elegível ─────────────────────────────────
+
+  describe('runRestoreTest() — sem backup elegível', () => {
+    it('retorna SKIPPED quando não há backup disponível', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@otherhost:5433/restore_test';
+      process.env.BACKUP_DIR = '/caminho/inexistente/backups_xyz';
+
+      // Mock checkPsqlAvailable para não depender do psql real
+      jest.spyOn(service as any, 'checkPsqlAvailable').mockResolvedValue(true);
+      recordRepo.find.mockResolvedValue([]);
+
+      const result = await service.runRestoreTest('scheduled');
+      expect(result.status).toBe(BackupRestoreTestStatus.SKIPPED);
+
+      delete process.env.BACKUP_DIR;
+    });
+  });
+});

@@ -3,6 +3,7 @@ import {
   ForbiddenException, BadRequestException, NotFoundException, HttpException,
 } from '@nestjs/common';
 import { BackupMonitorService } from './backup-monitor.service';
+import { BackupRestoreTestService } from './backup-restore-test.service';
 import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backups-query.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -17,6 +18,7 @@ import * as path from 'path';
 export class BackupMonitorController {
   constructor(
     private readonly backupService: BackupMonitorService,
+    private readonly restoreTestService: BackupRestoreTestService,
     private readonly auditService: AuditService,
   ) {}
 
@@ -129,5 +131,61 @@ export class BackupMonitorController {
   async listEvents(@CurrentUser() user: any, @Query() query: ListBackupEventsQueryDto) {
     this.checkSuperAdmin(user);
     return this.backupService.listValidationEvents(query);
+  }
+
+  // GET /super-admin/backups/restore-test/status
+  @Get('super-admin/backups/restore-test/status')
+  async getRestoreTestStatus(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+    return this.restoreTestService.getLastResult();
+  }
+
+  // POST /super-admin/backups/restore-test/run
+  @Post('super-admin/backups/restore-test/run')
+  async runRestoreTest(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+
+    this.auditService.log({
+      action: AuditAction.BACKUP_RESTORE_TEST_STARTED,
+      entityName: 'BackupRestoreTest',
+      entityId: 'global',
+      actorId: user?.sub ?? user?.id,
+      funcionarioEmail: user?.email,
+      description: `Restore test manual solicitado por ${user?.email}`,
+    }).catch(() => {});
+
+    const result = await this.restoreTestService.runRestoreTest('manual');
+
+    if (result.status === 'passed') {
+      this.auditService.log({
+        action: AuditAction.BACKUP_RESTORE_TEST_PASSED,
+        entityName: 'BackupRestoreTest',
+        entityId: 'global',
+        actorId: user?.sub ?? user?.id,
+        funcionarioEmail: user?.email,
+        description: `Restore test passou em ${result.durationMs}ms`,
+      }).catch(() => {});
+    } else if (result.status === 'failed') {
+      this.auditService.log({
+        action: AuditAction.BACKUP_RESTORE_TEST_FAILED,
+        entityName: 'BackupRestoreTest',
+        entityId: 'global',
+        actorId: user?.sub ?? user?.id,
+        funcionarioEmail: user?.email,
+        description: `Restore test falhou`,
+      }).catch(() => {});
+    }
+
+    return result;
+  }
+
+  // GET /super-admin/backups/restore-test/events
+  @Get('super-admin/backups/restore-test/events')
+  async listRestoreTestEvents(@CurrentUser() user: any, @Query() query: ListBackupEventsQueryDto) {
+    this.checkSuperAdmin(user);
+    return this.backupService.listValidationEvents({
+      ...query,
+      eventType: query.eventType ?? 'restore_test_started',
+    });
   }
 }

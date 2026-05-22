@@ -5,10 +5,10 @@ import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import superAdminBackupService, {
   BackupCurrentStatus, BackupRecord, BackupValidationEvent, BackupStatus,
-  ScanResult, ValidationResult, CreateBackupResult, BACKUP_STATUS_CONFIG, INTEGRITY_STATUS_CONFIG,
-  RESTORE_TEST_STATUS_CONFIG, IntegrityStatus,
+  ScanResult, ValidationResult, CreateBackupResult, RestoreTestResult,
+  BACKUP_STATUS_CONFIG, INTEGRITY_STATUS_CONFIG, RESTORE_TEST_STATUS_CONFIG, IntegrityStatus,
 } from '@/services/superAdminBackupService';
-import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X, Plus, Terminal, Info } from 'lucide-react';
+import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X, Plus, Terminal, Info, Play, Loader2 } from 'lucide-react';
 
 function formatBytes(b: number | null): string {
   if (!b) return '0 B';
@@ -64,6 +64,8 @@ export default function BackupsPage() {
   const [createLoading, setCreateLoading] = useState(false);
   const [createModal, setCreateModal] = useState(false);
   const [createResult, setCreateResult] = useState<CreateBackupResult|null>(null);
+  const [restoreTestResult, setRestoreTestResult] = useState<RestoreTestResult|null>(null);
+  const [restoreTestLoading, setRestoreTestLoading] = useState(false);
 
   useEffect(() => { if (!user||user.cargo!=='SUPER_ADMIN') router.push('/dashboard'); }, [user, router]);
 
@@ -86,8 +88,24 @@ export default function BackupsPage() {
     } catch { setError('Erro ao carregar eventos'); }
   }, [etf, eventsPage]);
 
+  const loadRestoreTestStatus = useCallback(async () => {
+    try { setRestoreTestResult(await superAdminBackupService.getRestoreTestStatus()); }
+    catch { /* silencioso — não bloqueia a página */ }
+  }, []);
+
+  const handleRunRestoreTest = async () => {
+    setRestoreTestLoading(true); setError(null);
+    try {
+      const r = await superAdminBackupService.runRestoreTest();
+      setRestoreTestResult(r);
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { message?: string } } };
+      setError(err?.response?.data?.message ?? 'Erro ao executar teste de restauração');
+    } finally { setRestoreTestLoading(false); }
+  };
+
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { setLoading(true); Promise.all([loadStatus(),loadRecords(),loadEvents()]).finally(()=>setLoading(false)); }, []);
+  useEffect(() => { setLoading(true); Promise.all([loadStatus(),loadRecords(),loadEvents(),loadRestoreTestStatus()]).finally(()=>setLoading(false)); }, []);
   useEffect(() => { if (activeTab==='records') loadRecords(); }, [activeTab, recordsPage, rsf, loadRecords]);
   useEffect(() => { if (activeTab==='events') loadEvents(); }, [activeTab, eventsPage, etf, loadEvents]);
 
@@ -158,18 +176,101 @@ export default function BackupsPage() {
       {error&&(<div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"><XCircle className="w-4 h-4" />{error}<button onClick={()=>setError(null)} className="ml-auto"><X className="w-4 h-4" /></button></div>)}
       {createResult&&(<div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm flex items-start gap-2"><CheckCircle className="w-4 h-4 text-green-600 flex-shrink-0 mt-0.5" /><div><p className="font-medium text-green-800">Backup criado com sucesso!</p><p className="text-green-700 font-mono text-xs break-all">{createResult.fileName}</p><p className="text-green-600 text-xs">{(createResult.fileSizeBytes/1024).toFixed(1)} KB · {createResult.durationMs}ms</p></div><button onClick={()=>setCreateResult(null)} className="ml-auto"><X className="w-4 h-4 text-green-500" /></button></div>)}
       {scanResult&&(<div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm"><p className="font-medium text-blue-800">Scan: {BACKUP_STATUS_CONFIG[scanResult.status]?.label}</p><p className="text-blue-700">{scanResult.scanned} escaneados, {scanResult.created} novos</p></div>)}
-      <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
-        <div className="flex items-center gap-2 mb-2"><Terminal className="w-4 h-4 text-gray-500" /><span className="font-medium text-sm text-gray-700">Restauração de Backup</span><span className="ml-auto"><Info className="w-4 h-4 text-gray-400" /></span></div>
-        <p className="text-xs text-gray-500 mb-2">A restauração é uma operação crítica e deve ser feita manualmente via SSH na VM Oracle para evitar perda acidental de dados.</p>
-        <div className="bg-gray-900 rounded-lg p-3 font-mono text-xs text-green-400 space-y-1">
-          <div><span className="text-gray-500"># 1. Acesse a VM</span></div>
-          <div>ssh ubuntu@134.65.248.235</div>
-          <div><span className="text-gray-500"># 2. Liste os backups disponíveis</span></div>
-          <div>ls -lh ~/pub-system/backups/</div>
-          <div><span className="text-gray-500"># 3. Restaure (substitua ARQUIVO.sql.gz)</span></div>
-          <div>{'gunzip -c backups/ARQUIVO.sql.gz | docker exec -i pub-postgres psql -U pubuser pubsystem'}</div>
+      {/* Card: Teste de Restauração */}
+      <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Shield className="w-5 h-5 text-purple-600" />
+            <div>
+              <h2 className="font-semibold text-gray-900">Teste de Restauração</h2>
+              <p className="text-xs text-gray-500">Valida que o backup pode ser restaurado em ambiente isolado</p>
+            </div>
+          </div>
+          <button
+            onClick={handleRunRestoreTest}
+            disabled={restoreTestLoading}
+            className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-60 text-sm font-medium"
+          >
+            {restoreTestLoading
+              ? <><Loader2 className="w-4 h-4 animate-spin" />Executando...</>
+              : <><Play className="w-4 h-4" />Executar teste agora</>
+            }
+          </button>
         </div>
-        <p className="text-xs text-red-600 mt-2">⚠️ Nunca restaure em produção sem antes parar o backend e criar um novo backup do estado atual.</p>
+
+        {restoreTestResult ? (
+          <div className={`rounded-lg border p-4 ${
+            restoreTestResult.status === 'passed' ? 'border-green-200 bg-green-50' :
+            restoreTestResult.status === 'failed' ? 'border-red-200 bg-red-50' :
+            restoreTestResult.status === 'running' ? 'border-blue-200 bg-blue-50' :
+            'border-gray-200 bg-gray-50'
+          }`}>
+            <div className="flex items-center gap-2 mb-3">
+              {restoreTestResult.status === 'passed' && <CheckCircle className="w-5 h-5 text-green-600" />}
+              {restoreTestResult.status === 'failed' && <XCircle className="w-5 h-5 text-red-600" />}
+              {restoreTestResult.status === 'running' && <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />}
+              {(restoreTestResult.status === 'not_configured' || restoreTestResult.status === 'disabled') && <Info className="w-5 h-5 text-gray-400" />}
+              {(restoreTestResult.status === 'skipped' || restoreTestResult.status === 'not_tested') && <AlertTriangle className="w-5 h-5 text-yellow-500" />}
+              <span className="font-medium text-sm">
+                {RESTORE_TEST_STATUS_CONFIG[restoreTestResult.status]?.label ?? restoreTestResult.status}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-gray-600">
+              {restoreTestResult.backupFileName && (
+                <div><span className="text-gray-400">Backup testado:</span><span className="ml-1 font-mono break-all">{restoreTestResult.backupFileName}</span></div>
+              )}
+              {restoreTestResult.backupSizeBytes && (
+                <div><span className="text-gray-400">Tamanho:</span><span className="ml-1">{formatBytes(restoreTestResult.backupSizeBytes)}</span></div>
+              )}
+              {restoreTestResult.finishedAt && (
+                <div><span className="text-gray-400">Executado em:</span><span className="ml-1">{formatDate(restoreTestResult.finishedAt)}</span></div>
+              )}
+              {restoreTestResult.durationMs !== null && (
+                <div><span className="text-gray-400">Duração:</span><span className="ml-1">{(restoreTestResult.durationMs / 1000).toFixed(1)}s</span></div>
+              )}
+            </div>
+            {restoreTestResult.sanityCounts && (
+              <div className="mt-3 pt-3 border-t border-gray-200">
+                <p className="text-xs font-medium text-gray-600 mb-1">Verificações de sanidade:</p>
+                <div className="flex flex-wrap gap-2">
+                  {Object.entries(restoreTestResult.sanityCounts).map(([table, count]) => (
+                    <span key={table} className="px-2 py-0.5 bg-white border border-gray-200 rounded text-xs font-mono">
+                      {table}: <strong>{count >= 0 ? count : '✗'}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {restoreTestResult.safeErrorMessage && (
+              <div className="mt-3 pt-3 border-t border-red-200">
+                <p className="text-xs text-red-700"><span className="font-medium">Erro:</span> {restoreTestResult.safeErrorMessage}</p>
+              </div>
+            )}
+            {restoreTestResult.status === 'not_configured' && (
+              <p className="text-xs text-gray-500 mt-2">Configure <code className="bg-gray-100 px-1 rounded">BACKUP_RESTORE_TEST_ENABLED=true</code> e <code className="bg-gray-100 px-1 rounded">BACKUP_RESTORE_TEST_DATABASE_URL</code> no ambiente do backend para habilitar.</p>
+            )}
+            {restoreTestResult.status === 'disabled' && (
+              <p className="text-xs text-gray-500 mt-2">Teste desabilitado. Defina <code className="bg-gray-100 px-1 rounded">BACKUP_RESTORE_TEST_ENABLED=true</code> para habilitar.</p>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-center text-xs text-gray-400">
+            Nenhum teste de restauração executado ainda.
+          </div>
+        )}
+
+        <div className="border-t border-gray-100 pt-3">
+          <div className="flex items-center gap-2 mb-2"><Terminal className="w-4 h-4 text-gray-400" /><span className="text-xs font-medium text-gray-600">Restauração manual de emergência (via SSH)</span></div>
+          <div className="bg-gray-900 rounded-lg p-3 font-mono text-xs text-green-400 space-y-1">
+            <div><span className="text-gray-500"># 1. Acesse a VM</span></div>
+            <div>ssh ubuntu@134.65.248.235</div>
+            <div><span className="text-gray-500"># 2. Liste os backups disponíveis</span></div>
+            <div>ls -lh ~/pub-system/backups/</div>
+            <div><span className="text-gray-500"># 3. Restaure (substitua ARQUIVO.sql.gz)</span></div>
+            <div>{'gunzip -c backups/ARQUIVO.sql.gz | docker exec -i pub-postgres psql -U pubuser pubsystem'}</div>
+          </div>
+          <p className="text-xs text-red-600 mt-2">⚠️ Nunca restaure em produção sem antes parar o backend e criar um novo backup do estado atual.</p>
+        </div>
       </div>
       <div className="border-b border-gray-200">
         <nav className="flex -mb-px">
