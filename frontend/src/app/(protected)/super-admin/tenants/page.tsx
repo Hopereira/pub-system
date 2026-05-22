@@ -5,6 +5,14 @@ import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import superAdminService, { TenantSummary, DeletionReport } from '@/services/superAdminService';
 import {
+  getTenantDisplayStatus,
+  getTenantTrialDisplay,
+  getTrialLabelClass,
+  isTrialExpired,
+  applyLifecycleFilter,
+  getTenantRowClassName,
+} from '@/lib/tenantLifecycle';
+import {
   Building2,
   Search,
   Plus,
@@ -68,27 +76,16 @@ export default function TenantsPage() {
     }
   };
 
-  // Helper: verifica se trial está vencido
-  const isTrialExpired = (t: TenantSummary): boolean => {
-    const dateStr = t.trialEndsAt ?? t.trialExpiresAt;
-    if (!dateStr || t.status !== 'TRIAL') return false;
-    return new Date(dateStr) <= new Date();
-  };
-
-  // Filtrar tenants
-  const filteredTenants = tenants.filter((t) => {
-    const matchesSearch =
+  // Filtrar tenants usando helper unificado
+  const filteredTenants = (() => {
+    const bySearch = tenants.filter((t) =>
       t.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      t.slug.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = filterStatus === 'all' || t.status === filterStatus;
-    const matchesPlano = filterPlano === 'all' || t.plano === filterPlano;
-    let matchesLifecycle = true;
-    if (filterLifecycle === 'DEMO') matchesLifecycle = t.lifecycleType === 'DEMO_INTERNAL';
-    else if (filterLifecycle === 'TRIAL_ATIVO') matchesLifecycle = t.status === 'TRIAL' && t.lifecycleType === 'NORMAL' && !isTrialExpired(t);
-    else if (filterLifecycle === 'TRIAL_VENCIDO') matchesLifecycle = t.status === 'TRIAL' && t.lifecycleType === 'NORMAL' && isTrialExpired(t);
-    else if (filterLifecycle === 'SUSPENSO') matchesLifecycle = t.status === 'SUSPENSO';
-    return matchesSearch && matchesStatus && matchesPlano && matchesLifecycle;
-  });
+      t.slug.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+    const byStatus = filterStatus === 'all' ? bySearch : bySearch.filter((t) => t.status === filterStatus);
+    const byPlano = filterPlano === 'all' ? byStatus : byStatus.filter((t) => t.plano === filterPlano);
+    return applyLifecycleFilter(byPlano, filterLifecycle) as TenantSummary[];
+  })();
 
   // Suspender tenant
   const handleSuspend = async (tenant: TenantSummary) => {
@@ -273,27 +270,6 @@ export default function TenantsPage() {
     }
   };
 
-  const getStatusBadge = (status: string) => {
-    const styles: Record<string, string> = {
-      ATIVO: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',
-      SUSPENSO: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',
-      TRIAL: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300',
-      INATIVO: 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400',
-    };
-    return styles[status] || 'bg-gray-100 text-gray-800';
-  };
-
-  const formatTrialEndsAt = (tenant: TenantSummary): string | null => {
-    const dateStr = tenant.trialEndsAt ?? tenant.trialExpiresAt;
-    if (!dateStr || tenant.status !== 'TRIAL') return null;
-    const date = new Date(dateStr);
-    const now = new Date();
-    const daysLeft = Math.ceil((date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-    if (daysLeft < 0) return 'Expirado';
-    if (daysLeft === 0) return 'Expira hoje';
-    return `${daysLeft}d`;
-  };
-
   const getPlanoBadge = (plano: string) => {
     const styles: Record<string, string> = {
       FREE: 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300',
@@ -378,9 +354,12 @@ export default function TenantsPage() {
           >
             <option value="all">Lifecycle: Todos</option>
             <option value="DEMO">🛡 Demo Interno</option>
+            <option value="ATIVO">✅ Ativo</option>
             <option value="TRIAL_ATIVO">⏳ Trial Ativo</option>
             <option value="TRIAL_VENCIDO">🔴 Trial Vencido</option>
-            <option value="SUSPENSO">🚫 Suspensos</option>
+            <option value="SUSPENSO">🚫 Suspenso</option>
+            <option value="INATIVO">⚫ Inativo</option>
+            <option value="PENDENTE_EXCLUSAO">🗑️ Pendente Exclusão</option>
           </select>
           <select
             value={filterPlano}
@@ -448,11 +427,7 @@ export default function TenantsPage() {
               filteredTenants.map((tenant) => (
                 <tr
                   key={tenant.id}
-                  className={`hover:bg-gray-50 dark:hover:bg-gray-700/50 ${
-                    tenant.lifecycleType === 'DEMO_INTERNAL'
-                      ? 'bg-purple-50/50 dark:bg-purple-900/10'
-                      : ''
-                  }`}
+                  className={`hover:bg-gray-50 dark:hover:bg-gray-700/50 ${getTenantRowClassName(tenant)}`}
                 >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
@@ -478,9 +453,14 @@ export default function TenantsPage() {
                     {tenant.slug}
                   </td>
                   <td className="px-4 py-3">
-                    <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusBadge(tenant.status)}`}>
-                      {tenant.status}
-                    </span>
+                    {(() => {
+                      const ds = getTenantDisplayStatus(tenant);
+                      return (
+                        <span className={`px-2 py-1 text-xs font-medium rounded-full ${ds.badgeClass}`}>
+                          {ds.label}
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-4 py-3">
                     <span className={`px-2 py-1 text-xs font-medium rounded-full ${getPlanoBadge(tenant.plano)}`}>
@@ -488,22 +468,9 @@ export default function TenantsPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-sm">
-                    {(() => {
-                      if (tenant.lifecycleType === 'DEMO_INTERNAL') {
-                        return <span className="text-purple-500 text-xs">—</span>;
-                      }
-                      const label = formatTrialEndsAt(tenant);
-                      if (!label) return <span className="text-gray-400 text-xs">—</span>;
-                      const isExpired = label === 'Expirado';
-                      const isUrgent = label.startsWith('Expira') || (label.endsWith('d') && parseInt(label) <= 3);
-                      return (
-                        <span className={`text-xs font-medium ${
-                          isExpired ? 'text-red-600' : isUrgent ? 'text-orange-500' : 'text-yellow-600'
-                        }`}>
-                          {label}
-                        </span>
-                      );
-                    })()}
+                    <span className={getTrialLabelClass(tenant)}>
+                      {getTenantTrialDisplay(tenant)}
+                    </span>
                   </td>
                   <td className="px-4 py-3 text-sm">{tenant.totalFuncionarios}</td>
                   <td className="px-4 py-3 text-sm">{tenant.mesasTotal}</td>

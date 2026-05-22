@@ -5,6 +5,13 @@ import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import superAdminService, { PlatformMetrics, TenantSummary, CreateTenantDto, BackupStatus } from '@/services/superAdminService';
+import {
+  getTenantDisplayStatus,
+  getTenantTrialDisplay,
+  getTrialLabelClass,
+  getTenantRowClassName,
+  applyLifecycleFilter,
+} from '@/lib/tenantLifecycle';
 import TenantDetailsModal from '@/components/super-admin/TenantDetailsModal';
 import {
   Building2,
@@ -23,7 +30,6 @@ import {
   CheckCircle,
   Eye,
   Edit,
-  Clock,
   AlertTriangle,
   ShoppingCart,
   Zap,
@@ -49,6 +55,7 @@ export default function SuperAdminPage() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('');
+  const [filterLifecycle, setFilterLifecycle] = useState<string>('');
   const [filterPlano, setFilterPlano] = useState<string>('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -180,24 +187,15 @@ export default function SuperAdminPage() {
     });
   };
 
-  const filteredTenants = tenants.filter((t) => {
-    const matchSearch =
+  const filteredTenants = (() => {
+    const bySearch = tenants.filter((t) =>
       t.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      t.slug.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchStatus = !filterStatus || t.status === filterStatus;
-    const matchPlano = !filterPlano || t.plano === filterPlano;
-    return matchSearch && matchStatus && matchPlano;
-  });
-
-  const getStatusBadge = (status: string) => {
-    const styles: Record<string, string> = {
-      ATIVO: 'bg-green-100 text-green-800',
-      TRIAL: 'bg-blue-100 text-blue-800',
-      SUSPENSO: 'bg-red-100 text-red-800',
-      INATIVO: 'bg-gray-100 text-gray-800',
-    };
-    return styles[status] || 'bg-gray-100 text-gray-800';
-  };
+      t.slug.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+    const byStatus = !filterStatus ? bySearch : bySearch.filter((t) => t.status === filterStatus);
+    const byPlano = !filterPlano ? byStatus : byStatus.filter((t) => t.plano === filterPlano);
+    return applyLifecycleFilter(byPlano, filterLifecycle || 'all') as TenantSummary[];
+  })();
 
   const getPlanoBadge = (plano: string) => {
     const styles: Record<string, string> = {
@@ -404,6 +402,19 @@ export default function SuperAdminPage() {
               <option value="INATIVO">Inativo</option>
             </select>
             <select
+              value={filterLifecycle}
+              onChange={(e) => setFilterLifecycle(e.target.value)}
+              className="px-3 py-2 border rounded-lg text-sm"
+            >
+              <option value="">Lifecycle: Todos</option>
+              <option value="DEMO">🛡 Demo Interno</option>
+              <option value="TRIAL_ATIVO">⏳ Trial Ativo</option>
+              <option value="TRIAL_VENCIDO">🔴 Trial Vencido</option>
+              <option value="SUSPENSO">🚫 Suspenso</option>
+              <option value="INATIVO">⚫ Inativo</option>
+              <option value="PENDENTE_EXCLUSAO">🗑️ Pendente Exclusão</option>
+            </select>
+            <select
               value={filterPlano}
               onChange={(e) => setFilterPlano(e.target.value)}
               className="px-3 py-2 border rounded-lg text-sm"
@@ -414,9 +425,9 @@ export default function SuperAdminPage() {
               <option value="PRO">Pro</option>
               <option value="ENTERPRISE">Enterprise</option>
             </select>
-            {(filterStatus || filterPlano || searchTerm) && (
+            {(filterStatus || filterPlano || filterLifecycle || searchTerm) && (
               <button
-                onClick={() => { setFilterStatus(''); setFilterPlano(''); setSearchTerm(''); }}
+                onClick={() => { setFilterStatus(''); setFilterPlano(''); setFilterLifecycle(''); setSearchTerm(''); }}
                 className="flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700"
               >
                 <X className="h-3.5 w-3.5" /> Limpar
@@ -454,7 +465,7 @@ export default function SuperAdminPage() {
                 </tr>
               ) : (
                 filteredTenants.map((tenant) => (
-                  <tr key={tenant.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                  <tr key={tenant.id} className={`hover:bg-gray-50 dark:hover:bg-gray-700/50 ${getTenantRowClassName(tenant)}`}>
                     <td className="px-4 py-3">
                       <div>
                         <p className="font-medium">{tenant.nome}</p>
@@ -467,17 +478,22 @@ export default function SuperAdminPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusBadge(tenant.status)}`}>
-                          {tenant.status}
-                        </span>
-                        {tenant.status === 'TRIAL' && tenant.trialExpiresAt && (
-                          <span className="text-xs text-gray-500 flex items-center gap-1">
-                            <Clock className="h-3 w-3" />
-                            {Math.ceil((new Date(tenant.trialExpiresAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24))}d
-                          </span>
-                        )}
-                      </div>
+                      {(() => {
+                        const ds = getTenantDisplayStatus(tenant);
+                        const trialLabel = getTenantTrialDisplay(tenant);
+                        return (
+                          <div className="flex items-center gap-2">
+                            <span className={`px-2 py-1 rounded-full text-xs font-medium ${ds.badgeClass}`}>
+                              {ds.label}
+                            </span>
+                            {ds.showTrialDays && trialLabel !== '—' && (
+                              <span className={getTrialLabelClass(tenant)}>
+                                {trialLabel}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="px-4 py-3">
                       {tenant.gatewaysAtivos.length > 0 ? (

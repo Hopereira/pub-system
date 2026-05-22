@@ -8,6 +8,11 @@ import superAdminService, {
   TenantHealth,
   AlertSeverity,
 } from '@/services/superAdminService';
+import {
+  getTenantDisplayStatus,
+  getTenantTrialDisplay,
+  isTenantDemo,
+} from '@/lib/tenantLifecycle';
 import tenantTimelineService, {
   TenantTimelineEvent,
   ListTimelineFilters,
@@ -436,15 +441,6 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     setConfirmarSenha(password);
   };
 
-  const getStatusBadge = (status: string) => {
-    const styles: Record<string, string> = {
-      ATIVO: 'bg-green-100 text-green-800',
-      SUSPENSO: 'bg-red-100 text-red-800',
-      TRIAL: 'bg-yellow-100 text-yellow-800',
-      INATIVO: 'bg-gray-100 text-gray-800',
-    };
-    return styles[status] || 'bg-gray-100 text-gray-800';
-  };
 
   const getCargoBadge = (cargo: string) => {
     const styles: Record<string, string> = {
@@ -578,13 +574,18 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                 </div>
               </div>
 
-              {/* Status e Plano */}
-              <div className="flex gap-4">
+              {/* Status, Plano e Lifecycle */}
+              <div className="flex flex-wrap gap-4">
                 <div>
                   <span className="text-sm text-gray-500">Status:</span>
-                  <span className={`ml-2 px-2 py-1 text-xs font-medium rounded-full ${getStatusBadge(tenant.status)}`}>
-                    {tenant.status}
-                  </span>
+                  {(() => {
+                    const ds = getTenantDisplayStatus(tenant);
+                    return (
+                      <span className={`ml-2 px-2 py-1 text-xs font-medium rounded-full ${ds.badgeClass}`}>
+                        {ds.label}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div>
                   <span className="text-sm text-gray-500">Plano:</span>
@@ -592,6 +593,24 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                     {tenant.plano}
                   </span>
                 </div>
+                <div>
+                  <span className="text-sm text-gray-500">Trial:</span>
+                  <span className="ml-2 text-sm">
+                    {isTenantDemo(tenant)
+                      ? <span className="text-purple-500 text-xs font-medium">Não aplicável (Demo)</span>
+                      : <span className="text-xs">{getTenantTrialDisplay(tenant)}</span>
+                    }
+                  </span>
+                </div>
+                {isTenantDemo(tenant) && (
+                  <div className="flex items-center gap-1">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-300">
+                      <Shield className="h-3 w-3" />
+                      DEMO INTERNO
+                    </span>
+                    <span className="text-xs text-gray-400">Suspensão e exclusão desabilitadas</span>
+                  </div>
+                )}
                 <div className="flex items-center gap-1 text-sm text-gray-500">
                   <Calendar className="h-4 w-4" />
                   Criado em: {new Date(tenant.createdAt).toLocaleDateString('pt-BR')}
@@ -1001,7 +1020,8 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                 <h4 className="font-medium text-sm text-gray-500 uppercase tracking-wide">Status</h4>
                 {tenant.status !== 'SUSPENSO' ? (
                   <button
-                    disabled={!!actionRunning}
+                    disabled={!!actionRunning || isTenantDemo(tenant)}
+                    title={isTenantDemo(tenant) ? 'Demo Interno — suspensão desabilitada' : undefined}
                     onClick={() => openConfirm({
                       title: 'Suspender Tenant',
                       description: `O acesso do tenant "${tenant.nome}" será bloqueado imediatamente. Todos os usuários perderão acesso.`,
@@ -1014,7 +1034,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                         setHealth(null);
                       },
                     })}
-                    className="w-full flex items-center gap-3 p-3 text-left border border-red-200 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
+                    className="w-full flex items-center gap-3 p-3 text-left border border-red-200 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {actionRunning === 'suspend' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Ban className="h-5 w-5 text-red-500" />}
                     <div>

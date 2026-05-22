@@ -109,8 +109,11 @@ export interface TenantDetails {
   nome: string;
   slug: string;
   cnpj?: string;
-  status: string;
+  status: 'ATIVO' | 'TRIAL' | 'SUSPENSO' | 'INATIVO';
   plano: string;
+  lifecycleType: 'NORMAL' | 'DEMO_INTERNAL';
+  trialEndsAt?: string | null;
+  scheduledDeletionAt?: string | null;
   config?: any;
   createdAt: string;
   updatedAt: string;
