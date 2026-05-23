@@ -435,7 +435,7 @@ export default function SuportePage() {
             )}
 
             <div>
-              <label className="block text-sm font-medium mb-1">O que está acontecendo? *</label>
+              <label className="block text-sm font-medium mb-1">Resumo do problema *</label>
               <input
                 type="text"
                 placeholder="Ex: Não consigo abrir uma comanda"
@@ -445,7 +445,12 @@ export default function SuportePage() {
                 maxLength={120}
                 required
               />
-              <p className="text-xs text-gray-400 mt-1">{form.title.length}/120</p>
+              <p className="text-xs mt-1">
+                {form.title.trim().length > 0 && form.title.trim().length < 5
+                  ? <span className="text-red-500">Mínimo 5 caracteres ({form.title.trim().length}/5)</span>
+                  : <span className="text-gray-400">{form.title.length}/120</span>
+                }
+              </p>
             </div>
 
             <div>
@@ -519,6 +524,13 @@ export default function SuportePage() {
               Nenhuma senha, cookie ou dado pessoal é enviado.
             </p>
 
+            {!formLoading && form.title.trim().length < 5 && (
+              <p className="text-xs text-amber-600 flex items-center gap-1">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Preencha o resumo do problema para habilitar o envio.
+              </p>
+            )}
+
             <div className="flex gap-3 pt-2">
               <button
                 type="button"
@@ -533,7 +545,7 @@ export default function SuportePage() {
                 className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm flex items-center justify-center gap-2"
               >
                 {formLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                Enviar chamado
+                {formLoading ? 'Enviando...' : 'Enviar chamado'}
               </button>
             </div>
           </form>
