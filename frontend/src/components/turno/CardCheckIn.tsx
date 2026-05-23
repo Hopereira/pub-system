@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Clock, LogIn, LogOut, User } from 'lucide-react';
+import { Clock, LogIn, LogOut, User, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import turnoService from '@/services/turnoService';
 import { useTurno } from '@/context/TurnoContext';
@@ -21,7 +21,7 @@ export function CardCheckIn({
   funcionarioNome,
   eventoId,
 }: CardCheckInProps) {
-  const { turnoAtivo, setTurnoAtivo, verificarTurno, verificando } = useTurno();
+  const { turnoAtivo, setTurnoAtivo, verificarTurno, verificando, turnoStatus } = useTurno();
   const [tempoTrabalhado, setTempoTrabalhado] = useState<string>('0h 0min');
   const [loading, setLoading] = useState(false);
 
@@ -197,6 +197,28 @@ export function CardCheckIn({
             </span>
           </div>
         )}
+
+        {/* Aviso: turno expirado (backend encerrou automaticamente) */}
+        {!turnoAtivo && turnoStatus?.reason === 'TURNO_EXPIRED' && (
+          <div className="flex items-start gap-2 rounded-md bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
+            <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+            <span>Seu turno foi encerrado automaticamente por segurança. Faça check-in para continuar.</span>
+          </div>
+        )}
+
+        {/* Aviso: expiração iminente (≤ 30 min restantes) */}
+        {turnoAtivo &&
+          turnoStatus?.minutesRemaining !== null &&
+          turnoStatus?.minutesRemaining !== undefined &&
+          turnoStatus.minutesRemaining <= 30 && (
+            <div className="flex items-start gap-2 rounded-md bg-yellow-50 border border-yellow-200 p-3 text-sm text-yellow-800">
+              <Clock className="h-4 w-4 mt-0.5 flex-shrink-0" />
+              <span>
+                Seu turno expira em aproximadamente{' '}
+                <strong>{turnoStatus.minutesRemaining} minuto(s)</strong>. Conclua suas atividades.
+              </span>
+            </div>
+          )}
 
         {/* Botões */}
         <div className="pt-2">

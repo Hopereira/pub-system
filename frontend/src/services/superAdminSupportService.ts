@@ -1,5 +1,5 @@
 import api from './api';
-import type { SupportTicket, SupportTicketDetail, SupportTicketComment, TicketStatus, TicketPriority, TicketCategory } from './supportService';
+import type { SupportTicket, SupportTicketDetail, SupportTicketComment, SupportAttachment, TicketStatus, TicketPriority, TicketCategory } from './supportService';
 
 export interface ListTicketsFilters {
   tenantId?: string;
@@ -56,6 +56,29 @@ const superAdminSupportService = {
   async closeTicket(ticketId: string, reason: string): Promise<SupportTicket> {
     const res = await api.post<SupportTicket>(`/super-admin/support/tickets/${ticketId}/close`, { reason });
     return res.data;
+  },
+
+  async listAttachments(ticketId: string): Promise<SupportAttachment[]> {
+    const res = await api.get<SupportAttachment[]>(`/super-admin/support/tickets/${ticketId}/attachments`);
+    return res.data;
+  },
+
+  async getAttachmentDownloadUrl(ticketId: string, attachmentId: string): Promise<{ signedUrl: string; originalFileName: string; mimeType: string }> {
+    const res = await api.get(`/super-admin/support/tickets/${ticketId}/attachments/${attachmentId}/download`);
+    return res.data;
+  },
+
+  async uploadAttachment(ticketId: string, file: File): Promise<SupportAttachment> {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await api.post<SupportAttachment>(`/super-admin/support/tickets/${ticketId}/attachments`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data;
+  },
+
+  async deleteAttachment(ticketId: string, attachmentId: string): Promise<void> {
+    await api.delete(`/super-admin/support/tickets/${ticketId}/attachments/${attachmentId}`);
   },
 };
 

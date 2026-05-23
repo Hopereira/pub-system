@@ -58,7 +58,7 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
         })),
       });
     } catch (error) {
-      toast.error('Erro ao carregar mapa: ' + (error as Error).message);
+      toast.error('Não foi possível carregar o mapa. Tente novamente em instantes.');
     } finally {
       setLoading(false);
     }

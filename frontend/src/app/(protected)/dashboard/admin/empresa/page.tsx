@@ -13,14 +13,19 @@ import { getEmpresa, createEmpresa, updateEmpresa } from '@/services/empresaServ
 import { Loader2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
+import { isValidCnpj, isValidPhoneBR, formatCnpj, formatPhoneBR, onlyDigits, PII_MESSAGES } from '@/lib/pii';
 
 // ✅ CORREÇÃO: Schema de validação agora inclui TODOS os seus campos.
 const formSchema = z.object({
   nomeFantasia: z.string().min(2, 'O nome fantasia é obrigatório.'),
   razaoSocial: z.string().min(2, 'A razão social é obrigatória.'),
-  cnpj: z.string().length(14, 'O CNPJ deve ter exatamente 14 caracteres numéricos.'),
+  cnpj: z.string()
+    .min(1, 'Informe o CNPJ para continuar.')
+    .refine((v) => isValidCnpj(v), PII_MESSAGES.cnpj.invalid),
   endereco: z.string().min(5, 'O endereço é obrigatório.'),
-  telefone: z.string().min(10, 'O telefone é obrigatório.'),
+  telefone: z.string()
+    .min(1, 'Informe um celular com DDD para contato.')
+    .refine((v) => isValidPhoneBR(v), PII_MESSAGES.phone.invalid),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -49,9 +54,9 @@ export default function EmpresaPage() {
           setEmpresa(dadosEmpresa);
           form.reset({
             ...dadosEmpresa,
-            cnpj: dadosEmpresa.cnpj ?? '',
+            cnpj: dadosEmpresa.cnpj ? formatCnpj(dadosEmpresa.cnpj) : '',
             endereco: dadosEmpresa.endereco ?? '',
-            telefone: dadosEmpresa.telefone ?? '',
+            telefone: dadosEmpresa.telefone ? formatPhoneBR(dadosEmpresa.telefone) : '',
           });
         }
       } catch (error) {
@@ -65,18 +70,22 @@ export default function EmpresaPage() {
 
   const handleSubmit = async (values: FormValues) => {
     try {
+      const payload = {
+        ...values,
+        cnpj: onlyDigits(values.cnpj),
+        telefone: onlyDigits(values.telefone),
+      };
       if (empresa) {
-        const empresaAtualizada = await updateEmpresa(empresa.id, values);
+        const empresaAtualizada = await updateEmpresa(empresa.id, payload);
         setEmpresa(empresaAtualizada);
         toast.success("Dados da empresa atualizados com sucesso.");
       } else {
-        const novaEmpresa = await createEmpresa(values);
+        const novaEmpresa = await createEmpresa(payload);
         setEmpresa(novaEmpresa);
         toast.success("Empresa cadastrada com sucesso.");
       }
     } catch (error) {
-      toast.error("Falha ao salvar os dados da empresa.");
-      console.error(error);
+      toast.error("Não foi possível salvar agora. Confira os dados e tente novamente.");
     }
   };
 
@@ -126,7 +135,14 @@ export default function EmpresaPage() {
             <FormField control={form.control} name="cnpj" render={({ field }) => (
               <FormItem data-help-id="admin-empresa-cnpj">
                 <FormLabel>CNPJ</FormLabel>
-                <FormControl><Input placeholder="Apenas os 14 números" {...field} disabled={!!empresa?.cnpj} /></FormControl>
+                <FormControl>
+                  <Input
+                    placeholder="00.000.000/0000-00"
+                    {...field}
+                    disabled={!!empresa?.cnpj}
+                    onChange={(e) => field.onChange(formatCnpj(e.target.value))}
+                  />
+                </FormControl>
                 <FormMessage />
               </FormItem>
             )}/>
@@ -144,7 +160,13 @@ export default function EmpresaPage() {
             <FormField control={form.control} name="telefone" render={({ field }) => (
               <FormItem>
                 <FormLabel>Telefone</FormLabel>
-                <FormControl><Input placeholder="(XX) XXXXX-XXXX" {...field} /></FormControl>
+                <FormControl>
+                  <Input
+                    placeholder="(XX) XXXXX-XXXX"
+                    {...field}
+                    onChange={(e) => field.onChange(formatPhoneBR(e.target.value))}
+                  />
+                </FormControl>
                 <FormMessage />
               </FormItem>
             )}/>

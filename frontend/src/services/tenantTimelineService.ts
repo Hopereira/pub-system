@@ -70,6 +70,7 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   tenant_soft_deleted: 'Tenant desativado',
   tenant_hard_delete_requested: 'Hard delete solicitado',
   tenant_hard_deleted: 'Hard delete executado',
+  tenant_hard_delete_completed: 'Hard delete concluído',
   admin_password_reset: 'Senha do admin resetada',
   password_link_generated: 'Link de senha gerado',
   welcome_email_resent: 'E-mail de boas-vindas reenviado',

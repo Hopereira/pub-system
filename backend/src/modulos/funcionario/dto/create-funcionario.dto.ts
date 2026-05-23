@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
-import { Cargo } from '../enums/cargo.enum'; // <-- LINHA CORRIGIDA
+import { Cargo } from '../enums/cargo.enum';
+import { IsBrazilianPhone } from '../../../common/validators/pii.decorators';
 
 export class CreateFuncionarioDto {
   @ApiProperty({
@@ -14,7 +15,7 @@ export class CreateFuncionarioDto {
     description: 'O e-mail único do funcionário, usado para login.',
     example: 'joao.silva@pub.com',
   })
-  @IsEmail({}, { message: 'O e-mail fornecido é inválido.' })
+  @IsEmail({}, { message: 'O e-mail informado não parece estar correto. Confira e tente novamente.' })
   email: string;
 
   @ApiProperty({
@@ -38,6 +39,7 @@ export class CreateFuncionarioDto {
   })
   @IsOptional()
   @IsString()
+  @IsBrazilianPhone({ message: 'Inclua o DDD no número do celular (ex: 11987654321).' })
   telefone?: string;
 
   @ApiPropertyOptional({

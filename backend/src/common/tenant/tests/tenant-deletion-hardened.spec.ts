@@ -1,0 +1,396 @@
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { TenantDeletionService, HARD_DELETE_CONFIRM_TEXT_FULL, HardDeleteParams } from '../services/tenant-deletion.service';
+import { TenantStatus, LifecycleType } from '../entities/tenant.entity';
+import { SubscriptionStatus } from '../../../modulos/payment/entities/subscription.entity';
+import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
+
+// ============================================================
+// Helpers
+// ============================================================
+
+const PAST_DATE = new Date(Date.now() - 1000 * 60 * 60 * 24 * 2); // 2 dias atrás
+const FUTURE_DATE = new Date(Date.now() + 1000 * 60 * 60 * 24 * 5); // 5 dias no futuro
+
+const makeBaseTenant = (overrides: Partial<any> = {}) => ({
+  id: 'tenant-uuid-123',
+  slug: 'bar-teste',
+  nome: 'Bar Teste',
+  plano: 'FREE',
+  status: TenantStatus.INATIVO,
+  lifecycleType: LifecycleType.NORMAL,
+  scheduledDeletionAt: PAST_DATE,
+  suspendedAt: new Date(),
+  createdAt: new Date('2024-01-01'),
+  ...overrides,
+});
+
+const makeActor = () => ({
+  id: 'super-admin-id',
+  email: 'super@admin.com',
+  ip: '1.2.3.4',
+  userAgent: 'Jest/test',
+});
+
+const makeValidParams = (overrides: Partial<HardDeleteParams> = {}): HardDeleteParams => ({
+  confirmationToken: 'bar-teste',
+  confirmText: 'EXCLUIR DEFINITIVAMENTE',
+  reason: 'Contrato encerrado pelo cliente após revisão.',
+  actor: makeActor(),
+  ...overrides,
+});
+
+const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null) => {
+  const tenant = makeBaseTenant(tenantOverride);
+
+  const mockTenantRepo = {
+    findOne: jest.fn().mockResolvedValue(tenant),
+    save: jest.fn().mockResolvedValue(tenant),
+  };
+  const mockSubRepo = {
+    findOne: jest.fn().mockResolvedValue(subOverride),
+  };
+  const mockAuditService = {
+    log: jest.fn().mockResolvedValue({ id: 'audit-1' }),
+  };
+  const mockTimeline = {
+    recordEvent: jest.fn(),
+  };
+  const mockDataSource = {
+    query: jest.fn().mockResolvedValue([[], 0]),
+    transaction: jest.fn().mockImplementation(async (cb: any) => {
+      return cb({ query: jest.fn().mockResolvedValue([[], 0]), delete: jest.fn().mockResolvedValue({ affected: 1 }) });
+    }),
+  };
+
+  const service = new TenantDeletionService(
+    mockTenantRepo as any,
+    {} as any,
+    mockSubRepo as any,
+    mockDataSource as any,
+    mockAuditService as any,
+    mockTimeline as any,
+  );
+
+  return { service, tenant, mockTenantRepo, mockAuditService, mockTimeline, mockSubRepo };
+};
+
+// ============================================================
+// 1. Feature flag
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — feature flag', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  afterEach(() => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv;
+  });
+
+  it('bloqueia quando flag não está definida', async () => {
+    delete process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('bloqueia quando flag é "false"', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'false';
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('bloqueia quando flag é "FALSE" (case sensitive)', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'FALSE';
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('permite quando flag é exatamente "true"', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true';
+    const { service } = makeService();
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+  });
+});
+
+// ============================================================
+// 2. Validação de reason
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — validação de reason', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('bloqueia reason undefined', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ reason: undefined as any }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('bloqueia reason vazio', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ reason: '' }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('bloqueia reason com menos de 10 chars', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ reason: 'curto' }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('bloqueia reason com exatamente 9 chars', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ reason: '123456789' }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('aceita reason com exatamente 10 chars', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams({ reason: '1234567890' }))).resolves.toBeDefined();
+  });
+
+  it('bloqueia reason com mais de 500 chars', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ reason: 'a'.repeat(501) }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('aceita reason com exatamente 500 chars', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams({ reason: 'a'.repeat(500) }))).resolves.toBeDefined();
+  });
+});
+
+// ============================================================
+// 3. Validação de confirmText
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — confirmText', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('constante HARD_DELETE_CONFIRM_TEXT_FULL é exatamente "EXCLUIR DEFINITIVAMENTE"', () => {
+    expect(HARD_DELETE_CONFIRM_TEXT_FULL).toBe('EXCLUIR DEFINITIVAMENTE');
+  });
+
+  it('bloqueia confirmText vazio', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ confirmText: '' }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('bloqueia confirmText em minúsculo', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ confirmText: 'excluir definitivamente' }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('bloqueia confirmText com espaço extra', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ confirmText: 'EXCLUIR DEFINITIVAMENTE ' }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('bloqueia confirmText parcial', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ confirmText: 'EXCLUIR' }))).rejects.toThrow(BadRequestException);
+  });
+
+  it('aceita confirmText exato', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+  });
+});
+
+// ============================================================
+// 4. Slug de confirmação
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — slug de confirmação', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('bloqueia slug incorreto', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ confirmationToken: 'slug-errado' }))).rejects.toThrow(ForbiddenException);
+  });
+
+  it('bloqueia slug vazio', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('id', makeValidParams({ confirmationToken: '' }))).rejects.toThrow(ForbiddenException);
+  });
+
+  it('aceita slug exato do tenant', async () => {
+    const { service } = makeService();
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams({ confirmationToken: 'bar-teste' }))).resolves.toBeDefined();
+  });
+});
+
+// ============================================================
+// 5. Bloqueadores de negócio
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — bloqueadores de negócio', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('bloqueia tenant DEMO_INTERNAL', async () => {
+    const { service } = makeService({ lifecycleType: LifecycleType.DEMO_INTERNAL });
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('bloqueia tenant ATIVO', async () => {
+    const { service } = makeService({ status: TenantStatus.ATIVO });
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('bloqueia tenant TRIAL', async () => {
+    const { service } = makeService({ status: TenantStatus.TRIAL });
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('bloqueia tenant com assinatura ativa', async () => {
+    const { service } = makeService(
+      {},
+      { id: 'sub-1', tenantId: 'tenant-uuid-123', status: SubscriptionStatus.ACTIVE },
+    );
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('bloqueia tenant sem scheduledDeletionAt', async () => {
+    const { service } = makeService({ scheduledDeletionAt: null });
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('bloqueia tenant com scheduledDeletionAt no futuro', async () => {
+    const { service } = makeService({ scheduledDeletionAt: FUTURE_DATE });
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('permite tenant INATIVO com scheduledDeletionAt no passado e sem assinatura ativa', async () => {
+    const { service } = makeService({ status: TenantStatus.INATIVO, scheduledDeletionAt: PAST_DATE });
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+  });
+});
+
+// ============================================================
+// 6. Audit logs
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — audit logs', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('registra TENANT_HARD_DELETE_BLOCKED quando bloqueio ativo', async () => {
+    const { service, mockAuditService } = makeService({ status: TenantStatus.ATIVO });
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow();
+    await new Promise(r => setTimeout(r, 10));
+    const calls = mockAuditService.log.mock.calls.map((c: any) => c[0].action);
+    expect(calls).toContain(AuditAction.TENANT_HARD_DELETE_BLOCKED);
+  });
+
+  it('registra TENANT_HARD_DELETE_REQUESTED ANTES de deletar', async () => {
+    const callOrder: string[] = [];
+    const { service, mockAuditService } = makeService();
+    mockAuditService.log.mockImplementation(async (args: any) => {
+      callOrder.push(args.action);
+      return { id: 'audit-1' };
+    });
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    const reqIdx = callOrder.indexOf(AuditAction.TENANT_HARD_DELETE_REQUESTED);
+    expect(reqIdx).toBeGreaterThanOrEqual(0);
+    expect(reqIdx).toBe(0);
+  });
+
+  it('registra TENANT_HARD_DELETED após deleção bem-sucedida', async () => {
+    const { service, mockAuditService } = makeService();
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    await new Promise(r => setTimeout(r, 10));
+    const actions = mockAuditService.log.mock.calls.map((c: any) => c[0].action);
+    expect(actions).toContain(AuditAction.TENANT_HARD_DELETED);
+  });
+
+  it('audit log pré-deleção inclui snapshot com totalRows e itemCounts', async () => {
+    const { service, mockAuditService } = makeService();
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    const preAudit = mockAuditService.log.mock.calls.find((c: any) => c[0].action === AuditAction.TENANT_HARD_DELETE_REQUESTED);
+    expect(preAudit).toBeDefined();
+    const snapshot = preAudit[0].oldData;
+    expect(snapshot).toHaveProperty('totalRows');
+    expect(snapshot).toHaveProperty('itemCounts');
+    expect(snapshot).not.toHaveProperty('email');
+    expect(snapshot).not.toHaveProperty('cnpj');
+  });
+
+  it('audit log inclui reason, actorId e funcionarioEmail', async () => {
+    const { service, mockAuditService } = makeService();
+    const params = makeValidParams({ reason: 'Motivo detalhado da exclusão do tenant.' });
+    await service.executeHardDelete('tenant-uuid-123', params);
+    const preAudit = mockAuditService.log.mock.calls.find((c: any) => c[0].action === AuditAction.TENANT_HARD_DELETE_REQUESTED);
+    expect(preAudit[0].reason).toBe('Motivo detalhado da exclusão do tenant.');
+    expect(preAudit[0].actorId).toBe('super-admin-id');
+    expect(preAudit[0].funcionarioEmail).toBe('super@admin.com');
+  });
+});
+
+// ============================================================
+// 7. Timeline events
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — timeline events', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('registra tenant_hard_delete_requested na timeline pré-delete', async () => {
+    const { service, mockTimeline } = makeService();
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    const types = mockTimeline.recordEvent.mock.calls.map((c: any) => c[0].type);
+    expect(types).toContain('tenant_hard_delete_requested');
+  });
+
+  it('registra tenant_hard_delete_completed na timeline pós-delete', async () => {
+    const { service, mockTimeline } = makeService();
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    await new Promise(r => setTimeout(r, 10));
+    const types = mockTimeline.recordEvent.mock.calls.map((c: any) => c[0].type);
+    expect(types).toContain('tenant_hard_delete_completed');
+  });
+
+  it('registra bloqueio na timeline com severity error', async () => {
+    const { service, mockTimeline } = makeService({ status: TenantStatus.ATIVO });
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow();
+    const blockEvent = mockTimeline.recordEvent.mock.calls.find((c: any) => c[0].type === 'tenant_hard_delete_requested' && c[0].severity === 'error');
+    expect(blockEvent).toBeDefined();
+  });
+});
+
+// ============================================================
+// 8. Segurança — snapshot sem dados pessoais
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — segurança do snapshot', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('snapshot não contém dados pessoais (email, cpf, cnpj, telefone, senha)', async () => {
+    const { service, mockAuditService } = makeService();
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    const preAudit = mockAuditService.log.mock.calls.find((c: any) => c[0].action === AuditAction.TENANT_HARD_DELETE_REQUESTED);
+    const snapshot = preAudit[0].oldData;
+    const sensitiveKeys = ['email', 'cpf', 'cnpj', 'telefone', 'senha', 'password'];
+    for (const key of sensitiveKeys) {
+      expect(snapshot).not.toHaveProperty(key);
+    }
+  });
+
+  it('snapshot contém campos de metadados esperados', async () => {
+    const { service, mockAuditService } = makeService();
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    const preAudit = mockAuditService.log.mock.calls.find((c: any) => c[0].action === AuditAction.TENANT_HARD_DELETE_REQUESTED);
+    const snapshot = preAudit[0].oldData;
+    expect(snapshot).toHaveProperty('id');
+    expect(snapshot).toHaveProperty('nome');
+    expect(snapshot).toHaveProperty('slug');
+    expect(snapshot).toHaveProperty('plano');
+    expect(snapshot).toHaveProperty('status');
+    expect(snapshot).toHaveProperty('lifecycleType');
+    expect(snapshot).toHaveProperty('createdAt');
+    expect(snapshot).toHaveProperty('scheduledDeletionAt');
+  });
+});

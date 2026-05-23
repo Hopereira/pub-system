@@ -15,6 +15,7 @@ import { getMesas } from '@/services/mesaService';
 import { getAmbientes } from '@/services/ambienteService';
 import { getPontosEntregaAtivosPublic } from '@/services/pontoEntregaService';
 import { Cliente } from '@/types/cliente';
+import { formatCpf, formatPhoneBR, isValidCpf, onlyDigits, PII_MESSAGES } from '@/lib/pii';
 import { Produto } from '@/types/produto';
 import { Mesa } from '@/types/mesa';
 import { Ambiente } from '@/types/ambiente';
@@ -142,13 +143,7 @@ export default function NovoPedidoPage() {
     setMostrarFormRapido(false);
   };
 
-  const formatarCPF = (valor: string) => {
-    const apenasNumeros = valor.replace(/\D/g, '').slice(0, 11);
-    return apenasNumeros
-      .replace(/(\d{3})(\d)/, '$1.$2')
-      .replace(/(\d{3})(\d)/, '$1.$2')
-      .replace(/(\d{3})(\d{1,2})$/, '$1-$2');
-  };
+  const formatarCPF = (valor: string) => formatCpf(valor);
 
   const criarClienteRapidoHandler = async () => {
     if (!nomeRapido.trim()) {
@@ -156,17 +151,22 @@ export default function NovoPedidoPage() {
       return;
     }
 
-    const cpfLimpo = cpfRapido.replace(/\D/g, '');
-    if (!cpfLimpo || cpfLimpo.length !== 11) {
-      toast.error('CPF é obrigatório (11 dígitos)');
+    const cpfLimpo = onlyDigits(cpfRapido);
+    if (!cpfLimpo) {
+      toast.error('Informe o CPF para continuar.');
+      return;
+    }
+    if (!isValidCpf(cpfLimpo)) {
+      toast.error(PII_MESSAGES.cpf.invalid);
       return;
     }
 
     try {
+      const telefoneLimpo = telefoneRapido ? onlyDigits(telefoneRapido) : undefined;
       const novoCliente = await criarClienteRapido({
         nome: nomeRapido,
         cpf: cpfLimpo,
-        telefone: telefoneRapido || undefined,
+        telefone: telefoneLimpo || undefined,
         ambienteId: ambienteRapido || undefined,
         pontoEntregaId: pontoEntregaRapido || undefined,
       });
@@ -336,9 +336,9 @@ export default function NovoPedidoPage() {
                         maxLength={14}
                       />
                       <Input
-                        placeholder="Telefone (opcional)"
+                        placeholder="Telefone (opcional, com DDD)"
                         value={telefoneRapido}
-                        onChange={(e) => setTelefoneRapido(e.target.value)}
+                        onChange={(e) => setTelefoneRapido(formatPhoneBR(e.target.value))}
                       />
                       <select
                         value={ambienteRapido}

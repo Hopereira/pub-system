@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ClientErrorsService } from '../client-errors.service';
 import { ClientErrorReport } from '../entities/client-error-report.entity';
+import { SuperAdminNotification } from '../../support/entities/super-admin-notification.entity';
 import { TenantTimelineService } from '../../tenant-timeline/tenant-timeline.service';
 import { AuditService } from '../../audit/audit.service';
 import { IncidentsService } from '../../incidents/incidents.service';
@@ -44,11 +45,19 @@ const makeRepo = (existing?: ClientErrorReport | null) => ({
   }),
 });
 
+const makeNotificationRepo = () => ({
+  findOne: jest.fn().mockResolvedValue(null),
+  create: jest.fn().mockImplementation((d) => d),
+  save: jest.fn().mockResolvedValue({}),
+  count: jest.fn().mockResolvedValue(0),
+});
+
 const makeService = async (repo: ReturnType<typeof makeRepo>) => {
   const module: TestingModule = await Test.createTestingModule({
     providers: [
       ClientErrorsService,
       { provide: getRepositoryToken(ClientErrorReport), useValue: repo },
+      { provide: getRepositoryToken(SuperAdminNotification), useValue: makeNotificationRepo() },
       { provide: TenantTimelineService, useValue: mockTimeline },
       { provide: AuditService, useValue: mockAudit },
       { provide: IncidentsService, useValue: mockIncidents },

@@ -1,16 +1,14 @@
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './helpers/personas';
 
 /**
  * Testes E2E de Pedidos - Fluxo Completo
  */
 test.describe('Pedidos', () => {
+  test.skip(!process.env.E2E_ADMIN_EMAIL, 'Pulado: E2E_ADMIN_EMAIL não definido — configurar .env.e2e');
+
   test.beforeEach(async ({ page }) => {
-    // Login como admin antes de cada teste
-    await page.goto('/login');
-    await page.fill('input[name="email"], input[type="email"]', 'admin@admin.com');
-    await page.fill('input[name="senha"], input[name="password"], input[type="password"]', 'admin123');
-    await page.click('button[type="submit"]');
-    await expect(page).not.toHaveURL(/login/, { timeout: 10000 });
+    await loginAsAdmin(page);
   });
 
   test('deve exibir lista de pedidos', async ({ page }) => {
@@ -39,12 +37,10 @@ test.describe('Pedidos', () => {
  * Testes E2E da Cozinha
  */
 test.describe('Cozinha', () => {
+  test.skip(!process.env.E2E_ADMIN_EMAIL, 'Pulado: E2E_ADMIN_EMAIL não definido — configurar .env.e2e');
+
   test.beforeEach(async ({ page }) => {
-    await page.goto('/login');
-    await page.fill('input[name="email"], input[type="email"]', 'admin@admin.com');
-    await page.fill('input[name="senha"], input[name="password"], input[type="password"]', 'admin123');
-    await page.click('button[type="submit"]');
-    await expect(page).not.toHaveURL(/login/, { timeout: 10000 });
+    await loginAsAdmin(page);
   });
 
   test('deve exibir tela da cozinha', async ({ page }) => {
@@ -106,12 +102,10 @@ test.describe('Cozinha', () => {
  * Testes E2E do Garçom
  */
 test.describe('Garçom', () => {
+  test.skip(!process.env.E2E_ADMIN_EMAIL, 'Pulado: E2E_ADMIN_EMAIL não definido — configurar .env.e2e');
+
   test.beforeEach(async ({ page }) => {
-    await page.goto('/login');
-    await page.fill('input[name="email"], input[type="email"]', 'admin@admin.com');
-    await page.fill('input[name="senha"], input[name="password"], input[type="password"]', 'admin123');
-    await page.click('button[type="submit"]');
-    await expect(page).not.toHaveURL(/login/, { timeout: 10000 });
+    await loginAsAdmin(page);
   });
 
   test('deve exibir tela do garçom', async ({ page }) => {
@@ -135,12 +129,10 @@ test.describe('Garçom', () => {
  * Testes E2E de Comandas
  */
 test.describe('Comandas', () => {
+  test.skip(!process.env.E2E_ADMIN_EMAIL, 'Pulado: E2E_ADMIN_EMAIL não definido — configurar .env.e2e');
+
   test.beforeEach(async ({ page }) => {
-    await page.goto('/login');
-    await page.fill('input[name="email"], input[type="email"]', 'admin@admin.com');
-    await page.fill('input[name="senha"], input[name="password"], input[type="password"]', 'admin123');
-    await page.click('button[type="submit"]');
-    await expect(page).not.toHaveURL(/login/, { timeout: 10000 });
+    await loginAsAdmin(page);
   });
 
   test('deve exibir lista de comandas', async ({ page }) => {
@@ -170,16 +162,11 @@ test.describe('Comandas', () => {
  * Testes de Responsividade
  */
 test.describe('Responsividade', () => {
+  test.skip(!process.env.E2E_ADMIN_EMAIL, 'Pulado: E2E_ADMIN_EMAIL não definido — configurar .env.e2e');
+
   test('deve funcionar em tela mobile', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    
-    await page.goto('/login');
-    await page.fill('input[name="email"], input[type="email"]', 'admin@admin.com');
-    await page.fill('input[name="senha"], input[name="password"], input[type="password"]', 'admin123');
-    await page.click('button[type="submit"]');
-    
-    await expect(page).not.toHaveURL(/login/, { timeout: 10000 });
-    
+    await loginAsAdmin(page);
     // Verifica se menu mobile está acessível
     const menuButton = page.getByRole('button', { name: /menu/i });
     if (await menuButton.isVisible()) {
@@ -190,13 +177,7 @@ test.describe('Responsividade', () => {
 
   test('deve funcionar em tablet', async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
-    
-    await page.goto('/login');
-    await page.fill('input[name="email"], input[type="email"]', 'admin@admin.com');
-    await page.fill('input[name="senha"], input[name="password"], input[type="password"]', 'admin123');
-    await page.click('button[type="submit"]');
-    
-    await expect(page).not.toHaveURL(/login/, { timeout: 10000 });
+    await loginAsAdmin(page);
   });
 });
 

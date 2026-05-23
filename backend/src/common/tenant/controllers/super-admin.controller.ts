@@ -558,30 +558,32 @@ export class SuperAdminController {
   }
 
   /**
-   * Hard delete controlado — exige confirmationToken = slug exato do tenant.
-   * Bloqueado por: DEMO_INTERNAL, assinatura ativa, scheduledDeletionAt futuro.
+   * Hard delete controlado — requer:
+   *   - confirmationToken = slug exato do tenant
+   *   - confirmText = 'EXCLUIR DEFINITIVAMENTE'
+   *   - reason ≥ 10 chars
+   *   - Feature flag SUPER_ADMIN_HARD_DELETE_ENABLED=true
+   * Bloqueado por: DEMO_INTERNAL, ATIVO, TRIAL, assinatura ativa, scheduledDeletionAt futuro.
    */
   @Delete('tenants/:id/hard')
-  @ApiOperation({ summary: 'Hard delete controlado de tenant (IRREVERSÍVEL) — requer confirmationToken = slug' })
+  @ApiOperation({ summary: 'Hard delete controlado de tenant (IRREVERSÍVEL) — requer confirmationToken + confirmText' })
   @ApiResponse({ status: 200, description: 'Tenant removido permanentemente' })
   @ApiResponse({ status: 400, description: 'Confirmação inválida ou tenant não encontrado' })
-  @ApiResponse({ status: 403, description: 'Acesso negado ou bloqueio ativo' })
+  @ApiResponse({ status: 403, description: 'Acesso negado, feature flag desabilitada ou bloqueio ativo' })
   async hardDeleteTenant(
     @CurrentUser() user: any,
     @Param('id') id: string,
     @Body('reason') reason: string,
     @Body('confirmationToken') confirmationToken: string,
+    @Body('confirmText') confirmText: string,
     @Req() req: Request,
   ) {
     this.checkSuperAdmin(user);
-    validateReason(reason);
-    if (!confirmationToken) {
-      throw new ForbiddenException('confirmationToken obrigatório (deve ser o slug exato do tenant)');
-    }
-    return this.tenantDeletionService.executeHardDelete(
-      id,
-      confirmationToken,
-      this.getActor(user, req),
-    );
+    return this.tenantDeletionService.executeHardDelete(id, {
+      confirmationToken: confirmationToken ?? '',
+      confirmText: confirmText ?? '',
+      reason: reason ?? '',
+      actor: this.getActor(user, req),
+    });
   }
 }

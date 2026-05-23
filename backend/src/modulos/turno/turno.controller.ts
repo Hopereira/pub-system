@@ -165,4 +165,14 @@ export class TurnoController {
   ): Promise<TurnoResponseDto | null> {
     return this.turnoService.getTurnoAtivo(id);
   }
+
+  @Get('me/status')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Status do turno do próprio funcionário autenticado (revalidação frontend)' })
+  @ApiResponse({ status: 200, description: 'Status operacional do turno atual' })
+  async getMeuStatus(@Req() req: Request): Promise<any> {
+    const user = (req as any).user;
+    return this.turnoService.getMeuStatus(user?.id, user?.cargo);
+  }
 }

@@ -9,7 +9,7 @@ import {
 
 export const TIMELINE_EVENT_TYPES = [
   'tenant_created', 'tenant_updated', 'tenant_suspended', 'tenant_reactivated',
-  'tenant_plan_changed', 'tenant_soft_deleted', 'tenant_hard_delete_requested', 'tenant_hard_deleted',
+  'tenant_plan_changed', 'tenant_soft_deleted', 'tenant_hard_delete_requested', 'tenant_hard_deleted', 'tenant_hard_delete_completed',
   'admin_password_reset', 'password_link_generated', 'welcome_email_resent', 'empresa_updated',
   'support_ticket_created', 'support_ticket_updated', 'support_ticket_commented',
   'support_ticket_resolved', 'support_ticket_closed',

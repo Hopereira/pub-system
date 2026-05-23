@@ -19,6 +19,12 @@ import {
 import { TurnoGateway } from './turno.gateway';
 import { FuncionarioRepository } from '../funcionario/funcionario.repository';
 import { TurnoRepository } from './turno.repository';
+import {
+  isOperationalCargo,
+  isEmployeeSessionExpired,
+  getEmployeeSessionExpiresAt,
+  OPERATIONAL_SESSION_DURATION_MS,
+} from '../../auth/helpers/employee-session.helper';
 
 @Injectable({ scope: Scope.REQUEST })
 export class TurnoService {
@@ -386,9 +392,88 @@ export class TurnoService {
     return turno;
   }
 
+  /**
+   * Retorna o status operacional do próprio funcionário autenticado.
+   * Usado pelo frontend para polling de revalidação de turno.
+   * Seguro: usa ID do JWT, nunca parâmetro externo.
+   */
+  async getMeuStatus(userId: string, cargo: string): Promise<TurnoMeStatus> {
+    if (!isOperationalCargo(cargo)) {
+      return {
+        hasActiveTurno: false,
+        requiresCheckIn: false,
+        reason: null,
+        message: null,
+        turnoId: null,
+        checkedInAt: null,
+        expiresAt: null,
+        minutesRemaining: null,
+      };
+    }
+
+    const turno = await this.turnoRepository.findOne({
+      where: { funcionarioId: userId, ativo: true, checkOut: IsNull() } as any,
+      select: ['id', 'checkIn', 'funcionarioId'],
+    });
+
+    if (!turno) {
+      return {
+        hasActiveTurno: false,
+        requiresCheckIn: true,
+        reason: 'NO_ACTIVE_TURNO',
+        message: 'Nenhum turno ativo. Faça check-in para começar a trabalhar.',
+        turnoId: null,
+        checkedInAt: null,
+        expiresAt: null,
+        minutesRemaining: null,
+      };
+    }
+
+    const expiresAt = getEmployeeSessionExpiresAt(turno.checkIn);
+    const expired = isEmployeeSessionExpired(turno.checkIn);
+    const minutesRemaining = expired
+      ? 0
+      : Math.floor((expiresAt.getTime() - Date.now()) / 60000);
+
+    if (expired) {
+      return {
+        hasActiveTurno: false,
+        requiresCheckIn: true,
+        reason: 'TURNO_EXPIRED',
+        message: 'Seu turno foi encerrado automaticamente por segurança. Faça check-in novamente para continuar.',
+        turnoId: turno.id,
+        checkedInAt: turno.checkIn.toISOString(),
+        expiresAt: expiresAt.toISOString(),
+        minutesRemaining: 0,
+      };
+    }
+
+    return {
+      hasActiveTurno: true,
+      requiresCheckIn: false,
+      reason: null,
+      message: null,
+      turnoId: turno.id,
+      checkedInAt: turno.checkIn.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      minutesRemaining,
+    };
+  }
+
   private formatarTempo(minutos: number): string {
     const horas = Math.floor(minutos / 60);
     const mins = minutos % 60;
     return `${horas}h ${mins}min`;
   }
+}
+
+export interface TurnoMeStatus {
+  hasActiveTurno: boolean;
+  requiresCheckIn: boolean;
+  reason: 'NO_ACTIVE_TURNO' | 'TURNO_EXPIRED' | null;
+  message: string | null;
+  turnoId: string | null;
+  checkedInAt: string | null;
+  expiresAt: string | null;
+  minutesRemaining: number | null;
 }

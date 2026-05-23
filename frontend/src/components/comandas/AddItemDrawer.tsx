@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { adicionarItensAoPedido } from "@/services/pedidoService";
 import { getProdutos } from "@/services/produtoService";
 import { Produto } from "@/types/produto";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import { MinusCircle, PlusCircle, Search, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -92,7 +93,7 @@ export function AddItemDrawer({ isOpen, onClose, comandaId, onItensAdicionados }
       onClose();
     } catch (error: any) {
       console.error("Erro ao adicionar itens", error);
-      toast.error(error.message || 'Falha ao adicionar itens. Tente novamente.');
+      toast.error(getFriendlyErrorMessage(error, 'Falha ao adicionar itens. Tente novamente.'));
     } finally {
       setIsLoading(false);
     }

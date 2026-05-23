@@ -49,6 +49,24 @@ const TYPE_LABELS: Record<string, string> = {
   sla_resolution_breached: 'Resolução violada',
   ticket_critical: 'Ticket crítico',
   ticket_enterprise: 'Ticket Enterprise',
+  backup_failed: 'Falha no backup',
+  backup_recovered: 'Backup recuperado',
+  restore_test_failed: 'Restore test falhou',
+  restore_test_recovered: 'Restore test recuperado',
+  client_errors_spike: 'Spike de erros frontend',
+  api_5xx_spike: 'Spike de erros de API',
+  trial_expiring_no_activity: 'Trial expirando',
+  trial_suspended: 'Trial suspenso',
+  lead_stale: 'Lead sem contato',
+};
+
+const ACTION_ROUTE_LABELS: Record<string, string> = {
+  '/super-admin/backups': 'Ver backups',
+  '/super-admin/suporte': 'Ver ticket',
+  '/super-admin/erros': 'Ver erros',
+  '/super-admin/tenants': 'Ver tenant',
+  '/super-admin/leads': 'Ver leads',
+  '/super-admin/incidentes': 'Ver incidentes',
 };
 
 function timeAgo(isoDate: string): string {
@@ -225,7 +243,16 @@ export default function NotificacoesPage() {
                       </p>
                     )}
                     <div className="flex items-center gap-3 mt-2">
-                      {n.sourceId && (
+                      {n.actionRoute && (
+                        <Link
+                          href={n.actionRoute}
+                          className="flex items-center gap-1 text-xs text-blue-600 hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          {ACTION_ROUTE_LABELS[n.actionRoute] ?? 'Ver detalhes'}
+                        </Link>
+                      )}
+                      {!n.actionRoute && n.sourceId && (
                         <Link
                           href="/super-admin/suporte"
                           className="flex items-center gap-1 text-xs text-blue-600 hover:underline"

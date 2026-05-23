@@ -10,13 +10,14 @@ import {
     Home, Users, UtensilsCrossed, BookOpen, ClipboardList, BarChart2,
     Settings, Building2, DoorOpen, ChefHat, Landmark, Presentation,
     Calendar, MapPin, Package, Map, QrCode, Search, Receipt, Calculator, User,
-    Crown, Lock, Link2, Download, ImageIcon, LifeBuoy, Bug, ShieldCheck, AlertTriangle, Database // Ícones para Super Admin e features premium
+    Crown, Lock, Link2, Download, ImageIcon, LifeBuoy, Bug, ShieldCheck, AlertTriangle, Database, TrendingUp // Ícones para Super Admin e features premium
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { getAmbientes } from '@/services/ambienteService';
 import { Ambiente } from '@/types/ambiente';
 import { usePlanFeatures, Feature } from '@/hooks/usePlanFeatures';
+import supportService from '@/services/supportService';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 interface NavLink {
@@ -107,6 +108,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/super-admin/auditoria', label: 'Auditoria', icon: ShieldCheck, roles: ['SUPER_ADMIN'] },
   { href: '/super-admin/incidentes', label: 'Incidentes', icon: AlertTriangle, roles: ['SUPER_ADMIN'] },
   { href: '/super-admin/backups', label: 'Backups', icon: Database, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/leads', label: 'Leads Comerciais', icon: TrendingUp, roles: ['SUPER_ADMIN'] },
   
   // --- Área do Garçom ---
   { href: '/garcom', label: 'Área do Garçom', icon: Home, roles: ['GARCOM'] },
@@ -164,6 +166,16 @@ export function Sidebar() {
   const pathname = usePathname();
   const [operationalLinks, setOperationalLinks] = useState<NavLink[]>([]);
   const { hasFeature, loading: planLoading } = usePlanFeatures();
+  const [supportUnread, setSupportUnread] = useState(0);
+
+  useEffect(() => {
+    if (!user?.empresaId) return;
+    const fetch = () =>
+      supportService.countUnreadNotifications().then(setSupportUnread).catch(() => {});
+    fetch();
+    const timer = setInterval(fetch, 60_000);
+    return () => clearInterval(timer);
+  }, [user?.empresaId]);
 
   useEffect(() => {
     const fetchOperationalLinks = async () => {
@@ -232,6 +244,8 @@ export function Sidebar() {
               return <LockedNavLink key={link.href} link={link} />;
             }
             // Link normal acessível
+            const isSupportLink = link.href === '/dashboard/suporte';
+            const badge = isSupportLink && supportUnread > 0 ? supportUnread : 0;
             return (
               <Link
                 key={link.href}
@@ -246,6 +260,11 @@ export function Sidebar() {
               >
                 <link.icon className="h-5 w-5" />
                 <span className="flex-1">{link.label}</span>
+                {badge > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-xs font-bold text-white">
+                    {badge > 9 ? '9+' : badge}
+                  </span>
+                )}
               </Link>
             );
           })}

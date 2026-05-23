@@ -137,6 +137,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   const [confirmPlanInput, setConfirmPlanInput] = useState('');
   const [confirmModalRunning, setConfirmModalRunning] = useState(false);
   const [confirmModalError, setConfirmModalError] = useState<string | null>(null);
+  const [confirmIrreversible, setConfirmIrreversible] = useState(false);
 
   const openConfirm = (cfg: ConfirmModalConfig) => {
     setConfirmModal(cfg);
@@ -146,6 +147,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     setConfirmPlanInput('');
     setConfirmModalRunning(false);
     setConfirmModalError(null);
+    setConfirmIrreversible(false);
   };
 
   const closeConfirm = () => {
@@ -155,8 +157,13 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
 
   const handleConfirmSubmit = async () => {
     if (!confirmModal) return;
-    if (confirmModal.requireReason && confirmReason.trim().length < 5) {
-      setConfirmModalError('O motivo deve ter pelo menos 5 caracteres.');
+    const minReasonLen = confirmModal.requireConfirmText ? 10 : 5;
+    if (confirmModal.requireReason && confirmReason.trim().length < minReasonLen) {
+      setConfirmModalError(`O motivo deve ter pelo menos ${minReasonLen} caracteres.`);
+      return;
+    }
+    if (confirmModal.requireConfirmText && !confirmIrreversible) {
+      setConfirmModalError('Marque a caixa confirmando que entendeu que a ação é irreversível.');
       return;
     }
     if (confirmModal.requireSlug && confirmSlugInput !== tenant?.slug) {
@@ -368,11 +375,13 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     });
   };
 
+  const hardDeleteEnabled = process.env.NEXT_PUBLIC_HARD_DELETE_ENABLED === 'true';
+
   const handleHardDelete = () => {
     if (!tenant) return;
     openConfirm({
       title: '⚠️ Deletar Permanentemente',
-      description: `ATENÇÃO: Esta ação é IRREVERSÍVEL. Todos os dados do tenant "${tenant.nome}" serão removidos permanentemente, incluindo funcionários, comandas, pedidos, mesas, produtos e empresa.`,
+      description: `ATENÇÃO: Esta ação é IRREVERSÍVEL e não pode ser desfeita. Todos os dados do tenant "${tenant.nome}" (slug: ${tenant.slug}) serão removidos permanentemente: funcionários, comandas, pedidos, mesas, produtos, empresa e registros de auditoria.`,
       variant: 'danger',
       requireReason: true,
       requireSlug: true,
@@ -381,9 +390,10 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
         const result = await superAdminService.hardDeleteTenant(
           tenantId,
           extra?.slug ?? '',
+          extra?.confirmText ?? '',
           reason,
         );
-        setActionMsg({ type: 'success', text: `Tenant "${result.tenantNome}" excluído permanentemente.` });
+        setActionMsg({ type: 'success', text: `Tenant "${result.tenantNome ?? tenant.nome}" excluído permanentemente.` });
         onUpdate();
         onClose();
       },
@@ -707,9 +717,9 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                   </button>
                   <button
                     onClick={handleHardDelete}
-                    disabled={saving}
-                    className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg"
-                    title="Remove permanentemente todos os dados (IRREVERSÍVEL)"
+                    disabled={saving || !hardDeleteEnabled}
+                    className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
+                    title={!hardDeleteEnabled ? 'Hard delete desabilitado neste ambiente (NEXT_PUBLIC_HARD_DELETE_ENABLED não está ativo)' : 'Remove permanentemente todos os dados (IRREVERSÍVEL)'}
                   >
                     <Trash2 className="h-4 w-4" />
                     Deletar Permanente
@@ -1105,14 +1115,17 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                   </div>
                 </button>
                 <button
-                  disabled={!!actionRunning}
+                  disabled={!!actionRunning || !hardDeleteEnabled}
                   onClick={handleHardDelete}
-                  className="w-full flex items-center gap-3 p-3 text-left border border-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
+                  title={!hardDeleteEnabled ? 'Hard delete desabilitado neste ambiente. Ative NEXT_PUBLIC_HARD_DELETE_ENABLED=true para habilitar.' : undefined}
+                  className="w-full flex items-center gap-3 p-3 text-left border border-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="h-5 w-5 text-red-600" />
                   <div>
                     <p className="font-medium text-sm text-red-700 dark:text-red-400">Deletar Permanentemente</p>
-                    <p className="text-xs text-gray-500">⚠️ IRREVERSÍVEL — remove todos os dados</p>
+                    <p className="text-xs text-gray-500">
+                      {hardDeleteEnabled ? '⚠️ IRREVERSÍVEL — remove todos os dados' : '🔒 Desabilitado neste ambiente'}
+                    </p>
                   </div>
                 </button>
               </div>
@@ -1569,6 +1582,19 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                   onChange={(e) => setConfirmTextInput(e.target.value)}
                 />
               </div>
+            )}
+            {confirmModal.requireConfirmText && (
+              <label className="flex items-start gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={confirmIrreversible}
+                  onChange={(e) => setConfirmIrreversible(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-red-600"
+                />
+                <span className="text-sm text-red-700 dark:text-red-400 font-medium">
+                  Entendo que esta ação é permanente e não pode ser desfeita.
+                </span>
+              </label>
             )}
             {confirmModalError && (
               <div className="p-3 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 rounded-lg text-sm flex items-center gap-2">

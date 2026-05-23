@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, MoreThan } from 'typeorm';
 import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { PasswordReset, PasswordResetType } from './entities/password-reset.entity';
@@ -13,6 +13,9 @@ import {
   maskToken,
   maskEmail,
 } from '../common/onboarding/onboarding-events';
+
+const PASSWORD_RESET_NEUTRAL_MESSAGE =
+  'Se os dados estiverem corretos, enviaremos as instruções de recuperação em instantes.';
 
 @Injectable()
 export class PasswordResetService {
@@ -131,12 +134,35 @@ export class PasswordResetService {
     return { success: true };
   }
 
-  async sendResetEmail(funcionarioId: string, type: PasswordResetType = PasswordResetType.RESET): Promise<{ url: string; emailSent: boolean }> {
+  async sendResetEmail(
+    funcionarioId: string,
+    type: PasswordResetType = PasswordResetType.RESET,
+  ): Promise<{ url: string; emailSent: boolean; throttled?: boolean }> {
     const funcionario = await this.funcionarioRepository.findOne({
       where: { id: funcionarioId },
     });
     if (!funcionario) {
       throw new NotFoundException('Funcionário não encontrado');
+    }
+
+    const cooldownMinutes = this.configService.get<number>('PASSWORD_RESET_EMAIL_COOLDOWN_MINUTES', 5);
+    const cooldownSince = new Date(Date.now() - cooldownMinutes * 60 * 1000);
+    const recentReset = await this.passwordResetRepository.findOne({
+      where: {
+        funcionarioId,
+        createdAt: MoreThan(cooldownSince),
+      },
+    });
+
+    if (recentReset) {
+      logOnboardingEvent(this.logger, {
+        event: OnboardingEvent.PASSWORD_RESET_EMAIL_THROTTLED,
+        userId: funcionario.id,
+        email: maskEmail(funcionario.email),
+        tokenType: type,
+        reason: `cooldown_${cooldownMinutes}min`,
+      });
+      return { url: '', emailSent: false, throttled: true };
     }
 
     const { token, url } = await this.createToken(funcionarioId, type);

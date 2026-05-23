@@ -56,8 +56,12 @@ function DefinirSenhaForm() {
         } else {
           setTokenError(humanizeTokenError(data.error));
         }
-      } catch {
-        setTokenError('Não foi possível verificar o link. Verifique sua conexão e tente novamente.');
+      } catch (err: any) {
+        if (err?.status === 429) {
+          setTokenError('Muitas tentativas em pouco tempo. Aguarde alguns minutos antes de tentar novamente.');
+        } else {
+          setTokenError('Não foi possível verificar o link. Verifique sua conexão e tente novamente.');
+        }
       } finally {
         setValidating(false);
       }
@@ -87,6 +91,9 @@ function DefinirSenhaForm() {
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        if (res.status === 429) {
+          throw new Error('Muitas tentativas em pouco tempo. Aguarde alguns minutos antes de tentar novamente.');
+        }
         const msg = data.message || data.error || 'Erro ao definir senha';
         if (msg.toLowerCase().includes('expirado')) {
           throw new Error('Este link expirou. Solicite um novo link ao administrador.');

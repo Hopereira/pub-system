@@ -110,6 +110,15 @@ export interface UpdateIncidentData {
   metadata?: Record<string, unknown>;
 }
 
+export type PublicIncidentStatus = 'investigating' | 'identified' | 'monitoring' | 'resolved';
+
+export interface PublishIncidentData {
+  isPublic: boolean;
+  publicTitle?: string;
+  publicMessage?: string;
+  publicStatus?: PublicIncidentStatus;
+}
+
 // ─── Labels ───────────────────────────────────────────────────────────────────
 
 export const INCIDENT_STATUS_CONFIG: Record<IncidentStatus, { label: string; className: string }> = {
@@ -225,6 +234,11 @@ const superAdminIncidentService = {
 
   removeAffectedTenant: async (id: string, tenantId: string): Promise<void> => {
     await api.delete(`/super-admin/incidents/${id}/affected-tenants/${tenantId}`);
+  },
+
+  publishIncident: async (id: string, data: PublishIncidentData): Promise<IncidentItem> => {
+    const res = await api.patch(`/super-admin/incidents/${id}/publish`, data);
+    return res.data;
   },
 };
 

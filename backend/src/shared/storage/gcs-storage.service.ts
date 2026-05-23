@@ -8,7 +8,7 @@ import { TenantContextService } from '../../common/tenant/tenant-context.service
 /**
  * Módulos suportados para organização de arquivos por tenant
  */
-export type StorageModule = 'produtos' | 'eventos' | 'funcionarios' | 'empresas' | 'geral';
+export type StorageModule = 'produtos' | 'eventos' | 'funcionarios' | 'empresas' | 'support' | 'geral';
 
 /**
  * GcsStorageService - Serviço de Storage com Isolamento por Tenant
@@ -95,6 +95,52 @@ export class GcsStorageService {
 
       blobStream.end(file.buffer);
     });
+  }
+
+  /**
+   * Upload para chave/caminho específico (usado por SupportAttachmentService)
+   * Retorna a URL pública do GCS
+   */
+  async uploadFileWithKey(
+    file: Express.Multer.File,
+    storageKey: string,
+  ): Promise<string> {
+    const bucket = this.storage.bucket(this.bucket);
+    const blob = bucket.file(storageKey);
+
+    return new Promise((resolve, reject) => {
+      const blobStream = blob.createWriteStream({
+        resumable: false,
+        contentType: file.mimetype,
+      });
+
+      blobStream.on('error', (err) => {
+        this.logger.error(`GCS uploadFileWithKey error [${storageKey}]:`, err);
+        reject(err);
+      });
+
+      blobStream.on('finish', () => {
+        const publicUrl = `https://storage.googleapis.com/${this.bucket}/${storageKey}`;
+        this.logger.log(`Upload com chave bem-sucedido: ${storageKey}`);
+        resolve(publicUrl);
+      });
+
+      blobStream.end(file.buffer);
+    });
+  }
+
+  /**
+   * Gera URL assinada temporária para download seguro (minutos)
+   */
+  async getSignedUrl(storageKey: string, expiresInMinutes = 15): Promise<string> {
+    const [url] = await this.storage
+      .bucket(this.bucket)
+      .file(storageKey)
+      .getSignedUrl({
+        action: 'read',
+        expires: Date.now() + expiresInMinutes * 60 * 1000,
+      });
+    return url;
   }
 
   /**

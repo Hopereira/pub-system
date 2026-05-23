@@ -22,6 +22,7 @@ import { AuditAction } from '../audit/entities/audit-log.entity';
 import { IncidentsService } from '../incidents/incidents.service';
 import { EmailService } from '../../common/email/email.service';
 import { SuperAdminNotificationService } from './super-admin-notification.service';
+import { TenantNotificationService } from './tenant-notification.service';
 import {
   calculateSla,
   evaluateFirstResponse,
@@ -47,6 +48,7 @@ export class SupportService {
     private readonly incidentsService: IncidentsService,
     private readonly emailService: EmailService,
     private readonly notificationService: SuperAdminNotificationService,
+    private readonly tenantNotification: TenantNotificationService,
   ) {}
 
   async createTicket(
@@ -420,15 +422,22 @@ export class SupportService {
         await this.ticketRepo.update(ticketId, ticketUpdates);
       }
 
+      this.tenantNotification.create({
+        tenantId: ticket.tenantId,
+        type: 'support_reply',
+        severity: 'info',
+        title: 'O suporte respondeu seu chamado',
+        message: `O suporte respondeu ao seu chamado. Abra o ticket para ver a resposta.`,
+        supportTicketId: ticketId,
+        metadata: { ticketTitle: ticket.title.substring(0, 100) },
+      }).catch(() => {});
+
       if (ticket.createdByEmail) {
-        this.emailService.send({
+        this.emailService.sendSupportReplyEmail({
           to: ticket.createdByEmail,
-          subject: `Atualização no seu chamado — Pub System`,
-          html: `<p>Olá${ticket.createdByName ? `, ${ticket.createdByName}` : ''},</p>
-<p>Há uma nova resposta no seu chamado: <strong>${ticket.title}</strong>.</p>
-<p>Acesse o sistema para visualizar e responder.</p>
-<p>Atenciosamente,<br>Equipe Pub System</p>`,
-          text: `Há uma nova resposta no seu chamado: ${ticket.title}. Acesse o sistema para visualizar e responder.`,
+          recipientName: ticket.createdByName ?? undefined,
+          ticketTitle: ticket.title,
+          eventType: 'reply',
         }).catch(() => {});
       }
     } else {
@@ -517,6 +526,26 @@ export class SupportService {
     }
 
     await this.ticketRepo.update(ticketId, resolutionUpdates);
+
+    this.tenantNotification.create({
+      tenantId: ticket.tenantId,
+      type: 'support_resolved',
+      severity: 'success',
+      title: 'Chamado resolvido',
+      message: `Seu chamado foi marcado como resolvido pelo suporte.`,
+      supportTicketId: ticketId,
+      metadata: { ticketTitle: ticket.title.substring(0, 100) },
+    }).catch(() => {});
+
+    if (ticket.createdByEmail) {
+      this.emailService.sendSupportReplyEmail({
+        to: ticket.createdByEmail,
+        recipientName: ticket.createdByName ?? undefined,
+        ticketTitle: ticket.title,
+        eventType: 'resolved',
+      }).catch(() => {});
+    }
+
     await this.addEvent(ticketId, 'status_changed', {
       actorType: 'super_admin',
       actorId: actor.adminId,
@@ -559,6 +588,26 @@ export class SupportService {
     if (!ticket) throw new NotFoundException('Ticket não encontrado');
     const now = new Date();
     await this.ticketRepo.update(ticketId, { status: 'closed', closedAt: now });
+
+    this.tenantNotification.create({
+      tenantId: ticket.tenantId,
+      type: 'support_closed',
+      severity: 'info',
+      title: 'Chamado encerrado',
+      message: `Seu chamado foi encerrado. Você ainda pode consultar o histórico.`,
+      supportTicketId: ticketId,
+      metadata: { ticketTitle: ticket.title.substring(0, 100) },
+    }).catch(() => {});
+
+    if (ticket.createdByEmail) {
+      this.emailService.sendSupportReplyEmail({
+        to: ticket.createdByEmail,
+        recipientName: ticket.createdByName ?? undefined,
+        ticketTitle: ticket.title,
+        eventType: 'closed',
+      }).catch(() => {});
+    }
+
     await this.addEvent(ticketId, 'status_changed', {
       actorType: 'super_admin',
       actorId: actor.adminId,

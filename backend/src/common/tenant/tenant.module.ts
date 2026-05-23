@@ -33,6 +33,7 @@ import { PasswordReset } from '../../auth/entities/password-reset.entity';
 import { PasswordResetService } from '../../auth/password-reset.service';
 import { LegalModule } from '../../modulos/legal/legal.module';
 import { TenantTimelineModule } from '../../modulos/tenant-timeline/tenant-timeline.module';
+import { CommercialLeadModule } from '../../modulos/commercial-lead/commercial-lead.module';
 import { Subscription } from '../../modulos/payment/entities/subscription.entity';
 
 /**
@@ -54,6 +55,7 @@ import { Subscription } from '../../modulos/payment/entities/subscription.entity
     TypeOrmModule.forFeature([Empresa, Tenant, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription]),
     LegalModule,
     TenantTimelineModule,
+    CommercialLeadModule,
     // JwtModule para decodificar tokens no TenantInterceptor
     JwtModule.registerAsync({
       imports: [ConfigModule],

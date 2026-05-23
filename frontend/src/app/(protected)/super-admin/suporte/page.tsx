@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import superAdminSupportService, { ListTicketsFilters } from '@/services/superAdminSupportService';
-import type { SupportTicketDetail } from '@/services/supportService';
+import type { SupportTicketDetail, SupportAttachment } from '@/services/supportService';
 import {
   CATEGORY_LABELS,
   PRIORITY_LABELS,
@@ -12,6 +12,9 @@ import {
   TICKET_STATUSES,
   TICKET_PRIORITIES,
   TICKET_CATEGORIES,
+  ATTACHMENT_ALLOWED_MIME_TYPES,
+  ATTACHMENT_MAX_FILE_MB,
+  ATTACHMENT_MAX_FILES,
 } from '@/services/supportService';
 import type { TicketCategory, TicketPriority, TicketStatus, SupportTicket } from '@/services/supportService';
 import superAdminClientErrorService from '@/services/superAdminClientErrorService';
@@ -39,6 +42,12 @@ import {
   ShieldAlert,
   ShieldX,
   Bell,
+  Paperclip,
+  Download,
+  FileText,
+  Image,
+  X,
+  Plus,
 } from 'lucide-react';
 import type { SlaStatus } from '@/services/supportService';
 import Link from 'next/link';
@@ -63,6 +72,8 @@ export default function SuperAdminSupportPage() {
 
   const [detail, setDetail] = useState<SupportTicketDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [attachments, setAttachments] = useState<SupportAttachment[]>([]);
+  const [attachLoading, setAttachLoading] = useState(false);
 
   const [comment, setComment] = useState('');
   const [internalComment, setInternalComment] = useState(false);
@@ -94,8 +105,12 @@ export default function SuperAdminSupportPage() {
     setError(null);
     setRelatedErrors([]);
     try {
-      const data = await superAdminSupportService.getTicket(id);
+      const [data, atts] = await Promise.all([
+        superAdminSupportService.getTicket(id),
+        superAdminSupportService.listAttachments(id).catch(() => [] as SupportAttachment[]),
+      ]);
       setDetail(data);
+      setAttachments(atts);
       setView('detail');
       setRelatedLoading(true);
       superAdminClientErrorService.getRelatedErrors(id)
@@ -548,6 +563,83 @@ export default function SuperAdminSupportPage() {
                       {commentLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                     </button>
                   </div>
+                </div>
+              </div>
+
+              {/* Attachments */}
+              <div className="bg-white dark:bg-gray-800 rounded-xl border">
+                <div className="p-4 border-b flex items-center gap-2">
+                  <Paperclip className="h-4 w-4 text-gray-500" />
+                  <span className="font-medium text-sm">Anexos</span>
+                  <span className="ml-auto text-xs text-gray-400">{attachments.length}/{ATTACHMENT_MAX_FILES}</span>
+                </div>
+                <div className="p-4 space-y-2">
+                  {attachments.length === 0 ? (
+                    <p className="text-xs text-gray-400 text-center py-2">Nenhum anexo neste ticket.</p>
+                  ) : (
+                    attachments.map((att) => (
+                      <div key={att.id} className="flex items-center gap-2 text-sm">
+                        {att.mimeType.startsWith('image/') ? <Image className="h-4 w-4 text-blue-500 shrink-0" /> : <FileText className="h-4 w-4 text-gray-500 shrink-0" />}
+                        <span className="truncate flex-1">{att.originalFileName}</span>
+                        <span className="text-xs text-gray-400">{(att.sizeBytes / 1024).toFixed(0)}KB</span>
+                        <button
+                          onClick={async () => {
+                            try {
+                              const { signedUrl, originalFileName } = await superAdminSupportService.getAttachmentDownloadUrl(att.ticketId, att.id);
+                              const a = document.createElement('a');
+                              a.href = signedUrl;
+                              a.download = originalFileName;
+                              a.target = '_blank';
+                              a.rel = 'noopener noreferrer';
+                              a.click();
+                            } catch {}
+                          }}
+                          className="p-1 text-blue-600 hover:text-blue-800"
+                          title="Baixar"
+                        >
+                          <Download className="h-4 w-4" />
+                        </button>
+                        <button
+                          onClick={async () => {
+                            try {
+                              await superAdminSupportService.deleteAttachment(att.ticketId, att.id);
+                              setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+                            } catch {}
+                          }}
+                          className="p-1 text-gray-400 hover:text-red-500"
+                          title="Remover"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                  {attachments.length < ATTACHMENT_MAX_FILES && (
+                    <label className="mt-2 cursor-pointer inline-flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-xs text-gray-500 hover:bg-gray-50 transition-colors">
+                      {attachLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                      Adicionar anexo
+                      <input
+                        type="file"
+                        className="hidden"
+                        accept={ATTACHMENT_ALLOWED_MIME_TYPES.join(',')}
+                        disabled={attachLoading}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (!ATTACHMENT_ALLOWED_MIME_TYPES.includes(file.type)) return;
+                          if (file.size > ATTACHMENT_MAX_FILE_MB * 1024 * 1024) return;
+                          setAttachLoading(true);
+                          try {
+                            const att = await superAdminSupportService.uploadAttachment(detail!.id, file);
+                            setAttachments((prev) => [...prev, att]);
+                          } catch {} finally {
+                            setAttachLoading(false);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                  )}
                 </div>
               </div>
 

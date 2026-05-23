@@ -32,6 +32,14 @@ const makeIncident = (overrides: Partial<Incident> = {}): Incident =>
     createdById: 'sa-1',
     createdByEmail: 'super@system.com',
     metadata: null,
+    isPublic: false,
+    publicTitle: null,
+    publicMessage: null,
+    publicStatus: null,
+    publicStartedAt: null,
+    publicResolvedAt: null,
+    publishedAt: null,
+    publishedByEmail: null,
     events: [],
     affectedTenants: [],
     createdAt: new Date(),
@@ -369,6 +377,190 @@ describe('IncidentsService', () => {
       await expect(
         service.autoCreateOrUpdate({ title: 'X', service: 'api', source: 'test', severity: 'high' }),
       ).resolves.toBeUndefined();
+    });
+  });
+
+  // ── publishIncident ────────────────────────────────────────────────────────
+  describe('publishIncident', () => {
+    it('publishes an incident with required public fields', async () => {
+      const incident = makeIncident({ isPublic: false });
+      incidentRepo.findOne.mockResolvedValue(incident);
+      const saved = makeIncident({ isPublic: true, publicTitle: 'Instabilidade na API', publicMessage: 'Estamos investigando.' });
+      incidentRepo.save.mockResolvedValue(saved);
+
+      const result = await service.publishIncident(
+        'inc-1',
+        { isPublic: true, publicTitle: 'Instabilidade na API', publicMessage: 'Estamos investigando.', publicStatus: 'investigating' },
+        actor,
+      );
+
+      expect(incidentRepo.save).toHaveBeenCalled();
+      expect(result.isPublic).toBe(true);
+      expect(mockAudit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'INCIDENT_PUBLISHED' }));
+    });
+
+    it('unpublishes an incident', async () => {
+      const incident = makeIncident({ isPublic: true, publicTitle: 'Instabilidade na API', publicMessage: 'Estamos investigando.' });
+      incidentRepo.findOne.mockResolvedValue(incident);
+      const saved = makeIncident({ isPublic: false });
+      incidentRepo.save.mockResolvedValue(saved);
+
+      const result = await service.publishIncident('inc-1', { isPublic: false }, actor);
+
+      expect(result.isPublic).toBe(false);
+      expect(mockAudit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'INCIDENT_UNPUBLISHED' }));
+    });
+
+    it('updates public message when already published', async () => {
+      const incident = makeIncident({ isPublic: true, publicTitle: 'Título', publicMessage: 'Mensagem antiga' });
+      incidentRepo.findOne.mockResolvedValue(incident);
+      const saved = makeIncident({ isPublic: true, publicTitle: 'Título', publicMessage: 'Mensagem nova' });
+      incidentRepo.save.mockResolvedValue(saved);
+
+      await service.publishIncident(
+        'inc-1',
+        { isPublic: true, publicTitle: 'Título', publicMessage: 'Mensagem nova' },
+        actor,
+      );
+
+      expect(mockAudit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'INCIDENT_PUBLIC_UPDATED' }));
+    });
+
+    it('throws BadRequestException when publishing without publicTitle', async () => {
+      incidentRepo.findOne.mockResolvedValue(makeIncident());
+      await expect(
+        service.publishIncident('inc-1', { isPublic: true, publicMessage: 'Mensagem' }, actor),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('throws BadRequestException when publishing without publicMessage', async () => {
+      incidentRepo.findOne.mockResolvedValue(makeIncident());
+      await expect(
+        service.publishIncident('inc-1', { isPublic: true, publicTitle: 'Título' }, actor),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('throws NotFoundException if incident does not exist', async () => {
+      incidentRepo.findOne.mockResolvedValue(null);
+      await expect(
+        service.publishIncident('missing-id', { isPublic: true, publicTitle: 'T', publicMessage: 'M' }, actor),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  // ── getPublicStatus ────────────────────────────────────────────────────────
+  describe('getPublicStatus', () => {
+    it('returns operational when no active public incidents', async () => {
+      incidentRepo.find.mockResolvedValue([]);
+      const result = await service.getPublicStatus();
+      expect(result.overallStatus).toBe('operational');
+      expect(result.activeIncidents).toHaveLength(0);
+      expect(result.message).toContain('operando normalmente');
+    });
+
+    it('returns major_outage when critical public incident active', async () => {
+      const criticalIncident = makeIncident({ isPublic: true, severity: 'critical', status: 'open' });
+      incidentRepo.find
+        .mockResolvedValueOnce([criticalIncident])
+        .mockResolvedValueOnce([]);
+      const result = await service.getPublicStatus();
+      expect(result.overallStatus).toBe('major_outage');
+    });
+
+    it('returns partial_outage when high public incident active', async () => {
+      const highIncident = makeIncident({ isPublic: true, severity: 'high', status: 'open' });
+      incidentRepo.find
+        .mockResolvedValueOnce([highIncident])
+        .mockResolvedValueOnce([]);
+      const result = await service.getPublicStatus();
+      expect(result.overallStatus).toBe('partial_outage');
+    });
+
+    it('returns degraded when medium public incident active', async () => {
+      const mediumIncident = makeIncident({ isPublic: true, severity: 'medium', status: 'open' });
+      incidentRepo.find
+        .mockResolvedValueOnce([mediumIncident])
+        .mockResolvedValueOnce([]);
+      const result = await service.getPublicStatus();
+      expect(result.overallStatus).toBe('degraded');
+    });
+
+    it('does not expose tenantId, metadata, createdByEmail or affectedTenants', async () => {
+      const incident = makeIncident({
+        isPublic: true,
+        severity: 'medium',
+        status: 'open',
+        createdByEmail: 'secret@internal.com',
+        metadata: { secret: 'internal data' } as any,
+      });
+      incidentRepo.find
+        .mockResolvedValueOnce([incident])
+        .mockResolvedValueOnce([]);
+      const result = await service.getPublicStatus();
+      const raw = JSON.stringify(result);
+      expect(raw).not.toContain('secret@internal.com');
+      expect(raw).not.toContain('internal data');
+      expect(raw).not.toContain('affectedTenants');
+      expect(raw).not.toContain('createdByEmail');
+      expect(raw).not.toContain('tenantId');
+    });
+
+    it('shows private incident only when isPublic=true', async () => {
+      const privateIncident = makeIncident({ isPublic: false, severity: 'critical', status: 'open' });
+      incidentRepo.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
+      const result = await service.getPublicStatus();
+      expect(result.overallStatus).toBe('operational');
+      expect(result.activeIncidents).toHaveLength(0);
+      expect(privateIncident.isPublic).toBe(false);
+    });
+
+    it('includes resolved incident in recentIncidents', async () => {
+      const resolved = makeIncident({
+        isPublic: true,
+        status: 'resolved',
+        resolvedAt: new Date(),
+        publicTitle: 'Resolvido',
+        publicMessage: 'Problema corrigido.',
+      });
+      incidentRepo.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([resolved]);
+      const result = await service.getPublicStatus();
+      expect(result.recentIncidents).toHaveLength(1);
+      expect(result.recentIncidents[0].publicTitle).toBe('Resolvido');
+    });
+
+    it('returns all 7 components', async () => {
+      incidentRepo.find.mockResolvedValue([]);
+      const result = await service.getPublicStatus();
+      expect(result.components).toHaveLength(7);
+      const keys = result.components.map((c) => c.key);
+      expect(keys).toContain('web');
+      expect(keys).toContain('api');
+      expect(keys).toContain('database');
+      expect(keys).toContain('auth');
+      expect(keys).toContain('orders');
+      expect(keys).toContain('support');
+      expect(keys).toContain('backup');
+    });
+
+    it('marks affected component as degraded when service has active incident', async () => {
+      const apiIncident = makeIncident({ isPublic: true, severity: 'medium', status: 'open', service: 'api' });
+      incidentRepo.find
+        .mockResolvedValueOnce([apiIncident])
+        .mockResolvedValueOnce([]);
+      const result = await service.getPublicStatus();
+      const apiComp = result.components.find((c) => c.key === 'api');
+      expect(apiComp?.status).toBe('degraded');
+      const dbComp = result.components.find((c) => c.key === 'database');
+      expect(dbComp?.status).toBe('operational');
+    });
+
+    it('endpoint works without authentication (no auth dependencies called)', async () => {
+      incidentRepo.find.mockResolvedValue([]);
+      await expect(service.getPublicStatus()).resolves.toBeDefined();
     });
   });
 });

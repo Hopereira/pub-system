@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThanOrEqual, Not, IsNull } from 'typeorm';
@@ -9,6 +9,7 @@ import { TenantTimelineService } from '../modulos/tenant-timeline/tenant-timelin
 import { EmailService } from '../common/email/email.service';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { Cargo } from '../modulos/funcionario/enums/cargo.enum';
+import { SuperAdminAlertService, SuperAdminAlertType } from '../modulos/support/super-admin-alert.service';
 
 /**
  * TrialLifecycleJob — Jobs automáticos de lifecycle de trial.
@@ -40,6 +41,7 @@ export class TrialLifecycleJob {
     private readonly auditService: AuditService,
     private readonly timeline: TenantTimelineService,
     private readonly email: EmailService,
+    @Optional() private readonly alertService?: SuperAdminAlertService,
   ) {}
 
   /**
@@ -121,6 +123,15 @@ export class TrialLifecycleJob {
             metadata: { daysLeft: 0, trialEndsAt: tenant.trialEndsAt },
           });
 
+          this.alertService?.alert({
+            type: SuperAdminAlertType.TRIAL_EXPIRING_NO_ACTIVITY,
+            severity: 'warning',
+            title: `Trial vence hoje sem conversão`,
+            message: `Um tenant em período de trial vence hoje e ainda não converteu para plano pago.`,
+            source: 'trial_lifecycle',
+            tenantId: tenant.id,
+          }).catch(() => {});
+
           this.logger.log(`📧 Aviso de trial (hoje) enviado para ${admin.email} — ${tenant.slug}`);
         }
       }
@@ -199,6 +210,14 @@ export class TrialLifecycleJob {
           });
         }
 
+        this.alertService?.alert({
+          type: SuperAdminAlertType.TRIAL_SUSPENDED,
+          severity: 'warning',
+          title: `Trial suspenso automaticamente`,
+          message: `Um tenant com trial vencido foi suspenso automaticamente pelo job de lifecycle.`,
+          source: 'trial_lifecycle',
+          tenantId: tenant.id,
+        }).catch(() => {});
         this.logger.warn(`🔒 Tenant ${tenant.slug} auto-suspenso por trial vencido`);
       }
 

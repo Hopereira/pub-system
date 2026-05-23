@@ -205,6 +205,50 @@ jobs:
         run: npm run build
 
   # ============================================
+  # JOB 2.5: E2E Public Smoke (zero credenciais)
+  # ============================================
+  e2e-public-smoke:
+    name: E2E Public Smoke (sem credenciais)
+    runs-on: ubuntu-latest
+    needs: [frontend]
+    defaults:
+      run:
+        working-directory: frontend
+
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:3000
+      NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED: "false"
+      PLAYWRIGHT_BASE_URL: http://localhost:3001
+      CI: "true"
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Install Playwright browsers (chromium only)
+        run: npx playwright install chromium --with-deps
+
+      - name: Run public smoke tests (sem credenciais)
+        run: npm run test:e2e:public-smoke
+        continue-on-error: true
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-public-smoke-report
+          path: frontend/playwright-report/
+          retention-days: 7
+
+  # ============================================
   # JOB 3: Security Audit
   # ============================================
   security:
@@ -233,7 +277,7 @@ jobs:
   deploy-staging:
     name: Deploy to Staging
     runs-on: ubuntu-latest
-    needs: [backend, frontend, security, tenant-isolation]
+    needs: [backend, frontend, security, tenant-isolation, e2e-public-smoke]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: staging
     

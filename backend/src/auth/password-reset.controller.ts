@@ -6,6 +6,7 @@ import { Repository } from 'typeorm';
 import { PasswordResetService } from './password-reset.service';
 import { SkipTenantGuard } from '../common/tenant/guards/tenant.guard';
 import { Public } from './decorators/public.decorator';
+import { ThrottleStrict, ThrottleLogin, ThrottlePublic } from '../common/decorators/throttle.decorator';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { EmailService } from '../common/email/email.service';
 import { PasswordResetType } from './entities/password-reset.entity';
@@ -14,6 +15,9 @@ import {
   logOnboardingEvent,
   maskEmail,
 } from '../common/onboarding/onboarding-events';
+
+const NEUTRAL_RESET_MESSAGE =
+  'Se os dados estiverem corretos, enviaremos as instruções de recuperação em instantes.';
 
 class ResetPasswordDto {
   @IsString()
@@ -43,6 +47,7 @@ export class PasswordResetController {
     private readonly emailService: EmailService,
   ) {}
 
+  @ThrottlePublic()
   @Get('validar-token')
   @ApiOperation({ summary: 'Valida um token de reset/setup de senha' })
   @ApiQuery({ name: 'token', required: true })
@@ -64,6 +69,7 @@ export class PasswordResetController {
     return { valid: result.valid, type: result.type, error: result.error };
   }
 
+  @ThrottleLogin()
   @Post('definir')
   @ApiOperation({ summary: 'Define uma nova senha usando token' })
   @ApiResponse({ status: 200, description: 'Senha definida com sucesso' })
@@ -72,34 +78,46 @@ export class PasswordResetController {
     return this.passwordResetService.resetPassword(dto.token, dto.novaSenha);
   }
 
+  @ThrottleStrict()
   @Post('recuperar')
   @ApiOperation({ summary: 'Solicita recuperação de senha por email' })
   @ApiResponse({ status: 200, description: 'Se o email existir, um link foi enviado' })
   async requestReset(@Body() dto: RequestResetDto) {
+    const emailNormalized = dto.email.trim().toLowerCase();
+
     const funcionario = await this.funcionarioRepository.findOne({
-      where: { email: dto.email },
+      where: { email: emailNormalized },
     });
 
     if (!funcionario) {
-      this.logger.warn(`⚠️ Tentativa de reset para email não cadastrado: ${maskEmail(dto.email)}`);
-      return { message: 'Se o email estiver cadastrado, você receberá um link para redefinir a senha.' };
+      this.logger.warn(`⚠️ Tentativa de reset para email não cadastrado: ${maskEmail(emailNormalized)}`);
+      return { message: NEUTRAL_RESET_MESSAGE };
     }
 
-    const { url, emailSent } = await this.passwordResetService.sendResetEmail(
+    const { url, emailSent, throttled } = await this.passwordResetService.sendResetEmail(
       funcionario.id,
       PasswordResetType.RESET,
     );
 
-    logOnboardingEvent(this.logger, {
-      event: OnboardingEvent.PASSWORD_RESET_REQUESTED,
-      userId: funcionario.id,
-      email: maskEmail(dto.email),
-      emailStatus: emailSent ? 'SENT' : 'SKIPPED_OR_FAILED',
-    });
+    if (throttled) {
+      logOnboardingEvent(this.logger, {
+        event: OnboardingEvent.PASSWORD_RESET_EMAIL_THROTTLED,
+        userId: funcionario.id,
+        email: maskEmail(emailNormalized),
+        reason: 'cooldown_ativo',
+      });
+    } else {
+      logOnboardingEvent(this.logger, {
+        event: OnboardingEvent.PASSWORD_RESET_REQUESTED,
+        userId: funcionario.id,
+        email: maskEmail(emailNormalized),
+        emailStatus: emailSent ? 'SENT' : 'SKIPPED_OR_FAILED',
+      });
+    }
 
     return {
-      message: 'Se o email estiver cadastrado, você receberá um link para redefinir a senha.',
-      ...(process.env.NODE_ENV !== 'production' ? { resetUrl: url } : {}),
+      message: NEUTRAL_RESET_MESSAGE,
+      ...(process.env.NODE_ENV !== 'production' && !throttled ? { resetUrl: url } : {}),
     };
   }
 }

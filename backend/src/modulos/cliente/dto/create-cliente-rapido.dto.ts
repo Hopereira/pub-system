@@ -3,9 +3,9 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  Length,
   IsUUID,
 } from 'class-validator';
+import { IsCpf, IsBrazilianPhone } from '../../../common/validators/pii.decorators';
 
 export class CreateClienteRapidoDto {
   @ApiProperty({
@@ -23,7 +23,7 @@ export class CreateClienteRapidoDto {
   })
   @IsOptional()
   @IsString()
-  @Length(11, 11, { message: 'CPF deve ter 11 dígitos' })
+  @IsCpf({ message: 'O CPF informado não parece estar correto. Confira os números e tente novamente.' })
   cpf?: string;
 
   @ApiProperty({
@@ -33,6 +33,7 @@ export class CreateClienteRapidoDto {
   })
   @IsOptional()
   @IsString()
+  @IsBrazilianPhone({ message: 'Inclua o DDD no número do celular.' })
   telefone?: string;
 
   @ApiProperty({

@@ -13,6 +13,15 @@ export const NOTIFICATION_TYPES = [
   'ticket_enterprise',
   'sla_first_response_breached',
   'sla_resolution_breached',
+  'backup_failed',
+  'backup_recovered',
+  'restore_test_failed',
+  'restore_test_recovered',
+  'client_errors_spike',
+  'api_5xx_spike',
+  'trial_expiring_no_activity',
+  'trial_suspended',
+  'lead_stale',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -51,6 +60,9 @@ export class SuperAdminNotification {
 
   @Column({ type: 'timestamp', name: 'read_at', nullable: true })
   readAt: Date | null;
+
+  @Column({ type: 'varchar', length: 255, name: 'action_route', nullable: true })
+  actionRoute: string | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

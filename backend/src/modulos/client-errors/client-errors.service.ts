@@ -4,11 +4,14 @@ import {
   ForbiddenException,
   NotFoundException,
   Inject,
+  Logger,
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThanOrEqual } from 'typeorm';
+import { Repository, MoreThanOrEqual, IsNull } from 'typeorm';
 import { ClientErrorReport, ErrorSeverity, ErrorSource } from './entities/client-error-report.entity';
+import { SuperAdminNotification } from '../support/entities/super-admin-notification.entity';
+import { SuperAdminAlertType } from '../support/super-admin-alert.service';
 import { CreateClientErrorReportDto } from './dto/create-client-error-report.dto';
 import { ListClientErrorsQueryDto } from './dto/list-client-errors-query.dto';
 import { TenantTimelineService } from '../tenant-timeline/tenant-timeline.service';
@@ -80,11 +83,19 @@ const DEDUP_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 
 const SERVER_ERROR_THRESHOLD = 5;
 
+const ERROR_SPIKE_THRESHOLD = parseInt(process.env.SUPER_ADMIN_ERROR_SPIKE_THRESHOLD ?? '10', 10);
+const ERROR_SPIKE_WINDOW_MINUTES = parseInt(process.env.SUPER_ADMIN_ERROR_SPIKE_WINDOW_MINUTES ?? '10', 10);
+const ALERT_DEDUP_WINDOW_MS = 30 * 60 * 1000; // 30 min
+
 @Injectable()
 export class ClientErrorsService {
+  private readonly logger = new Logger(ClientErrorsService.name);
+
   constructor(
     @InjectRepository(ClientErrorReport)
     private readonly repo: Repository<ClientErrorReport>,
+    @InjectRepository(SuperAdminNotification)
+    private readonly notificationRepo: Repository<SuperAdminNotification>,
     private readonly timeline: TenantTimelineService,
     private readonly auditService: AuditService,
     @Inject(forwardRef(() => IncidentsService))
@@ -153,6 +164,7 @@ export class ClientErrorsService {
     const saved = await this.repo.save(report);
 
     this.maybeCreateIncident(saved, actor).catch(() => {});
+    this.maybeSpikeAlert(saved, actor).catch(() => {});
 
     if (actor.tenantId) {
       this.timeline.recordEvent({
@@ -264,6 +276,50 @@ export class ClientErrorsService {
       order: { lastSeenAt: 'DESC' },
       take: 10,
     });
+  }
+
+  private async maybeSpikeAlert(
+    report: ClientErrorReport,
+    actor: { tenantId: string | null },
+  ): Promise<void> {
+    if (process.env.SUPER_ADMIN_ALERTS_ENABLED === 'false') return;
+    try {
+      const windowStart = new Date(Date.now() - ERROR_SPIKE_WINDOW_MINUTES * 60 * 1000);
+      const count = await this.repo.count({
+        where: {
+          tenantId: actor.tenantId ?? undefined,
+          lastSeenAt: MoreThanOrEqual(windowStart),
+        },
+      });
+
+      if (count < ERROR_SPIKE_THRESHOLD) return;
+
+      const alertStart = new Date(Date.now() - ALERT_DEDUP_WINDOW_MS);
+      const existing = await this.notificationRepo.findOne({
+        where: {
+          type: SuperAdminAlertType.CLIENT_ERRORS_SPIKE,
+          tenantId: actor.tenantId ?? undefined,
+          readAt: IsNull(),
+          createdAt: MoreThanOrEqual(alertStart) as any,
+        },
+      });
+      if (existing) return;
+
+      const notification = this.notificationRepo.create({
+        type: SuperAdminAlertType.CLIENT_ERRORS_SPIKE,
+        severity: 'warning',
+        title: `Spike de erros frontend detectado`,
+        message: `${count} erros registrados nos últimos ${ERROR_SPIKE_WINDOW_MINUTES} minutos. Verifique a página de erros.`,
+        source: 'client_errors',
+        sourceId: report.id,
+        tenantId: actor.tenantId ?? null,
+        actionRoute: '/super-admin/erros',
+        readAt: null,
+      });
+      await this.notificationRepo.save(notification);
+    } catch (err: any) {
+      this.logger.warn(`maybeSpikeAlert failed (non-blocking): ${err.message}`);
+    }
   }
 
   private async maybeCreateIncident(

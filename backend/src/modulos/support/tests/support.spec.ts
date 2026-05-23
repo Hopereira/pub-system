@@ -11,12 +11,15 @@ import { IncidentsService } from '../../incidents/incidents.service';
 import { EmailService } from '../../../common/email/email.service';
 import { SuperAdminNotificationService } from '../super-admin-notification.service';
 import { SuperAdminNotification } from '../entities/super-admin-notification.entity';
+import { TenantNotificationService } from '../tenant-notification.service';
+import { TenantSupportNotification } from '../entities/tenant-support-notification.entity';
 
 const mockTimeline = { recordEvent: jest.fn().mockResolvedValue(undefined) };
 const mockAudit = { log: jest.fn().mockResolvedValue(null) };
 const mockIncidents = { autoCreateOrUpdate: jest.fn().mockResolvedValue(undefined) };
-const mockEmail = { send: jest.fn().mockResolvedValue({ status: 'SKIPPED' }) };
+const mockEmail = { send: jest.fn().mockResolvedValue({ status: 'SKIPPED' }), sendSupportReplyEmail: jest.fn().mockResolvedValue({ status: 'SKIPPED' }) };
 const mockNotifications = { create: jest.fn().mockResolvedValue(null) };
+const mockTenantNotification = { create: jest.fn().mockResolvedValue(null) };
 
 const makeTicket = (overrides: Partial<SupportTicket> = {}): SupportTicket =>
   Object.assign(new SupportTicket(), {
@@ -116,11 +119,13 @@ const makeService = async (repos: ReturnType<typeof makeRepos>) => {
       { provide: getRepositoryToken(SupportTicketComment), useValue: repos.commentRepo },
       { provide: getRepositoryToken(SupportTicketEvent), useValue: repos.eventRepo },
       { provide: getRepositoryToken(SuperAdminNotification), useValue: notifRepo },
+      { provide: getRepositoryToken(TenantSupportNotification), useValue: { create: jest.fn(), save: jest.fn(), findAndCount: jest.fn(), count: jest.fn(), update: jest.fn(), createQueryBuilder: jest.fn() } },
       { provide: TenantTimelineService, useValue: mockTimeline },
       { provide: AuditService, useValue: mockAudit },
       { provide: IncidentsService, useValue: mockIncidents },
       { provide: EmailService, useValue: mockEmail },
       SuperAdminNotificationService,
+      { provide: TenantNotificationService, useValue: mockTenantNotification },
     ],
   }).compile();
   return module.get<SupportService>(SupportService);
@@ -435,19 +440,19 @@ describe('SupportService — SLA integração', () => {
     repos.ticketRepo.findOne.mockResolvedValue(ticket);
     const service = await makeService(repos);
     await service.addCommentBySuperAdmin('ticket-1', { message: 'Resposta ao tenant', internal: false }, superAdmin);
-    expect(mockEmail.send).toHaveBeenCalledWith(
-      expect.objectContaining({ to: 'admin@bar.com', subject: expect.stringContaining('chamado') }),
+    expect(mockEmail.sendSupportReplyEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'admin@bar.com', eventType: 'reply' }),
     );
   });
 
   it('email NÃO é enviado para comentário interno', async () => {
-    mockEmail.send.mockClear();
+    mockEmail.sendSupportReplyEmail.mockClear();
     const ticket = makeTicket();
     const repos = makeRepos();
     repos.ticketRepo.findOne.mockResolvedValue(ticket);
     const service = await makeService(repos);
     await service.addCommentBySuperAdmin('ticket-1', { message: 'Nota interna', internal: true }, superAdmin);
-    expect(mockEmail.send).not.toHaveBeenCalled();
+    expect(mockEmail.sendSupportReplyEmail).not.toHaveBeenCalled();
   });
 
   it('tenant vê apenas seus próprios tickets (listMyTickets)', async () => {

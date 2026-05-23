@@ -11,6 +11,7 @@ export interface SuperAdminNotification {
   source: string | null;
   sourceId: string | null;
   tenantId: string | null;
+  actionRoute: string | null;
   readAt: string | null;
   createdAt: string;
 }
@@ -33,6 +34,11 @@ const superAdminNotificationService = {
 
   async markAllRead(): Promise<void> {
     await api.post('/super-admin/notifications/read-all');
+  },
+
+  async countUnread(): Promise<number> {
+    const res = await api.get('/super-admin/notifications/unread-count');
+    return res.data.count ?? 0;
   },
 };
 

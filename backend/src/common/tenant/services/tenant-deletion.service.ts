@@ -28,6 +28,15 @@ export interface DeletionReport {
   generatedAt: Date;
 }
 
+export const HARD_DELETE_CONFIRM_TEXT_FULL = 'EXCLUIR DEFINITIVAMENTE';
+
+export interface HardDeleteParams {
+  confirmationToken: string;
+  confirmText: string;
+  reason: string;
+  actor: { id: string; email: string; ip?: string; userAgent?: string };
+}
+
 @Injectable()
 export class TenantDeletionService {
   private readonly logger = new Logger(TenantDeletionService.name);
@@ -107,42 +116,113 @@ export class TenantDeletionService {
 
   /**
    * Executa hard delete controlado do tenant.
-   * Requer confirmationToken = slug do tenant (confirmação forte).
-   * Jamais executa se qualquer bloqueio estiver ativo.
+   *
+   * Camadas de segurança:
+   * 1. Feature flag SUPER_ADMIN_HARD_DELETE_ENABLED === 'true'
+   * 2. reason obrigatório ≥ 10 chars e ≤ 500 chars
+   * 3. confirmationToken deve ser o slug EXATO do tenant
+   * 4. confirmText deve ser exatamente 'EXCLUIR DEFINITIVAMENTE'
+   * 5. Tenant não pode ser DEMO_INTERNAL, ATIVO, TRIAL, ter assinatura ativa
+   *    ou scheduledDeletionAt no futuro
+   * 6. Audit log BEFORE (TENANT_HARD_DELETE_REQUESTED) — se falhar, aborta
+   * 7. Snapshot de metadados antes da deleção (sem dados pessoais)
+   * 8. Timeline pre e post-delete
+   * 9. Audit log AFTER (TENANT_HARD_DELETED) — best-effort
+   * 10. Em caso de erro na deleção: audit TENANT_HARD_DELETE_FAILED
    */
   async executeHardDelete(
     tenantId: string,
-    confirmationToken: string,
-    actor: { id: string; email: string; ip?: string; userAgent?: string },
+    params: HardDeleteParams,
   ): Promise<DeletionReport> {
+    const { confirmationToken, confirmText, reason, actor } = params;
+
+    // 1. Feature flag obrigatória
+    if (process.env.SUPER_ADMIN_HARD_DELETE_ENABLED !== 'true') {
+      throw new ForbiddenException('Hard delete está desabilitado neste ambiente. Ative SUPER_ADMIN_HARD_DELETE_ENABLED=true para continuar.');
+    }
+
+    // 2. Validação do reason (mín 10, máx 500)
+    if (typeof reason !== 'string' || reason.trim().length < 10) {
+      throw new BadRequestException('O campo "reason" é obrigatório e deve ter no mínimo 10 caracteres.');
+    }
+    if (reason.trim().length > 500) {
+      throw new BadRequestException('O campo "reason" não pode ultrapassar 500 caracteres.');
+    }
+    const safeReason = reason.trim();
+
+    // 3. Texto de confirmação exato
+    if (confirmText !== HARD_DELETE_CONFIRM_TEXT_FULL) {
+      throw new BadRequestException(`Texto de confirmação inválido. Digite exatamente: ${HARD_DELETE_CONFIRM_TEXT_FULL}`);
+    }
+
     const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
     if (!tenant) {
       throw new BadRequestException(`Tenant ${tenantId} não encontrado`);
     }
 
+    // 4. Slug de confirmação
     if (confirmationToken !== tenant.slug) {
       throw new ForbiddenException(
-        `Token de confirmação inválido. Para confirmar a exclusão, informe o slug exato do tenant: "${tenant.slug}"`,
+        `Slug de confirmação inválido. Para confirmar, informe o slug exato: "${tenant.slug}"`,
       );
     }
 
+    // 5. Bloqueadores de negócio
     const blockResult = await this.checkDeletionBlockers(tenant);
     if (blockResult.blocked) {
+      // Audit de bloqueio (best-effort)
+      this.auditService.log({
+        action: AuditAction.TENANT_HARD_DELETE_BLOCKED,
+        entityName: 'Tenant',
+        entityId: tenantId,
+        oldData: { status: tenant.status, lifecycleType: tenant.lifecycleType, slug: tenant.slug },
+        description: `Hard delete BLOQUEADO para tenant ${tenant.slug}. Motivo: ${blockResult.reason}`,
+        reason: safeReason,
+        tenantId,
+        actorId: actor.id,
+        funcionarioEmail: actor.email,
+        ipAddress: actor.ip,
+        userAgent: actor.userAgent,
+      }).catch(() => {});
+
+      this.timeline.recordEvent({
+        tenantId,
+        type: 'tenant_hard_delete_requested',
+        severity: 'error',
+        title: 'Hard delete bloqueado',
+        description: `Tentativa de hard delete bloqueada. Motivo: ${blockResult.reason}`,
+        actorType: 'super_admin',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        metadata: { blockReason: blockResult.reason },
+      });
+
       throw new ForbiddenException(`Exclusão bloqueada: ${blockResult.reason}`);
     }
 
-    this.logger.warn(`🗑️ Iniciando hard delete do tenant ${tenant.slug} (${tenantId}) por ${actor.email}`);
+    // 6. Snapshot seguro antes da deleção (sem dados pessoais)
+    const report = await this.generateDeletionReport(tenantId, true);
+    const tenantSnapshot = {
+      id: tenant.id,
+      nome: tenant.nome,
+      slug: tenant.slug,
+      plano: tenant.plano,
+      status: tenant.status,
+      lifecycleType: tenant.lifecycleType,
+      createdAt: tenant.createdAt,
+      scheduledDeletionAt: tenant.scheduledDeletionAt,
+      totalRows: report.totalRows,
+      itemCounts: report.items.reduce((acc, item) => ({ ...acc, [item.table]: item.count }), {} as Record<string, number>),
+    };
 
-    const report = await this.generateDeletionReport(tenantId, false);
-
+    // 7. Audit log PRÉ-DELEÇÃO — obrigatório; se falhar, aborta
     await this.auditService.log({
-      action: AuditAction.TENANT_UPDATED,
+      action: AuditAction.TENANT_HARD_DELETE_REQUESTED,
       entityName: 'Tenant',
       entityId: tenantId,
-      oldData: { status: tenant.status, slug: tenant.slug },
-      newData: { deletedAt: new Date() },
-      description: `HARD DELETE iniciado para tenant ${tenant.slug}. Total de ${report.totalRows} registros a remover.`,
-      reason: 'Hard delete manual via Super Admin — Sprint 5',
+      oldData: tenantSnapshot,
+      description: `Hard delete SOLICITADO para tenant ${tenant.slug}. Total: ${report.totalRows} registros. Motivo: ${safeReason}`,
+      reason: safeReason,
       tenantId,
       actorId: actor.id,
       funcionarioEmail: actor.email,
@@ -150,54 +230,118 @@ export class TenantDeletionService {
       userAgent: actor.userAgent,
     });
 
+    // 8. Timeline pré-delete
     this.timeline.recordEvent({
       tenantId,
-      type: 'tenant_hard_deleted',
+      type: 'tenant_hard_delete_requested',
       severity: 'critical',
-      title: 'Hard delete executado',
-      description: `${report.totalRows} registros removidos pelo super admin ${actor.email}`,
+      title: 'Hard delete solicitado',
+      description: `Hard delete iniciado por ${actor.email}. ${report.totalRows} registros a remover.`,
       actorType: 'super_admin',
       actorId: actor.id,
       actorEmail: actor.email,
-      metadata: { items: report.items, totalRows: report.totalRows },
+      metadata: { totalRows: report.totalRows, reason: safeReason },
     });
 
-    await this.dataSource.transaction(async (manager) => {
-      const tables = [
-        { table: 'itens_pedido', column: 'tenant_id' },
-        { table: 'pedidos', column: 'tenant_id' },
-        { table: 'comandas', column: 'tenant_id' },
-        { table: 'paginas_evento', column: 'tenant_id' },
-        { table: 'eventos', column: 'tenant_id' },
-        { table: 'produtos', column: 'tenant_id' },
-        { table: 'mesas', column: 'tenant_id' },
-        { table: 'ambientes', column: 'tenant_id' },
-        { table: 'clientes', column: 'tenant_id' },
-        { table: 'funcionarios', column: 'tenant_id' },
-        { table: 'empresas', column: 'tenant_id' },
-        { table: 'subscriptions', column: '"tenantId"' },
-        { table: 'payment_transactions', column: '"tenantId"' },
-      ];
+    this.logger.warn(`🔴 Iniciando hard delete do tenant ${tenant.slug} (${tenantId}) por ${actor.email}`);
 
-      for (const { table, column } of tables) {
-        try {
-          await manager.query(
-            `DELETE FROM "${table}" WHERE ${column} = $1`,
-            [tenantId],
-          );
-        } catch (err) {
-          this.logger.warn(`⚠️ Tabela ${table} ignorada durante delete: ${(err as Error).message}`);
+    // 9. Execução da deleção
+    try {
+      await this.dataSource.transaction(async (manager) => {
+        const tables: Array<{ table: string; column: string; indirect?: { via: string; joinColumn: string } }> = [
+          { table: 'retiradas_itens', column: 'item_pedido_id', indirect: { via: 'itens_pedido', joinColumn: 'tenant_id' } },
+          { table: 'itens_pedido', column: 'tenant_id' },
+          { table: 'pedidos', column: 'tenant_id' },
+          { table: 'comanda_agregados', column: 'comanda_id', indirect: { via: 'comandas', joinColumn: 'tenant_id' } },
+          { table: 'avaliacoes', column: 'tenant_id' },
+          { table: 'comandas', column: 'tenant_id' },
+          { table: 'mesas', column: 'ambiente_id', indirect: { via: 'ambientes', joinColumn: 'tenant_id' } },
+          { table: 'produtos', column: 'tenant_id' },
+          { table: 'pontos_entrega', column: 'tenant_id' },
+          { table: 'ambientes', column: 'tenant_id' },
+          { table: 'clientes', column: 'tenant_id' },
+          { table: 'turnos', column: 'tenant_id' },
+          { table: 'funcionarios', column: 'tenant_id' },
+          { table: 'empresas', column: 'tenant_id' },
+          { table: 'subscriptions', column: '"tenantId"' },
+          { table: 'payment_transactions', column: '"tenantId"' },
+          { table: 'tenant_timeline_events', column: '"tenantId"' },
+        ];
+
+        for (const entry of tables) {
+          try {
+            if (entry.indirect) {
+              await manager.query(
+                `DELETE FROM "${entry.table}" WHERE ${entry.column} IN (SELECT id FROM "${entry.indirect.via}" WHERE ${entry.indirect.joinColumn} = $1)`,
+                [tenantId],
+              );
+            } else {
+              await manager.query(
+                `DELETE FROM "${entry.table}" WHERE ${entry.column} = $1`,
+                [tenantId],
+              );
+            }
+          } catch (err) {
+            this.logger.warn(`⚠️ Tabela ${entry.table} ignorada durante delete: ${(err as Error).message}`);
+          }
         }
-      }
 
-      tenant.deletedAt = new Date();
-      tenant.status = TenantStatus.INATIVO;
-      tenant.slug = `__deleted__${tenant.slug}__${Date.now()}`;
-      await manager.save(Tenant, tenant);
+        await manager.delete(Tenant, { id: tenantId });
+      });
+    } catch (err) {
+      const errorMsg = (err as Error).message ?? 'Erro desconhecido';
+      this.logger.error(`❌ Hard delete FALHOU para tenant ${tenant.slug}: ${errorMsg}`);
+
+      // Audit de falha (best-effort)
+      this.auditService.log({
+        action: AuditAction.TENANT_HARD_DELETE_FAILED,
+        entityName: 'Tenant',
+        entityId: tenantId,
+        oldData: tenantSnapshot,
+        description: `Hard delete FALHOU para tenant ${tenant.slug}. Dados podem estar parcialmente removidos.`,
+        reason: safeReason,
+        tenantId,
+        actorId: actor.id,
+        funcionarioEmail: actor.email,
+        ipAddress: actor.ip,
+        userAgent: actor.userAgent,
+      }).catch(() => {});
+
+      throw new Error('Falha durante a exclusão do tenant. Verifique o log de auditoria e o estado do banco.');
+    }
+
+    this.logger.warn(`✅ Hard delete CONCLUÍDO para tenant ${tenant.slug} (${tenantId})`);
+
+    // 10. Audit log PÓS-DELEÇÃO (best-effort)
+    this.auditService.log({
+      action: AuditAction.TENANT_HARD_DELETED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: tenantSnapshot,
+      newData: { deletedAt: new Date(), totalRowsRemoved: report.totalRows },
+      description: `Hard delete CONCLUÍDO para tenant ${tenant.slug}. ${report.totalRows} registros removidos.`,
+      reason: safeReason,
+      tenantId,
+      actorId: actor.id,
+      funcionarioEmail: actor.email,
+      ipAddress: actor.ip,
+      userAgent: actor.userAgent,
+    }).catch(() => {});
+
+    // 11. Timeline pós-delete (best-effort)
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_hard_delete_completed',
+      severity: 'critical',
+      title: 'Hard delete concluído',
+      description: `Tenant removido permanentemente. ${report.totalRows} registros excluídos.`,
+      actorType: 'super_admin',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      metadata: { totalRows: report.totalRows, itemCounts: tenantSnapshot.itemCounts },
     });
 
-    this.logger.warn(`✅ Hard delete concluído para tenant ${tenantId}`);
-    return { ...report, dryRun: false };
+    return { ...report, dryRun: false, blocked: false };
   }
 
   /**

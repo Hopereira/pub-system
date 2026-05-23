@@ -5,6 +5,8 @@ import { useAuth } from '@/context/AuthContext';
 import supportService, {
   SupportTicket,
   SupportTicketDetail,
+  SupportAttachment,
+  TenantSupportNotification,
   CreateTicketPayload,
   TicketCategory,
   TicketPriority,
@@ -13,6 +15,9 @@ import supportService, {
   STATUS_LABELS,
   STATUS_COLORS,
   PRIORITY_COLORS,
+  ATTACHMENT_ALLOWED_MIME_TYPES,
+  ATTACHMENT_MAX_FILE_MB,
+  ATTACHMENT_MAX_FILES,
 } from '@/services/supportService';
 import {
   LifeBuoy,
@@ -27,6 +32,13 @@ import {
   ShieldCheck,
   ShieldAlert,
   ShieldX,
+  Paperclip,
+  X,
+  Download,
+  FileText,
+  Image,
+  Bell,
+  CheckCheck,
 } from 'lucide-react';
 import type { SlaStatus } from '@/services/supportService';
 
@@ -55,6 +67,38 @@ export default function SuportePage() {
   const [comment, setComment] = useState('');
   const [commentLoading, setCommentLoading] = useState(false);
 
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<SupportAttachment[]>([]);
+  const [attachLoading, setAttachLoading] = useState(false);
+
+  const [notifications, setNotifications] = useState<TenantSupportNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifLoading, setNotifLoading] = useState(false);
+
+  const loadNotifications = async () => {
+    setNotifLoading(true);
+    try {
+      const res = await supportService.listNotifications(1, 10);
+      setNotifications(res.data);
+      setUnreadCount(res.unread);
+    } catch {
+      // silently ignore
+    } finally {
+      setNotifLoading(false);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await supportService.markAllNotificationsRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+    } catch {
+      // silently ignore
+    }
+  };
+
   const isPrioritario = (user as any)?.planCode === 'ENTERPRISE';
 
   const loadTickets = async () => {
@@ -72,19 +116,73 @@ export default function SuportePage() {
 
   useEffect(() => {
     loadTickets();
+    loadNotifications();
   }, []);
 
   const openDetail = async (id: string) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await supportService.getTicket(id);
+      const [data, atts] = await Promise.all([
+        supportService.getTicket(id),
+        supportService.listAttachments(id).catch(() => [] as SupportAttachment[]),
+      ]);
       setSelectedTicket(data);
+      setAttachments(atts);
       setView('detail');
+      const related = notifications.filter((n) => !n.isRead && n.supportTicketId === id);
+      if (related.length > 0) {
+        await Promise.all(related.map((n) => supportService.markNotificationRead(n.id).catch(() => {})));
+        setNotifications((prev) => prev.map((n) => n.supportTicketId === id ? { ...n, isRead: true } : n));
+        setUnreadCount((prev) => Math.max(0, prev - related.length));
+      }
     } catch {
       setError('Não foi possível abrir o chamado.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFileError(null);
+    const files = Array.from(e.target.files ?? []);
+    for (const f of files) {
+      if (!ATTACHMENT_ALLOWED_MIME_TYPES.includes(f.type)) {
+        setFileError(`Tipo não permitido: ${f.type}. Use PNG, JPEG, WebP, PDF ou TXT.`);
+        return;
+      }
+      if (f.size > ATTACHMENT_MAX_FILE_MB * 1024 * 1024) {
+        setFileError(`Arquivo "${f.name}" excede ${ATTACHMENT_MAX_FILE_MB}MB.`);
+        return;
+      }
+    }
+    const next = [...pendingFiles, ...files].slice(0, ATTACHMENT_MAX_FILES);
+    setPendingFiles(next);
+    e.target.value = '';
+  };
+
+  const removePending = (idx: number) => setPendingFiles((prev) => prev.filter((_, i) => i !== idx));
+
+  const handleDownload = async (att: SupportAttachment) => {
+    try {
+      const { signedUrl, originalFileName } = await supportService.getAttachmentDownloadUrl(att.ticketId, att.id);
+      const a = document.createElement('a');
+      a.href = signedUrl;
+      a.download = originalFileName;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.click();
+    } catch {
+      // silently ignore
+    }
+  };
+
+  const handleDeleteAttachment = async (att: SupportAttachment) => {
+    try {
+      await supportService.deleteAttachment(att.ticketId, att.id);
+      setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+    } catch {
+      // silently ignore
     }
   };
 
@@ -97,8 +195,12 @@ export default function SuportePage() {
     setFormLoading(true);
     setFormError(null);
     try {
-      await supportService.createTicket(form);
+      const ticket = await supportService.createTicket(form);
+      for (const file of pendingFiles) {
+        await supportService.uploadAttachment(ticket.id, file).catch(() => {});
+      }
       setForm({ title: '', category: 'outro', priority: 'medium' });
+      setPendingFiles([]);
       await loadTickets();
       setView('list');
     } catch (err: any) {
@@ -208,6 +310,58 @@ export default function SuportePage() {
             Reportar problema
           </button>
 
+          {/* Painel de notificações */}
+          {(notifications.length > 0 || notifLoading) && (
+            <div className="bg-white dark:bg-gray-800 rounded-xl border">
+              <div className="p-3 border-b flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bell className="h-4 w-4 text-blue-500" />
+                  <span className="font-medium text-sm">Notificações do suporte</span>
+                  {unreadCount > 0 && (
+                    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-xs font-bold text-white">
+                      {unreadCount}
+                    </span>
+                  )}
+                </div>
+                {unreadCount > 0 && (
+                  <button
+                    onClick={handleMarkAllRead}
+                    className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    Marcar todas como lidas
+                  </button>
+                )}
+              </div>
+              <div className="divide-y">
+                {notifLoading && notifications.length === 0 ? (
+                  <div className="flex justify-center py-4"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>
+                ) : (
+                  notifications.map((n) => (
+                    <button
+                      key={n.id}
+                      onClick={() => n.supportTicketId ? openDetail(n.supportTicketId) : undefined}
+                      className={`w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${
+                        !n.isRead ? 'bg-blue-50 dark:bg-blue-900/10' : ''
+                      }`}
+                    >
+                      <Bell className={`h-4 w-4 mt-0.5 shrink-0 ${
+                        n.severity === 'success' ? 'text-green-500' :
+                        n.severity === 'warning' ? 'text-amber-500' : 'text-blue-500'
+                      }`} />
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-sm ${!n.isRead ? 'font-semibold' : 'font-medium'}`}>{n.title}</p>
+                        {n.message && <p className="text-xs text-gray-500 mt-0.5 truncate">{n.message}</p>}
+                        <p className="text-xs text-gray-400 mt-0.5">{new Date(n.createdAt).toLocaleString('pt-BR')}</p>
+                      </div>
+                      {!n.isRead && <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0 mt-1.5" />}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
           {loading ? (
             <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>
           ) : tickets.length === 0 ? (
@@ -218,11 +372,15 @@ export default function SuportePage() {
             </div>
           ) : (
             <div className="space-y-2">
-              {tickets.map((t) => (
+              {tickets.map((t) => {
+                const hasUnread = notifications.some((n) => !n.isRead && n.supportTicketId === t.id);
+                return (
                 <button
                   key={t.id}
                   onClick={() => openDetail(t.id)}
-                  className="w-full text-left p-4 bg-white dark:bg-gray-800 rounded-xl border hover:shadow-md transition-all"
+                  className={`w-full text-left p-4 bg-white dark:bg-gray-800 rounded-xl border hover:shadow-md transition-all ${
+                    hasUnread ? 'border-blue-400 ring-1 ring-blue-300' : ''
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0">
@@ -237,9 +395,16 @@ export default function SuportePage() {
                   <div className="flex items-center gap-1 mt-2 text-xs text-gray-400">
                     <Clock className="h-3 w-3" />
                     {new Date(t.createdAt).toLocaleDateString('pt-BR')}
+                    {hasUnread && (
+                      <span className="ml-auto flex items-center gap-1 text-blue-600 font-medium">
+                        <Bell className="h-3 w-3" />
+                        Nova resposta
+                      </span>
+                    )}
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -319,6 +484,34 @@ export default function SuportePage() {
                 className="w-full px-3 py-2 border rounded-lg text-sm resize-none"
                 maxLength={5000}
               />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium mb-1 flex items-center gap-1.5">
+                <Paperclip className="h-4 w-4" />
+                Anexar arquivos (opcional, máx. {ATTACHMENT_MAX_FILES})
+              </label>
+              <label className="cursor-pointer inline-flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm text-gray-500 hover:bg-gray-50 transition-colors">
+                <Plus className="h-4 w-4" />
+                Selecionar arquivo
+                <input type="file" className="hidden" accept={ATTACHMENT_ALLOWED_MIME_TYPES.join(',')} multiple onChange={handleFileSelect} />
+              </label>
+              <p className="text-xs text-gray-400 mt-1">PNG, JPEG, WebP, PDF, TXT — máx. {ATTACHMENT_MAX_FILE_MB}MB cada</p>
+              {fileError && (
+                <p className="text-xs text-red-600 mt-1 flex items-center gap-1"><AlertTriangle className="h-3 w-3" />{fileError}</p>
+              )}
+              {pendingFiles.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {pendingFiles.map((f, i) => (
+                    <div key={i} className="flex items-center gap-2 text-xs bg-gray-50 rounded px-2 py-1">
+                      {f.type.startsWith('image/') ? <Image className="h-3.5 w-3.5 text-blue-500" /> : <FileText className="h-3.5 w-3.5 text-gray-500" />}
+                      <span className="truncate flex-1">{f.name}</span>
+                      <span className="text-gray-400">{(f.size / 1024).toFixed(0)}KB</span>
+                      <button type="button" onClick={() => removePending(i)} className="text-gray-400 hover:text-red-500"><X className="h-3.5 w-3.5" /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <p className="text-xs text-gray-400">
@@ -402,6 +595,78 @@ export default function SuportePage() {
               <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed">{selectedTicket.description}</p>
             )}
           </div>
+
+          {/* Attachments */}
+          {attachments.length > 0 && (
+            <div className="bg-white dark:bg-gray-800 rounded-xl border">
+              <div className="p-4 border-b flex items-center gap-2">
+                <Paperclip className="h-4 w-4 text-gray-500" />
+                <span className="font-medium text-sm">Anexos ({attachments.length})</span>
+              </div>
+              <div className="p-4 space-y-2">
+                {attachments.map((att) => (
+                  <div key={att.id} className="flex items-center gap-2 text-sm">
+                    {att.mimeType.startsWith('image/') ? <Image className="h-4 w-4 text-blue-500 shrink-0" /> : <FileText className="h-4 w-4 text-gray-500 shrink-0" />}
+                    <span className="truncate flex-1">{att.originalFileName}</span>
+                    <span className="text-xs text-gray-400">{(att.sizeBytes / 1024).toFixed(0)}KB</span>
+                    <button
+                      onClick={() => handleDownload(att)}
+                      className="p-1 text-blue-600 hover:text-blue-800"
+                      title="Baixar"
+                    >
+                      <Download className="h-4 w-4" />
+                    </button>
+                    {selectedTicket?.status !== 'closed' && selectedTicket?.status !== 'cancelled' && (
+                      <button
+                        onClick={() => handleDeleteAttachment(att)}
+                        className="p-1 text-gray-400 hover:text-red-500"
+                        title="Remover"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Upload anexo em ticket existente */}
+          {selectedTicket?.status !== 'closed' && selectedTicket?.status !== 'cancelled' && attachments.length < ATTACHMENT_MAX_FILES && (
+            <div className="bg-white dark:bg-gray-800 rounded-xl border p-4">
+              <label className="block text-sm font-medium mb-2 flex items-center gap-1.5">
+                <Paperclip className="h-4 w-4" />
+                Adicionar anexo
+              </label>
+              <label className="cursor-pointer inline-flex items-center gap-2 px-3 py-2 border border-dashed rounded-lg text-sm text-gray-500 hover:bg-gray-50 transition-colors">
+                {attachLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                Selecionar arquivo
+                <input
+                  type="file"
+                  className="hidden"
+                  accept={ATTACHMENT_ALLOWED_MIME_TYPES.join(',')}
+                  disabled={attachLoading}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (!ATTACHMENT_ALLOWED_MIME_TYPES.includes(file.type)) return;
+                    if (file.size > ATTACHMENT_MAX_FILE_MB * 1024 * 1024) return;
+                    setAttachLoading(true);
+                    try {
+                      const att = await supportService.uploadAttachment(selectedTicket!.id, file);
+                      setAttachments((prev) => [...prev, att]);
+                    } catch {
+                      // silently ignore
+                    } finally {
+                      setAttachLoading(false);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </label>
+              <p className="text-xs text-gray-400 mt-1">PNG, JPEG, WebP, PDF, TXT — máx. {ATTACHMENT_MAX_FILE_MB}MB</p>
+            </div>
+          )}
 
           {/* Comments */}
           <div className="bg-white dark:bg-gray-800 rounded-xl border">

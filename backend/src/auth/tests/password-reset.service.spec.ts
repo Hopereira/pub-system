@@ -183,21 +183,54 @@ describe('PasswordResetService', () => {
       await expect(service.sendResetEmail('func-1')).rejects.toThrow(NotFoundException);
     });
 
-    it('deve criar token e enviar email', async () => {
+    it('deve criar token e enviar email quando sem cooldown ativo', async () => {
       mockFuncionarioRepo.findOne.mockResolvedValue({
         id: 'func-1',
         email: 'test@test.com',
         nome: 'Admin',
       });
+      mockPasswordResetRepo.findOne.mockResolvedValue(null); // sem reset recente
 
       const result = await service.sendResetEmail('func-1', PasswordResetType.SETUP);
       expect(result.url).toContain('definir-senha?token=');
+      expect(result.throttled).toBeFalsy();
       expect(mockEmailService.sendPasswordResetEmail).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'test@test.com',
           nomeUsuario: 'Admin',
         }),
       );
+    });
+
+    it('não envia e-mail quando cooldown ativo (segunda tentativa dentro do período)', async () => {
+      mockFuncionarioRepo.findOne.mockResolvedValue({
+        id: 'func-1',
+        email: 'test@test.com',
+        nome: 'Admin',
+      });
+      mockPasswordResetRepo.findOne.mockResolvedValue({
+        id: 'recent-reset',
+        funcionarioId: 'func-1',
+        createdAt: new Date(Date.now() - 60 * 1000), // 1 min atrás
+      });
+
+      const result = await service.sendResetEmail('func-1', PasswordResetType.RESET);
+      expect(result.throttled).toBe(true);
+      expect(result.emailSent).toBe(false);
+      expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+
+    it('envia e-mail normalmente após o cooldown expirar', async () => {
+      mockFuncionarioRepo.findOne.mockResolvedValue({
+        id: 'func-1',
+        email: 'test@test.com',
+        nome: 'Admin',
+      });
+      mockPasswordResetRepo.findOne.mockResolvedValue(null); // cooldown já passou
+
+      const result = await service.sendResetEmail('func-1', PasswordResetType.RESET);
+      expect(result.throttled).toBeFalsy();
+      expect(mockEmailService.sendPasswordResetEmail).toHaveBeenCalledTimes(1);
     });
   });
 });

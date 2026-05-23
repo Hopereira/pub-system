@@ -24,6 +24,7 @@ import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity'
     EmailModule,
     TypeOrmModule.forFeature([Tenant, Funcionario]),
   ],
+  // SuperAdminAlertService is provided by SupportModule (exported)
   providers: [BackupCheckJob, SupportSlaCheckJob, TrialLifecycleJob],
   exports: [BackupCheckJob, SupportSlaCheckJob, TrialLifecycleJob],
 })

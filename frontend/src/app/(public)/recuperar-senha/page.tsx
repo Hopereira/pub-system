@@ -9,6 +9,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Loader2, Mail, CheckCircle2, Beer } from 'lucide-react';
 import { recuperarSenha } from '@/services/authService';
 
+const RATE_LIMIT_MESSAGE = 'Muitas tentativas em pouco tempo. Aguarde alguns minutos antes de tentar novamente.';
+
 export default function RecuperarSenhaPage() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
@@ -23,8 +25,12 @@ export default function RecuperarSenhaPage() {
     try {
       await recuperarSenha(email);
       setSuccess(true);
-    } catch {
-      setError('Não foi possível processar sua solicitação. Verifique sua conexão e tente novamente.');
+    } catch (err: any) {
+      if (err?.status === 429 || err?.response?.status === 429) {
+        setError(RATE_LIMIT_MESSAGE);
+      } else {
+        setError('Não foi possível processar sua solicitação. Verifique sua conexão e tente novamente.');
+      }
     } finally {
       setLoading(false);
     }

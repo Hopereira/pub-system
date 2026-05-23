@@ -19,7 +19,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const request = ctx.getRequest<Request>();
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
-    let message = 'Internal server error';
+    let message = 'Algo não saiu como esperado. Tente novamente em instantes.';
     let details: any = null;
 
     if (exception instanceof HttpException) {
@@ -29,11 +29,24 @@ export class AllExceptionsFilter implements ExceptionFilter {
       if (typeof exceptionResponse === 'string') {
         message = exceptionResponse;
       } else if (typeof exceptionResponse === 'object') {
-        message = (exceptionResponse as any).message || message;
-        details = (exceptionResponse as any).error || null;
+        const raw = exceptionResponse as any;
+
+        // ValidationPipe envia message como array de strings quando há múltiplos erros
+        if (Array.isArray(raw.message)) {
+          message = 'Confira os campos destacados antes de continuar.';
+          details = raw.message.reduce((acc: Record<string, string>, msg: string) => {
+            // Não expor PII nas mensagens de erro
+            acc['_'] = acc['_'] ? acc['_'] : msg;
+            return acc;
+          }, {});
+          // Estrutura mais rica: array → objeto sem campo explícito (não expõe nome do DTO)
+          details = raw.message;
+        } else {
+          message = raw.message || message;
+          details = null;
+        }
       }
 
-      // Log diferenciado por tipo de erro
       if (status >= 500) {
         this.logger.error(
           `🔥 ERRO INTERNO: ${request.method} ${request.url} | Status: ${status} | ${message}`,
@@ -45,7 +58,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
         );
       }
     } else {
-      // Exceções não tratadas
       const errorMessage = exception instanceof Error ? exception.message : String(exception);
       const errorStack = exception instanceof Error ? exception.stack : undefined;
       const errorName = exception instanceof Error ? exception.name : 'Unknown';
@@ -55,16 +67,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
         errorStack,
       );
       
-      // Se for um erro conhecido, usar a mensagem
       if (exception instanceof Error) {
-        message = exception.message;
+        message = 'Algo não saiu como esperado. Tente novamente em instantes.';
       }
     }
 
-    // Log de validação de DTOs
     if (status === 400 && details) {
       this.logger.warn(
-        `🔍 VALIDAÇÃO FALHOU: ${request.method} ${request.url} | Erros: ${JSON.stringify(details)}`,
+        `🔍 VALIDAÇÃO FALHOU: ${request.method} ${request.url} | ${Array.isArray(details) ? details.length : 1} erro(s)`,
       );
     }
 

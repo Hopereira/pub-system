@@ -13,6 +13,10 @@ import {
   Building2, MapPin, CreditCard, Check, ArrowRight, ArrowLeft,
   Eye, EyeOff,
 } from 'lucide-react';
+import {
+  formatCnpj, formatPhoneBR, isValidCnpj, isValidPhoneBR, isValidEmail, onlyDigits,
+  PII_MESSAGES,
+} from '@/lib/pii';
 
 const STEPS = [
   { id: 'empresa', label: 'Empresa', icon: Building2 },
@@ -116,7 +120,10 @@ function PrimeiroAcessoForm() {
   });
 
   const handleInputChange = useCallback((field: string, value: string) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    let processed = value;
+    if (field === 'cnpj') processed = formatCnpj(value);
+    if (field === 'telefone') processed = formatPhoneBR(value);
+    setFormData(prev => ({ ...prev, [field]: processed }));
     if (errors[field]) {
       setErrors(prev => ({ ...prev, [field]: '' }));
     }
@@ -157,9 +164,11 @@ function PrimeiroAcessoForm() {
     if (step === 0) {
       if (!formData.nomeEstabelecimento.trim()) newErrors.nomeEstabelecimento = 'Nome do estabelecimento é obrigatório';
       else if (formData.nomeEstabelecimento.trim().length < 3) newErrors.nomeEstabelecimento = 'Mínimo 3 caracteres';
+      if (formData.cnpj && !isValidCnpj(formData.cnpj)) newErrors.cnpj = PII_MESSAGES.cnpj.invalid;
+      if (formData.telefone && !isValidPhoneBR(formData.telefone)) newErrors.telefone = PII_MESSAGES.phone.invalid;
       if (!formData.nome.trim()) newErrors.nome = 'Nome é obrigatório';
-      if (!formData.email.trim()) newErrors.email = 'E-mail é obrigatório';
-      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) newErrors.email = 'E-mail inválido';
+      if (!formData.email.trim()) newErrors.email = PII_MESSAGES.email.required;
+      else if (!isValidEmail(formData.email)) newErrors.email = PII_MESSAGES.email.invalid;
       if (!formData.senha) newErrors.senha = 'Senha é obrigatória';
       else if (formData.senha.length < 6) newErrors.senha = 'Mínimo 6 caracteres';
       if (formData.senha !== formData.confirmarSenha) newErrors.confirmarSenha = 'As senhas não coincidem';
@@ -203,9 +212,9 @@ function PrimeiroAcessoForm() {
           emailAdmin: formData.email,
           senhaAdmin: formData.senha,
           plano: formData.plano,
-          cnpj: formData.cnpj || undefined,
+          cnpj: formData.cnpj ? onlyDigits(formData.cnpj) : undefined,
           razaoSocial: formData.razaoSocial || undefined,
-          telefone: formData.telefone || undefined,
+          telefone: formData.telefone ? onlyDigits(formData.telefone) : undefined,
           cep: formData.cep || undefined,
           rua: formData.rua || undefined,
           numero: formData.numero || undefined,

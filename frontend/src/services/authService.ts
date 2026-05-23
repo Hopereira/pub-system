@@ -115,7 +115,9 @@ export const recuperarSenha = async (email: string): Promise<{ message: string }
   const data = await response.json();
 
   if (!response.ok) {
-    throw new Error(data?.message || 'Erro ao processar solicitação. Tente novamente.');
+    const err = new Error(data?.message || 'Erro ao processar solicitação. Tente novamente.') as any;
+    err.status = response.status;
+    throw err;
   }
 
   return data;

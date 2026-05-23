@@ -31,6 +31,17 @@ export interface FuncionarioAtivo {
   };
 }
 
+export interface TurnoMeStatus {
+  hasActiveTurno: boolean;
+  requiresCheckIn: boolean;
+  reason: 'NO_ACTIVE_TURNO' | 'TURNO_EXPIRED' | null;
+  message: string | null;
+  turnoId: string | null;
+  checkedInAt: string | null;
+  expiresAt: string | null;
+  minutesRemaining: number | null;
+}
+
 export interface EstatisticasTurno {
   totalTurnos: number;
   horasTotais: number; // minutos

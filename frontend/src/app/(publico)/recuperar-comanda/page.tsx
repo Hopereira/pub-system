@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Search, QrCode, AlertCircle, User } from 'lucide-react';
 import { toast } from 'sonner';
+import { getFriendlyErrorMessage } from '@/lib/errors';
 
 type BuscaTipo = 'codigo' | 'cpf';
 
@@ -62,7 +63,7 @@ export default function RecuperarComandaPage() {
 
     } catch (error: any) {
       console.error('Erro ao buscar comanda:', error);
-      toast.error(error.message || 'Erro ao buscar comanda. Tente novamente.');
+      toast.error(getFriendlyErrorMessage(error, 'Não foi possível encontrar a comanda. Verifique o código e tente novamente.'));
       setLoading(false);
     }
   };

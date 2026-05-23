@@ -1,6 +1,6 @@
 # Variáveis de Ambiente — Pub System
 
-**Última atualização:** 2026-04-29  
+**Última atualização:** 2026-05-23 (Fase 12 — inclui vars das Fases 1-11)  
 **Fonte da verdade:** `.env.example`, `backend/src/app.module.ts` (Joi schema), `docker-compose.yml`  
 **Status:** Ativo
 
@@ -141,6 +141,108 @@ Sem GCS configurado, uploads de imagens falham mas o sistema funciona normalment
 **Criação automática:** `TenantProvisioningService` chama `createSubdomain(slug)` após provisionamento.
 
 **Remoção automática:** `SuperAdminService.deleteTenant()` e `hardDeleteTenant()` chamam `deleteSubdomain(slug)` — corrigido em 2026-04-29 (antes o DNS ficava órfão após deleção do tenant).
+
+---
+
+## Backup e Restore Test (Fase 1)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `BACKUP_DIR` | Prod | `/backups` | Diretório de backups. Injetado pelo CI no deploy. |
+| `BACKUP_RESTORE_TEST_ENABLED` | Não | `false` | Habilita teste automático de restauração após backup |
+| `BACKUP_RESTORE_TEST_DATABASE_URL` | Não | — | URL do banco de dados usado nos testes de restauração |
+| `BACKUP_RESTORE_TEST_RETENTION_DAYS` | Não | `7` | Dias de retenção de backups antigos |
+| `BACKUP_RESTORE_TEST_TIMEOUT_SECONDS` | Não | `120` | Timeout do teste de restauração em segundos |
+| `BACKUP_RESTORE_TEST_MAX_BACKUP_SIZE_MB` | Não | `500` | Tamanho máximo permitido do backup em MB |
+
+---
+
+## Hard Delete de Tenant (Fase 2)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `SUPER_ADMIN_HARD_DELETE_ENABLED` | Não | `false` | Habilita exclusão permanente de tenant. **Ativar com cuidado.** Injetado pelo CI. |
+| `NEXT_PUBLIC_HARD_DELETE_ENABLED` | Não | `false` | Exibe botão de exclusão permanente no frontend Super Admin |
+
+---
+
+## Suporte com Anexos (Fase 3)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `SUPPORT_ATTACHMENTS_ENABLED` | Não | `false` | Habilita upload de anexos em tickets de suporte |
+| `SUPPORT_ATTACHMENTS_MAX_FILE_MB` | Não | `5` | Tamanho máximo por arquivo de anexo em MB |
+| `SUPPORT_ATTACHMENTS_MAX_FILES_PER_TICKET` | Não | `3` | Máximo de anexos por ticket |
+| `SUPPORT_ATTACHMENTS_ALLOWED_MIME_TYPES` | Não | `image/*,application/pdf` | MIME types aceitos nos anexos |
+
+---
+
+## Notificação de Suporte ao Tenant (Fase 4)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `SUPPORT_TENANT_EMAIL_NOTIFICATIONS_ENABLED` | Não | `false` | Envia e-mail ao tenant quando seu ticket de suporte recebe resposta |
+
+---
+
+## Rate Limit Reset de Senha (Fase 5)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `PASSWORD_RESET_EMAIL_COOLDOWN_MINUTES` | Não | `15` | Intervalo mínimo em minutos entre pedidos de redefinição de senha pelo mesmo e-mail |
+
+---
+
+## RLS — Row Level Security (Sprint 4 Enterprise)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `RLS_ENABLED` | Não | `false` | Habilita PostgreSQL Row Level Security. Middleware `TenantRlsMiddleware` define `app.current_tenant_id` por requisição |
+
+---
+
+## Monitoramento — Sentry (Sprint 4 Enterprise)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `SENTRY_DSN` | Não | — | DSN do projeto Sentry para rastreamento de erros 5xx |
+| `SENTRY_ENABLED` | Não | `false` | Ativa integração Sentry. Injetado pelo CI em produção. |
+| `SENTRY_ENVIRONMENT` | Não | `development` | Ambiente reportado ao Sentry (`production`, `staging`) |
+| `SENTRY_TRACES_SAMPLE_RATE` | Não | `0.1` | Taxa de amostragem de performance traces (0.0–1.0) |
+| `SENTRY_TEST_ENDPOINT_ENABLED` | Não | `false` | Habilita endpoint `/sentry-test` para verificação manual |
+
+---
+
+## Alertas Automáticos Super Admin (Fase 10)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `SUPER_ADMIN_ALERTS_ENABLED` | Não | `false` | Habilita criação automática de alertas internos para o Super Admin |
+| `SUPER_ADMIN_ALERTS_DEDUP_WINDOW_MINUTES` | Não | `60` | Janela de deduplicação em minutos — evita alertas repetidos do mesmo tipo |
+| `SUPER_ADMIN_ERROR_SPIKE_THRESHOLD` | Não | `10` | Número de erros 5xx para disparar alerta de spike |
+| `SUPER_ADMIN_ERROR_SPIKE_WINDOW_MINUTES` | Não | `5` | Janela de tempo em minutos para contagem de spike de erros |
+
+---
+
+## Testes E2E (Fase 11)
+
+> Estas variáveis são utilizadas **apenas em ambiente local ou staging** para testes E2E com Playwright.
+> **Nunca commitar `.env.e2e`**. Usar `.env.e2e.example` como template.
+
+| Variável | Obrigatória | Descrição |
+|----------|-------------|-----------|
+| `E2E_SUPERADMIN_EMAIL` | E2E | E-mail do Super Admin de teste |
+| `E2E_SUPERADMIN_PASSWORD` | E2E | Senha do Super Admin de teste |
+| `E2E_ADMIN_EMAIL` | E2E | E-mail do Admin tenant de teste |
+| `E2E_ADMIN_PASSWORD` | E2E | Senha do Admin tenant de teste |
+| `E2E_GARCOM_EMAIL` | E2E | E-mail do Garçom de teste |
+| `E2E_GARCOM_PASSWORD` | E2E | Senha do Garçom de teste |
+| `E2E_CAIXA_EMAIL` | E2E | E-mail do Caixa de teste |
+| `E2E_CAIXA_PASSWORD` | E2E | Senha do Caixa de teste |
+| `E2E_COZINHEIRO_EMAIL` | E2E | E-mail do Cozinheiro de teste |
+| `E2E_COZINHEIRO_PASSWORD` | E2E | Senha do Cozinheiro de teste |
+| `E2E_TENANT_SLUG` | E2E | Slug do tenant de teste (ex: `e2e-demo`) |
+| `PLAYWRIGHT_BASE_URL` | E2E | URL base do frontend para Playwright (ex: `http://localhost:3001`) |
 
 ---
 

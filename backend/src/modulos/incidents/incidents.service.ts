@@ -13,6 +13,7 @@ import { CreateIncidentDto } from './dto/create-incident.dto';
 import { UpdateIncidentDto } from './dto/update-incident.dto';
 import { CreateIncidentEventDto } from './dto/create-incident-event.dto';
 import { ListIncidentsQueryDto } from './dto/list-incidents-query.dto';
+import { PublishIncidentDto } from './dto/publish-incident.dto';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 import { TenantTimelineService } from '../tenant-timeline/tenant-timeline.service';
@@ -513,6 +514,166 @@ export class IncidentsService {
     }
   }
 
+  // ─── Publish / Unpublish ──────────────────────────────────────────────────
+
+  async publishIncident(
+    id: string,
+    dto: PublishIncidentDto,
+    actor: { id?: string; email?: string },
+  ): Promise<Incident> {
+    const incident = await this.findById(id);
+
+    if (dto.isPublic && (!dto.publicTitle?.trim() || !dto.publicMessage?.trim())) {
+      throw new BadRequestException(
+        'Para publicar um incidente, título público e mensagem pública são obrigatórios.',
+      );
+    }
+
+    const wasPublic = incident.isPublic;
+    incident.isPublic = dto.isPublic;
+
+    if (dto.isPublic) {
+      incident.publicTitle = dto.publicTitle?.substring(0, 255) ?? null;
+      incident.publicMessage = dto.publicMessage?.substring(0, 2000) ?? null;
+      incident.publicStatus = dto.publicStatus ?? null;
+      if (!incident.publicStartedAt) incident.publicStartedAt = new Date();
+      incident.publishedAt = new Date();
+      incident.publishedByEmail = actor.email ?? null;
+    } else {
+      incident.publicResolvedAt = incident.publicResolvedAt ?? new Date();
+    }
+
+    const saved = await this.incidentRepo.save(incident);
+
+    const auditAction = dto.isPublic
+      ? wasPublic ? AuditAction.INCIDENT_PUBLIC_UPDATED : AuditAction.INCIDENT_PUBLISHED
+      : AuditAction.INCIDENT_UNPUBLISHED;
+
+    const eventType = dto.isPublic
+      ? wasPublic ? 'public_updated' : 'published'
+      : 'unpublished';
+    const eventMsg = dto.isPublic
+      ? wasPublic
+        ? `Mensagem pública atualizada`
+        : `Incidente publicado na status page`
+      : `Incidente removido da status page`;
+
+    await this.addEventInternal(saved.id, eventType, eventMsg, actor);
+
+    try {
+      await this.auditService.log({
+        action: auditAction,
+        entityName: 'Incident',
+        entityId: saved.id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: 'warning',
+        source: 'incidents',
+        description: eventMsg,
+        newData: {
+          isPublic: saved.isPublic,
+          publicStatus: saved.publicStatus,
+          publicTitle: saved.publicTitle,
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for ${auditAction}: ${e.message}`);
+    }
+
+    return saved;
+  }
+
+  // ─── Public Status (sem autenticação) ─────────────────────────────────────
+
+  async getPublicStatus(): Promise<PublicStatusResponse> {
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const activeStatuses: IncidentStatus[] = ['open', 'investigating', 'identified', 'monitoring'];
+
+    const [activePublic, recentResolved] = await Promise.all([
+      this.incidentRepo.find({
+        where: activeStatuses.map((s) => ({ isPublic: true, status: s })),
+        order: { detectedAt: 'DESC' },
+      }),
+      this.incidentRepo.find({
+        where: [
+          { isPublic: true, status: 'resolved' as IncidentStatus },
+          { isPublic: true, status: 'closed' as IncidentStatus },
+        ],
+        order: { resolvedAt: 'DESC' },
+        take: 10,
+      }),
+    ]);
+
+    const recentResolvedFiltered = recentResolved.filter(
+      (i) => i.resolvedAt && i.resolvedAt >= thirtyDaysAgo,
+    );
+
+    const overallStatus = this.calculatePublicOverallStatus(activePublic);
+
+    const MESSAGE_MAP: Record<string, string> = {
+      operational: 'Todos os sistemas estão operando normalmente.',
+      degraded: 'Algumas funcionalidades podem estar instáveis. Nossa equipe já está acompanhando.',
+      partial_outage: 'Identificamos uma instabilidade parcial e estamos trabalhando na correção.',
+      major_outage: 'Identificamos uma instabilidade significativa e estamos trabalhando na correção.',
+    };
+
+    const components = this.buildPublicComponents(activePublic);
+
+    return {
+      overallStatus,
+      message: MESSAGE_MAP[overallStatus] ?? MESSAGE_MAP['operational'],
+      lastUpdatedAt: new Date().toISOString(),
+      components,
+      activeIncidents: activePublic.map((i) => this.sanitizeForPublic(i)),
+      recentIncidents: recentResolvedFiltered.map((i) => this.sanitizeForPublic(i)),
+    };
+  }
+
+  private calculatePublicOverallStatus(active: Incident[]): PublicOverallStatus {
+    if (!active.length) return 'operational';
+    const severities = active.map((i) => i.severity);
+    if (severities.includes('critical')) return 'major_outage';
+    if (severities.includes('high')) return 'partial_outage';
+    if (severities.includes('medium')) return 'degraded';
+    return 'degraded';
+  }
+
+  private buildPublicComponents(active: Incident[]): PublicComponent[] {
+    const COMPONENT_DEFS: { key: string; name: string; services: string[] }[] = [
+      { key: 'web', name: 'Aplicação Web', services: ['frontend'] },
+      { key: 'api', name: 'API', services: ['api'] },
+      { key: 'database', name: 'Banco de Dados', services: ['database'] },
+      { key: 'auth', name: 'Login e Autenticação', services: ['security'] },
+      { key: 'orders', name: 'Pedidos e Comandas', services: ['websocket', 'api'] },
+      { key: 'support', name: 'Suporte', services: ['support'] },
+      { key: 'backup', name: 'Backups', services: ['backup'] },
+    ];
+
+    return COMPONENT_DEFS.map((def) => {
+      const affectedIncident = active.find((i) => def.services.includes(i.service));
+      let status: PublicComponentStatus = 'operational';
+      if (affectedIncident) {
+        if (affectedIncident.severity === 'critical') status = 'major_outage';
+        else if (affectedIncident.severity === 'high') status = 'partial_outage';
+        else status = 'degraded';
+      }
+      return { key: def.key, name: def.name, status };
+    });
+  }
+
+  private sanitizeForPublic(incident: Incident): PublicIncidentItem {
+    return {
+      id: incident.id,
+      publicTitle: incident.publicTitle ?? incident.title.substring(0, 80),
+      publicMessage: incident.publicMessage ?? null,
+      publicStatus: incident.publicStatus ?? null,
+      severity: incident.severity,
+      service: incident.service,
+      publicStartedAt: incident.publicStartedAt?.toISOString() ?? incident.detectedAt.toISOString(),
+      publicResolvedAt: incident.publicResolvedAt?.toISOString() ?? incident.resolvedAt?.toISOString() ?? null,
+    };
+  }
+
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
   private async addEventInternal(
@@ -591,4 +752,33 @@ export interface PlatformHealth {
   openIncidents: number;
   criticalClientErrorsLastHour: number;
   criticalTicketsOpen: number;
+}
+
+export type PublicOverallStatus = 'operational' | 'degraded' | 'partial_outage' | 'major_outage';
+export type PublicComponentStatus = 'operational' | 'degraded' | 'partial_outage' | 'major_outage';
+
+export interface PublicComponent {
+  key: string;
+  name: string;
+  status: PublicComponentStatus;
+}
+
+export interface PublicIncidentItem {
+  id: string;
+  publicTitle: string;
+  publicMessage: string | null;
+  publicStatus: string | null;
+  severity: string;
+  service: string;
+  publicStartedAt: string;
+  publicResolvedAt: string | null;
+}
+
+export interface PublicStatusResponse {
+  overallStatus: PublicOverallStatus;
+  message: string;
+  lastUpdatedAt: string;
+  components: PublicComponent[];
+  activeIncidents: PublicIncidentItem[];
+  recentIncidents: PublicIncidentItem[];
 }

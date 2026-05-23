@@ -48,6 +48,7 @@ export default function TenantsPage() {
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [deletionModal, setDeletionModal] = useState<{ tenant: TenantSummary; report: DeletionReport | null } | null>(null);
   const [deletionConfirmToken, setDeletionConfirmToken] = useState('');
+  const [deletionConfirmText, setDeletionConfirmText] = useState('');
   const [deletionReason, setDeletionReason] = useState('');
   const [deletionLoading, setDeletionLoading] = useState(false);
 
@@ -195,6 +196,7 @@ export default function TenantsPage() {
   // Abrir modal de exclusão (gera dry-run report)
   const handleOpenDeletionModal = async (tenant: TenantSummary) => {
     setDeletionConfirmToken('');
+    setDeletionConfirmText('');
     setDeletionReason('');
     setDeletionModal({ tenant, report: null });
     try {
@@ -214,6 +216,10 @@ export default function TenantsPage() {
       alert(`Token incorreto. Digite exatamente: ${tenant.slug}`);
       return;
     }
+    if (deletionConfirmText !== 'EXCLUIR DEFINITIVAMENTE') {
+      alert('Digite exatamente: EXCLUIR DEFINITIVAMENTE');
+      return;
+    }
     if (deletionReason.trim().length < 10) {
       alert('Motivo obrigatório (mínimo 10 caracteres)');
       return;
@@ -222,7 +228,7 @@ export default function TenantsPage() {
 
     try {
       setDeletionLoading(true);
-      await superAdminService.hardDeleteTenant(tenant.id, deletionConfirmToken, deletionReason.trim());
+      await superAdminService.hardDeleteTenant(tenant.id, deletionConfirmToken, deletionConfirmText, deletionReason.trim());
       setDeletionModal(null);
       await loadTenants();
       alert(`Tenant "${tenant.nome}" excluído permanentemente.`);
@@ -669,6 +675,19 @@ export default function TenantsPage() {
 
                       <div>
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                          Digite exatamente: <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded text-red-600">EXCLUIR DEFINITIVAMENTE</code>
+                        </label>
+                        <input
+                          type="text"
+                          value={deletionConfirmText}
+                          onChange={e => setDeletionConfirmText(e.target.value)}
+                          placeholder="EXCLUIR DEFINITIVAMENTE"
+                          className="w-full px-3 py-2 border border-red-300 rounded-lg text-sm font-mono focus:ring-red-500 focus:border-red-500 dark:bg-gray-700 dark:border-red-700 dark:text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                           Motivo da exclusão (mín. 10 caracteres)
                         </label>
                         <textarea
@@ -696,7 +715,7 @@ export default function TenantsPage() {
               {deletionModal.report && !deletionModal.report.blocked && (
                 <button
                   onClick={handleHardDelete}
-                  disabled={deletionLoading || deletionConfirmToken !== deletionModal.tenant.slug || deletionReason.trim().length < 10}
+                  disabled={deletionLoading || deletionConfirmToken !== deletionModal.tenant.slug || deletionConfirmText !== 'EXCLUIR DEFINITIVAMENTE' || deletionReason.trim().length < 10}
                   className="px-4 py-2 text-sm rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   {deletionLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}

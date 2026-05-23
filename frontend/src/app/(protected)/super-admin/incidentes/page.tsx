@@ -4,12 +4,12 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   AlertTriangle, CheckCircle, XCircle, Clock, RefreshCw, Plus, ChevronDown, ChevronUp,
   Activity, Shield, Database, Zap, Mail, HardDrive, CreditCard, Cloud, Server,
-  Wifi, Lock, Users, HelpCircle, Filter, Search, X, Eye,
+  Wifi, Lock, Users, HelpCircle, Filter, Search, X, Eye, Globe, EyeOff,
 } from 'lucide-react';
 import superAdminIncidentService, {
   IncidentItem, IncidentFilters, PlatformHealth, IncidentStatus, IncidentSeverity, IncidentService,
   INCIDENT_STATUS_CONFIG, INCIDENT_SEVERITY_CONFIG, INCIDENT_SERVICE_LABELS, PLATFORM_HEALTH_STATUS_CONFIG,
-  CreateIncidentData,
+  CreateIncidentData, PublicIncidentStatus,
 } from '@/services/superAdminIncidentService';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -81,6 +81,10 @@ export default function IncidentesPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionReason, setActionReason] = useState('');
   const [showReasonModal, setShowReasonModal] = useState<{ type: 'resolve' | 'close'; incidentId: string } | null>(null);
+
+  const [publishForm, setPublishForm] = useState<{ publicTitle: string; publicMessage: string; publicStatus: PublicIncidentStatus | '' }>({ publicTitle: '', publicMessage: '', publicStatus: '' });
+  const [publishLoading, setPublishLoading] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   const loadHealth = useCallback(async () => {
     try {
@@ -156,6 +160,29 @@ export default function IncidentesPage() {
       // silent
     } finally {
       setEventLoading(false);
+    }
+  };
+
+  const handlePublish = async (isPublic: boolean) => {
+    if (!selected) return;
+    setPublishLoading(true);
+    setPublishError(null);
+    try {
+      const updated = await superAdminIncidentService.publishIncident(selected.id, {
+        isPublic,
+        publicTitle: publishForm.publicTitle || undefined,
+        publicMessage: publishForm.publicMessage || undefined,
+        publicStatus: (publishForm.publicStatus as PublicIncidentStatus) || undefined,
+      });
+      setSelected(updated);
+      if (isPublic) {
+        setPublishForm({ publicTitle: '', publicMessage: '', publicStatus: '' });
+      }
+      await loadIncidents(page);
+    } catch (e: any) {
+      setPublishError(e?.response?.data?.message || 'Erro ao publicar incidente');
+    } finally {
+      setPublishLoading(false);
     }
   };
 
@@ -458,6 +485,96 @@ export default function IncidentesPage() {
                   {eventLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : 'Enviar'}
                 </button>
               </div>
+            </div>
+
+            {/* Publicação na Status Page */}
+            <div className="p-5 border-b dark:border-gray-700 space-y-3">
+              <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                <Globe className="h-3.5 w-3.5" />
+                Publicar na Status Page
+              </p>
+              {(selected as any).isPublic ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 px-3 py-2 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800 rounded-lg">
+                    <Globe className="h-4 w-4 text-green-600" />
+                    <span className="text-sm text-green-700 dark:text-green-400 font-medium">Incidente visível publicamente</span>
+                  </div>
+                  <p className="text-xs text-gray-500">Título público: <span className="font-medium">{(selected as any).publicTitle ?? '—'}</span></p>
+                  <p className="text-xs text-gray-500">Status público: <span className="font-medium">{(selected as any).publicStatus ?? '—'}</span></p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Atualizar título público..."
+                      value={publishForm.publicTitle}
+                      onChange={(e) => setPublishForm({ ...publishForm, publicTitle: e.target.value })}
+                      className="flex-1 px-3 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                    />
+                    <select
+                      value={publishForm.publicStatus}
+                      onChange={(e) => setPublishForm({ ...publishForm, publicStatus: e.target.value as PublicIncidentStatus | '' })}
+                      className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                    >
+                      <option value="">Status público</option>
+                      <option value="investigating">Investigando</option>
+                      <option value="identified">Causa identificada</option>
+                      <option value="monitoring">Monitorando</option>
+                      <option value="resolved">Resolvido</option>
+                    </select>
+                  </div>
+                  <textarea
+                    placeholder="Atualizar mensagem pública amigável..."
+                    value={publishForm.publicMessage}
+                    onChange={(e) => setPublishForm({ ...publishForm, publicMessage: e.target.value })}
+                    rows={2}
+                    className="w-full px-3 py-1.5 border rounded-lg text-xs resize-none dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <p className="text-xs text-yellow-600 dark:text-yellow-400">⚠️ Este texto será visível para clientes na página pública. Não inclua dados internos, e-mails ou informações técnicas.</p>
+                  {publishError && <p className="text-xs text-red-500">{publishError}</p>}
+                  <div className="flex gap-2">
+                    <button onClick={() => handlePublish(true)} disabled={publishLoading || !publishForm.publicTitle.trim() || !publishForm.publicMessage.trim()} className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs disabled:opacity-50">
+                      {publishLoading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5" />}
+                      Atualizar mensagem pública
+                    </button>
+                    <button onClick={() => handlePublish(false)} disabled={publishLoading} className="flex items-center gap-1 px-3 py-1.5 border rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-700 text-red-600 border-red-300">
+                      <EyeOff className="h-3.5 w-3.5" /> Despublicar
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    placeholder="Título público amigável *"
+                    value={publishForm.publicTitle}
+                    onChange={(e) => setPublishForm({ ...publishForm, publicTitle: e.target.value })}
+                    className="w-full px-3 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <textarea
+                    placeholder="Mensagem pública amigável * — ex: Identificamos uma instabilidade e estamos trabalhando na correção."
+                    value={publishForm.publicMessage}
+                    onChange={(e) => setPublishForm({ ...publishForm, publicMessage: e.target.value })}
+                    rows={2}
+                    className="w-full px-3 py-1.5 border rounded-lg text-xs resize-none dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <select
+                    value={publishForm.publicStatus}
+                    onChange={(e) => setPublishForm({ ...publishForm, publicStatus: e.target.value as PublicIncidentStatus | '' })}
+                    className="w-full px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+                  >
+                    <option value="">Status público (opcional)</option>
+                    <option value="investigating">Investigando</option>
+                    <option value="identified">Causa identificada</option>
+                    <option value="monitoring">Monitorando</option>
+                    <option value="resolved">Resolvido</option>
+                  </select>
+                  <p className="text-xs text-yellow-600 dark:text-yellow-400">⚠️ Este texto será visível para clientes na página pública. Não inclua dados internos, e-mails ou informações técnicas.</p>
+                  {publishError && <p className="text-xs text-red-500">{publishError}</p>}
+                  <button onClick={() => handlePublish(true)} disabled={publishLoading || !publishForm.publicTitle.trim() || !publishForm.publicMessage.trim()} className="flex items-center gap-1 px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs disabled:opacity-50">
+                    {publishLoading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5" />}
+                    Publicar na status page
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Actions */}

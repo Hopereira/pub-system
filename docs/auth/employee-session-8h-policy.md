@@ -1,11 +1,27 @@
 # Política de Sessão Operacional — 8 Horas
 
+> ⚠️ **DOCUMENTAÇÃO ATUALIZADA em 2026-05-23 (Fase 9/11)**
+> O comportamento anterior (logout após 8h) foi **corrigido**. Ver seção "Comportamento Correto".
+
 ## 1. Resumo Executivo
 
-Funcionários operacionais (CAIXA, GARCOM, COZINHEIRO, COZINHA, BARTENDER) têm sessão
-de sistema limitada a **8 horas** a partir do horário do check-in do turno.
-Após esse período, qualquer operação nos endpoints protegidos é bloqueada e o usuário
-é redirecionado para o login.
+Funcionários operacionais (CAIXA, GARCOM, COZINHEIRO, COZINHA, BARTENDER) têm **turno de trabalho**
+limitado a **8 horas** a partir do check-in.
+Após esse período, o **turno é encerrado automaticamente** (`checkOut` preenchido, `ativo=false`).
+
+**O funcionário permanece logado no sistema.** Apenas o turno de trabalho é encerrado.
+Para voltar a trabalhar, basta fazer um novo check-in.
+
+### ❌ Comportamento Antigo (INCORRETO — corrigido em 2026-05-16)
+- Após 8h de check-in → HTTP 401 `SESSION_EXPIRED_OPERATIONAL`
+- Frontend ao receber 401 → logout forçado do sistema
+- **Bug real identificado:** GARCOM do `pub-demo` com turno aberto há 6 dias causava logout imediato após login
+
+### ✅ Comportamento Correto (ATUAL)
+- Após 8h de check-in → `EmployeeSessionGuard` encerra o turno no banco e retorna `true` (permite a requisição continuar)
+- Funcionário continua logado
+- Para fazer novo pedido → fazer check-in de novo turno
+- Sem logout, sem 401, sem interrupção da sessão HTTP
 
 ## 2. Escopo
 
@@ -35,24 +51,26 @@ Aplicado nos controllers:
 - `GET|PATCH /comandas` e sub-endpoints (GARCOM, CAIXA)
 - `POST|GET /caixa/*` (CAIXA)
 
-**Lógica:**
+**Lógica atual (pós-Fase 9):**
 1. Cargo não é operacional → passa
 2. Sem turno ativo (checkOut IS NULL, ativo=true) → passa
-3. `now > checkIn + 8h` → HTTP 401 com `code: SESSION_EXPIRED_OPERATIONAL`
+3. `now > checkIn + 8h` → **checkout automático** (`checkOut=now`, `ativo=false`) → retorna `true` (permite requisição)
 4. Caso contrário → passa
+
+> O guard **nunca** lança 401 por turno expirado. Apenas encerra o turno silenciosamente.
 
 ### 4.2 Backend — RefreshTokenService
 
-Antes de gerar novo access token no `POST /auth/refresh`:
-1. Se cargo operacional E turno ativo expirado → bloqueia com mesmo código 401
-2. Impede que um refresh token válido de 7 dias contorne o limite de 8h
+O bloqueio de refresh por sessão expirada foi **removido** (Fase 9).
+O refresh token continua funcionando normalmente para todos os cargos.
+O limite de 8h é do **turno** (entidade `TurnoFuncionario`), não da sessão HTTP.
 
 ### 4.3 Frontend — Interceptor `api.ts`
 
-Na resposta 401 com `code === 'SESSION_EXPIRED_OPERATIONAL'`:
-1. Remove `access_token` do sessionStorage
-2. Salva mensagem em `session_expired_message` no sessionStorage
-3. Redireciona para `/login`
+O tratamento de `SESSION_EXPIRED_OPERATIONAL` foi **removido** (Fase 9).
+O interceptor não força logout ao receber 401 genérico relacionado a turno.
+
+O campo `session_expired_message` ainda existe no sessionStorage mas é usado apenas para mensagens explícitas de logout, não para expiração de turno.
 
 ### 4.4 Frontend — Página de Login
 
@@ -74,10 +92,10 @@ Funcionário logado (GARCOM, 8h15min de turno)
   → faz request para POST /pedidos
   → JwtAuthGuard ✅ (JWT ainda válido, renova cada 1h)
   → RolesGuard ✅
-  → EmployeeSessionGuard ❌ → 401 SESSION_EXPIRED_OPERATIONAL
-  → Frontend intercepta → limpa token → salva mensagem
-  → Redireciona para /login
-  → Tela de login exibe: "Sua sessão de trabalho expirou após 8 horas. Faça login novamente."
+  → EmployeeSessionGuard ✅ → turno encerrado (checkOut=now, ativo=false) → retorna true
+  → Pedido processado normalmente
+  → Funcionário continua logado — apenas o turno foi encerrado
+  → Para fazer novo pedido no dia seguinte → fazer check-in de novo turno
 ```
 
 ## 6. Reinício de Sessão

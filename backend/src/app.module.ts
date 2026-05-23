@@ -50,6 +50,7 @@ import { TenantTimelineModule } from './modulos/tenant-timeline/tenant-timeline.
 import { IncidentsModule } from './modulos/incidents/incidents.module';
 import { BackupMonitorModule } from './modulos/backup-monitor/backup-monitor.module';
 import { SentryTestModule } from './modulos/sentry-test/sentry-test.module';
+import { CommercialLeadModule } from './modulos/commercial-lead/commercial-lead.module';
 
 @Module({
   imports: [
@@ -263,6 +264,7 @@ import { SentryTestModule } from './modulos/sentry-test/sentry-test.module';
     TenantTimelineModule, // 📅 Timeline operacional por tenant
     IncidentsModule, // 🚨 Painel de Incidentes e Alertas 24/7
     BackupMonitorModule, // 💾 Backup com Validação Operacional
+    CommercialLeadModule, // 📋 Leads comerciais — captura e gestão de conversão
     SentryTestModule, // 🧪 Teste Sentry backend (remover após validação)
   ],
   controllers: [],

@@ -5,6 +5,7 @@ import {
   CheckOutDto,
   FuncionarioAtivo,
   EstatisticasTurno,
+  TurnoMeStatus,
 } from '@/types/turno';
 
 export const turnoService = {
@@ -76,6 +77,16 @@ export const turnoService = {
     } catch {
       return false;
     }
+  },
+
+  /**
+   * Busca status operacional do próprio funcionário autenticado.
+   * Usado para polling de revalidação de turno no frontend.
+   * Endpoint: GET /turnos/me/status
+   */
+  async getMeuStatus(): Promise<TurnoMeStatus> {
+    const response = await api.get('/turnos/me/status');
+    return response.data;
   },
 
   /**

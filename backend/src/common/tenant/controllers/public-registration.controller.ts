@@ -23,6 +23,8 @@ import {
   IsBoolean,
   IsISO8601,
 } from 'class-validator';
+import { IsCnpj, IsBrazilianPhone } from '../../../common/validators/pii.decorators';
+import { CommercialLeadService } from '../../../modulos/commercial-lead/commercial-lead.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { TenantProvisioningService } from '../services/tenant-provisioning.service';
@@ -59,10 +61,12 @@ export class PublicRegistrationDto {
 
   @IsString()
   @IsOptional()
+  @IsBrazilianPhone({ message: 'Informe um celular com DDD para contato (ex: 11987654321).' })
   telefone?: string;
 
   @IsString()
   @IsOptional()
+  @IsCnpj({ message: 'O CNPJ informado não parece estar correto. Confira os números e tente novamente.' })
   cnpj?: string;
 
   @IsEnum(TenantPlano)
@@ -131,6 +135,15 @@ export class PublicRegistrationDto {
   @IsString()
   @IsOptional()
   cookieConsentVersion?: string;
+
+  // Campos comerciais para captura de lead
+  @IsString()
+  @IsOptional()
+  source?: string;
+
+  @IsString()
+  @IsOptional()
+  campaign?: string;
 }
 
 /**
@@ -149,6 +162,7 @@ export class PublicRegistrationController {
     private readonly provisioningService: TenantProvisioningService,
     private readonly legalService: LegalService,
     private readonly configService: ConfigService,
+    private readonly leadService: CommercialLeadService,
     @InjectRepository(Tenant)
     private readonly tenantRepository: Repository<Tenant>,
   ) {}
@@ -262,6 +276,26 @@ export class PublicRegistrationController {
     });
 
     this.logger.log(`✅ Pub registrado com sucesso: ${slug}`);
+
+    // Criar lead comercial (pós-commit, não bloqueia cadastro)
+    try {
+      await this.leadService.createFromProvisioning({
+        tenantId: result.tenant.id,
+        responsibleName: dto.nomeAdmin,
+        businessName: dto.nomeEstabelecimento,
+        email: dto.emailAdmin,
+        phone: dto.telefone ?? '',
+        document: dto.cnpj,
+        city: dto.cidade,
+        state: dto.estado,
+        planInterest: dto.plano,
+        source: dto.source,
+        lgpdConsent: !!(dto.acceptedTerms || dto.acceptedPrivacy),
+        lgpdConsentVersion: dto.acceptedTermsVersion ?? dto.acceptedPrivacyVersion,
+      });
+    } catch (leadError: any) {
+      this.logger.warn(`⚠️ Falha ao criar lead comercial (não bloqueia): ${leadError.message}`);
+    }
 
     // Persistir aceites jurídicos (pós-commit, não bloqueia cadastro)
     if (dto.acceptedTerms) {

@@ -5,8 +5,8 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  Length,
 } from 'class-validator';
+import { IsCpf, IsBrazilianPhone } from '../../../common/validators/pii.decorators';
 
 export class CreateClienteDto {
   @ApiProperty({
@@ -14,7 +14,7 @@ export class CreateClienteDto {
     example: 'João da Silva',
   })
   @IsString()
-  @IsNotEmpty({ message: 'O nome não pode ser vazio.' }) // ✅ CORREÇÃO: Nome agora é obrigatório
+  @IsNotEmpty({ message: 'O nome não pode ser vazio.' })
   nome: string;
 
   @ApiProperty({
@@ -22,7 +22,8 @@ export class CreateClienteDto {
     example: '12345678901',
   })
   @IsString()
-  @Length(11, 11, { message: 'O CPF deve ter 11 dígitos.' })
+  @IsNotEmpty({ message: 'Informe o CPF para continuar.' })
+  @IsCpf({ message: 'O CPF informado não parece estar correto. Confira os números e tente novamente.' })
   cpf: string;
 
   @ApiProperty({
@@ -30,7 +31,7 @@ export class CreateClienteDto {
     example: 'joao.silva@email.com',
     required: false,
   })
-  @IsEmail()
+  @IsEmail({}, { message: 'O e-mail informado não parece estar correto. Confira e tente novamente.' })
   @IsOptional()
   email?: string;
 
@@ -41,5 +42,6 @@ export class CreateClienteDto {
   })
   @IsString()
   @IsOptional()
+  @IsBrazilianPhone({ message: 'O celular informado não parece estar correto. Use um número com DDD (ex: 21999998888).' })
   celular?: string;
 }

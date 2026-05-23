@@ -5,6 +5,7 @@ import { SentryService } from '../common/monitoring/sentry.service';
 import { BackupMonitorService } from '../modulos/backup-monitor/backup-monitor.service';
 import { BackupRestoreTestService, BackupRestoreTestStatus } from '../modulos/backup-monitor/backup-restore-test.service';
 import { IncidentsService } from '../modulos/incidents/incidents.service';
+import { SuperAdminAlertService, SuperAdminAlertType } from '../modulos/support/super-admin-alert.service';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -13,12 +14,16 @@ export class BackupCheckJob {
   private readonly backupDir: string;
   private readonly maxAgeHours: number;
 
+  private lastBackupStatus: string | null = null;
+  private lastRestoreStatus: BackupRestoreTestStatus | null = null;
+
   constructor(
     private readonly logger: LoggerService,
     @Optional() private readonly backupMonitorService?: BackupMonitorService,
     @Optional() private readonly restoreTestService?: BackupRestoreTestService,
     @Optional() private readonly incidentsService?: IncidentsService,
     @Optional() private readonly sentryService?: SentryService,
+    @Optional() private readonly alertService?: SuperAdminAlertService,
   ) {
     this.backupDir = process.env.BACKUP_DIR || path.join(__dirname, '../../..', 'backups');
     this.maxAgeHours = parseInt(process.env.BACKUP_MAX_AGE_HOURS || '24', 10);
@@ -41,6 +46,26 @@ export class BackupCheckJob {
             'BackupCheckJob',
           );
           await this.maybeCreateIncident(status);
+          await this.alertService?.alert({
+            type: SuperAdminAlertType.BACKUP_FAILED,
+            severity: status.status === 'warning' ? 'warning' : 'critical',
+            title: 'Falha no backup detectada',
+            message: `O monitor de backup identificou uma falha. Verifique a página de backups. Detalhes: ${status.warnings.slice(0, 2).join('; ')}`,
+            source: 'backup_monitor',
+          });
+          this.lastBackupStatus = status.status;
+        } else if (status.status === 'ok' && this.lastBackupStatus && this.lastBackupStatus !== 'ok') {
+          await this.alertService?.alert({
+            type: SuperAdminAlertType.BACKUP_RECOVERED,
+            severity: 'info',
+            title: 'Backup voltou ao normal',
+            message: 'O monitor de backup voltou a registrar validação bem-sucedida.',
+            source: 'backup_monitor',
+            dedupWindowMinutes: 720,
+          });
+          this.lastBackupStatus = 'ok';
+        } else {
+          this.lastBackupStatus = status.status;
         }
         return;
       }
@@ -144,6 +169,29 @@ export class BackupCheckJob {
     try {
       const result = await this.restoreTestService.runRestoreTest('scheduled');
       this.logger.log(`Restore test concluído: ${result.status} (${result.durationMs}ms)`, 'BackupCheckJob');
+
+      if (result.status === BackupRestoreTestStatus.FAILED) {
+        await this.alertService?.alert({
+          type: SuperAdminAlertType.RESTORE_TEST_FAILED,
+          severity: 'critical',
+          title: 'Teste de restauração de backup falhou',
+          message: 'O backup foi encontrado, mas não passou no teste automático de restauração. Intervenção manual pode ser necessária.',
+          source: 'backup_restore_test',
+        });
+        this.lastRestoreStatus = BackupRestoreTestStatus.FAILED;
+      } else if (result.status === BackupRestoreTestStatus.PASSED) {
+        if (this.lastRestoreStatus === BackupRestoreTestStatus.FAILED) {
+          await this.alertService?.alert({
+            type: SuperAdminAlertType.RESTORE_TEST_RECOVERED,
+            severity: 'info',
+            title: 'Teste de restauração voltou a passar',
+            message: 'O backup foi encontrado e passou no teste automático de restauração com sucesso.',
+            source: 'backup_restore_test',
+            dedupWindowMinutes: 720,
+          });
+        }
+        this.lastRestoreStatus = BackupRestoreTestStatus.PASSED;
+      }
 
       if (result.status === BackupRestoreTestStatus.FAILED && this.incidentsService) {
         await this.incidentsService.autoCreateOrUpdate({

@@ -16,6 +16,7 @@ import { CreateIncidentDto } from './dto/create-incident.dto';
 import { UpdateIncidentDto } from './dto/update-incident.dto';
 import { CreateIncidentEventDto } from './dto/create-incident-event.dto';
 import { ListIncidentsQueryDto } from './dto/list-incidents-query.dto';
+import { PublishIncidentDto } from './dto/publish-incident.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
@@ -154,6 +155,21 @@ export class IncidentsController {
   ) {
     this.checkSuperAdmin(user);
     return this.incidentsService.close(id, body.reason ?? '', { id: user?.sub ?? user?.id, email: user?.email });
+  }
+
+  // ─── Publish / Unpublish ──────────────────────────────────────────────────
+
+  @Patch('super-admin/incidents/:id/publish')
+  async publish(
+    @CurrentUser() user: any,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PublishIncidentDto,
+  ) {
+    this.checkSuperAdmin(user);
+    return this.incidentsService.publishIncident(id, dto, {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
   }
 
   // ─── Affected Tenants ─────────────────────────────────────────────────────

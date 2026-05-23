@@ -172,3 +172,67 @@ O card imediatamente mostra o botão "Fazer Check-in" após a revalidação.
 - [x] Git commit messages descrevem o PORQUÊ
 - [x] Backend não alterado
 - [x] Migrations não tocadas
+
+---
+
+## Fase 3 — Support Attachments (mesma data, sessão posterior)
+
+**Status:** ✅ CONCLUÍDA SEM RESÍDUO CRÍTICO
+
+### Objetivo
+Implementar upload/download/listagem/deleção de anexos (imagens e documentos) em tickets de suporte, com isolamento multi-tenant, audit logging e configuração via feature flag.
+
+### Arquivos criados / modificados
+
+#### Backend
+| Arquivo | Ação |
+|---|---|
+| `src/modulos/support/entities/support-attachment.entity.ts` | Criado — entidade TypeORM |
+| `src/database/migrations/1748700000000-CreateSupportAttachments.ts` | Criado — migration reversível |
+| `src/shared/storage/gcs-storage.service.ts` | Modificado — `uploadFileWithKey`, `getSignedUrl` |
+| `src/modulos/audit/entities/audit-log.entity.ts` | Modificado — 3 novos AuditAction |
+| `src/modulos/support/support-attachment.service.ts` | Criado — serviço completo |
+| `src/modulos/support/support.controller.ts` | Modificado — endpoints tenant + super-admin |
+| `src/modulos/support/support.module.ts` | Modificado — registra entity, service, StorageModule |
+| `src/modulos/support/tests/support-attachment.spec.ts` | Criado — 33 testes unitários |
+
+#### Frontend
+| Arquivo | Ação |
+|---|---|
+| `src/services/supportService.ts` | Modificado — tipos + métodos de anexo |
+| `src/services/superAdminSupportService.ts` | Modificado — métodos de anexo para super-admin |
+| `src/app/(protected)/dashboard/suporte/page.tsx` | Modificado — UI de upload/listagem/download/delete |
+| `src/app/(protected)/super-admin/suporte/page.tsx` | Modificado — painel de anexos na view de detalhe |
+
+#### Infraestrutura / Docs
+| Arquivo | Ação |
+|---|---|
+| `.env.example` | Modificado — 4 novas variáveis `SUPPORT_ATTACHMENTS_*` |
+| `docs/operations/support-attachments.md` | Criado — guia operacional completo |
+
+### Validação Final
+| Verificação | Resultado |
+|---|---|
+| `backend tsc --noEmit` | ✅ 0 erros |
+| `frontend tsc --noEmit` | ✅ 0 erros |
+| `frontend npm run build` | ✅ SUCCESS |
+| `jest --no-coverage` (backend) | ✅ **783/783** (49 suites) |
+| `jest support-attachment.spec.ts` | ✅ **33/33** |
+
+### Pendências documentadas (sem bloqueio para produção)
+1. **Hard delete de tenant**: arquivos GCS ficam órfãos — workaround manual documentado em `docs/operations/support-attachments.md`
+2. **Job de reconciliação GCS ↔ banco** — detectar órfãos em ambas as direções
+3. **Offboarding automático** — `cleanupByTenant()` a ser chamado no `HardDeleteService`
+4. **`SUPPORT_ATTACHMENTS_ENABLED=false`** por padrão — ativar explicitamente em produção quando pronto
+
+### Checklist
+- [x] Backend tsc 0 erros
+- [x] Frontend tsc 0 erros + build OK
+- [x] 783/783 testes passando
+- [x] Multi-tenancy isolada (validação de tenantId em todos os métodos)
+- [x] Sem storageKey exposto ao cliente (apenas signedUrl temporária)
+- [x] Audit log em todas as ações relevantes
+- [x] Feature flag `SUPPORT_ATTACHMENTS_ENABLED` (default false)
+- [x] Sem hardcoded secrets ou URLs
+- [x] `.env.example` atualizado
+- [x] Documentação operacional criada (`docs/operations/support-attachments.md`)

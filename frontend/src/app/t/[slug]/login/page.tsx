@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { Loader2, Beer, ArrowLeft, Eye, EyeOff, Info, Zap } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { getFriendlyErrorMessage } from '@/lib/errors';
 
 interface TenantInfo {
   id: string;
@@ -78,7 +79,7 @@ export default function TenantLoginPage() {
         default: router.replace('/dashboard');
       }
     } catch (error: any) {
-      toast.error(error.message || 'Erro ao acessar demo');
+      toast.error(getFriendlyErrorMessage(error, 'Não foi possível acessar a demonstração. Tente novamente.'));
     } finally {
       setDemoLoading(false);
     }
@@ -132,7 +133,7 @@ export default function TenantLoginPage() {
           router.replace('/dashboard');
       }
     } catch (error: any) {
-      toast.error(error.message || 'Erro ao fazer login');
+      toast.error(getFriendlyErrorMessage(error, 'Não foi possível fazer login. Verifique suas credenciais e tente novamente.'));
     } finally {
       setLoading(false);
     }

@@ -74,6 +74,30 @@ export class Incident {
   @Column({ type: 'jsonb', nullable: true })
   metadata: Record<string, unknown> | null;
 
+  @Column({ name: 'is_public', type: 'boolean', default: false })
+  isPublic: boolean;
+
+  @Column({ name: 'public_title', type: 'varchar', length: 255, nullable: true })
+  publicTitle: string | null;
+
+  @Column({ name: 'public_message', type: 'text', nullable: true })
+  publicMessage: string | null;
+
+  @Column({ name: 'public_status', type: 'varchar', length: 30, nullable: true })
+  publicStatus: string | null;
+
+  @Column({ name: 'public_started_at', type: 'timestamptz', nullable: true })
+  publicStartedAt: Date | null;
+
+  @Column({ name: 'public_resolved_at', type: 'timestamptz', nullable: true })
+  publicResolvedAt: Date | null;
+
+  @Column({ name: 'published_at', type: 'timestamptz', nullable: true })
+  publishedAt: Date | null;
+
+  @Column({ name: 'published_by_email', type: 'varchar', length: 255, nullable: true })
+  publishedByEmail: string | null;
+
   @OneToMany(() => IncidentEvent, (e) => e.incident, { cascade: ['insert'] })
   events: IncidentEvent[];
 

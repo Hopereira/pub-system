@@ -88,6 +88,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   TENANT_SOFT_DELETED: 'Tenant desativado',
   TENANT_HARD_DELETE_REQUESTED: 'Hard delete solicitado',
   TENANT_HARD_DELETED: 'Hard delete executado',
+  TENANT_HARD_DELETE_BLOCKED: 'Hard delete bloqueado',
+  TENANT_HARD_DELETE_FAILED: 'Hard delete falhou',
   TENANT_UPDATED: 'Tenant atualizado',
   TENANT_CREATED: 'Tenant criado',
   EMPRESA_UPDATED: 'Empresa atualizada',

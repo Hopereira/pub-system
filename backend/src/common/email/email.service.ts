@@ -373,6 +373,68 @@ export class EmailService {
     });
   }
 
+  async sendSupportReplyEmail(params: {
+    to: string;
+    recipientName?: string;
+    ticketTitle: string;
+    eventType: 'reply' | 'resolved' | 'closed' | 'waiting_customer';
+    frontendUrl?: string;
+  }): Promise<SendEmailResult> {
+    const base = params.frontendUrl ?? this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
+    const supportUrl = `${base}/dashboard/suporte`;
+
+    const messages: Record<typeof params.eventType, { subject: string; heading: string; body: string }> = {
+      reply: {
+        subject: `O suporte respondeu seu chamado — Pub System`,
+        heading: `Você tem uma nova resposta`,
+        body: `O suporte respondeu ao seu chamado <strong>${params.ticketTitle}</strong>. Acesse o painel para ver a resposta e continuar o atendimento.`,
+      },
+      resolved: {
+        subject: `Chamado resolvido — Pub System`,
+        heading: `Seu chamado foi resolvido`,
+        body: `Seu chamado <strong>${params.ticketTitle}</strong> foi marcado como resolvido pelo suporte. Se o problema persistir, abra um novo chamado.`,
+      },
+      closed: {
+        subject: `Chamado encerrado — Pub System`,
+        heading: `Seu chamado foi encerrado`,
+        body: `Seu chamado <strong>${params.ticketTitle}</strong> foi encerrado. Você pode consultar o histórico completo no painel de suporte.`,
+      },
+      waiting_customer: {
+        subject: `Aguardando sua resposta — Pub System`,
+        heading: `O suporte aguarda sua resposta`,
+        body: `O suporte está aguardando mais informações sobre o chamado <strong>${params.ticketTitle}</strong>. Acesse o painel para responder.`,
+      },
+    };
+
+    const { subject, heading, body } = messages[params.eventType];
+    const saudacao = params.recipientName ? `Olá, ${params.recipientName}!` : 'Olá!';
+
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#f9fafb;">
+  <div style="background:white;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,0.1);">
+    <div style="text-align:center;margin-bottom:24px;">
+      <h1 style="color:#f59e0b;margin:0;">🍺 Pub System</h1>
+    </div>
+    <h2 style="color:#1f2937;">${heading}</h2>
+    <p style="color:#4b5563;line-height:1.6;">${saudacao}</p>
+    <p style="color:#4b5563;line-height:1.6;">${body}</p>
+    <div style="text-align:center;margin:24px 0;">
+      <a href="${supportUrl}" style="display:inline-block;background:#3b82f6;color:white;padding:14px 32px;border-radius:8px;text-decoration:none;font-weight:bold;font-size:16px;">
+        Ver Chamado
+      </a>
+    </div>
+    <div style="text-align:center;margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;">
+      <p style="color:#9ca3af;font-size:12px;">Pub System · <a href="${base}" style="color:#f59e0b;">pubsystem.com.br</a></p>
+    </div>
+  </div>
+</body></html>`;
+
+    const text = `${saudacao}\n\n${body.replace(/<[^>]+>/g, '')}\n\nAcesse: ${supportUrl}\n\nEquipe Pub System`;
+
+    return this.send({ to: params.to, subject, html, text });
+  }
+
   isEnabled(): boolean {
     return this.enabled && !!this.transporter;
   }

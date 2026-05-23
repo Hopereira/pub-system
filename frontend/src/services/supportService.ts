@@ -86,6 +86,38 @@ export interface SupportTicketDetail extends SupportTicket {
   events: SupportTicketEvent[];
 }
 
+export interface SupportAttachment {
+  id: string;
+  ticketId: string;
+  commentId: string | null;
+  originalFileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  status: string;
+  createdAt: string;
+}
+
+export const ATTACHMENT_ALLOWED_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'text/plain'];
+export const ATTACHMENT_MAX_FILE_MB = 10;
+export const ATTACHMENT_MAX_FILES = 5;
+
+export interface TenantSupportNotification {
+  id: string;
+  type: string;
+  severity: string;
+  title: string;
+  message: string | null;
+  supportTicketId: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface TenantNotificationListResult {
+  data: TenantSupportNotification[];
+  total: number;
+  unread: number;
+}
+
 const supportService = {
   async createTicket(payload: CreateTicketPayload): Promise<SupportTicket> {
     const ctx = captureSupportContext();
@@ -115,6 +147,48 @@ const supportService = {
   async addComment(ticketId: string, message: string): Promise<SupportTicketComment> {
     const res = await api.post<SupportTicketComment>(`/support/tickets/${ticketId}/comments`, { message });
     return res.data;
+  },
+
+  async listAttachments(ticketId: string): Promise<SupportAttachment[]> {
+    const res = await api.get<SupportAttachment[]>(`/support/tickets/${ticketId}/attachments`);
+    return res.data;
+  },
+
+  async uploadAttachment(ticketId: string, file: File, commentId?: string): Promise<SupportAttachment> {
+    const form = new FormData();
+    form.append('file', file);
+    if (commentId) form.append('commentId', commentId);
+    const res = await api.post<SupportAttachment>(`/support/tickets/${ticketId}/attachments`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data;
+  },
+
+  async getAttachmentDownloadUrl(ticketId: string, attachmentId: string): Promise<{ signedUrl: string; originalFileName: string; mimeType: string }> {
+    const res = await api.get(`/support/tickets/${ticketId}/attachments/${attachmentId}/download`);
+    return res.data;
+  },
+
+  async deleteAttachment(ticketId: string, attachmentId: string): Promise<void> {
+    await api.delete(`/support/tickets/${ticketId}/attachments/${attachmentId}`);
+  },
+
+  async listNotifications(page = 1, limit = 20): Promise<TenantNotificationListResult> {
+    const res = await api.get<TenantNotificationListResult>('/support/notifications', { params: { page, limit } });
+    return res.data;
+  },
+
+  async countUnreadNotifications(): Promise<number> {
+    const res = await api.get<{ count: number }>('/support/notifications/unread-count');
+    return res.data.count;
+  },
+
+  async markNotificationRead(id: string): Promise<void> {
+    await api.patch(`/support/notifications/${id}/read`);
+  },
+
+  async markAllNotificationsRead(): Promise<void> {
+    await api.patch('/support/notifications/read-all');
   },
 };
 

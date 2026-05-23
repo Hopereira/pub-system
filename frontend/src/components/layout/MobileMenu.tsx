@@ -11,7 +11,7 @@ import {
   Settings, Building2, DoorOpen, ChefHat, Landmark, Presentation,
   Calendar, MapPin, Package, Map, QrCode, Search, Receipt, Calculator,
   Menu, Lock, X, Crown, LifeBuoy, Bug, ShieldCheck, AlertTriangle,
-  Database, User, Link2, Download, ImageIcon
+  Database, User, Link2, Download, ImageIcon, TrendingUp
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
@@ -68,6 +68,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/super-admin/auditoria', label: 'Auditoria', icon: ShieldCheck, roles: ['SUPER_ADMIN'] },
   { href: '/super-admin/incidentes', label: 'Incidentes', icon: AlertTriangle, roles: ['SUPER_ADMIN'] },
   { href: '/super-admin/backups', label: 'Backups', icon: Database, roles: ['SUPER_ADMIN'] },
+  { href: '/super-admin/leads', label: 'Leads Comerciais', icon: TrendingUp, roles: ['SUPER_ADMIN'] },
 
   // --- Área do Garçom ---
   { href: '/garcom', label: 'Área do Garçom', icon: Home, roles: ['GARCOM'] },
