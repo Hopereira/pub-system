@@ -29,7 +29,7 @@ export class FixClienteCpfUniqueGlobal1746180000000
 
     // 3. Criar novo índice único apenas em cpf (global)
     await queryRunner.query(`
-      CREATE UNIQUE INDEX idx_cliente_cpf ON clientes (cpf);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_cliente_cpf ON clientes (cpf);
     `);
 
   }

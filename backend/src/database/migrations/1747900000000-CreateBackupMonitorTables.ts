@@ -6,7 +6,7 @@ export class CreateBackupMonitorTables1747900000000 implements MigrationInterfac
   async up(queryRunner: QueryRunner): Promise<void> {
     // ── backup_records ────────────────────────────────────────────────────────
     await queryRunner.query(`
-      CREATE TABLE "backup_records" (
+      CREATE TABLE IF NOT EXISTS "backup_records" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "file_name" varchar(512) NOT NULL,
         "file_path" text,
@@ -41,7 +41,7 @@ export class CreateBackupMonitorTables1747900000000 implements MigrationInterfac
 
     // ── backup_validation_events ──────────────────────────────────────────────
     await queryRunner.query(`
-      CREATE TABLE "backup_validation_events" (
+      CREATE TABLE IF NOT EXISTS "backup_validation_events" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "backup_record_id" uuid,
         "event_type" varchar(128) NOT NULL,

@@ -17,7 +17,7 @@ export class CreateCommercialLeads1748900000000 implements MigrationInterface {
     `);
 
     await queryRunner.query(`
-      CREATE TABLE "commercial_leads" (
+      CREATE TABLE IF NOT EXISTS "commercial_leads" (
         "id"                    UUID                NOT NULL DEFAULT gen_random_uuid(),
         "tenant_id"             UUID,
         "responsible_name"      VARCHAR(255)        NOT NULL,

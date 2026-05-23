@@ -5,7 +5,7 @@ export class CreateSupportTables1747400000000 implements MigrationInterface {
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "support_tickets" (
+      CREATE TABLE IF NOT EXISTS "support_tickets" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "tenant_id" uuid,
         "created_by_funcionario_id" uuid,
@@ -36,7 +36,7 @@ export class CreateSupportTables1747400000000 implements MigrationInterface {
     `);
 
     await queryRunner.query(`
-      CREATE TABLE "support_ticket_comments" (
+      CREATE TABLE IF NOT EXISTS "support_ticket_comments" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "ticket_id" uuid NOT NULL,
         "author_type" character varying(32) NOT NULL,
@@ -55,7 +55,7 @@ export class CreateSupportTables1747400000000 implements MigrationInterface {
     `);
 
     await queryRunner.query(`
-      CREATE TABLE "support_ticket_events" (
+      CREATE TABLE IF NOT EXISTS "support_ticket_events" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "ticket_id" uuid NOT NULL,
         "type" character varying(64) NOT NULL,

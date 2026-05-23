@@ -5,7 +5,7 @@ export class CreateTenantTimelineEvents1747600000000 implements MigrationInterfa
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "tenant_timeline_events" (
+      CREATE TABLE IF NOT EXISTS "tenant_timeline_events" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "tenant_id" uuid NOT NULL,
         "type" character varying(64) NOT NULL,

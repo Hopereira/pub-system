@@ -5,7 +5,7 @@ export class CreateClientErrorReports1747500000000 implements MigrationInterface
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "client_error_reports" (
+      CREATE TABLE IF NOT EXISTS "client_error_reports" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "tenant_id" uuid,
         "funcionario_id" uuid,

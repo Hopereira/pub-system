@@ -5,7 +5,7 @@ export class CreateSupportAttachments1748700000000 implements MigrationInterface
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "support_attachments" (
+      CREATE TABLE IF NOT EXISTS "support_attachments" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "tenant_id" uuid NOT NULL,
         "ticket_id" uuid NOT NULL,

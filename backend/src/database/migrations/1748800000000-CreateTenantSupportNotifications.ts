@@ -5,7 +5,7 @@ export class CreateTenantSupportNotifications1748800000000 implements MigrationI
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "tenant_support_notifications" (
+      CREATE TABLE IF NOT EXISTS "tenant_support_notifications" (
         "id"                UUID NOT NULL DEFAULT uuid_generate_v4(),
         "tenant_id"         UUID NOT NULL,
         "type"              VARCHAR(64) NOT NULL,
