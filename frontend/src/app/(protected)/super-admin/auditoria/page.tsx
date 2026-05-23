@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { formatDateTimeBR } from '@/lib/date-br';
 import superAdminAuditService, {
   AuditLogItem,
   AuditLogFilters,
@@ -218,7 +219,7 @@ export default function SuperAdminAuditoriaPage() {
                       <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
                         <div className="flex items-center gap-1">
                           <Clock className="w-3 h-3" />
-                          {new Date(log.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+                          {formatDateTimeBR(log.createdAt)}
                         </div>
                       </td>
                       <td className="px-4 py-3 font-medium text-gray-900">{actionLabel(log.action)}</td>
@@ -299,7 +300,7 @@ export default function SuperAdminAuditoriaPage() {
                 <ShieldCheck className="w-5 h-5 text-slate-700" />
                 <div>
                   <p className="font-semibold text-gray-900">{actionLabel(selectedLog.action)}</p>
-                  <p className="text-xs text-gray-500">{new Date(selectedLog.createdAt).toLocaleString('pt-BR')}</p>
+                  <p className="text-xs text-gray-500" title="Horário de Brasília">{formatDateTimeBR(selectedLog.createdAt)}</p>
                 </div>
               </div>
               <button onClick={() => setSelectedLog(null)} className="text-gray-400 hover:text-gray-700">

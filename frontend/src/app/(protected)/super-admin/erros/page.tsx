@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { formatDateTimeBR } from '@/lib/date-br';
 import superAdminClientErrorService, {
   ClientErrorReport,
   ListErrorsFilters,
@@ -219,7 +220,7 @@ export default function SuperAdminErrosPage() {
                       <td className="px-4 py-3 text-xs text-gray-400">
                         <div className="flex items-center gap-1">
                           <Clock className="h-3 w-3" />
-                          {new Date(e.lastSeenAt).toLocaleString('pt-BR')}
+                          {formatDateTimeBR(e.lastSeenAt)}
                         </div>
                       </td>
                       <td className="px-4 py-3">
@@ -277,8 +278,8 @@ export default function SuperAdminErrosPage() {
                 </div>
                 <div className="flex gap-4 text-xs text-gray-400">
                   <span><Layers className="h-3 w-3 inline mr-1" />{detail.occurrenceCount} ocorrência(s)</span>
-                  <span>Primeiro: {new Date(detail.firstSeenAt).toLocaleString('pt-BR')}</span>
-                  <span>Último: {new Date(detail.lastSeenAt).toLocaleString('pt-BR')}</span>
+                  <span>Primeiro: {formatDateTimeBR(detail.firstSeenAt)}</span>
+                  <span>Último: {formatDateTimeBR(detail.lastSeenAt)}</span>
                 </div>
               </div>
 

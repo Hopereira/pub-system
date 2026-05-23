@@ -237,6 +237,40 @@ api.interceptors.response.use(
         } else {
           logger.warn('Acesso negado - Permissão insuficiente', { module: 'API' });
         }
+      } else if (error.response.status === 413) {
+        logger.warn('Upload rejeitado por payload muito grande (413)', {
+          module: 'API',
+          data: { url: config?.url, method: config?.method },
+        });
+        if (!isServer) {
+          import('@/lib/client-error-reporter').then(({ reportApiError }) => {
+            reportApiError({
+              statusCode: 413,
+              url: config?.url ?? '',
+              method: config?.method?.toUpperCase() ?? 'POST',
+              requestId: (error.response!.headers as any)?.['x-request-id'],
+              message: 'Upload rejeitado por tamanho acima do permitido',
+              metadata: { feature: 'upload', safeReason: 'payload_too_large' },
+            });
+          }).catch(() => {});
+        }
+      } else if (error.response.status === 429) {
+        logger.warn('Rate limit atingido (429)', {
+          module: 'API',
+          data: { url: config?.url, method: config?.method },
+        });
+        if (!isServer) {
+          import('@/lib/client-error-reporter').then(({ reportApiError }) => {
+            reportApiError({
+              statusCode: 429,
+              url: config?.url ?? '',
+              method: config?.method?.toUpperCase() ?? 'GET',
+              requestId: (error.response!.headers as any)?.['x-request-id'],
+              message: 'Rate limit atingido',
+              metadata: { safeReason: 'rate_limited' },
+            });
+          }).catch(() => {});
+        }
       } else if (error.response.status >= 500) {
         logger.error('Erro interno do servidor', { 
           module: 'API', 

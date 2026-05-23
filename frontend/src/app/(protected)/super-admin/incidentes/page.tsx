@@ -6,6 +6,7 @@ import {
   Activity, Shield, Database, Zap, Mail, HardDrive, CreditCard, Cloud, Server,
   Wifi, Lock, Users, HelpCircle, Filter, Search, X, Eye, Globe, EyeOff,
 } from 'lucide-react';
+import { formatDateTimeBR } from '@/lib/date-br';
 import superAdminIncidentService, {
   IncidentItem, IncidentFilters, PlatformHealth, IncidentStatus, IncidentSeverity, IncidentService,
   INCIDENT_STATUS_CONFIG, INCIDENT_SEVERITY_CONFIG, INCIDENT_SERVICE_LABELS, PLATFORM_HEALTH_STATUS_CONFIG,
@@ -51,7 +52,7 @@ function HealthStatusDot({ status }: { status: 'ok' | 'degraded' | 'down' | 'unk
 }
 
 function formatDate(iso: string) {
-  return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return formatDateTimeBR(iso);
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────

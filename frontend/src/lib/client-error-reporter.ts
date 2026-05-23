@@ -165,11 +165,44 @@ export function reportApiError(opts: {
   method: string;
   requestId?: string;
   message?: string;
+  metadata?: Record<string, unknown>;
 }): void {
-  const skipStatuses = [400, 401, 403, 404, 422, 429];
+  const skipStatuses = [400, 401, 403, 404, 422];
   if (skipStatuses.includes(opts.statusCode)) return;
-  if (!opts.statusCode || opts.statusCode < 500) return;
+  if (!opts.statusCode) return;
   if (SKIP_URLS.some((u) => opts.url.includes(u))) return;
+
+  if (opts.statusCode === 413) {
+    reportClientError({
+      message: opts.message ?? 'Upload rejeitado por tamanho acima do permitido',
+      source: 'api',
+      severity: 'warning',
+      errorType: 'PAYLOAD_TOO_LARGE',
+      apiStatusCode: 413,
+      apiUrl: opts.url,
+      apiMethod: opts.method,
+      requestId: opts.requestId,
+      metadata: { safeReason: 'payload_too_large', ...(opts.metadata ?? {}) },
+    });
+    return;
+  }
+
+  if (opts.statusCode === 429) {
+    reportClientError({
+      message: opts.message ?? 'Rate limit atingido',
+      source: 'api',
+      severity: 'warning',
+      errorType: 'RATE_LIMITED',
+      apiStatusCode: 429,
+      apiUrl: opts.url,
+      apiMethod: opts.method,
+      requestId: opts.requestId,
+      metadata: { safeReason: 'rate_limited', ...(opts.metadata ?? {}) },
+    });
+    return;
+  }
+
+  if (opts.statusCode < 500) return;
 
   reportClientError({
     message: opts.message ?? `API Error ${opts.statusCode}: ${opts.url}`,
@@ -179,5 +212,6 @@ export function reportApiError(opts: {
     apiUrl: opts.url,
     apiMethod: opts.method,
     requestId: opts.requestId,
+    metadata: opts.metadata,
   });
 }

@@ -83,6 +83,9 @@ const DEDUP_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 
 const SERVER_ERROR_THRESHOLD = 5;
 
+const UPLOAD_413_INCIDENT_THRESHOLD = 3; // 413s no mesmo tenant em 30min → incidente
+const UPLOAD_413_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
+
 const ERROR_SPIKE_THRESHOLD = parseInt(process.env.SUPER_ADMIN_ERROR_SPIKE_THRESHOLD ?? '10', 10);
 const ERROR_SPIKE_WINDOW_MINUTES = parseInt(process.env.SUPER_ADMIN_ERROR_SPIKE_WINDOW_MINUTES ?? '10', 10);
 const ALERT_DEDUP_WINDOW_MS = 30 * 60 * 1000; // 30 min
@@ -165,6 +168,7 @@ export class ClientErrorsService {
 
     this.maybeCreateIncident(saved, actor).catch(() => {});
     this.maybeSpikeAlert(saved, actor).catch(() => {});
+    this.maybeUpload413Alert(saved, actor).catch(() => {});
 
     if (actor.tenantId) {
       this.timeline.recordEvent({
@@ -319,6 +323,90 @@ export class ClientErrorsService {
       await this.notificationRepo.save(notification);
     } catch (err: any) {
       this.logger.warn(`maybeSpikeAlert failed (non-blocking): ${err.message}`);
+    }
+  }
+
+  private async maybeUpload413Alert(
+    report: ClientErrorReport,
+    actor: { tenantId: string | null },
+  ): Promise<void> {
+    if (report.apiStatusCode !== 413) return;
+    if (process.env.SUPER_ADMIN_ALERTS_ENABLED === 'false') return;
+
+    try {
+      const windowStart = new Date(Date.now() - UPLOAD_413_WINDOW_MS);
+
+      const count413 = await this.repo.count({
+        where: {
+          tenantId: actor.tenantId ?? undefined,
+          apiStatusCode: 413,
+          lastSeenAt: MoreThanOrEqual(windowStart),
+        },
+      });
+
+      const dedupStart = new Date(Date.now() - ALERT_DEDUP_WINDOW_MS);
+
+      if (count413 >= UPLOAD_413_INCIDENT_THRESHOLD) {
+        // 3+ erros 413 no mesmo tenant em 30min → incidente warning
+        const existingIncidentNotif = await this.notificationRepo.findOne({
+          where: {
+            type: SuperAdminAlertType.UPLOAD_413,
+            tenantId: actor.tenantId ?? undefined,
+            readAt: IsNull(),
+            createdAt: MoreThanOrEqual(dedupStart) as any,
+          },
+        });
+        if (!existingIncidentNotif) {
+          await this.incidentsService.autoCreateOrUpdate({
+            title: `Upload 413 recorrente: ${count413} tentativas em 30min`,
+            service: 'api',
+            source: 'client_errors',
+            sourceId: report.id,
+            severity: 'high',
+            tenantId: actor.tenantId ?? undefined,
+            description: `Tenant tentou ${count413} vezes enviar payload acima do limite nos últimos 30 minutos. Rota: ${report.route ?? 'N/A'}`,
+            metadata: { count413, route: report.route, apiStatusCode: 413, safeReason: 'payload_too_large' },
+          });
+          const notif = this.notificationRepo.create({
+            type: SuperAdminAlertType.UPLOAD_413,
+            severity: 'warning',
+            title: 'Upload rejeitado repetidamente (413)',
+            message: `${count413} tentativas de upload acima do limite em 30 minutos. Verifique se o tenant está com problemas de configuração.`,
+            source: 'client_errors',
+            sourceId: report.id,
+            tenantId: actor.tenantId ?? null,
+            actionRoute: '/super-admin/erros',
+            readAt: null,
+          });
+          await this.notificationRepo.save(notif);
+        }
+      } else {
+        // 413 isolado → apenas notificação warning, sem incidente
+        const existingWarning = await this.notificationRepo.findOne({
+          where: {
+            type: SuperAdminAlertType.UPLOAD_413,
+            tenantId: actor.tenantId ?? undefined,
+            readAt: IsNull(),
+            createdAt: MoreThanOrEqual(dedupStart) as any,
+          },
+        });
+        if (!existingWarning) {
+          const notif = this.notificationRepo.create({
+            type: SuperAdminAlertType.UPLOAD_413,
+            severity: 'warning',
+            title: 'Falha de upload de produto',
+            message: 'Um tenant tentou enviar uma imagem maior que o limite permitido.',
+            source: 'client_errors',
+            sourceId: report.id,
+            tenantId: actor.tenantId ?? null,
+            actionRoute: '/super-admin/erros',
+            readAt: null,
+          });
+          await this.notificationRepo.save(notif);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`maybeUpload413Alert failed (non-blocking): ${err.message}`);
     }
   }
 

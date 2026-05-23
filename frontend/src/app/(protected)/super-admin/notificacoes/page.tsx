@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
+import { formatDateTimeBR } from '@/lib/date-br';
 import superAdminNotificationService, {
   SuperAdminNotification,
   ListNotificationsResult,
@@ -58,6 +59,7 @@ const TYPE_LABELS: Record<string, string> = {
   trial_expiring_no_activity: 'Trial expirando',
   trial_suspended: 'Trial suspenso',
   lead_stale: 'Lead sem contato',
+  upload_413: 'Falha de upload de produto',
 };
 
 const ACTION_ROUTE_LABELS: Record<string, string> = {
@@ -264,7 +266,7 @@ export default function NotificacoesPage() {
                       {isRead ? (
                         <span className="flex items-center gap-1 text-xs text-gray-400">
                           <Clock className="h-3 w-3" />
-                          Lida em {new Date(n.readAt!).toLocaleString('pt-BR')}
+                          Lida em {formatDateTimeBR(n.readAt!)}
                         </span>
                       ) : (
                         <button

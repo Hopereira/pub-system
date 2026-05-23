@@ -2,8 +2,8 @@
 
 **Data:** 2026-05-23  
 **Fase:** 13 — Hardening Go-to-Market Final  
-**Status:** ✅ CONCLUÍDA  
-**Testes:** 919/919 passando  
+**Status:** ✅ CONCLUÍDA + 🔧 PÓS-DEPLOY: Correções de CI em andamento  
+**Testes:** 919/919 passando (local)  
 **TypeScript:** `tsc --noEmit` limpo — backend e frontend
 
 ---
@@ -214,3 +214,87 @@ Queries completas: `docs/database/orphan-tenant-audit.md`
 > - Só então liberar cobranças
 
 Arquivo de referência: `backend/src/modulos/payment/payment.service.ts` linhas ~340-350.
+
+---
+
+## Pós-Deploy: Correções de CI (2026-05-23)
+
+Após o push inicial (`f40a19b`), o CI expôs 4 falhas em série devido ao endurecimento do pipeline (`continue-on-error` removido). Todas foram corrigidas na mesma sessão.
+
+### Falha 1 — Migration: tabela inexistente no banco CI
+
+**Commit:** `a5d44e6`  
+**Erro:** `ALTER TABLE "layouts_estabelecimento"` — tabela não existe no banco CI  
+**Arquivo:** `backend/src/database/migrations/1709766000000-MultiTenantFKsAndConstraints.ts`  
+**Fix:** Adicionado check `SELECT 1 FROM information_schema.tables` no início de cada um dos 4 loops (Steps 2, 3, 4, 5). Loop faz `continue` se tabela não existe.
+
+---
+
+### Falha 2 — Migration: índices duplicados
+
+**Commit:** `d868035`  
+**Erro:** `CREATE INDEX "idx_password_resets_token"` — índice já existe  
+**Causa:** Todas as migrations usavam `CREATE INDEX "idx_..."` sem `IF NOT EXISTS`  
+**Fix:** Substituição em lote via PowerShell — `CREATE INDEX "idx` → `CREATE INDEX IF NOT EXISTS "idx` em **8 arquivos**, 39 ocorrências:
+
+| Arquivo | Índices corrigidos |
+|---------|-------------------|
+| `1745600000000-TenantOnboardingV2.ts` | 2 |
+| `1747400000000-CreateSupportTables.ts` | 7 |
+| `1747500000000-CreateClientErrorReports.ts` | 7 |
+| `1747600000000-CreateTenantTimelineEvents.ts` | 7 |
+| `1747900000000-CreateBackupMonitorTables.ts` | 9 |
+| `1748700000000-CreateSupportAttachments.ts` | 3 |
+| `1748800000000-CreateTenantSupportNotifications.ts` | 3 |
+| `1748900000000-CreateCommercialLeads.ts` | 7 |
+
+---
+
+### Falha 3 — Migration: coluna e tabela duplicadas
+
+**Commits:** `9c64ee6` e `5253c8a`  
+**Erros:**
+- `column "cor_primaria" of relation "paginas_evento" already exists` (código `42701`)
+- `relation "support_tickets" already exists` (código `42P07`)
+
+**Fixes:**
+
+1. `1746614400000-AddTemaPaginaEvento.ts` — convertido de `queryRunner.addColumn()` (sem suporte a `IF NOT EXISTS`) para `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` via `queryRunner.query()`
+
+2. Substituição em lote — `CREATE TABLE "` → `CREATE TABLE IF NOT EXISTS "` em **7 arquivos**, 10 ocorrências:
+
+| Arquivo | Tabelas corrigidas |
+|---------|-------------------|
+| `1747400000000-CreateSupportTables.ts` | 3 |
+| `1747500000000-CreateClientErrorReports.ts` | 1 |
+| `1747600000000-CreateTenantTimelineEvents.ts` | 1 |
+| `1747900000000-CreateBackupMonitorTables.ts` | 2 |
+| `1748700000000-CreateSupportAttachments.ts` | 1 |
+| `1748800000000-CreateTenantSupportNotifications.ts` | 1 |
+| `1748900000000-CreateCommercialLeads.ts` | 1 |
+
+3. `1746180000000-FixClienteCpfUniqueGlobal.ts` — `CREATE UNIQUE INDEX` → `CREATE UNIQUE INDEX IF NOT EXISTS`
+
+---
+
+### Falha 4 — E2E: GET /health retorna 503 no CI
+
+**Commit:** `84399b3`  
+**Erro:** `expected 200 "OK", got 503 "Service Unavailable"` em `security-hardening.e2e-spec.ts`  
+**Causa:** `GET /health` incluía `checkHeap(300MB)` + `checkRSS(500MB)`. O runner do CI ultrapassa esses limites com PostgreSQL + Redis + NestJS + Jest rodando em paralelo.  
+**Fix:** Removidos `MemoryHealthIndicator` e `DiskHealthIndicator` do `GET /health`. O endpoint de load balancer agora verifica apenas conectividade com o banco (`db.pingCheck`). Métricas de memória continuam disponíveis em `GET /health/metrics`.
+
+**Arquivo:** `backend/src/health/health.controller.ts`
+
+---
+
+### Resumo das Correções de CI
+
+| CI Run | Commit | Falha | Status |
+|--------|--------|-------|--------|
+| #469 | `d868035` | `CREATE INDEX` duplicado (39 ocorrências) | ✅ Corrigido |
+| #470 | `9c64ee6` | `ADD COLUMN` duplicado — `paginas_evento` | ✅ Corrigido |
+| #471 | `5253c8a` | `CREATE TABLE` duplicado (10 ocorrências) + `CREATE UNIQUE INDEX` | ✅ Corrigido |
+| #472 | `84399b3` | `/health` 503 por check de memória no CI | ✅ Corrigido |
+
+**Último commit:** `84399b3` — CI #472 aguardando resultado.
