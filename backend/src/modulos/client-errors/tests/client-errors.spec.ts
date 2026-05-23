@@ -31,11 +31,12 @@ const makeReport = (overrides: Partial<ClientErrorReport> = {}): ClientErrorRepo
     ...overrides,
   } as any);
 
-const makeRepo = (existing?: ClientErrorReport | null) => ({
+const makeRepo = (existing?: ClientErrorReport | null, count413 = 0) => ({
   create: jest.fn().mockImplementation((d) => Object.assign(new ClientErrorReport(), d)),
   save: jest.fn().mockImplementation((e) => Promise.resolve(e)),
   findOne: jest.fn().mockResolvedValue(existing !== undefined ? existing : makeReport()),
   find: jest.fn().mockResolvedValue([makeReport()]),
+  count: jest.fn().mockResolvedValue(count413),
   createQueryBuilder: jest.fn().mockReturnValue({
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
@@ -52,12 +53,15 @@ const makeNotificationRepo = () => ({
   count: jest.fn().mockResolvedValue(0),
 });
 
-const makeService = async (repo: ReturnType<typeof makeRepo>) => {
+const makeService = async (
+  repo: ReturnType<typeof makeRepo>,
+  notifRepo?: ReturnType<typeof makeNotificationRepo>,
+) => {
   const module: TestingModule = await Test.createTestingModule({
     providers: [
       ClientErrorsService,
       { provide: getRepositoryToken(ClientErrorReport), useValue: repo },
-      { provide: getRepositoryToken(SuperAdminNotification), useValue: makeNotificationRepo() },
+      { provide: getRepositoryToken(SuperAdminNotification), useValue: notifRepo ?? makeNotificationRepo() },
       { provide: TenantTimelineService, useValue: mockTimeline },
       { provide: AuditService, useValue: mockAudit },
       { provide: IncidentsService, useValue: mockIncidents },
@@ -209,6 +213,73 @@ describe('ClientErrorsService', () => {
       const repo = makeRepo(null);
       const service = await makeService(repo);
       await expect(service.linkToTicket('err-x', 'ticket-1', 'tenant-a')).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('maybeUpload413Alert', () => {
+    const actor413 = { ...tenantActor };
+
+    it('cria notificação warning para 1 erro 413 isolado (sem incidente)', async () => {
+      const repo = makeRepo(null, 1); // count413 = 1
+      const notifRepo = makeNotificationRepo();
+      mockIncidents.autoCreateOrUpdate.mockClear();
+      const service = await makeService(repo, notifRepo);
+      await service.reportError(
+        { message: 'Upload rejeitado por tamanho acima do permitido', apiStatusCode: 413, source: 'api', severity: 'warning' },
+        actor413,
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(notifRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'upload_413', severity: 'warning' }),
+      );
+      expect(mockIncidents.autoCreateOrUpdate).not.toHaveBeenCalled();
+    });
+
+    it('cria notificação + incidente para 3+ erros 413 no mesmo tenant em 30min', async () => {
+      const repo = makeRepo(null, 3); // count413 = 3
+      const notifRepo = makeNotificationRepo();
+      mockIncidents.autoCreateOrUpdate.mockClear();
+      const service = await makeService(repo, notifRepo);
+      await service.reportError(
+        { message: 'Upload rejeitado por tamanho acima do permitido', apiStatusCode: 413, source: 'api', severity: 'warning' },
+        actor413,
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(mockIncidents.autoCreateOrUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ service: 'api', severity: 'high' }),
+      );
+      expect(notifRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'upload_413', severity: 'warning' }),
+      );
+    });
+
+    it('não cria duplicata de notificação 413 se já existe não-lida na janela', async () => {
+      const repo = makeRepo(null, 1);
+      const notifRepo = makeNotificationRepo();
+      notifRepo.findOne.mockResolvedValue({ id: 'existing-notif', type: 'upload_413' });
+      const service = await makeService(repo, notifRepo);
+      await service.reportError(
+        { message: 'Upload rejeitado por tamanho acima do permitido', apiStatusCode: 413, source: 'api', severity: 'warning' },
+        actor413,
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(notifRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('não dispara maybeUpload413Alert para erros que não são 413', async () => {
+      const repo = makeRepo(null, 0);
+      const notifRepo = makeNotificationRepo();
+      mockIncidents.autoCreateOrUpdate.mockClear();
+      const service = await makeService(repo, notifRepo);
+      await service.reportError(
+        { message: 'Internal Server Error', apiStatusCode: 500, source: 'api', severity: 'error' },
+        actor413,
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      // notifRepo.save pode ser chamado por maybeSpikeAlert, mas nunca com type upload_413
+      const calls = (notifRepo.save as jest.Mock).mock.calls;
+      const has413 = calls.some((args: any[]) => args[0]?.type === 'upload_413');
+      expect(has413).toBe(false);
     });
   });
 
