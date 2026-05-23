@@ -59,9 +59,9 @@ jobs:
       CI_ADMIN_PASSWORD: ${{ secrets.CI_ADMIN_PASSWORD }}
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
       
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -139,9 +139,9 @@ jobs:
       RLS_ENABLED: true
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -190,9 +190,9 @@ jobs:
       NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED: "false"
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
       
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -222,9 +222,9 @@ jobs:
       CI: "true"
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -257,9 +257,9 @@ jobs:
     needs: [backend, frontend]
     
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
       
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -282,7 +282,7 @@ jobs:
     environment: staging
     
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
@@ -363,8 +363,7 @@ jobs:
             set_env SENTRY_TRACES_SAMPLE_RATE '$SENTRY_TRACES_SAMPLE_RATE'
             [ -n '$SENTRY_TEST_ENDPOINT_ENABLED' ] && set_env SENTRY_TEST_ENDPOINT_ENABLED '$SENTRY_TEST_ENDPOINT_ENABLED'
             set_env BACKUP_DIR /backups
-            set_env SUPER_ADMIN_HARD_DELETE_ENABLED true
-            echo '✅ Variáveis de email, Cloudflare, Sentry, Backup e SuperAdmin atualizadas no .env'
+            echo '✅ Variáveis de email, Cloudflare, Sentry e Backup atualizadas no .env'
             mkdir -p ~/pub-system/backups
             chmod 750 ~/pub-system/backups
             echo '✅ Diretório ~/pub-system/backups criado'
