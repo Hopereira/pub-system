@@ -81,14 +81,12 @@ jobs:
 
       - name: Run migrations
         run: npm run typeorm:migration:run
-        continue-on-error: true
 
       - name: Unit tests
         run: npm test -- --passWithNoTests
 
       - name: E2E tests
         run: npm run test:e2e -- --passWithNoTests
-        continue-on-error: true
 
   # ============================================
   # JOB 1.5: Multi-Tenant Isolation Tests
@@ -158,11 +156,9 @@ jobs:
 
       - name: Run migrations (including RLS)
         run: npm run typeorm:migration:run
-        continue-on-error: true
 
       - name: Tenant isolation unit tests
         run: npx jest --testPathPattern='tenant-isolation' --passWithNoTests
-        continue-on-error: true
 
       - name: RLS modes unit tests
         run: npx jest --testPathPattern='rls-modes' --passWithNoTests
@@ -312,6 +308,11 @@ jobs:
           SENTRY_ENVIRONMENT: "production"
           SENTRY_TRACES_SAMPLE_RATE: "0"
           SENTRY_TEST_ENDPOINT_ENABLED: ${{ secrets.SENTRY_TEST_ENDPOINT_ENABLED }}
+          PUBLIC_COMANDA_TOKEN_SECRET: ${{ secrets.PUBLIC_COMANDA_TOKEN_SECRET }}
+          PAYMENT_WEBHOOK_REQUIRE_SIGNATURE: "true"
+          SUPER_ADMIN_HARD_DELETE_ENABLED: "false"
+          BACKUP_RESTORE_TEST_ENABLED: "false"
+          SUPPORT_ATTACHMENTS_ENABLED: "false"
         run: |
           echo "🚀 Deploying backend to staging..."
           mkdir -p ~/.ssh
@@ -363,7 +364,12 @@ jobs:
             set_env SENTRY_TRACES_SAMPLE_RATE '$SENTRY_TRACES_SAMPLE_RATE'
             [ -n '$SENTRY_TEST_ENDPOINT_ENABLED' ] && set_env SENTRY_TEST_ENDPOINT_ENABLED '$SENTRY_TEST_ENDPOINT_ENABLED'
             set_env BACKUP_DIR /backups
-            echo '✅ Variáveis de email, Cloudflare, Sentry e Backup atualizadas no .env'
+            [ -n '$PUBLIC_COMANDA_TOKEN_SECRET' ] && set_env PUBLIC_COMANDA_TOKEN_SECRET '$PUBLIC_COMANDA_TOKEN_SECRET'
+            set_env PAYMENT_WEBHOOK_REQUIRE_SIGNATURE 'true'
+            set_env SUPER_ADMIN_HARD_DELETE_ENABLED 'false'
+            set_env BACKUP_RESTORE_TEST_ENABLED 'false'
+            set_env SUPPORT_ATTACHMENTS_ENABLED 'false'
+            echo '✅ Variáveis de email, Cloudflare, Sentry, Backup e Fase 13 atualizadas no .env'
             mkdir -p ~/pub-system/backups
             chmod 750 ~/pub-system/backups
             echo '✅ Diretório ~/pub-system/backups criado'

@@ -49,6 +49,7 @@ import { PedidosGateway } from '../pedido/pedidos.gateway';
 
 // Serviços
 import { CaixaService } from '../caixa/caixa.service';
+import { PublicComandaTokenService } from '../../common/public-comanda/public-comanda-token.service';
 
 import Decimal from 'decimal.js';
 
@@ -73,6 +74,7 @@ export class ComandaService {
     private readonly cacheInvalidationService: CacheInvalidationService,
     @Optional() private readonly tenantContext?: TenantContextService,
     @Optional() @Inject(REQUEST) private readonly request?: any,
+    @Optional() private readonly publicComandaTokenService?: PublicComandaTokenService,
   ) {}
 
   /**
@@ -651,6 +653,12 @@ export class ComandaService {
       pedidos: pedidosSimplificados, // Usa a versão simplificada
       totalComanda: (comanda as any).total,
       paginaEvento: comanda.paginaEvento,
+      publicAccessToken: this.publicComandaTokenService
+        ? this.publicComandaTokenService.issue(
+            (comanda as any).tenantId || '',
+            comanda.id,
+          )
+        : undefined,
     };
   }
 

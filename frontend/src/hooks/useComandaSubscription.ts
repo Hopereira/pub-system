@@ -1,7 +1,7 @@
 // Caminho: frontend/src/hooks/useComandaSubscription.ts
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Comanda, ComandaStatus } from '@/types/comanda';
-import { getPublicComandaById } from '@/services/comandaService';
+import { getPublicComandaById, PublicComandaResponse } from '@/services/comandaService';
 import { io, Socket } from 'socket.io-client';
 import { Pedido } from '@/types/pedido';
 import { logger } from '@/lib/logger';
@@ -13,8 +13,11 @@ const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
 // A palavra 'const' antes do nome da função garante que ela seja
 // exportada corretamente para que outros ficheiros a possam importar.
 // ==================================================================
-export const useComandaSubscription = (comandaId: string | null) => {
-  const [comanda, setComanda] = useState<Comanda | null>(null);
+export const useComandaSubscription = (
+  comandaId: string | null,
+  publicAccessToken?: string | null,
+) => {
+  const [comanda, setComanda] = useState<PublicComandaResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   
@@ -23,6 +26,8 @@ export const useComandaSubscription = (comandaId: string | null) => {
   const [isAudioAllowed, setIsAudioAllowed] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const comandaAnteriorRef = useRef<Comanda | null>(null);
+  const tokenRef = useRef<string | null>(publicAccessToken ?? null);
+  const socketRef = useRef<ReturnType<typeof io> | null>(null);
 
   useEffect(() => {
     audioRef.current = new Audio('/notification.mp3');
@@ -64,6 +69,20 @@ export const useComandaSubscription = (comandaId: string | null) => {
       }
       setComanda(data);
       comandaAnteriorRef.current = data;
+      if (data?.publicAccessToken && !tokenRef.current) {
+        tokenRef.current = data.publicAccessToken;
+        if (socketRef.current?.connected && data.id) {
+          socketRef.current.emit(
+            'join_comanda',
+            { comandaId: data.id, publicAccessToken: data.publicAccessToken },
+            (response: { success: boolean; error?: string }) => {
+              if (response && !response.success) {
+                logger.warn(`join_comanda (tardio) rejeitado: ${response.error}`);
+              }
+            },
+          );
+        }
+      }
 
     } catch (err) {
       setError('Comanda não encontrada ou inválida.');
@@ -86,12 +105,30 @@ export const useComandaSubscription = (comandaId: string | null) => {
   useEffect(() => {
     if (!comandaId) return;
     const socket: Socket = io(SOCKET_URL);
+    socketRef.current = socket;
     
     socket.on('connect', () => {
       logger.socket(`Conectado: ${socket.id}`);
-      // Entra no room da comanda para receber notificações
-      socket.emit('join_comanda', comandaId);
-      logger.socket(`Entrou no room: comanda_${comandaId}`);
+      const activeToken = tokenRef.current;
+      if (activeToken) {
+        socket.emit(
+          'join_comanda',
+          { comandaId, publicAccessToken: activeToken },
+          (response: { success: boolean; error?: string }) => {
+            if (response && !response.success) {
+              const msg = response.error || 'Erro ao entrar na comanda';
+              if (msg.toLowerCase().includes('expirado') || msg.toLowerCase().includes('autorizado')) {
+                setError('Sua sessão da comanda expirou. Atualize a página para continuar.');
+              }
+              logger.warn(`join_comanda rejeitado: ${msg}`);
+            }
+          },
+        );
+        logger.socket(`join_comanda enviado com publicAccessToken`);
+      } else {
+        socket.emit('join_comanda', comandaId);
+        logger.socket(`Entrou no room: comanda_${comandaId} (sem token — modo legacy)`);
+      }
     });
     
     socket.on('disconnect', () => logger.socket('Desconectado'));
@@ -127,9 +164,10 @@ export const useComandaSubscription = (comandaId: string | null) => {
     });
     
     return () => {
+      socketRef.current = null;
       socket.disconnect();
     };
-  }, [comandaId, fetchComanda, isAudioAllowed]);
+  }, [comandaId, fetchComanda, isAudioAllowed, publicAccessToken]);
 
   return { comanda, isLoading, error, changedPedidos, audioConsentNeeded, handleAllowAudio };
 };

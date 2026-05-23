@@ -25,6 +25,7 @@ import { EventoModule } from '../evento/evento.module';
 import { PontoEntregaModule } from '../ponto-entrega/ponto-entrega.module';
 import { TurnoFuncionario } from '../turno/entities/turno-funcionario.entity';
 import { AuthModule } from '../../auth/auth.module';
+import { PublicComandaTokenService } from '../../common/public-comanda/public-comanda-token.service';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { AuthModule } from '../../auth/auth.module';
     ComandaAgregadoRepository,
     MesaRepository,
     ClienteRepository,
+    PublicComandaTokenService,
   ],
   exports: [ComandaService, ComandaRepository, ComandaAgregadoRepository],
 })

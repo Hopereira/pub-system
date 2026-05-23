@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { PublicComandaTokenService } from '../../common/public-comanda/public-comanda-token.service';
 import { PedidoService } from './pedido.service';
 import { PedidoController } from './pedido.controller';
 import { PedidoAnalyticsService } from './pedido-analytics.service';
@@ -62,7 +63,8 @@ import { AuthModule } from '../../auth/auth.module';
     PedidoRepository,
     ItemPedidoRepository,
     RetiradaItemRepository,
+    PublicComandaTokenService,
   ],
-  exports: [PedidoService, PedidoAnalyticsService, PedidosGateway, PedidoRepository, ItemPedidoRepository, RetiradaItemRepository],
+  exports: [PedidoService, PedidoAnalyticsService, PedidosGateway, PedidoRepository, ItemPedidoRepository, RetiradaItemRepository, PublicComandaTokenService],
 })
 export class PedidoModule {}

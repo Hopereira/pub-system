@@ -1,6 +1,6 @@
 # Variáveis de Ambiente — Pub System
 
-**Última atualização:** 2026-05-23 (Fase 12 — inclui vars das Fases 1-11)  
+**Última atualização:** 2026-05-23 (Fase 13 — inclui vars das Fases 1-12)  
 **Fonte da verdade:** `.env.example`, `backend/src/app.module.ts` (Joi schema), `docker-compose.yml`  
 **Status:** Ativo
 
@@ -243,6 +243,29 @@ Sem GCS configurado, uploads de imagens falham mas o sistema funciona normalment
 | `E2E_COZINHEIRO_PASSWORD` | E2E | Senha do Cozinheiro de teste |
 | `E2E_TENANT_SLUG` | E2E | Slug do tenant de teste (ex: `e2e-demo`) |
 | `PLAYWRIGHT_BASE_URL` | E2E | URL base do frontend para Playwright (ex: `http://localhost:3001`) |
+
+---
+
+## WebSocket Público por Comanda (Fase 13)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `PUBLIC_COMANDA_TOKEN_SECRET` | Prod | — | Segredo HMAC-SHA256 para assinar tokens de acesso público a comandas via WebSocket. Ausência gera `warn` no boot e usa chave derivada de `JWT_SECRET` como fallback de dev. **Obrigatório em produção.** Gerar: `openssl rand -base64 32` |
+| `PUBLIC_COMANDA_TOKEN_TTL_MINUTES` | Não | `720` | TTL dos tokens de comanda pública em minutos. Padrão = 12h (suficiente para um evento de um dia). |
+
+**Uso:** `PublicComandaTokenService` (`backend/src/common/public-comanda/`) emite tokens ao retornar dados de comanda pública (`GET /comandas/:id/public`). O frontend os envia no evento `join_comanda` do Socket.IO. O `PedidosGateway` valida o token antes de adicionar o cliente à room `public_comanda_{tenantId}_{comandaId}`.
+
+**GitHub Secret:** `PUBLIC_COMANDA_TOKEN_SECRET` — deve ser adicionado em `Settings → Secrets → Actions` antes do primeiro deploy com esta feature.
+
+---
+
+## Webhook de Pagamento (Fase 13)
+
+| Variável | Obrigatória | Padrão | Descrição |
+|----------|-------------|--------|-----------|
+| `PAYMENT_WEBHOOK_REQUIRE_SIGNATURE` | Não | `true` | Exige assinatura HMAC no header do webhook de pagamento. `false` apenas para testes locais sem gateway configurado. **Nunca desativar em produção com gateway real.** |
+
+**Uso:** `PaymentService` verifica o header de assinatura antes de processar qualquer webhook. Com `true` e `webhookSecret` configurado, rejeita webhooks sem assinatura com HTTP 400.
 
 ---
 

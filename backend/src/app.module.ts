@@ -164,6 +164,13 @@ import { CommercialLeadModule } from './modulos/commercial-lead/commercial-lead.
 
         // LGPD Legal Acceptance V2 (feature flag)
         LEGAL_ACCEPTANCE_V2_ENABLED: Joi.string().valid('true', 'false').default('false'),
+
+        // Public Comanda Token (WebSocket público por comanda — Fase 13)
+        PUBLIC_COMANDA_TOKEN_SECRET: Joi.string().optional(),
+        PUBLIC_COMANDA_TOKEN_TTL_MINUTES: Joi.number().integer().min(1).default(720),
+
+        // Webhook de pagamento — exige assinatura por padrão (Fase 13)
+        PAYMENT_WEBHOOK_REQUIRE_SIGNATURE: Joi.string().valid('true', 'false').default('true'),
       }),
       validationOptions: {
         abortEarly: false, // Mostra todos os erros de uma vez

@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Pedido } from './entities/pedido.entity';
 import { Comanda } from '../comanda/entities/comanda.entity';
 import { BaseTenantGateway } from '../../common/tenant/gateways/base-tenant.gateway';
+import { PublicComandaTokenService } from '../../common/public-comanda/public-comanda-token.service';
 
 @WebSocketGateway({
   cors: {
@@ -35,7 +36,10 @@ export class PedidosGateway
 
   protected readonly logger = new Logger(PedidosGateway.name);
 
-  constructor(jwtService: JwtService) {
+  constructor(
+    jwtService: JwtService,
+    private readonly publicComandaTokenService: PublicComandaTokenService,
+  ) {
     super();
     this.jwtService = jwtService;
   }
@@ -58,34 +62,87 @@ export class PedidosGateway
   }
 
   /**
-   * Handler para cliente entrar no room de uma comanda específica
-   * Permite receber notificações direcionadas
+   * Handler para cliente entrar no room de uma comanda específica.
+   *
+   * Clientes AUTENTICADOS (com tenantId no JWT): entram direto na room tenant-scoped.
+   * Clientes PÚBLICOS (sem JWT): DEVEM enviar { comandaId, publicAccessToken } e o
+   * token é validado pelo PublicComandaTokenService antes de liberar a room.
    */
   @SubscribeMessage('join_comanda')
-  handleJoinComanda(client: Socket, comandaId: string) {
-    // ✅ Clientes públicos (sem tenant) usam room comanda_{comandaId}
-    // Clientes autenticados usam room comanda_{tenantId}_{comandaId} para isolamento
+  handleJoinComanda(
+    client: Socket,
+    payload: string | { comandaId: string; publicAccessToken: string },
+  ) {
     const clientTenantId = client.data.tenantId;
-    const roomName = clientTenantId
-      ? `comanda_${clientTenantId}_${comandaId}`
-      : `comanda_${comandaId}`;
-    client.join(roomName);
-    this.logger.log(`Cliente ${client.id} entrou no room: ${roomName}`);
-    return { success: true, room: roomName };
+
+    // --- Caminho autenticado (funcionário/admin) ---
+    if (clientTenantId) {
+      const comandaId = typeof payload === 'string' ? payload : payload?.comandaId;
+      if (!comandaId) {
+        this.logger.warn(`join_comanda sem comandaId de cliente autenticado ${client.id}`);
+        return { success: false, error: 'comandaId obrigatório' };
+      }
+      const roomName = `comanda_${clientTenantId}_${comandaId}`;
+      client.join(roomName);
+      this.logger.log(`Cliente autenticado ${client.id} entrou no room: ${roomName}`);
+      return { success: true, room: roomName };
+    }
+
+    // --- Caminho público (cliente sem JWT) ---
+    if (typeof payload === 'string' || !payload?.publicAccessToken) {
+      this.logger.warn(
+        `join_comanda público sem token rejeitado — cliente ${client.id}`,
+      );
+      return { success: false, error: 'Acesso público da comanda não autorizado.' };
+    }
+
+    const { comandaId, publicAccessToken } = payload;
+
+    try {
+      const tokenPayload = this.publicComandaTokenService.verify(
+        publicAccessToken,
+        comandaId,
+      );
+      const roomName = `public_comanda_${tokenPayload.tenantId}_${comandaId}`;
+      client.join(roomName);
+      client.data.publicComandaRoomTenantId = tokenPayload.tenantId;
+      client.data.publicComandaId = comandaId;
+      this.logger.log(`Cliente público ${client.id} entrou no room: ${roomName}`);
+      return { success: true, room: roomName };
+    } catch (err) {
+      this.logger.warn(
+        `join_comanda token inválido — cliente ${client.id}: ${err.message}`,
+      );
+      return { success: false, error: 'Acesso público da comanda não autorizado.' };
+    }
   }
 
   /**
-   * Handler para cliente sair do room de uma comanda
+   * Handler para cliente sair do room de uma comanda.
    */
   @SubscribeMessage('leave_comanda')
-  handleLeaveComanda(client: Socket, comandaId: string) {
+  handleLeaveComanda(
+    client: Socket,
+    payload: string | { comandaId: string },
+  ) {
     const clientTenantId = client.data.tenantId;
-    const roomName = clientTenantId
-      ? `comanda_${clientTenantId}_${comandaId}`
-      : `comanda_${comandaId}`;
-    client.leave(roomName);
-    this.logger.log(`Cliente ${client.id} saiu do room: ${roomName}`);
-    return { success: true, room: roomName };
+    const comandaId = typeof payload === 'string' ? payload : payload?.comandaId;
+    if (!comandaId) return { success: false, error: 'comandaId obrigatório' };
+
+    if (clientTenantId) {
+      const roomName = `comanda_${clientTenantId}_${comandaId}`;
+      client.leave(roomName);
+      return { success: true, room: roomName };
+    }
+
+    const publicTenantId = client.data.publicComandaRoomTenantId;
+    if (publicTenantId) {
+      const roomName = `public_comanda_${publicTenantId}_${comandaId}`;
+      client.leave(roomName);
+      return { success: true, room: roomName };
+    }
+
+    return { success: true };
   }
 
   emitNovoPedido(pedido: Pedido, tenantId?: string) {
@@ -118,11 +175,11 @@ export class PedidosGateway
         });
       }
       
-      // ✅ CORREÇÃO: Também emite para o room da comanda (clientes públicos)
+      // Emite payload sanitizado para clientes públicos (sem dados internos)
       if (pedido.comanda?.id) {
-        const comandaRoom = `comanda_${pedido.comanda.id}`;
-        this.server.to(comandaRoom).emit('novo_pedido', pedido);
-        this.logger.log(`📤 Evento 'novo_pedido' TAMBÉM emitido para comanda room: ${comandaRoom}`);
+        const publicRoom = `public_comanda_${targetTenantId}_${pedido.comanda.id}`;
+        this.server.to(publicRoom).emit('novo_pedido', this.sanitizePublicPedido(pedido));
+        this.logger.log(`📤 Evento 'novo_pedido' (público) emitido para room: ${publicRoom}`);
       }
     } else {
       this.logger.error(`🚫 Pedido ${pedido.id} sem tenant_id — evento descartado (sem broadcast)`);
@@ -156,11 +213,11 @@ export class PedidosGateway
         });
       }
       
-      // ✅ CORREÇÃO: Também emite para o room da comanda (clientes públicos)
+      // Emite payload sanitizado para clientes públicos
       if (pedido.comanda?.id) {
-        const comandaRoom = `comanda_${pedido.comanda.id}`;
-        this.server.to(comandaRoom).emit('status_atualizado', pedido);
-        this.logger.log(`📤 Evento 'status_atualizado' TAMBÉM emitido para comanda room: ${comandaRoom}`);
+        const publicRoom = `public_comanda_${targetTenantId}_${pedido.comanda.id}`;
+        this.server.to(publicRoom).emit('status_atualizado', this.sanitizePublicPedido(pedido));
+        this.logger.log(`📤 Evento 'status_atualizado' (público) emitido para room: ${publicRoom}`);
       } else {
         this.logger.warn(`⚠️ Pedido ${pedido.id} não tem comanda associada para emitir evento!`);
       }
@@ -184,12 +241,11 @@ export class PedidosGateway
       this.logger.error(`🚫 Comanda ${comanda.id} sem tenant_id — evento descartado (sem broadcast)`);
     }
     
-    // ✅ CORREÇÃO: Também emite para o room da comanda (clientes públicos no portal)
-    // Isso permite que clientes acompanhando sua comanda recebam atualizações em tempo real
-    if (comanda.id) {
-      const comandaRoom = `comanda_${comanda.id}`;
-      this.server.to(comandaRoom).emit('comanda_atualizada', comanda);
-      this.logger.log(`📤 Evento 'comanda_atualizada' TAMBÉM emitido para comanda room: ${comandaRoom}`);
+    // Emite payload sanitizado para clientes públicos na room tenant-scoped
+    if (targetTenantId && comanda.id) {
+      const publicRoom = `public_comanda_${targetTenantId}_${comanda.id}`;
+      this.server.to(publicRoom).emit('comanda_atualizada', this.sanitizePublicComanda(comanda));
+      this.logger.log(`📤 Evento 'comanda_atualizada' (público) emitido para room: ${publicRoom}`);
     }
   }
 
@@ -207,6 +263,46 @@ export class PedidosGateway
     } else {
       this.logger.error(`🚫 Comanda ${comanda.id} sem tenant_id — evento descartado (sem broadcast)`);
     }
+  }
+
+  /**
+   * Retorna payload sanitizado de pedido para clientes públicos.
+   * Remove dados internos (funcionário, metadados operacionais, observações internas).
+   */
+  private sanitizePublicPedido(pedido: Pedido): Record<string, unknown> {
+    return {
+      id: pedido.id,
+      status: pedido.status,
+      data: pedido.data,
+      comanda: pedido.comanda ? { id: pedido.comanda.id } : undefined,
+      itens: pedido.itens?.map((item) => ({
+        id: item.id,
+        status: item.status,
+        quantidade: item.quantidade,
+        produto: item.produto ? { id: item.produto.id, nome: item.produto.nome } : undefined,
+      })),
+    };
+  }
+
+  /**
+   * Retorna payload sanitizado de comanda para clientes públicos.
+   * Remove dados financeiros internos, observações e dados de funcionário.
+   */
+  private sanitizePublicComanda(comanda: Comanda): Partial<Comanda> {
+    return {
+      id: comanda.id,
+      status: comanda.status,
+      pedidos: comanda.pedidos?.map((p) => ({
+        id: p.id,
+        status: p.status,
+        itens: p.itens?.map((item) => ({
+          id: item.id,
+          status: item.status,
+          quantidade: item.quantidade,
+          produto: item.produto ? { id: item.produto.id, nome: item.produto.nome } : undefined,
+        })),
+      })) as any,
+    };
   }
 
   /**

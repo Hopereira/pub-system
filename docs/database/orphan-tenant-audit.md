@@ -1,0 +1,200 @@
+# Auditoria de Registros Órfãos — tenant_id IS NULL
+
+**Fase:** 13 — Hardening Go-to-Market  
+**Data:** 2026-05-23  
+**Objetivo:** Identificar e tratar registros sem `tenant_id` nas tabelas tenant-aware antes de escalar para novos clientes.
+
+---
+
+## Por que isso importa
+
+Registros com `tenant_id IS NULL` violam o isolamento multi-tenant. Podem ser:
+
+- **Dados de seed/desenvolvimento** que escaparam para produção
+- **Bugs de criação** onde o contexto de tenant não foi propagado corretamente
+- **Registros do Seeder automático** que não recebem tenant (esperado)
+- **Registros super-admin** que são intencionalmente globais (Tenant, SuperAdmin, SupportTicket)
+
+---
+
+## Tabelas tenant-aware a auditar
+
+As seguintes tabelas herdam de `TenantAwareEntity` e possuem coluna `tenant_id`:
+
+```
+ambientes, mesas, funcionarios, clientes, produtos,
+comandas, pedidos, itens_pedido, retirada_itens,
+eventos, paginas_evento, pontos_entrega, comanda_agregados,
+caixas_abertura, movimentacoes_caixa, avaliacoes,
+turno_funcionario, categorias_produto, cardapios,
+alertas_super_admin
+```
+
+---
+
+## Queries de Diagnóstico
+
+Execute no banco de produção via `psql` ou PgAdmin:
+
+```sql
+-- ============================================================
+-- 1. RESUMO: contagem de órfãos por tabela
+-- ============================================================
+SELECT
+  'ambientes'           AS tabela, COUNT(*) AS orfaos FROM ambientes           WHERE tenant_id IS NULL
+UNION ALL SELECT 'mesas',              COUNT(*) FROM mesas              WHERE tenant_id IS NULL
+UNION ALL SELECT 'funcionarios',       COUNT(*) FROM funcionarios       WHERE tenant_id IS NULL
+UNION ALL SELECT 'clientes',           COUNT(*) FROM clientes           WHERE tenant_id IS NULL
+UNION ALL SELECT 'produtos',           COUNT(*) FROM produtos           WHERE tenant_id IS NULL
+UNION ALL SELECT 'comandas',           COUNT(*) FROM comandas           WHERE tenant_id IS NULL
+UNION ALL SELECT 'pedidos',            COUNT(*) FROM pedidos            WHERE tenant_id IS NULL
+UNION ALL SELECT 'itens_pedido',       COUNT(*) FROM itens_pedido       WHERE tenant_id IS NULL
+UNION ALL SELECT 'eventos',            COUNT(*) FROM eventos            WHERE tenant_id IS NULL
+UNION ALL SELECT 'paginas_evento',     COUNT(*) FROM paginas_evento     WHERE tenant_id IS NULL
+UNION ALL SELECT 'pontos_entrega',     COUNT(*) FROM pontos_entrega     WHERE tenant_id IS NULL
+UNION ALL SELECT 'caixas_abertura',    COUNT(*) FROM caixas_abertura    WHERE tenant_id IS NULL
+UNION ALL SELECT 'movimentacoes_caixa',COUNT(*) FROM movimentacoes_caixa WHERE tenant_id IS NULL
+UNION ALL SELECT 'turno_funcionario',  COUNT(*) FROM turno_funcionario  WHERE tenant_id IS NULL
+ORDER BY orfaos DESC;
+```
+
+```sql
+-- ============================================================
+-- 2. DETALHE: comandas órfãs (maior risco operacional)
+-- ============================================================
+SELECT
+  c.id,
+  c.status,
+  c."criadoEm",
+  m.numero AS mesa_numero,
+  cl.nome  AS cliente_nome
+FROM comandas c
+LEFT JOIN mesas   m  ON m.id = c."mesaId"
+LEFT JOIN clientes cl ON cl.id = c."clienteId"
+WHERE c.tenant_id IS NULL
+ORDER BY c."criadoEm" DESC
+LIMIT 50;
+```
+
+```sql
+-- ============================================================
+-- 3. DETALHE: pedidos órfãos
+-- ============================================================
+SELECT
+  p.id,
+  p.status,
+  p."criadoPorTipo",
+  p.data,
+  c.id AS comanda_id
+FROM pedidos p
+LEFT JOIN comandas c ON c.id = p."comandaId"
+WHERE p.tenant_id IS NULL
+ORDER BY p.data DESC
+LIMIT 50;
+```
+
+```sql
+-- ============================================================
+-- 4. DETALHE: funcionários sem tenant (atenção: SUPER_ADMIN são globais)
+-- ============================================================
+SELECT id, email, cargo, "criadoEm"
+FROM funcionarios
+WHERE tenant_id IS NULL
+ORDER BY "criadoEm" DESC;
+```
+
+```sql
+-- ============================================================
+-- 5. Verificar se existem tenants ativos na base
+-- ============================================================
+SELECT id, slug, status, "criadoEm"
+FROM tenants
+ORDER BY "criadoEm" DESC
+LIMIT 20;
+```
+
+---
+
+## Interpretação dos Resultados
+
+| Cenário | Ação |
+|---------|------|
+| `funcionarios` com `tenant_id IS NULL` e cargo `SUPER_ADMIN` | ✅ **Esperado** — super admins são globais |
+| `funcionarios` com `tenant_id IS NULL` e cargo operacional | ⚠️ **Investigar** — pode ser seed de dev |
+| `comandas` / `pedidos` com `tenant_id IS NULL` | ⚠️ **Investigar** — dados sem tenant não são isolados |
+| Tabelas de suporte com NULL | ✅ **Geralmente OK** — tickets globais |
+| Contagem zero em todas as tabelas | ✅ **OK** |
+
+---
+
+## Ação Corretiva
+
+### Opção A — Atribuir ao tenant correto (se identificável)
+```sql
+-- Exemplo: atribuir pedidos órfãos à comanda pai (se a comanda tem tenant)
+UPDATE pedidos p
+SET tenant_id = c.tenant_id
+FROM comandas c
+WHERE p."comandaId" = c.id
+  AND p.tenant_id IS NULL
+  AND c.tenant_id IS NOT NULL;
+```
+
+### Opção B — Deletar dados órfãos de desenvolvimento
+```sql
+-- ⚠️ ATENÇÃO: só executar se confirmado que são dados de dev/seed
+-- Fazer backup antes: pg_dump pub_system_db > backup_pre_cleanup.dump
+
+BEGIN;
+
+DELETE FROM itens_pedido   WHERE tenant_id IS NULL;
+DELETE FROM pedidos        WHERE tenant_id IS NULL;
+DELETE FROM comandas       WHERE tenant_id IS NULL;
+DELETE FROM mesas          WHERE tenant_id IS NULL;
+DELETE FROM produtos       WHERE tenant_id IS NULL;
+DELETE FROM ambientes      WHERE tenant_id IS NULL;
+DELETE FROM clientes       WHERE tenant_id IS NULL
+  AND id NOT IN (SELECT "clienteId" FROM comandas WHERE "clienteId" IS NOT NULL);
+
+-- Verificar antes de confirmar:
+SELECT 'itens_pedido', COUNT(*) FROM itens_pedido WHERE tenant_id IS NULL
+UNION ALL SELECT 'pedidos', COUNT(*) FROM pedidos WHERE tenant_id IS NULL
+UNION ALL SELECT 'comandas', COUNT(*) FROM comandas WHERE tenant_id IS NULL;
+
+-- Se OK: COMMIT; Se não: ROLLBACK;
+COMMIT;
+```
+
+---
+
+## Prevenção
+
+O backend possui `TenantAwareEntity` que define `tenant_id` como coluna. As seguintes proteções já estão em vigor:
+
+1. **`TenantRlsMiddleware`** — seta `app.current_tenant_id` em cada requisição HTTP (quando `RLS_ENABLED=true`)
+2. **`TenantRlsSubscriber`** — propaga tenant antes de INSERT/UPDATE/DELETE via TypeORM
+3. **`BaseTenantGateway`** — extrai `tenantId` do JWT no WebSocket
+4. **`TenantContextService`** — fornece tenant atual para serviços REQUEST-scoped
+
+### Proteção adicional recomendada (NOT NULL constraint)
+
+Após confirmar que nenhuma tabela tem órfãos legítimos, considerar:
+
+```sql
+-- Aplicar via migration (não executar manualmente em produção)
+ALTER TABLE comandas ALTER COLUMN tenant_id SET NOT NULL;
+ALTER TABLE pedidos  ALTER COLUMN tenant_id SET NOT NULL;
+ALTER TABLE mesas    ALTER COLUMN tenant_id SET NOT NULL;
+-- (etc. para cada tabela operacional)
+```
+
+> **Nota:** Esta constraint deve ser adicionada via TypeORM migration, não diretamente. Abrir issue para Fase 14.
+
+---
+
+## Histórico de Execuções
+
+| Data | Executor | Resultado | Ação tomada |
+|------|----------|-----------|-------------|
+| 2026-05-23 | Pendente | — | — |
+

@@ -105,9 +105,13 @@ export const fecharComanda = async (id: string, dto: FecharComandaDto): Promise<
   }
 };
 
-export const getPublicComandaById = async (id: string): Promise<Comanda | null> => {
+export interface PublicComandaResponse extends Comanda {
+  publicAccessToken?: string;
+}
+
+export const getPublicComandaById = async (id: string): Promise<PublicComandaResponse | null> => {
   try {
-    const response = await publicApi.get<Comanda>(`/comandas/${id}/public`);
+    const response = await publicApi.get<PublicComandaResponse>(`/comandas/${id}/public`);
     return response.data;
   } catch (error) {
     console.error(`Erro ao buscar comanda pública ${id}:`, error);
