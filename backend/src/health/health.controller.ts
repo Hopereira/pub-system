@@ -4,8 +4,6 @@ import {
   HealthCheck,
   HealthCheckService,
   TypeOrmHealthIndicator,
-  MemoryHealthIndicator,
-  DiskHealthIndicator,
   HealthIndicatorResult,
 } from '@nestjs/terminus';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
@@ -19,8 +17,6 @@ export class HealthController {
   constructor(
     private health: HealthCheckService,
     private db: TypeOrmHealthIndicator,
-    private memory: MemoryHealthIndicator,
-    private disk: DiskHealthIndicator,
     private dataSource: DataSource,
     @Optional() @Inject(CACHE_MANAGER) private cacheManager?: Cache,
   ) {}
@@ -37,8 +33,6 @@ export class HealthController {
   check() {
     return this.health.check([
       () => this.db.pingCheck('database'),
-      () => this.memory.checkHeap('memory_heap', 300 * 1024 * 1024), // 300MB
-      () => this.memory.checkRSS('memory_rss', 500 * 1024 * 1024), // 500MB
     ]);
   }
 
