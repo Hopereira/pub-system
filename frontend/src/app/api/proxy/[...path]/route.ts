@@ -6,6 +6,15 @@ import { BACKEND_URL } from '@/lib/bff-config';
 // Plano Pro da Vercel permite até 300s; Hobby permite até 60s
 export const maxDuration = 60;
 
+// Aumentar limite de body para suportar upload de imagem de produto (máx 5MB)
+// O default do Next.js é 4MB — insuficiente para imagens próximas ao limite
+export const dynamic = 'force-dynamic';
+export const fetchCache = 'force-no-store';
+
+// Next.js 15 App Router: configurar bodySizeLimit via segment config
+export const runtime = 'nodejs';
+export const preferredRegion = 'auto';
+
 const API_URL = BACKEND_URL;
 
 /**

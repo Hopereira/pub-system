@@ -26,6 +26,10 @@ interface ProdutoFormDialogProps {
   ambientesDePreparo: AmbienteData[];
 }
 
+const MAX_PRODUCT_IMAGE_MB = 5;
+const MAX_PRODUCT_IMAGE_BYTES = MAX_PRODUCT_IMAGE_MB * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
 const formSchema = z.object({
   nome: z.string().min(2, { message: "O nome é obrigatório." }),
   descricao: z.string().optional(),
@@ -40,6 +44,7 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [imagemFile, setImagemFile] = useState<File | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
   const isEditMode = !!produtoToEdit;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -60,6 +65,7 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
     if (open) {
       setError(null);
       setImagemFile(null);
+      setImageError(null);
       // Reseta o formulário com os valores corretos ao abrir
       if (isEditMode && produtoToEdit) {
         form.reset({
@@ -82,6 +88,7 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
   }, [open, isEditMode, produtoToEdit, form, ambientesDePreparo]);
 
   const onSubmit = async (values: FormValues) => {
+    if (imageError) return;
     setError(null);
     try {
       const formData = new FormData();
@@ -115,9 +122,14 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
         });
         return;
       }
+      const httpStatus = err.response?.status;
+      if (httpStatus === 413) {
+        setError(`A imagem é muito grande. Envie uma imagem de até ${MAX_PRODUCT_IMAGE_MB} MB.`);
+        return;
+      }
       const displayError = Array.isArray(apiErrorMessages) 
         ? apiErrorMessages.join('. ') 
-        : apiErrorMessages || `Falha ao ${isEditMode ? 'atualizar' : 'criar'} o produto.`;
+        : apiErrorMessages || `Não foi possível salvar o produto agora. Confira os dados e tente novamente.`;
       setError(displayError);
     }
   };
@@ -142,11 +154,25 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
                       accept="image/png, image/jpeg, image/jpg, image/webp"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
-                        if (file) setImagemFile(file);
+                        if (!file) { setImagemFile(null); setImageError(null); return; }
+                        if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+                          setImageError('Este tipo de imagem não é permitido. Use JPG, PNG ou WEBP.');
+                          setImagemFile(null);
+                          e.target.value = '';
+                          return;
+                        }
+                        if (file.size > MAX_PRODUCT_IMAGE_BYTES) {
+                          setImageError(`A imagem é muito grande. Envie uma imagem de até ${MAX_PRODUCT_IMAGE_MB} MB.`);
+                          setImagemFile(null);
+                          e.target.value = '';
+                          return;
+                        }
+                        setImageError(null);
+                        setImagemFile(file);
                       }}
                     />
                   </FormControl>
-                  <FormMessage />
+                  {imageError && <p className="text-sm font-medium text-destructive">{imageError}</p>}
                 </FormItem>
                 <FormField control={form.control} name="categoria" render={({ field }) => ( <FormItem><FormLabel>Categoria</FormLabel><FormControl><Input placeholder="Ex: Bebidas, Petiscos" {...field} /></FormControl><FormMessage /></FormItem> )}/>
                 <FormField control={form.control} name="preco" render={({ field }) => ( <FormItem><FormLabel>Preço (R$)</FormLabel><FormControl><Input type="text" {...field} /></FormControl><FormMessage /></FormItem> )}/>

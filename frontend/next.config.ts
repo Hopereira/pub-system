@@ -6,6 +6,14 @@ const nextConfig = {
     ignoreBuildErrors: false,
   },
   
+  // Aumentar limite de body para uploads de imagem de produto (máx 5MB pelo backend)
+  // O default do Next.js é 4MB — insuficiente para imagens próximas ao limite
+  experimental: {
+    serverActions: {
+      bodySizeLimit: '6mb',
+    },
+  },
+
   // Desabilitar trailing slash para evitar problemas de redirecionamento
   trailingSlash: false,
   
