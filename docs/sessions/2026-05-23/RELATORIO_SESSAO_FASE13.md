@@ -298,3 +298,41 @@ Após o push inicial (`f40a19b`), o CI expôs 4 falhas em série devido ao endur
 | #472 | `84399b3` | `/health` 503 por check de memória no CI | ✅ Corrigido |
 
 **Último commit:** `84399b3` — CI #472 aguardando resultado.
+
+---
+
+## Fase 14 — Hotfix Observabilidade e Timezone Brasil
+
+**Data:** 2026-05-23  
+**Status:** ✅ CONCLUÍDA + ✅ Nginx recarregado na Oracle VM  
+**Testes:** 923/923 passando  
+**Commits:** `bf3135d`, `b21ab11`, `aa130b6`
+
+### Causa raiz
+
+Upload de produto com imagem entre 1–5MB retornava 413 em produção. Nginx sem `client_max_body_size` explícito usa default de 1MB. O erro não era visível para o Super Admin e os horários nas telas de auditoria não respeitavam o fuso horário de Brasília.
+
+### Correções aplicadas
+
+| Arquivo | Correção |
+|---|---|
+| `nginx/nginx.conf` | `client_max_body_size 10M` — causa raiz |
+| `next.config.ts` | `experimental.serverActions.bodySizeLimit: '6mb'` |
+| `ProdutoFormDialog.tsx` | Validação 5MB + tipo antes do envio; mensagem amigável |
+| `client-error-reporter.ts` | `reportApiError` cobre 413 e 429 |
+| `api.ts` | Interceptor reporta 413 e 429 além dos 5xx |
+| `super-admin-alert.service.ts` | `UPLOAD_413` no enum + rota `/super-admin/erros` |
+| `client-errors.service.ts` | `maybeUpload413Alert()`: notif (1 erro) + incidente high (3+/30min) |
+| `frontend/src/lib/date-br.ts` | Helper `formatDateTimeBR` com `America/Sao_Paulo` (novo arquivo) |
+| 4 telas super-admin | `auditoria`, `erros`, `notificacoes`, `incidentes` — timezone corrigido |
+| `docs/operations/observability-routing.md` | Regras de roteamento de eventos (novo arquivo) |
+| `client-errors.spec.ts` | 4 testes unitários para `maybeUpload413Alert` |
+
+### Validações
+
+- backend tsc: ✅ 0 erros
+- backend jest: ✅ 923/923
+- frontend tsc: ✅ 0 erros
+- frontend build: ✅
+- `sudo nginx -t`: ✅ syntax ok
+- `sudo nginx -s reload`: ✅ executado na Oracle VM (19:43:29 UTC)
