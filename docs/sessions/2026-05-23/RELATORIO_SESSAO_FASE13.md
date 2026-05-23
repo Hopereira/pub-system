@@ -137,19 +137,80 @@ Cobre: segurança, infraestrutura, banco de dados, variáveis de ambiente, teste
 
 ---
 
-## Pendências para Próxima Sessão
+## Resultados dos Builds Finais
 
-1. **GitHub Secret** — adicionar `PUBLIC_COMANDA_TOKEN_SECRET` antes do próximo deploy:
-   ```
-   # GitHub → Settings → Secrets → Actions → New repository secret
-   # Nome: PUBLIC_COMANDA_TOKEN_SECRET
-   # Valor: resultado de: openssl rand -base64 32
-   ```
+| Etapa | Resultado |
+|-------|-----------|
+| `tsc --noEmit` backend | ✅ 0 erros |
+| `tsc --noEmit` frontend | ✅ 0 erros |
+| `jest` backend | ✅ 919/919 passando (56 suites) |
+| `npm run build` frontend | ✅ SUCCESS |
+| `test:e2e:public-smoke` | ✅ 9/9 passando |
+| `git push origin main` | ✅ commit `f40a19b` — CI disparado |
 
-2. **`docs/current/ENV_VARS.md`** — adicionar seção "Fase 13" com `PUBLIC_COMANDA_TOKEN_SECRET`, `PUBLIC_COMANDA_TOKEN_TTL_MINUTES`, `PAYMENT_WEBHOOK_REQUIRE_SIGNATURE`
+---
 
-3. **Auditoria de órfãos** — executar queries de `docs/database/orphan-tenant-audit.md` no banco de produção
+## Pendências Pós-Deploy (ações manuais)
 
-4. **Teste manual E2E WebSocket** — abrir `/acesso-cliente/[id]` em produção e confirmar que eventos chegam via room pública protegida
+### 1. Adicionar GitHub Secret (ANTES de qualquer próximo deploy)
 
-5. **Cardápio e Portal Cliente** — verificar se `CardapioClientPage` e `PortalClienteClientPage` precisam passar `publicAccessToken` explicitamente para o hook (ou se o fluxo automático via `tokenRef` é suficiente)
+```
+GitHub → https://github.com/Hopereira/pub-system/settings/secrets/actions
+→ New repository secret
+→ Nome:  PUBLIC_COMANDA_TOKEN_SECRET
+→ Valor: vkrLeD1FOr2U4/ZnEFgQ+KoJ/t9UyDLXdYUM1uN6NJ0=
+         (ou gere novo: openssl rand -base64 32)
+```
+
+### 2. Testar páginas públicas com WebSocket (após CI verde)
+
+Abrir no navegador após deploy concluído:
+
+```
+# Pegar um comandaId válido do banco primeiro:
+# SELECT id FROM comandas WHERE status = 'ABERTA' LIMIT 3;
+
+https://[domínio]/acesso-cliente/[comandaId]
+  → Verificar: tabela de itens carrega, som disponível, status atualiza em tempo real
+
+https://[domínio]/cardapio/[comandaId]
+  → Verificar: cardápio carrega sem erro de WebSocket
+
+https://[domínio]/portal-cliente/[comandaId]
+  → Verificar: hub do cliente carrega
+```
+
+**O que confirmar no DevTools (F12 → Network → WS):**
+- Conexão Socket.IO estabelecida
+- Frame enviado: `join_comanda` com `{ comandaId, publicAccessToken: "..." }`
+- Sem erros de token inválido no console
+
+### 3. Auditoria SQL de tenant_id IS NULL
+
+Conectar ao banco de produção (via PgAdmin ou psql na VM):
+
+```sql
+-- Resumo rápido — colar e executar:
+SELECT
+  'ambientes'     AS tabela, COUNT(*) AS orfaos FROM ambientes     WHERE tenant_id IS NULL
+UNION ALL SELECT 'mesas',        COUNT(*) FROM mesas        WHERE tenant_id IS NULL
+UNION ALL SELECT 'comandas',     COUNT(*) FROM comandas     WHERE tenant_id IS NULL
+UNION ALL SELECT 'pedidos',      COUNT(*) FROM pedidos      WHERE tenant_id IS NULL
+UNION ALL SELECT 'itens_pedido', COUNT(*) FROM itens_pedido WHERE tenant_id IS NULL
+UNION ALL SELECT 'funcionarios', COUNT(*) FROM funcionarios WHERE tenant_id IS NULL
+ORDER BY orfaos DESC;
+```
+
+Resultado esperado: zero em todas, exceto `funcionarios` (SUPER_ADMIN são globais).  
+Queries completas: `docs/database/orphan-tenant-audit.md`
+
+### 4. Webhook — bloqueio obrigatório antes de ativar cobrança real
+
+> ⚠️ **`PAYMENT_WEBHOOK_REQUIRE_SIGNATURE=true` já está injetado pelo CI.**  
+> Porém, a validação só rejeita se `webhookSecret` estiver configurado no tenant.  
+> **Antes de ativar gateway de pagamento real para qualquer tenant:**
+> - Confirmar que `webhookSecret` está preenchido no registro do tenant no banco
+> - Testar envio de webhook sem assinatura → deve retornar HTTP 400
+> - Só então liberar cobranças
+
+Arquivo de referência: `backend/src/modulos/payment/payment.service.ts` linhas ~340-350.
