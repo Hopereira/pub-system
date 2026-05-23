@@ -76,8 +76,8 @@ export default function LeadsPage() {
   const [metricsLoading, setMetricsLoading] = useState(true);
 
   const [search, setSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState<LeadStatus | ''>('');
-  const [filterPlan, setFilterPlan] = useState('');
+  const [filterStatus, setFilterStatus] = useState<LeadStatus | 'all'>('all');
+  const [filterPlan, setFilterPlan] = useState('all');
 
   const [selectedLead, setSelectedLead] = useState<CommercialLeadDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -115,8 +115,8 @@ export default function LeadsPage() {
         page,
         limit: LIMIT,
         search: search || undefined,
-        status: filterStatus || undefined,
-        planInterest: (filterPlan as any) || undefined,
+        status: filterStatus === 'all' ? undefined : filterStatus,
+        planInterest: filterPlan === 'all' ? undefined : (filterPlan as any),
       };
       const result = await getLeads(query);
       setLeads(result.data);
@@ -240,13 +240,13 @@ export default function LeadsPage() {
             className="pl-9"
           />
         </div>
-        <Select value={filterStatus} onValueChange={(v) => { setFilterStatus(v as LeadStatus | ''); setPage(1); }}>
+        <Select value={filterStatus} onValueChange={(v) => { setFilterStatus(v as LeadStatus | 'all'); setPage(1); }}>
           <SelectTrigger className="w-44">
             <Filter className="h-3 w-3 mr-1" />
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="">Todos os status</SelectItem>
+            <SelectItem value="all">Todos os status</SelectItem>
             {(Object.entries(LEAD_STATUS_LABELS) as [LeadStatus, string][]).map(([k, v]) => (
               <SelectItem key={k} value={k}>{v}</SelectItem>
             ))}
@@ -257,7 +257,7 @@ export default function LeadsPage() {
             <SelectValue placeholder="Plano" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="">Todos os planos</SelectItem>
+            <SelectItem value="all">Todos os planos</SelectItem>
             {['FREE', 'BASIC', 'PRO', 'ENTERPRISE'].map((p) => (
               <SelectItem key={p} value={p}>{p}</SelectItem>
             ))}
