@@ -32,12 +32,12 @@ export class CreateBackupMonitorTables1747900000000 implements MigrationInterfac
       )
     `);
 
-    await queryRunner.query(`CREATE INDEX "idx_backup_records_file_name" ON "backup_records" ("file_name")`);
-    await queryRunner.query(`CREATE INDEX "idx_backup_records_status" ON "backup_records" ("status")`);
-    await queryRunner.query(`CREATE INDEX "idx_backup_records_detected_at" ON "backup_records" ("detected_at" DESC)`);
-    await queryRunner.query(`CREATE INDEX "idx_backup_records_last_modified_at" ON "backup_records" ("last_modified_at" DESC)`);
-    await queryRunner.query(`CREATE INDEX "idx_backup_records_integrity_status" ON "backup_records" ("integrity_status")`);
-    await queryRunner.query(`CREATE INDEX "idx_backup_records_restore_test_status" ON "backup_records" ("restore_test_status")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_backup_records_file_name" ON "backup_records" ("file_name")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_backup_records_status" ON "backup_records" ("status")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_backup_records_detected_at" ON "backup_records" ("detected_at" DESC)`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_backup_records_last_modified_at" ON "backup_records" ("last_modified_at" DESC)`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_backup_records_integrity_status" ON "backup_records" ("integrity_status")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_backup_records_restore_test_status" ON "backup_records" ("restore_test_status")`);
 
     // ── backup_validation_events ──────────────────────────────────────────────
     await queryRunner.query(`
@@ -57,9 +57,9 @@ export class CreateBackupMonitorTables1747900000000 implements MigrationInterfac
       )
     `);
 
-    await queryRunner.query(`CREATE INDEX "idx_bve_backup_record_id" ON "backup_validation_events" ("backup_record_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_bve_event_type" ON "backup_validation_events" ("event_type")`);
-    await queryRunner.query(`CREATE INDEX "idx_bve_created_at" ON "backup_validation_events" ("created_at" DESC)`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_bve_backup_record_id" ON "backup_validation_events" ("backup_record_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_bve_event_type" ON "backup_validation_events" ("event_type")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_bve_created_at" ON "backup_validation_events" ("created_at" DESC)`);
 
     // ── AuditAction enum values ───────────────────────────────────────────────
     await queryRunner.query(`ALTER TYPE "audit_logs_action_enum" ADD VALUE IF NOT EXISTS 'BACKUP_SCAN_REQUESTED'`);

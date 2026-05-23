@@ -73,13 +73,13 @@ export class CreateSupportTables1747400000000 implements MigrationInterface {
       )
     `);
 
-    await queryRunner.query(`CREATE INDEX "idx_support_tickets_tenant_id" ON "support_tickets"("tenant_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_support_tickets_status" ON "support_tickets"("status")`);
-    await queryRunner.query(`CREATE INDEX "idx_support_tickets_priority" ON "support_tickets"("priority")`);
-    await queryRunner.query(`CREATE INDEX "idx_support_tickets_category" ON "support_tickets"("category")`);
-    await queryRunner.query(`CREATE INDEX "idx_support_tickets_created_at" ON "support_tickets"("created_at")`);
-    await queryRunner.query(`CREATE INDEX "idx_support_ticket_comments_ticket_id" ON "support_ticket_comments"("ticket_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_support_ticket_events_ticket_id" ON "support_ticket_events"("ticket_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_support_tickets_tenant_id" ON "support_tickets"("tenant_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_support_tickets_status" ON "support_tickets"("status")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_support_tickets_priority" ON "support_tickets"("priority")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_support_tickets_category" ON "support_tickets"("category")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_support_tickets_created_at" ON "support_tickets"("created_at")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_support_ticket_comments_ticket_id" ON "support_ticket_comments"("ticket_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_support_ticket_events_ticket_id" ON "support_ticket_events"("ticket_id")`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

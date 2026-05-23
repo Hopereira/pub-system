@@ -21,9 +21,9 @@ export class CreateTenantSupportNotifications1748800000000 implements MigrationI
       )
     `);
 
-    await queryRunner.query(`CREATE INDEX "idx_tsn_tenant_unread"  ON "tenant_support_notifications" ("tenant_id", "is_read", "created_at")`);
-    await queryRunner.query(`CREATE INDEX "idx_tsn_tenant_ticket"  ON "tenant_support_notifications" ("tenant_id", "support_ticket_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_tsn_created_at"     ON "tenant_support_notifications" ("created_at")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tsn_tenant_unread"  ON "tenant_support_notifications" ("tenant_id", "is_read", "created_at")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tsn_tenant_ticket"  ON "tenant_support_notifications" ("tenant_id", "support_ticket_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tsn_created_at"     ON "tenant_support_notifications" ("created_at")`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

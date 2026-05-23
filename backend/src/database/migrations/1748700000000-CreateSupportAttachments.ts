@@ -28,15 +28,15 @@ export class CreateSupportAttachments1748700000000 implements MigrationInterface
     `);
 
     await queryRunner.query(`
-      CREATE INDEX "idx_support_attachments_tenant_ticket"
+      CREATE INDEX IF NOT EXISTS "idx_support_attachments_tenant_ticket"
         ON "support_attachments" ("tenant_id", "ticket_id")
     `);
     await queryRunner.query(`
-      CREATE INDEX "idx_support_attachments_tenant_comment"
+      CREATE INDEX IF NOT EXISTS "idx_support_attachments_tenant_comment"
         ON "support_attachments" ("tenant_id", "comment_id")
     `);
     await queryRunner.query(`
-      CREATE INDEX "idx_support_attachments_created_at"
+      CREATE INDEX IF NOT EXISTS "idx_support_attachments_created_at"
         ON "support_attachments" ("created_at")
     `);
   }

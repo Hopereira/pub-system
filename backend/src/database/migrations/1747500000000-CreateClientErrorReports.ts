@@ -39,13 +39,13 @@ export class CreateClientErrorReports1747500000000 implements MigrationInterface
       )
     `);
 
-    await queryRunner.query(`CREATE INDEX "idx_cer_tenant_id" ON "client_error_reports"("tenant_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_cer_support_ticket_id" ON "client_error_reports"("support_ticket_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_cer_frontend_trace_id" ON "client_error_reports"("frontend_trace_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_cer_severity" ON "client_error_reports"("severity")`);
-    await queryRunner.query(`CREATE INDEX "idx_cer_route" ON "client_error_reports"("route")`);
-    await queryRunner.query(`CREATE INDEX "idx_cer_created_at" ON "client_error_reports"("created_at")`);
-    await queryRunner.query(`CREATE INDEX "idx_cer_last_seen_at" ON "client_error_reports"("last_seen_at")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_cer_tenant_id" ON "client_error_reports"("tenant_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_cer_support_ticket_id" ON "client_error_reports"("support_ticket_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_cer_frontend_trace_id" ON "client_error_reports"("frontend_trace_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_cer_severity" ON "client_error_reports"("severity")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_cer_route" ON "client_error_reports"("route")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_cer_created_at" ON "client_error_reports"("created_at")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_cer_last_seen_at" ON "client_error_reports"("last_seen_at")`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

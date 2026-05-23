@@ -44,13 +44,13 @@ export class CreateCommercialLeads1748900000000 implements MigrationInterface {
       )
     `);
 
-    await queryRunner.query(`CREATE INDEX "idx_commercial_leads_tenant_id"        ON "commercial_leads" ("tenant_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_commercial_leads_email"             ON "commercial_leads" ("email")`);
-    await queryRunner.query(`CREATE INDEX "idx_commercial_leads_phone"             ON "commercial_leads" ("phone")`);
-    await queryRunner.query(`CREATE INDEX "idx_commercial_leads_plan_interest"     ON "commercial_leads" ("plan_interest")`);
-    await queryRunner.query(`CREATE INDEX "idx_commercial_leads_source"            ON "commercial_leads" ("source")`);
-    await queryRunner.query(`CREATE INDEX "idx_commercial_leads_status"            ON "commercial_leads" ("status")`);
-    await queryRunner.query(`CREATE INDEX "idx_commercial_leads_status_created_at" ON "commercial_leads" ("status", "created_at")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_commercial_leads_tenant_id"        ON "commercial_leads" ("tenant_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_commercial_leads_email"             ON "commercial_leads" ("email")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_commercial_leads_phone"             ON "commercial_leads" ("phone")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_commercial_leads_plan_interest"     ON "commercial_leads" ("plan_interest")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_commercial_leads_source"            ON "commercial_leads" ("source")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_commercial_leads_status"            ON "commercial_leads" ("status")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_commercial_leads_status_created_at" ON "commercial_leads" ("status", "created_at")`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

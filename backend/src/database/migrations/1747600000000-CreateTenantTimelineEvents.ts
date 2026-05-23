@@ -28,13 +28,13 @@ export class CreateTenantTimelineEvents1747600000000 implements MigrationInterfa
       )
     `);
 
-    await queryRunner.query(`CREATE INDEX "idx_tte_tenant_id" ON "tenant_timeline_events"("tenant_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_tte_type" ON "tenant_timeline_events"("type")`);
-    await queryRunner.query(`CREATE INDEX "idx_tte_severity" ON "tenant_timeline_events"("severity")`);
-    await queryRunner.query(`CREATE INDEX "idx_tte_source" ON "tenant_timeline_events"("source")`);
-    await queryRunner.query(`CREATE INDEX "idx_tte_source_id" ON "tenant_timeline_events"("source_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_tte_frontend_trace_id" ON "tenant_timeline_events"("frontend_trace_id")`);
-    await queryRunner.query(`CREATE INDEX "idx_tte_created_at" ON "tenant_timeline_events"("created_at")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tte_tenant_id" ON "tenant_timeline_events"("tenant_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tte_type" ON "tenant_timeline_events"("type")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tte_severity" ON "tenant_timeline_events"("severity")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tte_source" ON "tenant_timeline_events"("source")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tte_source_id" ON "tenant_timeline_events"("source_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tte_frontend_trace_id" ON "tenant_timeline_events"("frontend_trace_id")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_tte_created_at" ON "tenant_timeline_events"("created_at")`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

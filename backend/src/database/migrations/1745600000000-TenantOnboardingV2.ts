@@ -68,12 +68,12 @@ export class TenantOnboardingV21745600000000 implements MigrationInterface {
 
     // 4. Índice no token para busca rápida
     await queryRunner.query(
-      `CREATE INDEX "idx_password_resets_token" ON "password_resets" ("token")`,
+      `CREATE INDEX IF NOT EXISTS "idx_password_resets_token" ON "password_resets" ("token")`,
     );
 
     // 5. Índice no funcionario_id
     await queryRunner.query(
-      `CREATE INDEX "idx_password_resets_funcionario" ON "password_resets" ("funcionario_id")`,
+      `CREATE INDEX IF NOT EXISTS "idx_password_resets_funcionario" ON "password_resets" ("funcionario_id")`,
     );
   }
 
