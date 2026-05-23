@@ -74,6 +74,12 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
 
     // ÔöÇÔöÇ Step 2: Backfill NULL tenant_id ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
     for (const table of this.tables) {
+      const tableExists = await queryRunner.query(`
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = '${table}'
+      `);
+      if (tableExists.length === 0) continue;
+
       const hasColumn = await queryRunner.query(`
         SELECT column_name FROM information_schema.columns
         WHERE table_name = '${table}' AND column_name = 'tenant_id'
@@ -99,6 +105,12 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
 
     // ÔöÇÔöÇ Step 3: Add FK constraints ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
     for (const table of this.tables) {
+      const tableExists2 = await queryRunner.query(`
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = '${table}'
+      `);
+      if (tableExists2.length === 0) continue;
+
       const fkName = `fk_${table}_tenant_id`;
 
       // Drop existing FK if any (idempotent)
@@ -116,6 +128,12 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
 
     // ÔöÇÔöÇ Step 4: Set NOT NULL ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
     for (const table of this.tables) {
+      const tableExists3 = await queryRunner.query(`
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = '${table}'
+      `);
+      if (tableExists3.length === 0) continue;
+
       await queryRunner.query(`
         ALTER TABLE "${table}"
         ALTER COLUMN tenant_id SET NOT NULL
@@ -130,6 +148,12 @@ export class MultiTenantFKsAndConstraints1709766000000 implements MigrationInter
 
     // ÔöÇÔöÇ Step 5: Add tenant_id indexes where missing ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
     for (const table of this.tables) {
+      const tableExists4 = await queryRunner.query(`
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = '${table}'
+      `);
+      if (tableExists4.length === 0) continue;
+
       const idxName = `idx_${table}_tenant_id`;
       await queryRunner.query(`
         CREATE INDEX IF NOT EXISTS "${idxName}" ON "${table}" (tenant_id)
