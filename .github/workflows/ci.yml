@@ -8,6 +8,7 @@ on:
 
 env:
   NODE_VERSION: 22
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   # ============================================
@@ -75,6 +76,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Criar extensão uuid-ossp
+        run: PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
 
       - name: Sync schema (criar tabelas no banco vazio)
         run: npm run typeorm -- schema:sync
@@ -150,6 +154,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Criar extensão uuid-ossp
+        run: PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
 
       - name: Sync schema
         run: npm run typeorm -- schema:sync
