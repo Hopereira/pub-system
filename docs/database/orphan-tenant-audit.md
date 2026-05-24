@@ -198,6 +198,47 @@ ALTER TABLE mesas    ALTER COLUMN tenant_id SET NOT NULL;
 |------|----------|-----------|-------------|
 | 2026-05-23 | Pendente | — | — |
 | 2026-05-24 | Fase E (auditoria CI) | Não executado em produção — acesso remoto não disponível. Queries documentadas e checklist operacional disponível abaixo. | Ver checklist abaixo |
+| 2026-05-24 | **Fase G1** | **10 clientes com tenant_id IS NULL** — auditados com somente leitura. Ver relatório completo em `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_G1_TENANT_ORPHANS_AUDIT.md` | Fase G2 pendente |
+
+---
+
+## Achados Fase G1 (2026-05-24) — Produção
+
+### Schema real da tabela `clientes`
+
+Colunas: `tenant_id`, `id`, `cpf`, `nome`, `email`, `celular`, `ambiente_id`, `ponto_entrega_id`
+
+> **Não possui** `created_at`, `updated_at`, `deleted_at`.  
+> FK reversa: `comandas.clienteId` e `avaliacoes.clienteId`.
+
+### Resultado por tabela (F1 + G1)
+
+| Tabela | Órfãos `tenant_id IS NULL` |
+|---|---|
+| `clientes` | **10** |
+| `pedidos` | 0 |
+| `comandas` | 0 |
+| `produtos` | 0 |
+| `mesas` | 0 |
+| `ambientes` | 0 |
+| `funcionarios` (não SUPER_ADMIN) | 0 |
+
+### Classificação dos 10 clientes órfãos
+
+| Cliente ID | Classificação | Tenant inferível | Ação G2 |
+|---|---|---|---|
+| `1d7612d2` | `ORFAO_COM_TENANT_INFERIVEL` | `6fa1447d` | `VINCULAR_TENANT` |
+| `3919b1c0` | `ORFAO_COM_TENANT_INFERIVEL` | `6fa1447d` | `VINCULAR_TENANT` |
+| `5ae3e141` | `ORFAO_COM_TENANT_INFERIVEL` | `6fa1447d` | `VINCULAR_TENANT` |
+| `89e5cb23` | `ORFAO_COM_TENANT_INFERIVEL` | `6fa1447d` | `VINCULAR_TENANT` |
+| `b1dba138` | `ORFAO_COM_TENANT_INFERIVEL` | `6fa1447d` | `VINCULAR_TENANT` |
+| `c4e19e51` | `POSSIVEL_TESTE` | `6fa1447d` | `VINCULAR_TENANT` + `INVESTIGAR_MANUALMENTE` |
+| `d6031381` | `ORFAO_COM_TENANT_INFERIVEL` | `6fa1447d` | `VINCULAR_TENANT` |
+| `b6459af4` | `ORFAO_COM_TENANT_INFERIVEL` | `0740be44` | `VINCULAR_TENANT` |
+| `ca557a32` | `ORFAO_COM_TENANT_INFERIVEL` | `0740be44` | `VINCULAR_TENANT` |
+| `ce8fa5b3` | `ORFAO_SEM_RELACAO` | nenhum | `SOFT_DELETE` ou `ANONIMIZAR` |
+
+> Todos os IDs acima são prefixos dos UUIDs completos — ver relatório G1 para IDs completos.
 
 ---
 
