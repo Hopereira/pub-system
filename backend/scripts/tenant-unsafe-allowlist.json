@@ -1,0 +1,527 @@
+{
+  "version": 1,
+  "updatedAt": "2026-05-24",
+  "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
+  "rules": [
+    {
+      "file": "src/modulos/turno/turno.service.ts",
+      "pattern": "rawRepository",
+      "reason": "TENANT_DATA_REPAIR",
+      "justification": "Check-in: usa rawRepository para detectar funcionários órfãos (tenantId=null) e corrigir o tenantId. É o único ponto de auto-reparo de dados e é necessário porque o funcionário ainda não está scoped corretamente.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/produto/produto.service.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "Rota pública de cardápio: rawRepository com filtro explícito WHERE tenantId = :tenantId passado pelo chamador. Necessário porque BaseTenantRepository lança ForbiddenException quando não há sessão autenticada.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/ponto-entrega/ponto-entrega.service.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "Rota pública de pontos de entrega: rawRepository com filtro explícito tenantId passado pelo chamador.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/ponto-entrega/ponto-entrega.repository.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "findAtivosPublic(): rawRepository.find com WHERE ativo=true — sem filtro de tenant intencionalmente, usado por rota pública de seleção de ponto de entrega (QR code flow).",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/ponto-entrega/ponto-entrega.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Verifica se há comandas abertas associadas ao ponto antes de deletar. Query inicia em ponto-entrega e filtra por ID específico — não vaza dados cross-tenant.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/ponto-entrega/ponto-entrega.repository.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findByAmbiente: createQueryBuilder com filtro de ambienteId passado pelo caller. BaseTenantRepository injeta filtro de tenant automaticamente antes desta chamada.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/pedido/pedido.service.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "createFromCliente e create para QR code flow (cliente sem sessão): rawRepository necessário porque não há contexto de tenant autenticado. Tenant é herdado da comanda (comanda.tenantId) que é sempre validada antes.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/pedido/pedido.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findAll usa andWhere (não where) preservando filtro de tenant do BaseTenantRepository. findProntos também usa andWhere — isolamento por tenant garantido pelo repositório base.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/pedido/pedido-analytics.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Todos os createQueryBuilder de analytics usam andWhere (nunca where como primeiro filtro), preservando o filtro de tenant injetado pelo BaseTenantRepository.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/pedido/quase-pronto.scheduler.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "calcularTempoMedioPreparo: andWhere explícito com tenant_id = :tenantId passado como parâmetro pelo scheduler que já iterra por tenant.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/support/support.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "listAllTickets é método Super Admin — acessa todos os tickets de todos os tenants intencionalmente para painel de gestão de suporte. Query não tem filtro de tenant por design.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/support/support.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "checkAndUpdateSlaBreaches: verifica SLA de todos os tickets abertos — operação de plataforma global.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/support/tenant-notification.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "markAllRead: WHERE tenant_id = :tenantId explícito — corretamente scoped por tenant.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/support/super-admin-notification.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "markAllRead de notificações Super Admin — tabela super_admin_notifications não tem tenant_id por design (é plataforma-wide).",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/tenant-timeline/tenant-timeline.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "listByTenant: scoped explicitamente por tenantId passado como parâmetro. Usado pelo Super Admin para ver timeline de um tenant específico.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "pattern": "dataSource.query",
+      "reason": "PLATFORM_HEALTH",
+      "justification": "legal_acceptances INSERT: registra aceite LGPD com tenant_id explícito no payload ($1). createPrivacyRequest: INSERT em privacy_requests com tenant_id. listPrivacyRequests: Super Admin pode listar sem filtro de tenant intencionalmente. updatePrivacyRequestStatus: filtro por ID + tenant quando disponível.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/legal/legal-versions.helper.ts",
+      "pattern": "dataSource.query",
+      "reason": "PLATFORM_HEALTH",
+      "justification": "SELECT em legal_documents — tabela global de plataforma sem tenant_id por design.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/incidents/incidents.service.ts",
+      "pattern": "dataSource.query",
+      "reason": "PLATFORM_HEALTH",
+      "justification": "SELECT 1 para health check de DB. COUNT em client_error_reports e support_tickets — métricas globais de plataforma para painel de status.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/health/internal-status.controller.ts",
+      "pattern": "dataSource.query",
+      "reason": "PLATFORM_HEALTH",
+      "justification": "SELECT 1 (ping), consulta pg_class para RLS, COUNT de tenants ativos, pool stats — todas métricas de infra de plataforma sem tenant_id.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/health/health.controller.ts",
+      "pattern": "dataSource.query",
+      "reason": "PLATFORM_HEALTH",
+      "justification": "Consulta pg_class para contar tabelas com RLS ativo — métrica de infra.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/tenant-rls.subscriber.ts",
+      "pattern": "queryRunner.query",
+      "reason": "RLS_INFRASTRUCTURE",
+      "justification": "SET LOCAL app.current_tenant_id para PostgreSQL RLS — infraestrutura de isolamento. UUID sanitizado antes de interpolação.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/tenant-rls.middleware.ts",
+      "pattern": "dataSource.query",
+      "reason": "RLS_INFRASTRUCTURE",
+      "justification": "set_config de app.current_tenant_id por sessão — infraestrutura de RLS. Usa parâmetros bind ($1), não interpolação.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/services/tenant-deletion.service.ts",
+      "pattern": "dataSource.query",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "COUNT de registros por tenant para verificar dependências antes de hard delete. Scoped por tenantId ($1). Hard delete protegido por flag SUPER_ADMIN_HARD_DELETE_ENABLED=false.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/services/tenant-deletion.service.ts",
+      "pattern": "manager.query",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "DELETE em cascata dentro de transação para hard delete de tenant. Protegido por flag SUPER_ADMIN_HARD_DELETE_ENABLED=false por padrão.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/services/super-admin.service.ts",
+      "pattern": "dataSource.query",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "safeQuery helper e queries de auditoria de registros órfãos, métricas globais de platform health, relatórios de dashboard Super Admin. Todas as queries são agregações ou leituras de plataforma.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/services/super-admin.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "Dashboard Super Admin: contagens globais de tenants, pedidos, funcionários e comandas para métricas de plataforma. Queries de tenant específico sempre filtram por tenant.id explicitamente.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/repositories/base-tenant.repository.ts",
+      "pattern": "rawRepository",
+      "reason": "TENANT_INFRASTRUCTURE",
+      "justification": "BaseTenantRepository é a definição da propriedade rawRepository — é a infraestrutura que expõe o escape hatch controlado para os serviços. Não é um uso; é a declaração.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/repositories/base-tenant.repository.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "TENANT_INFRASTRUCTURE",
+      "justification": "BaseTenantRepository implementa createQueryBuilder() com filtro automático de tenant e createQueryBuilderUnsafe() sem filtro, documentados com avisos. É a definição da API, não um uso inseguro.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/repositories/base-tenant.repository.ts",
+      "pattern": "findWithoutTenant",
+      "reason": "TENANT_INFRASTRUCTURE",
+      "justification": "BaseTenantRepository implementa findWithoutTenant() — é a definição do método de escape controlado.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/tenant-resolver.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "TENANT_INFRASTRUCTURE",
+      "justification": "TenantResolverService resolve o tenant a partir do slug/hostname — por definição é uma query sem tenant context (o tenant ainda não está resolvido neste ponto).",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/auth/password-reset.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Invalida tokens de reset por funcionarioId. Tabela password_resets não é multi-tenant (funcionalidade transversal), filtro por funcionario_id é suficiente para garantir escopo correto.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/jobs/trial-lifecycle.job.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "Job de lifecycle de trials: opera sobre todos os tenants para suspender/agendar exclusão de trials vencidos. É operação de plataforma global — sem filtro de tenant por design.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/ambiente/ambiente.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "createQueryBuilder via BaseTenantRepository — filtro de tenant injetado automaticamente pelo repositório base.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/audit/audit.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "AuditService: listAll e listByTenant para Super Admin. listByTenant filtra por tenantId explicitamente. listAll é intencional para relatórios globais de auditoria.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/avaliacao/avaliacao.repository.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "findByComandaIdPublic e createPublic: rota pública de avaliação (cliente sem JWT). createPublic recebe tenantId explícito herdado da comanda.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/avaliacao/avaliacao.repository.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findWithComandaAndCliente usa createQueryBuilder do BaseTenantRepository — filtro de tenant injetado automaticamente.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/avaliacao/avaliacao.service.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "create (rota pública de avaliação): rawRepository para buscar comanda sem sessão JWT. tenantId é herdado da comanda encontrada.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/avaliacao/avaliacao.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findAll e getEstatisticas: createQueryBuilder via repositório base com filtro de tenant automático.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/backup-monitor/backup-monitor.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "BackupMonitor opera sobre todos os tenants para verificar status de backups. Operação de plataforma global.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/caixa/caixa.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Relatórios de caixa: createQueryBuilder via BaseTenantRepository com filtro de tenant automático.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/client-errors/client-errors.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "ClientErrorsService: métricas agregadas de erros do cliente para painel Super Admin. Query global de plataforma.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/cliente/cliente.repository.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findByCpf e findByNome: createQueryBuilder via BaseTenantRepository com filtro de tenant automático.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/cliente/cliente.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Busca de clientes com filtros: createQueryBuilder via BaseTenantRepository com filtro de tenant automático.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/comanda/comanda.repository.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findAbertaByMesa e findByCliente: createQueryBuilder via BaseTenantRepository com filtro de tenant automático.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/comanda/comanda.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Múltiplas queries de comanda (busca, fechamento, pagamento): todas usam createQueryBuilder do BaseTenantRepository com filtro de tenant automático. Verificado: nenhuma usa .where() sem andWhere() para sobrescrever.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/comanda/comanda.service.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "Acesso público via QR code (cliente sem JWT): rawRepository para buscar comanda por ID. tenantId da comanda é validado antes de qualquer operação.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/commercial-lead/commercial-lead.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "CommercialLeadService: gestão de leads comerciais pelo Super Admin. Tabela commercial_leads não é multi-tenant por design (é pré-tenant).",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/evento/evento.repository.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findBySlug e queries de evento: createQueryBuilder via BaseTenantRepository com filtro de tenant automático.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/evento/evento.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Queries de evento com filtros de data/status: createQueryBuilder via BaseTenantRepository com filtro de tenant automático.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/funcionario/funcionario.repository.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findByEmail e queries de funcionário: BaseTenantRepository injeta filtro de tenant automaticamente.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/funcionario/funcionario.service.ts",
+      "pattern": "rawRepository",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "findByEmail para login (funcionário SUPER_ADMIN não tem tenant) e verificações de unicidade de email global. Necessário porque SUPER_ADMIN tem tenantId=null.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/funcionario/funcionario.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Queries de funcionário com filtros: BaseTenantRepository injeta filtro de tenant automaticamente.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/incidents/incidents.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "IncidentsService: gestão de incidentes de plataforma pelo Super Admin. Incidentes podem ser globais (sem tenant) ou por tenant — Super Admin acessa ambos.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/mesa/mesa.repository.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Queries de mesa: BaseTenantRepository injeta filtro de tenant automaticamente.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/mesa/mesa.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Queries de mesa com filtros: BaseTenantRepository injeta filtro de tenant automaticamente.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/pagina-evento/pagina-evento.service.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "Rotas públicas de landing pages de eventos (acesso via slug sem autenticação): rawRepository necessário. tenantId é derivado da paginaEvento encontrada para validação.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/payment/payment-reconciliation.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "PAYMENT_RECONCILIATION",
+      "justification": "Reconciliação de pagamentos: queries sobre tabela de tenants para verificar status de planos e pagamentos. Operação de plataforma global gerenciada pelo Super Admin.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/audit/audit.service.ts",
+      "pattern": "rawRepository",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "AuditLog não é filtrado por tenant na criação (log de auditoria é cross-tenant por design). rawRepository.create/save/findOne para operações de auditoria global.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/cliente/cliente.repository.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "findByCpfPublic: CPF é globalmente único — sem risco de vazamento cross-tenant. createPublic/savePublic: usados em fluxo de cadastro de cliente via QR code (sem JWT).",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/comanda/comanda.repository.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "findByIdPublic: busca comanda por UUID para avaliação pública (UUID é globalmente único). publicManager: acesso ao EntityManager para transações em rotas públicas.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/evento/evento.repository.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "findBySlugPublic: busca evento por slug para landing pages públicas. Slug é único por tenant, usado após resolução do tenant por subdomain.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/evento/evento.service.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "findAllPublic/findOne/findPublicOne: rotas públicas de eventos com filtro explícito de tenantId resolvido por subdomain ou UUID globalmente único.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/funcionario/funcionario.repository.ts",
+      "pattern": "rawRepository",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "findByEmailAndTenantForAuth: rawRepository com WHERE explícito de email AND tenant_id — necessário para incluir SELECT de senha (excluída por default) sem ForbiddenException de tenant context (autenticação ainda não concluída).",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/mesa/mesa.repository.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "findPublic: sem filtro de tenant — usado por callers que já aplicam filtro de tenantId externamente (mesa.service.ts:228 usa WHERE tenantId explícito).",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/mesa/mesa.service.ts",
+      "pattern": "rawRepository",
+      "reason": "PUBLIC_ROUTE_SAFE",
+      "justification": "findMesasPublicas: rawRepository com WHERE tenantId explícito passado pelo caller — rota pública de seleção de mesa via QR code.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-24"
+    }
+  ]
+}

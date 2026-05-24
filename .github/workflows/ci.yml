@@ -85,6 +85,9 @@ jobs:
       - name: Sync schema (criar estrutura completa)
         run: npm run typeorm -- schema:sync
 
+      - name: Tenant unsafe usage check
+        run: npm run tenant:unsafe-check
+
       - name: Unit tests
         run: npm test -- --passWithNoTests
 

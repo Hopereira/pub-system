@@ -32,7 +32,8 @@
     "db:check:legal": "ts-node scripts/check-legal-tables.ts",
     "migration:check": "ts-node scripts/check-migrations-consistency.ts",
     "migration:check:prod": "ts-node scripts/check-migrations-consistency.ts --prod",
-    "seed:e2e": "ts-node scripts/seed-e2e.ts"
+    "seed:e2e": "ts-node scripts/seed-e2e.ts",
+    "tenant:unsafe-check": "node scripts/check-tenant-unsafe-usage.js"
   },
   "dependencies": {
     "@google-cloud/storage": "^7.19.0",

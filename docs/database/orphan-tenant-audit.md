@@ -197,4 +197,37 @@ ALTER TABLE mesas    ALTER COLUMN tenant_id SET NOT NULL;
 | Data | Executor | Resultado | Ação tomada |
 |------|----------|-----------|-------------|
 | 2026-05-23 | Pendente | — | — |
+| 2026-05-24 | Fase E (auditoria CI) | Não executado em produção — acesso remoto não disponível. Queries documentadas e checklist operacional disponível abaixo. | Ver checklist abaixo |
+
+---
+
+## Checklist operacional — executar na próxima janela de manutenção
+
+Estas queries devem ser executadas pelo operador com acesso à VM Oracle:
+
+```bash
+# Conectar ao banco de produção
+docker exec -it pub-postgres psql -U postgres -d pub_system_db
+```
+
+```sql
+-- Checklist mínimo Fase E
+SELECT 'pedidos'               AS tabela, COUNT(*) AS orfaos FROM pedidos               WHERE tenant_id IS NULL
+UNION ALL SELECT 'comandas',              COUNT(*) FROM comandas              WHERE tenant_id IS NULL
+UNION ALL SELECT 'produtos',              COUNT(*) FROM produtos              WHERE tenant_id IS NULL
+UNION ALL SELECT 'mesas',                 COUNT(*) FROM mesas                 WHERE tenant_id IS NULL
+UNION ALL SELECT 'ambientes',             COUNT(*) FROM ambientes             WHERE tenant_id IS NULL
+UNION ALL SELECT 'clientes',              COUNT(*) FROM clientes              WHERE tenant_id IS NULL
+UNION ALL SELECT 'itens_pedido',          COUNT(*) FROM itens_pedido          WHERE tenant_id IS NULL
+UNION ALL SELECT 'avaliacoes',            COUNT(*) FROM avaliacoes            WHERE tenant_id IS NULL
+UNION ALL SELECT 'pontos_entrega',        COUNT(*) FROM pontos_entrega        WHERE tenant_id IS NULL
+UNION ALL SELECT 'caixas_abertura',       COUNT(*) FROM caixas_abertura       WHERE tenant_id IS NULL
+UNION ALL SELECT 'movimentacoes_caixa',   COUNT(*) FROM movimentacoes_caixa   WHERE tenant_id IS NULL
+UNION ALL SELECT 'func_nao_superadmin',   COUNT(*) FROM funcionarios          WHERE tenant_id IS NULL AND cargo <> 'SUPER_ADMIN'
+ORDER BY orfaos DESC;
+```
+
+Resultado esperado: **0 em todas as linhas** (exceto funcionarios cargo SUPER_ADMIN — globais por design).
+
+Registrar resultado na tabela de histórico acima.
 

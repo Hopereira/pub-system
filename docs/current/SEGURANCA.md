@@ -325,6 +325,23 @@ Correções aplicadas após relatório de auditoria de segurança do Auth System
 
 ---
 
+## Controle de queries unsafe multi-tenant (2026-05-24)
+
+O projeto possui script de CI para bloquear novos usos de queries potencialmente inseguras
+fora da allowlist explícita.
+
+**Script:** `backend/scripts/check-tenant-unsafe-usage.js`  
+**Allowlist:** `backend/scripts/tenant-unsafe-allowlist.json` (65 regras revisadas)  
+**Gate CI:** job `backend` — step `Tenant unsafe usage check` — bloqueante, sem `continue-on-error`
+
+Padrões monitorados: `rawRepository`, `createQueryBuilder`, `dataSource.query`,
+`manager.query`, `queryRunner.query`, `findWithoutTenant`, `createQueryBuilderUnsafe`.
+
+Qualquer novo uso fora da allowlist falha o CI. Para adicionar exceção:
+ver `docs/security/tenant-unsafe-usage-allowlist.md`.
+
+---
+
 ## Debug auth removido (2026-05-24)
 
 A rota `GET /auth/debug-login` foi removida do código ativo na Fase A da auditoria Go-to-Market.
