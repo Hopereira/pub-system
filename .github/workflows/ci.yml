@@ -69,7 +69,7 @@ jobs:
           cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
+        run: npm ci
 
       - name: Type check
         run: npx tsc --noEmit
@@ -149,7 +149,7 @@ jobs:
           cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
+        run: npm ci
 
       - name: Tenant isolation unit tests
         run: npx jest --testPathPattern='tenant-isolation' --passWithNoTests
@@ -197,7 +197,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
+        run: npm ci
 
       - name: Build
         run: npm run build
@@ -229,14 +229,13 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
+        run: npm ci
 
       - name: Install Playwright browsers (chromium only)
         run: npx playwright install chromium --with-deps
 
       - name: Run public smoke tests (sem credenciais)
         run: npm run test:e2e:public-smoke
-        continue-on-error: true
 
       - name: Upload Playwright report
         if: always()
@@ -261,13 +260,21 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Backend audit
+      - name: Backend install (for audit)
         working-directory: backend
-        run: npm audit --audit-level=critical || true
-        
-      - name: Frontend audit
+        run: npm ci
+
+      - name: Backend security audit
+        working-directory: backend
+        run: npm audit --audit-level=critical
+
+      - name: Frontend install (for audit)
         working-directory: frontend
-        run: npm audit --audit-level=critical || true
+        run: npm ci
+
+      - name: Frontend security audit
+        working-directory: frontend
+        run: npm audit --audit-level=critical
 
   # ============================================
   # JOB 4: Deploy Staging (only on main push)
@@ -453,7 +460,7 @@ jobs:
         run: |
           echo "🔥 Running smoke tests against staging..."
           cd backend
-          npm ci --legacy-peer-deps
+          npm ci
           API_URL=https://api.pubsystem.com.br npm run smoke:test || echo "⚠️ Smoke test issues detected"
         continue-on-error: true
 

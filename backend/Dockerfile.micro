@@ -11,7 +11,7 @@ WORKDIR /app
 
 # Instalar dependências de build
 COPY package*.json ./
-RUN npm install --legacy-peer-deps --production=false
+RUN npm install --production=false
 
 # Copiar código e buildar
 COPY . .

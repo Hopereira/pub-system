@@ -13,8 +13,7 @@ WORKDIR /usr/src/app
 COPY package*.json ./
 
 # 5. Instala todas as dependências (incluindo as de desenvolvimento)
-# A flag --force é necessária devido a conflitos de versão entre as dependências
-RUN npm install --legacy-peer-deps
+RUN npm install
 
 # 6. Copia todo o resto do código-fonte
 COPY . .

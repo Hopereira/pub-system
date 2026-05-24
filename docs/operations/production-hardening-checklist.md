@@ -80,6 +80,14 @@ docker exec pub-backend printenv | grep -E "HARD_DELETE|COMANDA_TOKEN|PAYMENT_WE
 
 ---
 
+## CI/CD pipeline
+
+- [ ] Todos os jobs críticos passando no CI (tsc, build, tests, audit, smoke)
+- [ ] `npm audit --audit-level=critical` bloqueante — sem `|| true`
+- [ ] `e2e-public-smoke` bloqueante para main
+- [ ] `--legacy-peer-deps` removido do CI e Dockerfiles
+- [ ] Nenhum `continue-on-error: true` em gate crítico
+
 ## Referências
 
 - `docs/current/ENV_VARS.md` — todas as variáveis documentadas
