@@ -1,7 +1,7 @@
 # Production Hardening Checklist
 
 **Última atualização:** 2026-05-24  
-**Referência:** Fase B — Flags perigosas e boot seguro
+**Referência:** Fase B (flags seguras) + Fase F3 (hardening de rede)
 
 Checklist a verificar antes de cada deploy em produção e periodicamente.
 
@@ -58,10 +58,30 @@ Checklist a verificar antes de cada deploy em produção e periodicamente.
 ## Infraestrutura Docker
 
 - [ ] Build feito no CI runner (não na VM Oracle — 1GB RAM)
-- [ ] `docker system prune` sem `--volumes` em produção
-- [ ] Volume do postgres persistente após prune
+- [ ] `docker system prune` **sem** `--volumes` em produção
+- [ ] Volume do postgres persistente após prune (`infra_postgres_data`)
 - [ ] Rede `pub-network` com alias `postgres` para `pub-postgres`
 - [ ] `gcs-credentials.json` é arquivo (não diretório)
+- [ ] Volume Redis anônimo `6b0d260...` em uso — não remover
+
+---
+
+## Segurança de rede (Oracle Security List)
+
+- [ ] `3000/tcp` fechada publicamente
+- [ ] `5432/tcp` fechada publicamente
+- [ ] `6379/tcp` fechada publicamente
+- [ ] `22/tcp`, `80/tcp`, `443/tcp` abertas
+- [ ] Validação: `Test-NetConnection api.pubsystem.com.br -Port 3000` → False
+- [ ] Validação: `Test-NetConnection api.pubsystem.com.br -Port 443` → True
+
+---
+
+## journald
+
+- [ ] `SystemMaxUse=200M` configurado em `/etc/systemd/journald.conf`
+- [ ] `SystemKeepFree=500M` configurado
+- [ ] `sudo journalctl --disk-usage` abaixo de 200 MB
 
 ---
 
@@ -94,4 +114,6 @@ docker exec pub-backend printenv | grep -E "HARD_DELETE|COMANDA_TOKEN|PAYMENT_WE
 - `docs/security/public-comanda-websocket-security.md` — WebSocket público
 - `docs/super-admin/dangerous-actions-hardening.md` — hard delete
 - `docs/infra/deploy-vm.md` — deploy na Oracle VM
+- `docs/operations/oracle-vm-maintenance.md` — runbook de manutenção da VM
+- `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_F_VM_CLEANUP.md` — relatório F1/F2/F3
 - `.github/workflows/ci.yml` — pipeline de deploy

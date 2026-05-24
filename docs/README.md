@@ -1,6 +1,6 @@
 # Documentação Pub System
 
-**Última atualização:** 2026-05-16  
+**Última atualização:** 2026-05-24  
 **Sistema:** SaaS multi-tenant — bares, pubs e restaurantes  
 **Ambiente produção:** Oracle VM + Docker + PostgreSQL 17 + Vercel
 
@@ -24,6 +24,7 @@
 | API — referência parcial de endpoints (até Fase 6) | [`current/API.md`](current/API.md) | ⚠️ Parcialmente desatualizado — fonte real: `backend/src/**/*.controller.ts` |
 | Regras de negócio | [`current/REGRAS_NEGOCIO.md`](current/REGRAS_NEGOCIO.md) | ✅ Oficial |
 | Operação em produção (runbook) | [`operations/PRODUCTION_OPERATIONS.md`](operations/PRODUCTION_OPERATIONS.md) | ✅ Oficial |
+| Manutenção e limpeza da VM Oracle | [`operations/oracle-vm-maintenance.md`](operations/oracle-vm-maintenance.md) | ✅ Oficial |
 | Deploy na Oracle VM | [`infra/deploy-vm.md`](infra/deploy-vm.md) | ✅ Oficial |
 | Registro de migrations | [`database/migration-registry.md`](database/migration-registry.md) | ✅ Oficial |
 | Schema do banco | [`database/schema.md`](database/schema.md) | ✅ Oficial |
@@ -101,7 +102,8 @@
 | [`sessions/CONVENCAO.md`](sessions/CONVENCAO.md) | Convenção e histórico completo de sessões |
 | [`sessions/2026-05-15/RELATORIO_SESSAO.md`](sessions/2026-05-15/RELATORIO_SESSAO.md) | Sessão 2026-05-15 — fix incidents/backup/audit |
 | [`sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md`](sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md) | Sessão 2026-05-16 — fix hard delete FK order |
-| [`sessions/2026-05-24/RELATORIO_SESSAO_DOCS_E_CI.md`](sessions/2026-05-24/RELATORIO_SESSAO_DOCS_E_CI.md) | Sessão mais recente — reorganização docs, fix vuln, fix CI uuid-ossp |
+| [`sessions/2026-05-24/RELATORIO_SESSAO_DOCS_E_CI.md`](sessions/2026-05-24/RELATORIO_SESSAO_DOCS_E_CI.md) | Reorganização docs, fix vuln, fix CI uuid-ossp |
+| [`sessions/2026-05-24/RELATORIO_SESSAO_FASE_F_VM_CLEANUP.md`](sessions/2026-05-24/RELATORIO_SESSAO_FASE_F_VM_CLEANUP.md) | Sessão mais recente — F1/F2/F3: auditoria + limpeza + hardening da VM Oracle |
 
 ---
 
@@ -119,8 +121,8 @@ Documentos antigos foram movidos para [`archive/`](archive/).
 | Backend | NestJS 11 (@nestjs/common@11.1.x) |
 | Frontend | Next.js **16.2.6**, React 19.1.0 |
 | Banco | PostgreSQL **17** (Docker na Oracle VM) |
-| Testes | **923 testes, 56 suites** — todos passando |
-| Migrations oficiais | **30** em `backend/src/database/migrations/` |
+| Testes | **951 testes** — todos passando |
+| Migrations oficiais | **31** em `backend/src/database/migrations/` |
 | Módulos backend | **27** em `backend/src/modulos/` |
 | Deploy | Push `main` → CI GitHub Actions → Oracle VM |
 
@@ -153,5 +155,6 @@ Documentos antigos foram movidos para [`archive/`](archive/).
 ## Leitura Obrigatória Para Operação em Produção
 
 1. [`operations/PRODUCTION_OPERATIONS.md`](operations/PRODUCTION_OPERATIONS.md) — runbook
-2. [`infra/deploy-vm.md`](infra/deploy-vm.md) — deploy manual
-3. [`database/production-db-checklist.md`](database/production-db-checklist.md) — banco
+2. [`operations/oracle-vm-maintenance.md`](operations/oracle-vm-maintenance.md) — manutenção e limpeza da VM
+3. [`infra/deploy-vm.md`](infra/deploy-vm.md) — deploy manual
+4. [`database/production-db-checklist.md`](database/production-db-checklist.md) — banco

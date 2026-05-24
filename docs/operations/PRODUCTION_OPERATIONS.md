@@ -1,8 +1,10 @@
 # Runbook de Operações em Produção — Pub System
 
 **Ambiente:** VM Oracle + Vercel  
-**Backend:** Docker container `pub-backend` na porta 3000  
-**Banco:** Docker container `pub-postgres` na porta 5432
+**Última revisão:** 2026-05-24 (pós F1/F2/F3 — auditoria e limpeza)  
+**Backend:** Docker container `pub-backend` na porta 3000 (acesso externo fechado — só via Nginx)  
+**Banco:** Docker container `pub-postgres` na porta 5432 (acesso externo fechado — só interno)  
+**Redis:** Docker container `pub-redis` (acesso externo fechado — só interno)
 
 ---
 
@@ -272,12 +274,19 @@ df -h
 # Ver maiores arquivos em Docker
 docker system df
 
-# Limpar imagens não utilizadas (CUIDADO: não remove volumes)
-docker image prune -af
+# Limpar build cache (seguro — não remove volumes)
+docker builder prune -f
 
-# Limpar logs de containers
-find /var/lib/docker/containers -name '*.log' -exec truncate -s 0 {} \;
+# Limpar imagens não utilizadas (verificar antes)
+docker ps --format '{{.Image}}' | sort -u  # quais estão em uso
+docker image prune -f  # remove somente dangling
+
+# Ver uso do journald
+sudo journalctl --disk-usage
+sudo journalctl --vacuum-size=200M
 ```
+
+> **NUNCA** usar `docker system prune -a --volumes` em produção — remove `infra_postgres_data`.
 
 ### Tenant com problemas
 
@@ -311,12 +320,48 @@ O Nginx apenas faz proxy HTTP → Docker network.
 
 ---
 
-## 13. Contatos e Escalada
+## 13. Segurança de Rede
+
+### Portas públicas esperadas (Oracle Security List)
+
+| Porta | Status | Uso |
+|---|---|---|
+| `22/tcp` | ✅ Aberta | SSH |
+| `80/tcp` | ✅ Aberta | Nginx HTTP → HTTPS |
+| `443/tcp` | ✅ Aberta | Nginx HTTPS |
+| `3000/tcp` | 🔒 Fechada | Backend direto |
+| `5432/tcp` | 🔒 Fechada | PostgreSQL |
+| `6379/tcp` | 🔒 Fechada | Redis |
+
+### Validação externa (PowerShell)
+
+```powershell
+$ports = @(3000, 5432, 6379, 443)
+foreach ($p in $ports) {
+  $r = Test-NetConnection api.pubsystem.com.br -Port $p -WarningAction SilentlyContinue
+  Write-Host "$p -> $($r.TcpTestSucceeded)"
+}
+# Esperado: 3000=False, 5432=False, 6379=False, 443=True
+```
+
+---
+
+## 14. Contatos e Escalada
 
 | Situação | Ação |
 |----------|------|
 | Backend down > 5min | Restart manual + checar logs |
 | Banco inacessível | Verificar container + `docker inspect pub-postgres` |
-| Disco > 80% | Limpar imagens Docker + logs |
+| Disco > 80% | `docker builder prune -f` + `journalctl --vacuum-size=200M` |
 | Backup não encontrado | Verificar cron + `BACKUP_DIR` env |
 | RLS bloqueando dados | Verificar `TENANT_SECURITY_MODE` env — reverter para `legacy` |
+| Porta fechada cortou acesso legítimo | Reabrir temporariamente na Oracle Security List + investigar |
+
+---
+
+## Referências
+
+- [`oracle-vm-maintenance.md`](oracle-vm-maintenance.md) — runbook de manutenção e limpeza da VM
+- [`production-hardening-checklist.md`](production-hardening-checklist.md) — checklist de segurança
+- [`../infra/deploy-vm.md`](../infra/deploy-vm.md) — deploy manual
+- [`../sessions/2026-05-24/RELATORIO_SESSAO_FASE_F_VM_CLEANUP.md`](../sessions/2026-05-24/RELATORIO_SESSAO_FASE_F_VM_CLEANUP.md) — relatório F1/F2/F3
