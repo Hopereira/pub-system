@@ -200,6 +200,7 @@ ALTER TABLE mesas    ALTER COLUMN tenant_id SET NOT NULL;
 | 2026-05-24 | Fase E (auditoria CI) | Não executado em produção — acesso remoto não disponível. Queries documentadas e checklist operacional disponível abaixo. | Ver checklist abaixo |
 | 2026-05-24 | **Fase G1** | **10 clientes com tenant_id IS NULL** — auditados com somente leitura. Ver relatório completo em `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_G1_TENANT_ORPHANS_AUDIT.md` | Fase G2 pendente |
 | 2026-05-24 | **Fase G2** | **9 clientes corrigidos** via UPDATE transacional. Restou 1 órfão (`ce8fa5b3`) sem relações. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_G2_TENANT_ORPHANS_FIX.md` | Fase G3 pendente |
+| 2026-05-24 | **Fase G3** | **1 cliente removido** (`ce8fa5b3`, 0 relações). **`clientes WHERE tenant_id IS NULL = 0`**. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_G3_TENANT_ORPHAN_FINAL_CLEANUP.md` | ✅ **Ciclo G concluído** |
 
 ---
 
