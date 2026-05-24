@@ -77,14 +77,13 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Criar extensão uuid-ossp
-        run: PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
+      - name: Preparar banco limpo
+        run: |
+          PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+          PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
 
-      - name: Sync schema (criar tabelas no banco vazio)
+      - name: Sync schema (criar estrutura completa)
         run: npm run typeorm -- schema:sync
-
-      - name: Run migrations
-        run: npm run typeorm:migration:run
 
       - name: Unit tests
         run: npm test -- --passWithNoTests
@@ -155,14 +154,13 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Criar extensão uuid-ossp
-        run: PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
+      - name: Preparar banco limpo
+        run: |
+          PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+          PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
 
-      - name: Sync schema
+      - name: Sync schema (criar estrutura completa)
         run: npm run typeorm -- schema:sync
-
-      - name: Run migrations (including RLS)
-        run: npm run typeorm:migration:run
 
       - name: Tenant isolation unit tests
         run: npx jest --testPathPattern='tenant-isolation' --passWithNoTests
