@@ -18,6 +18,40 @@ function buildService(overrides: Record<string, string> = {}) {
   return new PublicComandaTokenService(configService);
 }
 
+describe('PublicComandaTokenService — boot seguro (produção)', () => {
+  const originalEnv = process.env.NODE_ENV;
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalEnv;
+  });
+
+  it('lança Error fatal em produção sem secret', () => {
+    process.env.NODE_ENV = 'production';
+    expect(() => buildService({ PUBLIC_COMANDA_TOKEN_SECRET: undefined as any })).toThrow(
+      /PUBLIC_COMANDA_TOKEN_SECRET é obrigatório em produção/,
+    );
+  });
+
+  it('lança Error fatal em produção com secret menor que 32 caracteres', () => {
+    process.env.NODE_ENV = 'production';
+    expect(() => buildService({ PUBLIC_COMANDA_TOKEN_SECRET: 'fraca' })).toThrow(
+      /PUBLIC_COMANDA_TOKEN_SECRET é obrigatório em produção/,
+    );
+  });
+
+  it('não lança em produção com secret válida (>= 32 chars)', () => {
+    process.env.NODE_ENV = 'production';
+    expect(() =>
+      buildService({ PUBLIC_COMANDA_TOKEN_SECRET: 'secret-forte-com-pelo-menos-32-caracteres-aqui' }),
+    ).not.toThrow();
+  });
+
+  it('não lança em desenvolvimento sem secret — usa fallback', () => {
+    process.env.NODE_ENV = 'development';
+    expect(() => buildService({ PUBLIC_COMANDA_TOKEN_SECRET: undefined as any })).not.toThrow();
+  });
+});
+
 describe('PublicComandaTokenService', () => {
   let svc: PublicComandaTokenService;
 

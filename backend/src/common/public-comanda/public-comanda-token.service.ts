@@ -31,23 +31,28 @@ export class PublicComandaTokenService {
   private readonly ttlMinutes: number;
 
   constructor(private readonly config: ConfigService) {
-    this.secret =
-      this.config.get<string>('PUBLIC_COMANDA_TOKEN_SECRET') ||
-      'pub_comanda_insecure_dev_secret_change_in_prod';
+    const rawSecret = this.config.get<string>('PUBLIC_COMANDA_TOKEN_SECRET');
+    const isProduction = process.env.NODE_ENV === 'production';
+
+    if (isProduction && (!rawSecret || rawSecret.length < 32)) {
+      throw new Error(
+        'FATAL: PUBLIC_COMANDA_TOKEN_SECRET é obrigatório em produção e deve ter no mínimo 32 caracteres.',
+      );
+    }
+
+    this.secret = rawSecret || 'pub_comanda_insecure_dev_secret_change_in_prod';
+
+    if (!isProduction && !rawSecret) {
+      this.logger.warn(
+        'PUBLIC_COMANDA_TOKEN_SECRET não configurado — usando fallback de desenvolvimento. NUNCA use em produção.',
+      );
+    }
+
     this.ttlMinutes =
       parseInt(
         this.config.get<string>('PUBLIC_COMANDA_TOKEN_TTL_MINUTES') || String(DEFAULT_TTL_MINUTES),
         10,
       ) || DEFAULT_TTL_MINUTES;
-
-    if (
-      process.env.NODE_ENV === 'production' &&
-      this.secret === 'pub_comanda_insecure_dev_secret_change_in_prod'
-    ) {
-      this.logger.error(
-        '⚠️ PUBLIC_COMANDA_TOKEN_SECRET não configurado em produção! Use uma secret forte.',
-      );
-    }
   }
 
   /**

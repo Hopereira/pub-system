@@ -302,6 +302,22 @@ Todas as variáveis obrigatórias são validadas na inicialização. Erro impede
 
 ---
 
+## Flags críticas de segurança
+
+| Variável | Default seguro | Produção | Observação |
+|---------|---------------|---------|------------|
+| `SUPER_ADMIN_HARD_DELETE_ENABLED` | `false` | `false` | Nunca habilitar sem janela operacional e aprovação |
+| `NEXT_PUBLIC_HARD_DELETE_ENABLED` | `false` | `false` | Variável de build frontend (Vercel) |
+| `BACKUP_RESTORE_TEST_ENABLED` | `false` | `false` até banco isolado | Ativar apenas com banco restore seguro |
+| `SUPPORT_ATTACHMENTS_ENABLED` | `false` | `false` até validar GCS | Ativar após bucket/credenciais/retenção |
+| `PAYMENT_WEBHOOK_REQUIRE_SIGNATURE` | `true` | `true` | Webhooks reais exigem assinatura |
+| `PUBLIC_COMANDA_TOKEN_SECRET` | obrigatório em produção | obrigatório | Mínimo 32 caracteres. Boot falha se ausente. |
+| `AUTH_DEBUG_LOGIN_ENABLED` | N/A | removido | Endpoint removido na Fase A (2026-05-24) |
+
+> **Nunca use os valores de exemplo em produção.** Gere segredos reais com `openssl rand -base64 32`.
+
+---
+
 ## Exemplo Completo (.env)
 
 ```env
@@ -309,10 +325,10 @@ Todas as variáveis obrigatórias são validadas na inicialização. Erro impede
 DB_HOST=db
 DB_PORT=5432
 DB_USER=postgres
-DB_PASSWORD=admin
+DB_PASSWORD=<strong-database-password>
 DB_DATABASE=pub_system_db
 POSTGRES_USER=postgres
-POSTGRES_PASSWORD=admin
+POSTGRES_PASSWORD=<strong-postgres-password>
 POSTGRES_DB=pub_system_db
 
 # Ambiente
@@ -329,8 +345,8 @@ JWT_SECRET=meu-segredo-super-forte-com-pelo-menos-32-caracteres
 FRONTEND_URL=http://localhost:3001
 
 # Admin
-ADMIN_EMAIL=admin@admin.com
-ADMIN_SENHA=admin123
+ADMIN_EMAIL=admin@seudominio.com
+ADMIN_SENHA=<strong-admin-password>
 
 # URLs
 BACKEND_URL=http://localhost:3000
@@ -338,8 +354,19 @@ NEXT_PUBLIC_API_URL=http://localhost:3000
 API_URL_SERVER=http://backend:3000
 
 # PgAdmin
-PGADMIN_DEFAULT_EMAIL=admin@admin.com
-PGADMIN_DEFAULT_PASSWORD=admin
+PGADMIN_DEFAULT_EMAIL=admin@seudominio.com
+PGADMIN_DEFAULT_PASSWORD=<strong-pgadmin-password>
+
+# Public Comanda Token (obrigatório em produção)
+PUBLIC_COMANDA_TOKEN_SECRET=<random-64-char-secret>
+PUBLIC_COMANDA_TOKEN_TTL_MINUTES=720
+
+# Flags de segurança (defaults seguros)
+SUPER_ADMIN_HARD_DELETE_ENABLED=false
+NEXT_PUBLIC_HARD_DELETE_ENABLED=false
+BACKUP_RESTORE_TEST_ENABLED=false
+SUPPORT_ATTACHMENTS_ENABLED=false
+PAYMENT_WEBHOOK_REQUIRE_SIGNATURE=true
 
 # GCS (opcional)
 GCS_BUCKET_NAME=pub-system-media-storage

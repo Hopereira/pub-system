@@ -166,7 +166,14 @@ import { CommercialLeadModule } from './modulos/commercial-lead/commercial-lead.
         LEGAL_ACCEPTANCE_V2_ENABLED: Joi.string().valid('true', 'false').default('false'),
 
         // Public Comanda Token (WebSocket público por comanda — Fase 13)
-        PUBLIC_COMANDA_TOKEN_SECRET: Joi.string().optional(),
+        // Obrigatório em produção com mínimo 32 caracteres. Em dev usa fallback com aviso.
+        PUBLIC_COMANDA_TOKEN_SECRET: Joi.string()
+          .min(32)
+          .when('NODE_ENV', {
+            is: 'production',
+            then: Joi.required(),
+            otherwise: Joi.optional(),
+          }),
         PUBLIC_COMANDA_TOKEN_TTL_MINUTES: Joi.number().integer().min(1).default(720),
 
         // Webhook de pagamento — exige assinatura por padrão (Fase 13)
