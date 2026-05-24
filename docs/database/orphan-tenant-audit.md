@@ -189,6 +189,32 @@ ALTER TABLE mesas    ALTER COLUMN tenant_id SET NOT NULL;
 ```
 
 > **Nota:** Esta constraint deve ser adicionada via TypeORM migration, não diretamente. Abrir issue para Fase 14.
+>
+> ⚠️ **Exceção — `clientes`:** Ver seção abaixo.
+
+---
+
+## Decisão G4-A — `clientes.tenant_id` permanece nullable
+
+A Fase G4-A (2026-05-24) avaliou a possibilidade de aplicar `NOT NULL` em `clientes.tenant_id`.
+
+**Resultado: bloqueado.**
+
+Motivos:
+- Clientes são tratados como entidades **globais por CPF** no design atual.
+- `POST /clientes` e `POST /clientes/rapido` são `@Public()` e usam `savePublic()` — criam sem tenant.
+- `ClienteRepository` possui `createPublic`, `savePublic` e `findByCpfPublic` por design intencional.
+- `TenantAwareEntity.tenantId` é `nullable: true` — NOT NULL no banco quebraria o ORM.
+- Aplicar `NOT NULL` quebraria produção imediatamente.
+
+**Decisão provisória:**
+- `clientes.tenant_id` permanece nullable.
+- **Não criar migration `NOT NULL` para `clientes`** sem decisão arquitetural explícita.
+- Futuras constraints `NOT NULL` devem priorizar tabelas operacionais: `comandas`, `pedidos`, `mesas`, `produtos`, `ambientes`.
+
+**Pendência arquitetural:**
+- Decidir entre: clientes globais por CPF (status quo), tenant-scoped, ou modelo com tabela de vínculo `cliente_tenants`.
+- Decisão registrada em: `docs/architecture/adr/ADR-CLIENTES-GLOBAIS-VS-TENANT-SCOPED.md`
 
 ---
 

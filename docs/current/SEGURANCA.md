@@ -342,6 +342,26 @@ ver `docs/security/tenant-unsafe-usage-allowlist.md`.
 
 ---
 
+## Clientes e multi-tenant (decisão G4-A — 2026-05-24)
+
+A tabela `clientes` possui tratamento especial no modelo multi-tenant.
+
+No design atual, clientes são entidades **globais por CPF**: um único registro de cliente pode ser referenciado por comandas de múltiplos tenants. Por isso:
+
+- `clientes.tenant_id` **permanece nullable por decisão arquitetural** — não existe constraint `NOT NULL`.
+- `POST /clientes` e `POST /clientes/rapido` são rotas `@Public()` que criam clientes sem tenant.
+- `ClienteRepository` expõe `createPublic`, `savePublic` e `findByCpfPublic` intencionalmente.
+
+**Regras de segurança decorrentes:**
+
+- Rotas autenticadas que exibem clientes devem usar `BaseTenantRepository` (filtro tenant automático).
+- Nenhuma rota pública pode retornar lista de clientes globais.
+- Não aplicar `NOT NULL` em `clientes.tenant_id` sem decisão arquitetural explícita.
+
+A decisão arquitetural completa está em `docs/architecture/adr/ADR-CLIENTES-GLOBAIS-VS-TENANT-SCOPED.md`.
+
+---
+
 ## Debug auth removido (2026-05-24)
 
 A rota `GET /auth/debug-login` foi removida do código ativo na Fase A da auditoria Go-to-Market.

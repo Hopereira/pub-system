@@ -159,8 +159,20 @@ A constraint `NOT NULL` em `clientes.tenant_id` é **prematura** dado o design a
 
 ---
 
+## Decisão pós-auditoria (G4-A2 — 2026-05-24)
+
+**G4-B bloqueada.**  
+`clientes.tenant_id NOT NULL` não será criado nesta fase.
+
+A decisão arquitetural foi registrada em:
+- `docs/architecture/adr/ADR-CLIENTES-GLOBAIS-VS-TENANT-SCOPED.md`
+- `docs/database/orphan-tenant-audit.md` (seção "Decisão G4-A")
+- `docs/current/SEGURANCA.md` (seção "Clientes e multi-tenant")
+
+---
+
 ## Próxima fase
 
-**G4-B está bloqueada** até decisão de design explícita.
+**Fase H — Auditoria NOT NULL em tabelas operacionais tenant-scoped.**
 
-Fase sugerida antes de G4-B: **G4-A2** — reunião/decisão sobre arquitetura de clientes (global vs tenant-scoped), seguida de refactor controlado se necessário.
+Começar por `comandas.tenant_id` e `pedidos.tenant_id`, que têm risco operacional real e não possuem o mesmo conflito de design que `clientes`.
