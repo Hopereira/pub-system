@@ -362,6 +362,22 @@ Ver `docs/sessions/2026-04-11/11-04-2026RELATORIO.md` Bug #5.
 
 ---
 
+### Diagnóstico de login sem debug endpoint
+
+O endpoint `GET /auth/debug-login` foi removido do código ativo (Fase A — 2026-05-24).
+
+Para investigar problemas de login:
+1. Verificar logs mascarados do backend: `docker logs pub-backend --tail=100 | grep -i login`
+2. Verificar Sentry para erros 5xx no módulo auth
+3. Verificar status do tenant: `SELECT status, lifecycle_type FROM tenants WHERE slug = '...'`
+4. Verificar status do funcionário: `SELECT status, cargo FROM funcionarios WHERE email = '...'`
+5. Verificar cookies/refresh no navegador (DevTools → Application → Cookies)
+6. Verificar `sessionStorage['access_token']` no DevTools → Application → Session Storage
+7. Verificar header `x-tenant-id` ou `x-tenant-slug` nas requisições
+8. **Nunca reativar endpoint público de debug** — usar ferramentas administrativas protegidas.
+
+---
+
 ## WebSocket
 
 ### WebSocket não conecta ou cai após reconexão

@@ -322,3 +322,17 @@ Correções aplicadas após relatório de auditoria de segurança do Auth System
 | 7 | 🟡 MÉDIO | `middleware.ts`, `AuthContext.tsx` | Middleware protege `/dashboard/*`: redireciona para `/login` se cookie `authSession` estiver ausente. Cookie gerenciado pelo `AuthContext` no login/logout. |
 
 **Relatório completo:** Auditoria de segurança Auth System — 2026-03-22.
+
+---
+
+## Debug auth removido (2026-05-24)
+
+A rota `GET /auth/debug-login` foi removida do código ativo na Fase A da auditoria Go-to-Market.
+
+Os métodos auxiliares `debugFindSuperAdmin` e `debugDbCount` do `AuthService` também foram removidos completamente.
+
+Diagnósticos de autenticação em produção devem ser feitos por:
+- logs estruturados via Winston (mascarados por `maskEmail`);
+- Sentry (captura erros 5xx com contexto de tenant);
+- auditoria de banco (`funcionarios`, `refresh_tokens`);
+- ferramentas administrativas protegidas por autenticação.

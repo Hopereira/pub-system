@@ -9,7 +9,6 @@ import {
   Headers,
   UseGuards,
   UnauthorizedException,
-  NotFoundException,
   Res,
   Req,
 } from '@nestjs/common';
@@ -101,49 +100,6 @@ export class AuthController {
     // 6. Remover refresh_token do body retornado
     const { refresh_token, ...publicData } = result;
     return publicData;
-  }
-
-  // DIAGNOSTIC: Endpoint de diagnóstico de login
-  // ⚠️  Desabilitado por padrão. Habilitar apenas para diagnóstico pontual.
-  // Controle via feature flag: AUTH_DEBUG_LOGIN_ENABLED=true
-  @Get('debug-login')
-  async debugLogin(@Headers('host') host?: string) {
-    if (process.env.AUTH_DEBUG_LOGIN_ENABLED !== 'true') {
-      throw new NotFoundException();
-    }
-
-    const steps: Record<string, any> = {};
-    const start = Date.now();
-
-    // Step 1: Tenant resolution
-    try {
-      const t0 = Date.now();
-      const tenantId = await this.authService.resolveTenantFromRequestOptional(host);
-      steps.tenantResolution = { ok: true, tenantId, ms: Date.now() - t0 };
-    } catch (e) {
-      steps.tenantResolution = { ok: false, error: e.message, ms: Date.now() - start };
-    }
-
-    // Step 2: DB query (findSuperAdminByEmail)
-    try {
-      const t0 = Date.now();
-      const user = await this.authService.debugFindSuperAdmin('superadmin@pubsystem.com.br');
-      steps.dbQuery = { ok: true, found: !!user, ms: Date.now() - t0 };
-    } catch (e) {
-      steps.dbQuery = { ok: false, error: e.message, ms: Date.now() - start };
-    }
-
-    // Step 3: Simple DB count
-    try {
-      const t0 = Date.now();
-      const count = await this.authService.debugDbCount();
-      steps.dbCount = { ok: true, count, ms: Date.now() - t0 };
-    } catch (e) {
-      steps.dbCount = { ok: false, error: e.message, ms: Date.now() - start };
-    }
-
-    steps.totalMs = Date.now() - start;
-    return steps;
   }
 
   @ThrottleAPI()

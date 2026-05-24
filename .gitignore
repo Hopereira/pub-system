@@ -84,6 +84,12 @@ backups/
 # Exceção: rotas Next.js frontend não são backups de banco
 !frontend/src/**/backups/
 
+# Runtime artifacts — uploads locais, logs e backups gerados em runtime
+backend/public/
+backend/logs/
+backend/logs*
+backend/backups/
+
 # Temporários
 *.tmp
 *.temp
