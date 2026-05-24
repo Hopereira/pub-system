@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import paymentService, { PaymentConfig, PaymentGateway } from '@/services/paymentService';
+import paymentService, { PaymentConfig, PaymentGateway, GatewayHomologationStatus } from '@/services/paymentService';
 import superAdminPaymentService, { PaymentSummary } from '@/services/superAdminPaymentService';
 import superAdminService, { TrialMetrics } from '@/services/superAdminService';
 import {
@@ -383,7 +383,20 @@ export default function PaymentConfigPage() {
                     <CreditCard className="h-8 w-8 text-white" />
                   )}
                   <div>
-                    <h2 className="text-xl font-bold text-white">{info.name}</h2>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-xl font-bold text-white">{info.name}</h2>
+                      {config.homologationStatus && config.homologationStatus !== GatewayHomologationStatus.HOMOLOGATED && (
+                        <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                          config.homologationStatus === GatewayHomologationStatus.SANDBOX_ONLY
+                            ? 'bg-amber-300 text-amber-900'
+                            : config.homologationStatus === GatewayHomologationStatus.BACKEND_DISABLED
+                            ? 'bg-red-300 text-red-900'
+                            : 'bg-gray-200 text-gray-800'
+                        }`}>
+                          {config.homologationStatus}
+                        </span>
+                      )}
+                    </div>
                     <a
                       href={info.docs}
                       target="_blank"

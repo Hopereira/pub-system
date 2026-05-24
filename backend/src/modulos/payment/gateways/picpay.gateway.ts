@@ -21,6 +21,7 @@ export class PicPayGateway implements IPaymentGateway {
 
   private accessToken: string;
   private sellerToken: string;
+  private webhookSecret: string;
   private sandbox: boolean;
   private baseUrl: string;
 
@@ -28,10 +29,12 @@ export class PicPayGateway implements IPaymentGateway {
     publicKey?: string;
     accessToken?: string;
     secretKey?: string;
+    webhookSecret?: string;
     sandbox?: boolean;
   }): void {
     this.accessToken = config.accessToken || '';
     this.sellerToken = config.secretKey || '';
+    this.webhookSecret = config.webhookSecret || '';
     this.sandbox = config.sandbox ?? true;
     this.baseUrl = 'https://appws.picpay.com/ecommerce/public';
     
@@ -168,7 +171,13 @@ export class PicPayGateway implements IPaymentGateway {
   }
 
   validateWebhookSignature(payload: any, signature: string): boolean {
-    // PicPay usa seller token para validação
-    return true;
+    // PicPay envia o seller token via header x-picpay-token.
+    // O controller captura esse header e passa como `signature`.
+    // Comparação simples com webhookSecret (seller token configurado no painel).
+    if (!this.webhookSecret) {
+      this.logger.warn('⚠️ PicPay: webhookSecret não configurado — não é possível validar assinatura');
+      return false;
+    }
+    return signature === this.webhookSecret;
   }
 }

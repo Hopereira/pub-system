@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { createHmac } from 'crypto';
 import { PaymentGateway } from '../entities/payment-config.entity';
 import {
   IPaymentGateway,
@@ -21,16 +22,20 @@ export class MercadoPagoGateway implements IPaymentGateway {
 
   private accessToken: string;
   private publicKey: string;
+  private webhookSecret: string;
   private sandbox: boolean;
   private baseUrl: string;
 
   initialize(config: {
     publicKey?: string;
     accessToken?: string;
+    secretKey?: string;
+    webhookSecret?: string;
     sandbox?: boolean;
   }): void {
     this.accessToken = config.accessToken || '';
     this.publicKey = config.publicKey || '';
+    this.webhookSecret = config.secretKey || config.webhookSecret || '';
     this.sandbox = config.sandbox ?? true;
     this.baseUrl = 'https://api.mercadopago.com';
     
@@ -230,8 +235,49 @@ export class MercadoPagoGateway implements IPaymentGateway {
   }
 
   validateWebhookSignature(payload: any, signature: string): boolean {
-    // Mercado Pago usa x-signature header
-    // Em produção, implementar validação HMAC
-    return true;
+    // Mercado Pago envia x-signature no formato: 'ts=<timestamp>,v1=<hash>'
+    // O hash é HMAC-SHA256 de 'id;<dataId>;ts;<timestamp>' com a webhookSecret.
+    // Referência: https://www.mercadopago.com.br/developers/pt/docs/your-integrations/notifications/webhooks
+    if (!this.webhookSecret) {
+      this.logger.warn('⚠️ MercadoPago: webhookSecret não configurado — não é possível validar assinatura');
+      return false;
+    }
+
+    try {
+      // Extrair ts e v1 do header
+      const parts: Record<string, string> = {};
+      for (const part of signature.split(',')) {
+        const [k, v] = part.split('=');
+        if (k && v) parts[k.trim()] = v.trim();
+      }
+
+      const ts = parts['ts'];
+      const v1 = parts['v1'];
+
+      if (!ts || !v1) {
+        this.logger.warn('⚠️ MercadoPago: formato de assinatura inválido');
+        return false;
+      }
+
+      // Construir manifest: id;<dataId>;ts;<timestamp>
+      const dataId: string = payload?.data?.id ? String(payload.data.id) : '';
+      const manifest = `id:${dataId};request-id:;ts:${ts};`;
+
+      const expected = createHmac('sha256', this.webhookSecret)
+        .update(manifest)
+        .digest('hex');
+
+      // Comparação segura (timing-safe)
+      if (expected.length !== v1.length) return false;
+      const expectedBuf = Buffer.from(expected, 'hex');
+      const receivedBuf = Buffer.from(v1, 'hex');
+      if (expectedBuf.length !== receivedBuf.length) return false;
+
+      const { timingSafeEqual } = require('crypto') as typeof import('crypto');
+      return timingSafeEqual(expectedBuf, receivedBuf);
+    } catch (err) {
+      this.logger.error('❌ MercadoPago: erro ao validar assinatura', err);
+      return false;
+    }
   }
 }

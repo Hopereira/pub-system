@@ -6,7 +6,7 @@ import { useAuth } from '@/context/AuthContext';
 import { usePlanFeatures, Feature, invalidatePlanFeaturesCache } from '@/hooks/usePlanFeatures';
 import api from '@/services/api';
 import planService, { Plan } from '@/services/planService';
-import paymentService, { PaymentGateway, PaymentConfig } from '@/services/paymentService';
+import paymentService, { PaymentGateway, PaymentConfig, GatewayHomologationStatus } from '@/services/paymentService';
 import {
   Crown,
   Check,
@@ -610,6 +610,11 @@ export default function PlanUpgradePage() {
                     <p className="font-medium text-gray-900">{gateway.displayName || gateway.gateway}</p>
                     {gateway.sandbox && (
                       <p className="text-xs text-yellow-600">Modo teste</p>
+                    )}
+                    {gateway.homologationStatus === GatewayHomologationStatus.SANDBOX_ONLY && (
+                      <p className="text-xs text-amber-600 font-medium mt-0.5">
+                        ⚠️ Em homologação — apenas sandbox
+                      </p>
                     )}
                   </div>
                   <ExternalLink className="h-4 w-4 text-gray-400" />

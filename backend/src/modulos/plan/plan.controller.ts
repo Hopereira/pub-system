@@ -16,6 +16,7 @@ import { CreatePlanDto, UpdatePlanDto } from './dto/create-plan.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
+import { Public } from '../../auth/decorators/public.decorator';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 
 @ApiTags('Planos')
@@ -25,7 +26,9 @@ export class PlanController {
 
   /**
    * Lista planos públicos (para landing page)
+   * ACCESS: PUBLIC_OK — exibido em /pricing e página de upgrade sem login
    */
+  @Public()
   @Get('public')
   @ApiOperation({ summary: 'Lista planos para exibição pública' })
   @ApiResponse({ status: 200, description: 'Lista de planos' })
@@ -35,7 +38,9 @@ export class PlanController {
 
   /**
    * Lista todas as features disponíveis
+   * ACCESS: PUBLIC_OK — usado pelo frontend para labels e descrições de features
    */
+  @Public()
   @Get('features')
   @ApiOperation({ summary: 'Lista todas as features disponíveis' })
   @ApiResponse({ status: 200, description: 'Lista de features' })

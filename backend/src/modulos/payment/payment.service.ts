@@ -1,7 +1,7 @@
 import { Injectable, Logger, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { PaymentConfig, PaymentGateway } from './entities/payment-config.entity';
+import { PaymentConfig, PaymentGateway, GatewayHomologationStatus } from './entities/payment-config.entity';
 import { Subscription, SubscriptionStatus, BillingCycle } from './entities/subscription.entity';
 import { PaymentTransaction, TransactionStatus, TransactionType } from './entities/payment-transaction.entity';
 import { Tenant, TenantPlano } from '../../common/tenant/entities/tenant.entity';
@@ -66,6 +66,7 @@ export class PaymentService {
             publicKey: config.publicKey,
             accessToken: config.accessToken,
             secretKey: config.secretKey,
+            webhookSecret: config.webhookSecret,
             sandbox: config.sandbox,
           });
         }
@@ -79,13 +80,25 @@ export class PaymentService {
   }
 
   /**
-   * Retorna gateways disponíveis (habilitados)
+   * Retorna gateways disponíveis para o tenant (habilitados e homologados).
+   * Gateways com status UI_DISABLED, BACKEND_DISABLED ou NOT_IMPLEMENTED
+   * não são retornados para evitar apresentar opções de cobrança não operacionais.
    */
   async getAvailableGateways(): Promise<PaymentConfig[]> {
-    return this.configRepository.find({
+    const all = await this.configRepository.find({
       where: { enabled: true },
-      select: ['id', 'gateway', 'displayName', 'logoUrl', 'sandbox'],
+      select: ['id', 'gateway', 'displayName', 'logoUrl', 'sandbox', 'homologationStatus'],
     });
+
+    const hiddenStatuses = new Set<GatewayHomologationStatus | null>([
+      GatewayHomologationStatus.UI_DISABLED,
+      GatewayHomologationStatus.BACKEND_DISABLED,
+      GatewayHomologationStatus.NOT_IMPLEMENTED,
+    ]);
+
+    return all.filter(
+      (c) => !hiddenStatuses.has(c.homologationStatus),
+    );
   }
 
   /**
@@ -141,6 +154,7 @@ export class PaymentService {
           publicKey: saved.publicKey,
           accessToken: saved.accessToken,
           secretKey: saved.secretKey,
+          webhookSecret: saved.webhookSecret,
           sandbox: saved.sandbox,
         });
       }
@@ -175,6 +189,18 @@ export class PaymentService {
       throw new BadRequestException(`Gateway ${gateway} não está disponível`);
     }
 
+    // Bloquear gateways não homologados para produção
+    const blockedStatuses: GatewayHomologationStatus[] = [
+      GatewayHomologationStatus.BACKEND_DISABLED,
+      GatewayHomologationStatus.NOT_IMPLEMENTED,
+    ];
+    if (config.homologationStatus && blockedStatuses.includes(config.homologationStatus)) {
+      this.logger.warn(`🚫 Tentativa de checkout com gateway não homologado: ${gateway} (${config.homologationStatus})`);
+      throw new BadRequestException(
+        `Gateway ${gateway} não está disponível para cobranças neste momento (status: ${config.homologationStatus}).`,
+      );
+    }
+
     // Calcular preço
     const prices = PLAN_PRICES[targetPlan];
     const price = billingCycle === BillingCycle.MONTHLY ? prices.monthly : prices.yearly;
@@ -205,6 +231,7 @@ export class PaymentService {
       publicKey: config.publicKey,
       accessToken: config.accessToken,
       secretKey: config.secretKey,
+      webhookSecret: config.webhookSecret,
       sandbox: config.sandbox,
     });
 
@@ -257,6 +284,18 @@ export class PaymentService {
       throw new BadRequestException(`Gateway ${gateway} não está disponível`);
     }
 
+    // Bloquear gateways não homologados
+    const blockedSubscriptionStatuses: GatewayHomologationStatus[] = [
+      GatewayHomologationStatus.BACKEND_DISABLED,
+      GatewayHomologationStatus.NOT_IMPLEMENTED,
+    ];
+    if (config.homologationStatus && blockedSubscriptionStatuses.includes(config.homologationStatus)) {
+      this.logger.warn(`🚫 Tentativa de assinatura com gateway não homologado: ${gateway} (${config.homologationStatus})`);
+      throw new BadRequestException(
+        `Gateway ${gateway} não está disponível para assinaturas neste momento (status: ${config.homologationStatus}).`,
+      );
+    }
+
     const prices = PLAN_PRICES[targetPlan];
     const price = billingCycle === BillingCycle.MONTHLY ? prices.monthly : prices.yearly;
 
@@ -285,6 +324,7 @@ export class PaymentService {
       publicKey: config.publicKey,
       accessToken: config.accessToken,
       secretKey: config.secretKey,
+      webhookSecret: config.webhookSecret,
       sandbox: config.sandbox,
     });
 
@@ -326,31 +366,53 @@ export class PaymentService {
       throw new BadRequestException('Gateway não encontrado');
     }
 
-    // Inicializar gateway
+    // Inicializar gateway com todas as credenciais (incluindo webhookSecret para validação)
     const config = await this.configRepository.findOne({ where: { gateway } });
     if (config) {
       gatewayInstance.initialize({
         publicKey: config.publicKey,
         accessToken: config.accessToken,
         secretKey: config.secretKey,
+        webhookSecret: config.webhookSecret,
         sandbox: config.sandbox,
       });
     }
 
     // Validar assinatura do webhook
-    // Se PAYMENT_WEBHOOK_REQUIRE_SIGNATURE=true (padrão em produção),
-    // rejeitar webhooks sem assinatura quando webhookSecret estiver configurado.
+    //
+    // Quando PAYMENT_WEBHOOK_REQUIRE_SIGNATURE=true (padrão em produção):
+    //   1. Gateway sem webhookSecret configurado → MISCONFIGURED (rejeitado)
+    //   2. Sem header de assinatura → rejeitado
+    //   3. Assinatura inválida → rejeitado
+    //   4. Assinatura válida → processado
+    //
+    // ⚠️ IMPORTANTE: a condição NÃO usa hasWebhookSecret para "escapar" a validação.
+    //   Isso evita o bug onde hasWebhookSecret=false permitia bypass silencioso.
     const requireSignature = process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE !== 'false';
     const hasWebhookSecret = !!(config?.webhookSecret);
 
-    if (requireSignature && hasWebhookSecret && !signature) {
-      this.logger.warn(`🚨 Webhook ${gateway} rejeitado: assinatura ausente (PAYMENT_WEBHOOK_REQUIRE_SIGNATURE=true)`);
-      throw new BadRequestException('Assinatura do webhook obrigatória mas não fornecida');
-    }
+    if (requireSignature) {
+      if (!hasWebhookSecret) {
+        this.logger.warn(`🚨 Webhook ${gateway} rejeitado: gateway sem webhookSecret configurado (MISCONFIGURED)`);
+        throw new BadRequestException(
+          `Gateway ${gateway} não está configurado corretamente para receber webhooks (webhookSecret ausente).`,
+        );
+      }
 
-    if (signature && !gatewayInstance.validateWebhookSignature(payload, signature)) {
-      this.logger.warn(`🚨 Webhook ${gateway} rejeitado: assinatura inválida`);
-      throw new BadRequestException('Assinatura do webhook inválida');
+      if (!signature) {
+        this.logger.warn(`🚨 Webhook ${gateway} rejeitado: assinatura ausente`);
+        throw new BadRequestException('Assinatura do webhook obrigatória mas não fornecida');
+      }
+
+      if (!gatewayInstance.validateWebhookSignature(payload, signature)) {
+        this.logger.warn(`🚨 Webhook ${gateway} rejeitado: assinatura inválida`);
+        throw new BadRequestException('Assinatura do webhook inválida');
+      }
+    } else if (signature) {
+      // requireSignature=false mas assinatura presente: validar se possível (best-effort)
+      if (!gatewayInstance.validateWebhookSignature(payload, signature)) {
+        this.logger.warn(`🚨 Webhook ${gateway}: assinatura fornecida mas inválida (requireSignature=false — registrando aviso)`);
+      }
     }
 
     // Processar webhook
@@ -479,6 +541,7 @@ export class PaymentService {
             publicKey: config.publicKey,
             accessToken: config.accessToken,
             secretKey: config.secretKey,
+            webhookSecret: config.webhookSecret,
             sandbox: config.sandbox,
           });
           await gatewayInstance.cancelSubscription(subscription.externalSubscriptionId);

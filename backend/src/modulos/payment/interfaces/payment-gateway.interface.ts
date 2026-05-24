@@ -99,6 +99,7 @@ export interface IPaymentGateway {
     publicKey?: string;
     accessToken?: string;
     secretKey?: string;
+    webhookSecret?: string;
     sandbox?: boolean;
   }): void;
 

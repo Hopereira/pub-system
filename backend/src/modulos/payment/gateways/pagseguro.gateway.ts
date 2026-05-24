@@ -20,15 +20,19 @@ export class PagSeguroGateway implements IPaymentGateway {
   readonly name = PaymentGateway.PAGSEGURO;
 
   private accessToken: string;
+  private webhookSecret: string;
   private sandbox: boolean;
   private baseUrl: string;
 
   initialize(config: {
     publicKey?: string;
     accessToken?: string;
+    secretKey?: string;
+    webhookSecret?: string;
     sandbox?: boolean;
   }): void {
     this.accessToken = config.accessToken || '';
+    this.webhookSecret = config.webhookSecret || '';
     this.sandbox = config.sandbox ?? true;
     this.baseUrl = this.sandbox
       ? 'https://sandbox.api.pagseguro.com'
@@ -247,7 +251,13 @@ export class PagSeguroGateway implements IPaymentGateway {
   }
 
   validateWebhookSignature(payload: any, signature: string): boolean {
-    // PagSeguro valida por IP ou token
-    return true;
+    // PagSeguro (PagBank) valida por IP allowlist ou por token estático.
+    // Implementação real requer allowlist de IPs da PagBank ou validação de token
+    // configurado no painel do PagSeguro. Não homologado em sandbox ainda.
+    // STATUS: UI_DISABLED — não aceita webhooks em produção sem homologação completa.
+    if (this.webhookSecret && signature) {
+      return signature === this.webhookSecret;
+    }
+    return false;
   }
 }

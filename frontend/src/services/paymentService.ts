@@ -10,6 +10,18 @@ export enum PaymentGateway {
 }
 
 /**
+ * Status de homologação do gateway — espelho do enum backend.
+ * HOMOLOGATED: produção disponível | SANDBOX_ONLY: apenas teste
+ */
+export enum GatewayHomologationStatus {
+  HOMOLOGATED = 'HOMOLOGATED',
+  SANDBOX_ONLY = 'SANDBOX_ONLY',
+  UI_DISABLED = 'UI_DISABLED',
+  BACKEND_DISABLED = 'BACKEND_DISABLED',
+  NOT_IMPLEMENTED = 'NOT_IMPLEMENTED',
+}
+
+/**
  * Configuração de gateway
  */
 export interface PaymentConfig {
@@ -17,6 +29,7 @@ export interface PaymentConfig {
   gateway: PaymentGateway;
   enabled: boolean;
   sandbox: boolean;
+  homologationStatus?: GatewayHomologationStatus;
   publicKey?: string;
   accessToken?: string;
   secretKey?: string;
