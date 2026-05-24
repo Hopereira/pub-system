@@ -411,7 +411,7 @@ jobs:
                -e DB_USER=\${POSTGRES_USER:-pubuser} \
                -e DB_PASSWORD=\${POSTGRES_PASSWORD} \
                -e DB_DATABASE=\${POSTGRES_DB:-pubsystem} \
-               -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
+               -v ${GCS_CREDENTIALS_HOST_PATH:-/home/ubuntu/.secrets/pub-system/gcs-credentials.json}:/app/gcs-credentials.json:ro \
                -v ~/pub-system/backups:/backups \
                -e BACKUP_DIR=/backups \
                --restart unless-stopped \
