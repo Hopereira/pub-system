@@ -1,6 +1,6 @@
 # Convenção de Sessões — Pub System
 
-**Última atualização:** 2026-05-16
+**Última atualização:** 2026-05-24
 
 ---
 
@@ -97,3 +97,4 @@ O que ainda está pendente.
 | 2026-05-16 | `docs/sessions/2026-05-16/RELATORIO_SESSAO_REMOVER_ANALYTICS_DEPRECATED.md` | Remoção de rotas deprecated do AnalyticsController após confirmação de delegação. |
 | 2026-05-16 | `docs/sessions/2026-05-16/RELATORIO_AUDITORIA_MIDIAS_PRODUTOS.md` | Auditoria de mídias/imagens de produtos — GCS bucket, paths, upload, deleção. |
 | 2026-05-16 | `docs/sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md` | Fix hard delete tenant: `500 Internal Server Error` por FK violations em cadeia. Corrigidos: nome da tabela `item_pedido`→`itens_pedido`; coluna `ambiente_id`→`"ambienteId"` (camelCase em `produtos`); coluna `comanda_id`→usar `tenant_id` em `avaliacoes`; ordem completa de deleção respeitando todas as FKs. Commits: 291ae31, e3e2273, 38e5b66, e04e6e1. |
+| 2026-05-24 | `docs/sessions/2026-05-24/RELATORIO_SESSAO_DOCS_E_CI.md` | Reorganização e validação final da documentação (Tasks 3–5): migration-registry 30 entries, schema.md seção 2.4 completa, acessos.md sanitizado (IP/SSH/email→placeholders), API.md aviso fonte real, 8 docs históricos arquivados, 3 links adicionados ao README. Fix deps: 3 vuln moderadas (uuid override + brace-expansion). Fix CI: `uuid-ossp` extension antes de schema:sync (causa raiz exit code 2 em tenant-isolation), `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24=true` (5 warnings Node 20). Commits: 1d8b7fa, 7c5efb9, 44063d1. |

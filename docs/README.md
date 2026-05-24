@@ -100,7 +100,8 @@
 |-----------|-----------|
 | [`sessions/CONVENCAO.md`](sessions/CONVENCAO.md) | Convenção e histórico completo de sessões |
 | [`sessions/2026-05-15/RELATORIO_SESSAO.md`](sessions/2026-05-15/RELATORIO_SESSAO.md) | Sessão 2026-05-15 — fix incidents/backup/audit |
-| [`sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md`](sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md) | Sessão mais recente — fix hard delete FK order (itens_pedido, ambienteId camelCase) |
+| [`sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md`](sessions/2026-05-16/RELATORIO_SESSAO_HARD_DELETE_FK_ORDER.md) | Sessão 2026-05-16 — fix hard delete FK order |
+| [`sessions/2026-05-24/RELATORIO_SESSAO_DOCS_E_CI.md`](sessions/2026-05-24/RELATORIO_SESSAO_DOCS_E_CI.md) | Sessão mais recente — reorganização docs, fix vuln, fix CI uuid-ossp |
 
 ---
 
