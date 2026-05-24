@@ -309,7 +309,7 @@ Regras públicas a **não** ter: `3000, 3001, 5432, 6379, 8080`
 
 | Pendência | Fase | Ação |
 |---|---|---|
-| `gcs-credentials.json` em `~/pub-system/` | F3-B | Mover para `~/.secrets/pub-system/` — está no `.gitignore`, em uso como volume Docker `:ro` |
+| `gcs-credentials.json` | ~~F3-B~~ | ✅ **Concluído** — em `~/.secrets/pub-system/gcs-credentials.json` (perm `600`) |
 | 10 clientes com `tenant_id IS NULL` | G | Investigar origem; corrigir com backup e auditoria |
 | Volume Redis anônimo `6b0d260...` | Futura | Renomear/criar volume nomeado no próximo recreate do container |
 | `~/resize_disk.sh`, `~/inspect_provisioning.sh` | Futura | Avaliar se são runbooks úteis antes de mover |
@@ -324,7 +324,7 @@ Regras públicas a **não** ter: `3000, 3001, 5432, 6379, 8080`
 | `.env` de produção | `~/pub-system/.env` |
 | Docker Compose | `~/pub-system/docker-compose.micro.yml` |
 | Nginx config | `~/pub-system/nginx/nginx.conf` |
-| GCS credentials | `~/pub-system/gcs-credentials.json` |
+| GCS credentials | `~/.secrets/pub-system/gcs-credentials.json` (perm `600`) — var `GCS_CREDENTIALS_HOST_PATH` no `.env` |
 | Backups diários | `~/backups/` |
 | Backups pré-deploy | `~/pub-system/backups/` |
 | Quarentena F3 | `~/archive-before-cleanup/2026-05-vm-cleanup/` |

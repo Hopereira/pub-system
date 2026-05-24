@@ -61,7 +61,8 @@ Checklist a verificar antes de cada deploy em produção e periodicamente.
 - [ ] `docker system prune` **sem** `--volumes` em produção
 - [ ] Volume do postgres persistente após prune (`infra_postgres_data`)
 - [ ] Rede `pub-network` com alias `postgres` para `pub-postgres`
-- [ ] `gcs-credentials.json` é arquivo (não diretório)
+- [ ] `gcs-credentials.json` é arquivo em `~/.secrets/pub-system/` (perm `600`) — **fora do repo dir**
+- [ ] `GCS_CREDENTIALS_HOST_PATH=/home/ubuntu/.secrets/pub-system/gcs-credentials.json` no `.env` da VM
 - [ ] Volume Redis anônimo `6b0d260...` em uso — não remover
 
 ---
