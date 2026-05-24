@@ -1,3 +1,7 @@
+> ⚠️ **Documento histórico — arquivado em 2026-05-24.**  
+> Análise do loop de login diagnosticado em 2026-04-25. Bug resolvido. Preservado para rastreabilidade.  
+> Ver [`docs/current/TROUBLESHOOTING.md`](../current/TROUBLESHOOTING.md) para troubleshooting atual.
+
 # Análise: Loop no Login - Local vs Remoto
 
 **Data:** 2026-04-25  

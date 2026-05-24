@@ -1,3 +1,6 @@
+> ⚠️ **Documento histórico — arquivado em 2026-05-24.**  
+> Migration `1748000000000-NormalizeCozinhaToCozinheiro` já executada em produção. Preservado para rastreabilidade.
+
 # Plano de Migration: COZINHA → COZINHEIRO
 
 **Data:** 2026-05-09  

@@ -1,5 +1,10 @@
 # Matriz de Endpoints — Frontend ↔ Backend
 
+> ⚠️ **Documento histórico/parcial.**  
+> Mapeia endpoints até aproximadamente a Fase 6.  
+> Fases 7–14 adicionaram novos controllers não listados aqui.  
+> Use `docs/current/API.md` e o código em `backend/src/**/*.controller.ts` como referência real.
+
 > **Gerado em:** 2026-05-09  
 > **Fase:** 6 — Auditoria endpoint por endpoint  
 > **Escopo:** Todos os serviços do frontend × todos os controllers do backend  
@@ -504,7 +509,7 @@ Nenhuma correção necessária. ~110 endpoints mapeados, todos alinhados em mét
 |-------|------------------------|-----------|
 | R-03 | `backend/src/auth/auth.controller.ts` | `NotFoundException` quando `AUTH_DEBUG_LOGIN_ENABLED !== 'true'` |
 | R-03 | `backend/.env.example` | Variável `AUTH_DEBUG_LOGIN_ENABLED` documentada (comentada) |
-| R-03 | `docs/security/auth-debug-login.md` | Documentação de segurança criada |
+| R-03 | `docs/archive/2026-05-docs-cleanup/auth-debug-login-historico.md` | Documentação histórica do endpoint (arquivada 2026-05-24) |
 | R-01 | `backend/src/modulos/analytics/analytics.controller.ts` | Métodos duplicados marcados `@deprecated` com plano de remoção |
 | R-01 | `backend/src/modulos/pedido/pedido-analytics.controller.ts` | Marcado como controller canônico |
 | R-02 | `backend/src/modulos/comanda/comanda.service.ts` | `findByPontoEntrega()` adicionado |

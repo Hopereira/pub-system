@@ -1,3 +1,7 @@
+> ⚠️ **Documento de infra mais antigo.**  
+> Para arquitetura atualizada, consulte [`docs/architecture/MASTER_ARCHITECTURE.md`](../architecture/MASTER_ARCHITECTURE.md).  
+> Para deploy atualizado, consulte [`docs/infra/deploy-vm.md`](deploy-vm.md).
+
 # Arquitetura Atual
 
 ## Visao Geral

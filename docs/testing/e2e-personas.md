@@ -211,7 +211,7 @@ Estratégia recomendada:
 | Arquivo | Problema | Status |
 |---------|---------|--------|
 | `docs/auth/employee-session-8h-policy.md` | Descrevia logout após 8h (comportamento antigo) | ✅ **Corrigida nesta fase** |
-| `docs/testes/ROTEIRO_TESTES_FRONTEND_PERSONAS.md` | Referencia produção (`pubsystem.com.br`) e credenciais `$TEST_*` sem orientação de setup | ⚠️ Risco residual — não remove, mas a estrutura E2E é a fonte de verdade |
+| `docs/archive/2026-05-docs-cleanup/roteiro-testes-personas-manual-2026-04-02.md` | Roteiro manual arquivado — referencia produção e credenciais `$TEST_*`. Arquivado em 2026-05-24. A estrutura E2E automatizada é a fonte de verdade. | ✅ Arquivado |
 
 ---
 

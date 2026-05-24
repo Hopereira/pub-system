@@ -1,3 +1,7 @@
+> ⚠️ **Documento histórico — arquivado em 2026-05-24.**  
+> Preservado para rastreabilidade. Não usar como referência atual.  
+> Consulte [`docs/architecture/MASTER_ARCHITECTURE.md`](../architecture/MASTER_ARCHITECTURE.md) e [`docs/current/ARQUITETURA.md`](../current/ARQUITETURA.md).
+
 # Arquitetura do Backend
 
 **Atualizado em:** 2026-03-22

@@ -1,7 +1,7 @@
 # Arquitetura Mestre — Pub System
 
 **Última atualização:** 2026-05-15  
-**Versão:** Sistema em produção, 675 testes passando
+**Versão:** Sistema em produção, 923 testes passando
 
 ---
 
@@ -147,11 +147,15 @@ PedidosGateway (Socket.IO)
   └─ comanda_atualizada             → cliente via QR Code
 
 Multi-node: SOCKET_IO_REDIS_ENABLED=true → RedisIoAdapter
+
+WebSocket público de comanda:
+  └─ join_comanda {comandaId, token}  → token HMAC-SHA256 via PUBLIC_COMANDA_TOKEN_SECRET
+  └─ PedidosGateway valida token antes de adicionar à room public_comanda_{tenantId}_{comandaId}
 ```
 
 ### 3.6 Migrations
 
-**Localização oficial:** `backend/src/database/migrations/` (22 migrations)  
+**Localização oficial:** `backend/src/database/migrations/` (30 migrations)  
 **Comando:** `npm run typeorm:migration:run`  
 **DataSource:** `backend/src/database/data-source.ts`
 
@@ -181,6 +185,14 @@ Multi-node: SOCKET_IO_REDIS_ENABLED=true → RedisIoAdapter
 | 1748000000000 | NormalizeCozinhaToCozinheiro |
 | 1748200000000 | AuditLogSuperAdminFields |
 | 1748300000000 | AddSlaFieldsToSupportTickets |
+| 1748400000000 | TenantLifecycleFields |
+| 1748500000000 | BackupRestoreTestFields |
+| 1748600000000 | HardDeleteAuditActions |
+| 1748700000000 | CreateSupportAttachments |
+| 1748800000000 | CreateTenantSupportNotifications |
+| 1748900000000 | CreateCommercialLeads |
+| 1748950000000 | AddPublicFieldsToIncidents |
+| 1749000000000 | AddActionRouteToNotifications |
 
 ```
 Nunca alterar ou remover migrations já executadas em produção.
@@ -343,7 +355,9 @@ Push em main →
 | `synchronize: false` no TypeORM | Schema controlado por migrations, nunca por sync automático |
 | `autoLoadEntities: true` no AppModule | Entidades carregadas por módulo, sem lista manual |
 | DataSource separado (`data-source.ts`) | Permite CLI TypeORM e scripts independentes do NestJS |
-| JWT no localStorage | Decisão pragmática; refresh token com rotação mitiga riscos |
+| JWT no sessionStorage (por aba) | Token em memória via `tokenRef` + `sessionStorage` isolado por aba; refresh token httpOnly cookie com rotação mitiga riscos |
+| Upload de produto até 5MB | Nginx `client_max_body_size 10M`, Next.js `bodySizeLimit 6mb`; erro 413 reportado automaticamente ao Super Admin |
+| Timezone `America/Sao_Paulo` | Helper `date-br.ts` em telas Super Admin para exibição correta de datas no Brasil |
 | Tenant em JWT | Evita round-trip ao banco em toda requisição |
 | `EMAIL_ENABLED=false` como padrão | Permite rodar localmente sem SMTP configurado |
 | `BACKUP_DIR` via env | Permite configurar storage externo sem mudar código |

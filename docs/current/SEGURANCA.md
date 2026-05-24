@@ -1,6 +1,6 @@
 # Segurança — Pub System
 
-**Última atualização:** 2026-03-22  
+**Última atualização:** 2026-05-24  
 **Fonte da verdade:** `backend/src/main.ts`, `backend/src/auth/`, `backend/src/app.module.ts`  
 **Status:** Ativo
 
@@ -17,10 +17,12 @@
 2. Backend valida credenciais (bcrypt)
 3. Retorna `{ access_token, expires_in, tenant_id, user }` no body — `refresh_token` **não** é exposto no body
 4. `refresh_token` setado como **httpOnly cookie** (`path=/auth`, `SameSite=Lax`, `Secure` em prod, `maxAge=7d`)
-5. Frontend armazena `access_token` em `localStorage` (TODO: migrar para memória — `useRef` no `AuthContext`)
+5. Frontend armazena `access_token` em `sessionStorage` isolado por aba do navegador e mantém o token em memória via `tokenRef` (`useRef`) durante a sessão ativa. **A migração de `localStorage` para `sessionStorage` foi concluída.**
 6. Axios interceptor adiciona Bearer token em todas requisições
 7. Refresh automático via POST /auth/refresh — cookie enviado automaticamente pelo browser
 ```
+
+> **Multi-aba:** Cada aba do navegador possui sua própria `sessionStorage`. Isso permite que usuários diferentes (ex: Admin, Caixa e Garçom) operem em abas separadas sem sobrescrever a sessão uns dos outros. **Não remover `sessionStorage['access_token']`** — o isolamento multi-aba depende disso. `Bearer Token` tem prioridade sobre cookie.
 
 ### Access Token
 - Assinado com `JWT_SECRET` (mínimo 32 caracteres)

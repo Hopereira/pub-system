@@ -1,3 +1,6 @@
+> ⚠️ **Documento histórico — arquivado em 2026-05-24.**  
+> Preservado para rastreabilidade. Consulte [`docs/testing/e2e-personas.md`](../testing/e2e-personas.md) para referência atual.
+
 # Roteiro de Testes Frontend por Persona
 
 **Branch:** `testes-frontend-personas`  

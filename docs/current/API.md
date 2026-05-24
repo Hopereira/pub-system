@@ -1,5 +1,13 @@
 # API Reference — Pub System
 
+> ⚠️ **Documento parcialmente desatualizado.**  
+> Este arquivo cobre principalmente controllers existentes até aproximadamente a Fase 6.  
+> Controllers adicionados nas Fases 7–14 podem não estar completamente documentados aqui.  
+> Para a lista real e completa, consulte `backend/src/**/*.controller.ts`.
+>
+> **🔴 Fonte real da API: controllers em `backend/src/**/*.controller.ts` e Swagger UI em `/api` (dev).  
+> Este arquivo é apenas referência resumida — não usar como fonte completa.**
+
 **Última atualização:** 2026-02-11  
 **Fonte da verdade:** Todos os `*.controller.ts` em `backend/src/`  
 **Status:** Ativo  
@@ -435,3 +443,22 @@
 | **Controllers** | 28 |
 | **Módulos com Feature Guard** | 7 |
 | **Endpoints com upload** | 5 |
+
+---
+
+## Controllers adicionados nas Fases 7–14 — referência rápida
+
+| Controller | Rotas principais | Observação |
+|------------|-----------------|------------|
+| `SupportController` | `/support/*` | Tickets, anexos e notificações tenant |
+| `SuperAdminSupportController` | `/super-admin/support/*` | Atendimento centralizado |
+| `IncidentsController` | `/super-admin/incidents/*` | Incidentes internos e publicação |
+| `PublicStatusController` | `/public/status` | Status page pública (sem auth) |
+| `BackupMonitorController` | `/super-admin/backups/*` | Backups e restore test |
+| `CommercialLeadController` | `/super-admin/leads/*` | Leads comerciais |
+| `ClientErrorsController` | `/client-errors/report` | Erros frontend/API |
+| `PasswordResetController` | `/auth/password-reset/*` | Reset de senha |
+| `SuperAdminAuditController` | `/super-admin/audit*` | Auditoria Super Admin |
+| `TenantTimelineController` | `/super-admin/tenant-timeline/*` | Timeline de tenant |
+| `TenantSettingsController` | `/tenant-settings/*` | Configurações do tenant |
+| `PedidoAnalyticsController` | `/analytics/pedidos/*` | Analytics de pedidos |

@@ -1,3 +1,6 @@
+> ⚠️ **Documento histórico — arquivado em 2026-05-24.**  
+> Preservado para rastreabilidade. Consulte `docs/current/TROUBLESHOOTING.md` para problemas atuais de WebSocket.
+
 # Realtime Pedidos — Garçom / Cozinha / Entregues
 
 ## ⚠️ LEIA ANTES DE CRIAR QUALQUER CONEXÃO WEBSOCKET

@@ -1,3 +1,6 @@
+> ⚠️ **Documento histórico — arquivado em 2026-05-24.**  
+> Fix aplicado em 2026-05-10. Preservado para rastreabilidade.
+
 # Fix — Realtime Pedidos (Cozinha/Garçom/Entregues)
 
 ## Data: 2026-05-10

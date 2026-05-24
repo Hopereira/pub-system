@@ -1,3 +1,6 @@
+> ⚠️ **Documento histórico — arquivado em 2026-05-24.**  
+> Plano de auditorias de 2026-03-06. Preservado para rastreabilidade.
+
 # Plano de Auditorias — Pub System
 
 **Criado:** 2026-03-06

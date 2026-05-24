@@ -2,7 +2,7 @@
 
 **Data:** 2026-05-09 (atualizado 2026-05-15)  
 **Fase:** 3 - Auditoria e Consolidação + Atualização pós-sprints  
-**Status:** ✅ Mapeamento completo — 22 migrations oficiais
+**Status:** ✅ Mapeamento completo — 30 migrations oficiais
 
 ---
 
@@ -59,29 +59,38 @@ migrations: [
 
 | # | Nome do Arquivo | Timestamp | Entidade/Tabela Afetada | Status | Risco |
 |---|-----------------|-----------|------------------------|--------|-------|
-| 1 | `1744900000000-AllowNullTenantInFuncionarios.ts` | 1744900000000 | funcionarios | ✅ Oficial | Baixo |
-| 2 | `1745000000000-RemoveUniqueCnpjFromEmpresas.ts` | 1745000000000 | empresas | ✅ Oficial | Baixo |
-| 3 | `1745520000000-EnableRowLevelSecurity.ts` | 1745520000000 | RLS (todas as tabelas) | ✅ Oficial | Baixo |
-| 4 | `1745600000000-TenantOnboardingV2.ts` | 1745600000000 | tenants, empresas | ✅ Oficial | Baixo |
-| 5 | `1745700000000-CreateSuperAdminIfMissing.ts` | 1745700000000 | funcionarios | ✅ Oficial | Baixo |
-| 6 | `1746180000000-FixClienteCpfUniqueGlobal.ts` | 1746180000000 | clientes | ✅ Oficial | Baixo |
-| 7 | `1746614400000-AddTemaPaginaEvento.ts` | 1746614400000 | pagina_evento | ✅ Oficial | Baixo |
-| 8 | `1746816000000-FixClienteTenantIdNullable.ts` | 1746816000000 | clientes | ✅ Oficial | Baixo |
-| 9 | `1746960000000-CreateLegalTables.ts` | 1746960000000 | legal_acceptances, privacy_requests | ✅ Oficial | Baixo |
-| 10 | `1746970000000-AddLegalIndexesAndColumns.ts` | 1746970000000 | privacy_requests, legal_acceptances | ✅ Oficial | Baixo |
-| 11 | `1747400000000-CreateSupportTables.ts` | 1747400000000 | support_tickets, support_comments | ✅ Oficial | Baixo |
-| 12 | `1747500000000-CreateClientErrorReports.ts` | 1747500000000 | client_error_reports | ✅ Oficial | Baixo |
-| 13 | `1747600000000-CreateTenantTimelineEvents.ts` | 1747600000000 | tenant_timeline_events | ✅ Oficial | Baixo |
-| 14 | `1747700000000-AddRequestIdSeveritySourceToAuditLogs.ts` | 1747700000000 | audit_logs (request_id, severity, source) | ✅ Oficial | Baixo |
-| 15 | `1747800000000-CreateIncidentsTables.ts` | 1747800000000 | incidents, incident_events, incident_affected_tenants | ✅ Oficial | Baixo |
-| 16 | `1747900000000-CreateBackupMonitorTables.ts` | 1747900000000 | backup_records, backup_validation_events | ✅ Oficial | Baixo |
-| 17 | `1748000000000-NormalizeCozinhaToCozinheiro.ts` | 1748000000000 | cargo enum (COZINHA→COZINHEIRO) | ✅ Oficial | Baixo |
-| 18 | `1748200000000-AuditLogSuperAdminFields.ts` | 1748200000000 | audit_logs (actor_id, reason) | ✅ Oficial | Baixo |
-| 19 | `1748300000000-AddSlaFieldsToSupportTickets.ts` | 1748300000000 | support_tickets (SLA), super_admin_notifications | ✅ Oficial | Baixo |
+| 1 | `1707660000000-AddMissingCargoEnumValues.ts` | 1707660000000 | cargo enum (valores faltando) | ✅ Oficial | Baixo |
+| 2 | `1709766000000-MultiTenantFKsAndConstraints.ts` | 1709766000000 | FKs e constraints multi-tenant | ✅ Oficial | Baixo |
+| 3 | `1743868800000-MakeEmpresaIdNullableInPontosEntrega.ts` | 1743868800000 | pontos_entrega (empresa_id nullable) | ✅ Oficial | Baixo |
+| 4 | `1744900000000-AllowNullTenantInFuncionarios.ts` | 1744900000000 | funcionarios | ✅ Oficial | Baixo |
+| 5 | `1745000000000-RemoveUniqueCnpjFromEmpresas.ts` | 1745000000000 | empresas | ✅ Oficial | Baixo |
+| 6 | `1745520000000-EnableRowLevelSecurity.ts` | 1745520000000 | RLS (todas as tabelas) | ✅ Oficial | Baixo |
+| 7 | `1745600000000-TenantOnboardingV2.ts` | 1745600000000 | tenants, empresas | ✅ Oficial | Baixo |
+| 8 | `1745700000000-CreateSuperAdminIfMissing.ts` | 1745700000000 | funcionarios | ✅ Oficial | Baixo |
+| 9 | `1746180000000-FixClienteCpfUniqueGlobal.ts` | 1746180000000 | clientes | ✅ Oficial | Baixo |
+| 10 | `1746614400000-AddTemaPaginaEvento.ts` | 1746614400000 | pagina_evento | ✅ Oficial | Baixo |
+| 11 | `1746816000000-FixClienteTenantIdNullable.ts` | 1746816000000 | clientes | ✅ Oficial | Baixo |
+| 12 | `1746960000000-CreateLegalTables.ts` | 1746960000000 | legal_acceptances, privacy_requests | ✅ Oficial | Baixo |
+| 13 | `1746970000000-AddLegalIndexesAndColumns.ts` | 1746970000000 | privacy_requests, legal_acceptances | ✅ Oficial | Baixo |
+| 14 | `1747400000000-CreateSupportTables.ts` | 1747400000000 | support_tickets, support_comments | ✅ Oficial | Baixo |
+| 15 | `1747500000000-CreateClientErrorReports.ts` | 1747500000000 | client_error_reports | ✅ Oficial | Baixo |
+| 16 | `1747600000000-CreateTenantTimelineEvents.ts` | 1747600000000 | tenant_timeline_events | ✅ Oficial | Baixo |
+| 17 | `1747700000000-AddRequestIdSeveritySourceToAuditLogs.ts` | 1747700000000 | audit_logs (request_id, severity, source) | ✅ Oficial | Baixo |
+| 18 | `1747800000000-CreateIncidentsTables.ts` | 1747800000000 | incidents, incident_events, incident_affected_tenants | ✅ Oficial | Baixo |
+| 19 | `1747900000000-CreateBackupMonitorTables.ts` | 1747900000000 | backup_records, backup_validation_events | ✅ Oficial | Baixo |
+| 20 | `1748000000000-NormalizeCozinhaToCozinheiro.ts` | 1748000000000 | cargo enum (COZINHA→COZINHEIRO) | ✅ Oficial | Baixo |
+| 21 | `1748200000000-AuditLogSuperAdminFields.ts` | 1748200000000 | audit_logs (actor_id, reason) | ✅ Oficial | Baixo |
+| 22 | `1748300000000-AddSlaFieldsToSupportTickets.ts` | 1748300000000 | support_tickets (SLA), super_admin_notifications | ✅ Oficial | Baixo |
+| 23 | `1748400000000-TenantLifecycleFields.ts` | 1748400000000 | tenants (lifecycle_type, scheduled_deletion_at, suspended_at, suspension_reason) | ✅ Oficial | Baixo |
+| 24 | `1748500000000-BackupRestoreTestFields.ts` | 1748500000000 | backup_records (restore_test_status, restore_test_at, restore_test_log) | ✅ Oficial | Baixo |
+| 25 | `1748600000000-HardDeleteAuditActions.ts` | 1748600000000 | audit_logs enum (TENANT_HARD_DELETE_*) | ✅ Oficial | Baixo |
+| 26 | `1748700000000-CreateSupportAttachments.ts` | 1748700000000 | support_attachments | ✅ Oficial | Baixo |
+| 27 | `1748800000000-CreateTenantSupportNotifications.ts` | 1748800000000 | tenant_support_notifications | ✅ Oficial | Baixo |
+| 28 | `1748900000000-CreateCommercialLeads.ts` | 1748900000000 | commercial_leads | ✅ Oficial | Baixo |
+| 29 | `1748950000000-AddPublicFieldsToIncidents.ts` | 1748950000000 | incidents (is_public, published_at, public_summary, public_title) | ✅ Oficial | Baixo |
+| 30 | `1749000000000-AddActionRouteToNotifications.ts` | 1749000000000 | super_admin_notifications (action_route) | ✅ Oficial | Baixo |
 
-> **Nota:** Os itens 1-2 (`AddMissingCargoEnumValues`, `MultiTenantFKsAndConstraints`) e item 3 (`MakeEmpresaIdNullableInPontosEntrega`) existem no diretório oficial mas não constavam no mapeamento anterior. Total real: **22** migrations.
-
-**Total:** 22 migrations oficiais ativas
+**Total:** 30 migrations oficiais ativas (verificado em 2026-05-24 via `ls backend/src/database/migrations/*.ts`)
 
 ---
 
@@ -274,14 +283,14 @@ Hashes calculados para verificação de integridade:
 
 | Pasta | Arquivos | Status | Aplicadas no Banco |
 |-------|----------|--------|--------------------|
-| `database/migrations/` | **22** | ✅ OFICIAL | **22/22** |
+| `database/migrations/` | **30** | ✅ OFICIAL | **30/30** |
 | `src/migrations/` | 6 | 🔒 Congelada | 0/6 |
 | `migrations_backup/` | 25 (+2 em resolved-duplicates/) | 🔒 Congelada | 0/25 |
 | `migrations_old/` | 8 | 🔒 Congelada | 0/8 |
 
 **Duplicatas:** 0  
 **Build:** ✅ exit 0  
-**Sincronização banco ↔ repo:** ✅ 100% (22 migrations em 2026-05-15)
+**Sincronização banco ↔ repo:** ✅ 100% (30 migrations em 2026-05-24)
 
 ---
 
@@ -296,4 +305,5 @@ Hashes calculados para verificação de integridade:
 | 2026-05-09 | Fase 3B: 3 orphans recuperadas do git history | IA |
 | 2026-05-09 | Fase 3C: duplicata 1760100000000 arquivada em resolved-duplicates/ | IA |
 | 2026-05-15 | Atualização: +9 migrations oficiais (sprints suporte/incidentes/backup/audit/SLA) | IA |
+| 2026-05-24 | Registry sincronizado com o código real após Fases 7–14. Total oficial: 30 migrations (+8 novas: TenantLifecycle, BackupRestoreTest, HardDeleteAudit, SupportAttachments, TenantSupportNotifications, CommercialLeads, PublicFieldsIncidents, ActionRouteNotifications) | IA |
 

@@ -1,6 +1,6 @@
 # Variáveis de Ambiente — Pub System
 
-**Última atualização:** 2026-05-23 (Fase 13 — inclui vars das Fases 1-12)  
+**Última atualização:** 2026-05-24 (Fase 14 — inclui vars das Fases 1-14)  
 **Fonte da verdade:** `.env.example`, `backend/src/app.module.ts` (Joi schema), `docker-compose.yml`  
 **Status:** Ativo
 
@@ -221,6 +221,7 @@ Sem GCS configurado, uploads de imagens falham mas o sistema funciona normalment
 | `SUPER_ADMIN_ALERTS_DEDUP_WINDOW_MINUTES` | Não | `60` | Janela de deduplicação em minutos — evita alertas repetidos do mesmo tipo |
 | `SUPER_ADMIN_ERROR_SPIKE_THRESHOLD` | Não | `10` | Número de erros 5xx para disparar alerta de spike |
 | `SUPER_ADMIN_ERROR_SPIKE_WINDOW_MINUTES` | Não | `5` | Janela de tempo em minutos para contagem de spike de erros |
+| `SUPER_ADMIN_ALERT_WEBHOOK_URL` | Não | — | URL de webhook externo (Slack/Discord) para envio de alertas do Super Admin. Se ausente, alertas permanecem apenas internos. |
 
 ---
 

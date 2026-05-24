@@ -21,7 +21,7 @@
 | Segurança | [`current/SEGURANCA.md`](current/SEGURANCA.md) | ✅ Oficial |
 | Troubleshooting | [`current/TROUBLESHOOTING.md`](current/TROUBLESHOOTING.md) | ✅ Oficial |
 | Setup local | [`current/SETUP_LOCAL.md`](current/SETUP_LOCAL.md) | ✅ Oficial |
-| API endpoints | [`current/API.md`](current/API.md) | ✅ Oficial |
+| API — referência parcial de endpoints (até Fase 6) | [`current/API.md`](current/API.md) | ⚠️ Parcialmente desatualizado — fonte real: `backend/src/**/*.controller.ts` |
 | Regras de negócio | [`current/REGRAS_NEGOCIO.md`](current/REGRAS_NEGOCIO.md) | ✅ Oficial |
 | Operação em produção (runbook) | [`operations/PRODUCTION_OPERATIONS.md`](operations/PRODUCTION_OPERATIONS.md) | ✅ Oficial |
 | Deploy na Oracle VM | [`infra/deploy-vm.md`](infra/deploy-vm.md) | ✅ Oficial |
@@ -49,10 +49,11 @@
 
 | Documento | Descrição |
 |-----------|-----------|
-| [`database/migration-registry.md`](database/migration-registry.md) | **22 migrations oficiais** em `backend/src/database/migrations/` |
+| [`database/migration-registry.md`](database/migration-registry.md) | **30 migrations oficiais** em `backend/src/database/migrations/` |
 | [`database/migration-freeze-policy.md`](database/migration-freeze-policy.md) | Política de congelamento de migrations |
 | [`database/schema.md`](database/schema.md) | Schema completo com todas as tabelas |
 | [`database/production-db-checklist.md`](database/production-db-checklist.md) | Checklist pré/pós-deploy |
+| [`database/orphan-tenant-audit.md`](database/orphan-tenant-audit.md) | Auditoria de tenants órfãos e dados residuais |
 
 ### Segurança e Multi-tenancy
 
@@ -60,6 +61,8 @@
 |-----------|-----------|
 | [`current/SEGURANCA.md`](current/SEGURANCA.md) | JWT, RLS, rate limiting, guards |
 | [`current/PERMISSOES.md`](current/PERMISSOES.md) | Roles: SUPER_ADMIN, ADMIN, GERENTE, CAIXA, GARCOM, COZINHEIRO |
+| [`security/tenant-rls-strategy.md`](security/tenant-rls-strategy.md) | Estratégia de Row Level Security por tenant |
+| [`security/password-reset-rate-limit.md`](security/password-reset-rate-limit.md) | Rate limit e cooldown de password reset |
 | [`security/`](security/) | RLS, hardening, auditoria de acesso |
 | [`auth/`](auth/) | Sessão 8h operacional, password reset |
 
@@ -76,7 +79,22 @@
 | [`super-admin/`](super-admin/) | Painel Super Admin: auditoria, backup, incidentes, suporte, pagamentos |
 | [`incidents.md`](incidents.md) | Documentação do módulo de incidentes |
 
-### Sessões de Trabalho
+### Funcionalidades Específicas Recentes
+
+| Documento | Descrição |
+|-----------|----------|
+| [`operations/public-status-page.md`](operations/public-status-page.md) | Página pública de status e endpoint `GET /public/status` |
+| [`operations/support-attachments.md`](operations/support-attachments.md) | Upload de anexos em tickets de suporte |
+| [`operations/super-admin-automatic-alerts.md`](operations/super-admin-automatic-alerts.md) | Alertas automáticos e `action_route` para navegação |
+| [`operations/observability-routing.md`](operations/observability-routing.md) | Regras de roteamento de erros, notificações, incidentes e auditoria |
+| [`super-admin/dangerous-actions-hardening.md`](super-admin/dangerous-actions-hardening.md) | Ações destrutivas com múltiplas camadas de proteção |
+| [`auth/employee-session-8h-policy.md`](auth/employee-session-8h-policy.md) | Política de turno, checkout automático e revalidação |
+| [`business/go-to-market-checklist.md`](business/go-to-market-checklist.md) | Checklist comercial e técnico para piloto |
+| [`testing/e2e-personas.md`](testing/e2e-personas.md) | Testes Playwright por persona e public-smoke |
+
+---
+
+## Sessões de Trabalho
 
 | Documento | Descrição |
 |-----------|-----------|
@@ -93,15 +111,15 @@ Documentos antigos foram movidos para [`archive/`](archive/).
 
 ---
 
-## Estado Atual do Sistema (2026-05-16)
+## Estado Atual do Sistema (2026-05-24)
 
 | Item | Valor |
 |------|-------|
 | Backend | NestJS 11 (@nestjs/common@11.1.x) |
 | Frontend | Next.js **16.2.6**, React 19.1.0 |
 | Banco | PostgreSQL **17** (Docker na Oracle VM) |
-| Testes | **690 testes, 46 suites** — todos passando |
-| Migrations oficiais | **22** em `backend/src/database/migrations/` |
+| Testes | **923 testes, 56 suites** — todos passando |
+| Migrations oficiais | **30** em `backend/src/database/migrations/` |
 | Módulos backend | **27** em `backend/src/modulos/` |
 | Deploy | Push `main` → CI GitHub Actions → Oracle VM |
 
@@ -115,6 +133,8 @@ Documentos antigos foram movidos para [`archive/`](archive/).
 | Nunca usar `docker system prune --volumes` | Remove `infra_postgres_data` — perda total de dados |
 | Nunca buildar Docker diretamente na VM Oracle | VM tem apenas 1 vCPU/1GB RAM — build feito no CI |
 | Nunca remover `sessionStorage['access_token']` | Isolamento por aba depende disso |
+| Não alterar `docs/legal/**` sem revisão jurídica | Compliance LGPD |
+| CI usa Node 22 / Docker usa Node 20 | Divergência conhecida — não bloqueia produção, revisar futuramente |
 | `BACKUP_DIR=/backups` deve estar no `.env` | Sem isso o backup retorna erro 400 |
 | Volume `-v ~/pub-system/backups:/backups` no `docker run` | `/opt` é read-only na VM Oracle |
 | `Bearer Token` tem prioridade sobre cookie | Cookie é fallback/refresh, não substituto |

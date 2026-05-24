@@ -17,15 +17,11 @@ O banco de dados roda em um container Docker (`pub-postgres`) na mesma VM do bac
 
 ### Conexao
 
-O backend usa exclusivamente a variavel `DATABASE_URL`:
+O backend conecta ao PostgreSQL usando **variáveis individuais** (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE`), que são lidas pelo `AppModule` via schema Joi e montadas pelo TypeORM `DataSource`. A variável `DATABASE_URL` não é usada diretamente pelo backend em produção.
 
-```
-DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pub-postgres:5432/${POSTGRES_DB}
-```
+`DB_SSL` deve ser `false` pois o banco está na mesma rede Docker.
 
-`DB_SSL` deve ser `false` pois o banco esta na mesma rede Docker.
-
-As variaveis individuais (`DB_HOST`, `DB_USER`, etc.) existem apenas para compatibilidade com scripts de migracao e ferramentas externas.
+> Consulte [`docs/current/ENV_VARS.md`](../current/ENV_VARS.md) para a lista completa e valores padrão de todas as variáveis de banco.
 
 ### Variaveis do Container
 

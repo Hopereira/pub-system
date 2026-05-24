@@ -1,9 +1,10 @@
 # Schema do Banco de Dados — Pub System
 
-**Versao:** 2.0
-**Atualizado:** 2026-03-06
-**Fonte da verdade:** Este documento substitui a versao anterior (baseada em `empresaId`)
+**Versao:** 2.0  
+**Atualizado:** 2026-05-24  
 **Auditoria:** `docs/audits/database-audit.md`
+
+> **Nota:** Este documento é referência humana do schema. A fonte técnica final são as entidades TypeORM em `backend/src/**/*.entity.ts` e as migrations em `backend/src/database/migrations/`. Em caso de divergência, o código prevalece.
 
 ---
 
@@ -582,6 +583,189 @@ Todas estas tabelas possuem a coluna:
 | `createdAt` | timestamp | NAO | Auto |
 
 **Indices:** `idx_refresh_token_tenant`, composto: [tenantId, funcionario]
+
+---
+
+### 2.4 Tabelas Pós-Fase 6 (Fases 7–14)
+
+Adicionadas entre 2026-04 e 2026-05. Migrations fonte: `1747500000000` (client_error_reports) a `1749000000000`.
+
+#### client_error_reports
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `id` | uuid PK | NAO | — |
+| `tenant_id` | uuid FK | NAO | Tenant que gerou o erro |
+| `type` | varchar(50) | NAO | Tipo: HTTP_ERROR, JS_ERROR, etc. |
+| `status_code` | int | SIM | Codigo HTTP se aplicavel |
+| `url` | text | SIM | URL onde ocorreu o erro |
+| `method` | varchar(10) | SIM | Metodo HTTP |
+| `message` | text | SIM | Mensagem de erro |
+| `stack` | text | SIM | Stack trace |
+| `user_agent` | text | SIM | User-Agent do cliente |
+| `created_at` | timestamp | NAO | Auto |
+
+#### incidents
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `id` | uuid PK | NAO | — |
+| `title` | varchar(255) | NAO | Titulo interno |
+| `severity` | varchar(20) | NAO | LOW, MEDIUM, HIGH, CRITICAL |
+| `status` | varchar(20) | NAO | OPEN, INVESTIGATING, RESOLVED, CLOSED |
+| `description` | text | SIM | Descricao detalhada |
+| `is_public` | boolean | NAO | Exibe no endpoint /public/status |
+| `published_at` | timestamp | SIM | Data/hora da publicacao publica |
+| `public_summary` | text | SIM | Resumo para pagina publica |
+| `public_title` | varchar(255) | SIM | Titulo publico |
+| `resolved_at` | timestamp | SIM | Data de resolucao |
+| `created_at` | timestamp | NAO | Auto |
+| `updated_at` | timestamp | NAO | Auto |
+
+#### incident_events
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `id` | uuid PK | NAO | — |
+| `incident_id` | uuid FK | NAO | → incidents (CASCADE) |
+| `message` | text | NAO | Descricao da atualizacao |
+| `status` | varchar(20) | SIM | Status no momento do evento |
+| `created_at` | timestamp | NAO | Auto |
+
+#### incident_affected_tenants
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `incident_id` | uuid FK | NAO | → incidents (CASCADE) |
+| `tenant_id` | uuid FK | NAO | Tenant afetado |
+
+PK composta: `(incident_id, tenant_id)`
+
+#### backup_records
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `id` | uuid PK | NAO | — |
+| `tenant_id` | uuid FK | SIM | NULL = backup global |
+| `status` | varchar(20) | NAO | PENDING, RUNNING, SUCCESS, FAILED |
+| `filename` | varchar(255) | SIM | Nome do arquivo gerado |
+| `size_bytes` | bigint | SIM | Tamanho do backup |
+| `storage_path` | text | SIM | Caminho no storage |
+| `restore_test_status` | varchar(50) | SIM | PENDING, RUNNING, SUCCESS, FAILED |
+| `restore_test_at` | timestamp | SIM | Data/hora do ultimo teste |
+| `restore_test_log` | text | SIM | Log do teste de restauracao |
+| `created_at` | timestamp | NAO | Auto |
+
+#### backup_validation_events
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `id` | uuid PK | NAO | — |
+| `backup_id` | uuid FK | NAO | → backup_records (CASCADE) |
+| `event_type` | varchar(50) | NAO | Tipo do evento de validacao |
+| `message` | text | SIM | Mensagem do evento |
+| `created_at` | timestamp | NAO | Auto |
+
+#### support_attachments
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `id` | uuid PK | NAO | — |
+| `ticket_id` | uuid FK | NAO | → support_tickets (CASCADE) |
+| `comment_id` | uuid FK | SIM | → support_comments (SET NULL) |
+| `filename` | varchar(255) | NAO | Nome original do arquivo |
+| `mimetype` | varchar(100) | NAO | MIME type |
+| `size` | int | NAO | Tamanho em bytes |
+| `storage_path` | text | NAO | Caminho no storage |
+| `uploaded_by` | uuid | NAO | ID do funcionario ou super_admin |
+| `tenant_id` | uuid | SIM | Tenant |
+| `created_at` | timestamp | NAO | Auto |
+| `deleted_at` | timestamp | SIM | Soft delete |
+
+**Relacoes:** support_tickets (N:1), support_comments (N:1)  
+**Feature flag:** `SUPPORT_ATTACHMENTS_ENABLED=false` por padrão
+
+#### tenant_support_notifications
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `id` | uuid PK | NAO | — |
+| `tenant_id` | uuid | NAO | Tenant destinatario |
+| `type` | varchar(50) | NAO | Tipo da notificacao (ex: TICKET_UPDATED) |
+| `title` | varchar(255) | NAO | Titulo |
+| `message` | text | NAO | Corpo da mensagem |
+| `is_read` | boolean | NAO | false |
+| `action_route` | varchar(255) | SIM | Rota frontend para navegar ao clicar |
+| `ticket_id` | uuid FK | SIM | → support_tickets (SET NULL) |
+| `created_at` | timestamp | NAO | Auto |
+
+#### commercial_leads
+
+| Coluna | Tipo | Nullable | Descricao |
+|--------|------|----------|-----------|
+| `id` | uuid PK | NAO | — |
+| `email` | varchar(255) | NAO | Email do lead |
+| `nome` | varchar(255) | SIM | Nome |
+| `empresa` | varchar(255) | SIM | Nome da empresa |
+| `telefone` | varchar(50) | SIM | Telefone |
+| `plano_interesse` | varchar(50) | SIM | Plano de interesse |
+| `origem` | varchar(100) | SIM | Canal de origem |
+| `status` | varchar(50) | NAO | NOVO, CONTATADO, QUALIFICADO, DESCARTADO |
+| `notes` | text | SIM | Notas internas |
+| `created_at` | timestamp | NAO | Auto |
+
+---
+
+### Colunas Novas em Tabelas Existentes (Fases 7–14)
+
+#### tenants (migration 1748400000000)
+
+| Coluna nova | Tipo | Descricao |
+|-------------|------|-----------|
+| `lifecycle_type` | varchar(50) | NORMAL, DEMO_INTERNAL, TRIAL |
+| `scheduled_deletion_at` | timestamp NULL | Data agendada para exclusao |
+| `suspended_at` | timestamp NULL | Data de suspensao |
+| `suspension_reason` | text NULL | Motivo da suspensao |
+
+#### audit_logs (migrations 1747700000000 + 1748200000000)
+
+| Coluna nova | Tipo | Descricao |
+|-------------|------|-----------|
+| `request_id` | varchar(64) NULL | Correlacao com X-Request-Id do request HTTP |
+| `severity` | enum NULL | INFO, WARN, ERROR, CRITICAL |
+| `source` | varchar(50) NULL | Origem do log (ex: HTTP, CRON, SYSTEM) |
+| `actor_id` | uuid NULL | ID do super_admin que executou a acao |
+| `reason` | text NULL | Justificativa para acoes criticas |
+
+**AuditAction enum** — novos valores (migration 1748600000000):
+`TENANT_HARD_DELETE_REQUESTED`, `TENANT_HARD_DELETE_BLOCKED`, `TENANT_HARD_DELETED`, `TENANT_HARD_DELETE_FAILED`
+
+#### incidents (colunas adicionadas por migration 1748950000000)
+
+> Tabela criada em `1747800000000`. Migration `1748950000000` adicionou os campos públicos:
+
+| Coluna nova | Tipo | Descricao |
+|-------------|------|-----------|
+| `is_public` | boolean | Exibe no endpoint /public/status |
+| `published_at` | timestamp NULL | Data/hora da publicacao publica |
+| `public_summary` | text NULL | Resumo para pagina publica |
+| `public_title` | varchar(255) NULL | Titulo publico |
+
+#### super_admin_notifications (migration 1749000000000)
+
+| Coluna nova | Tipo | Descricao |
+|-------------|------|-----------|
+| `action_route` | varchar(255) NULL | Rota frontend para navegar ao clicar na notificacao |
+
+#### backup_records (colunas adicionadas por migration 1748500000000)
+
+> Tabela criada em `1747900000000`. Migration `1748500000000` adicionou campos de restore test:
+
+| Coluna nova | Tipo | Descricao |
+|-------------|------|-----------|
+| `restore_test_status` | varchar(50) NULL | PENDING, RUNNING, SUCCESS, FAILED |
+| `restore_test_at` | timestamp NULL | Data/hora do ultimo teste de restauracao |
+| `restore_test_log` | text NULL | Log do teste de restauracao |
 
 ---
 

@@ -21,7 +21,7 @@
 
 ### 3. Testes de Carga
 - **HTTP**: k6 script com login, listagem de mesas/produtos/comandas/funcionários
-- **Queue**: BullMQ stress test (burst de N jobs, mede throughput)
+- **Queue**: BullMQ stress test (burst de N jobs, mede throughput) — BullMQ está presente no projeto via `@nestjs/bullmq` e `QueuesModule`; o teste de stress valida o comportamento real do módulo
 - **WebSocket**: N conexões simultâneas com medição de latência
 - **Multi-node**: Socket.IO Redis adapter implementado (`SOCKET_IO_REDIS_ENABLED`)
 
@@ -43,6 +43,7 @@
 2. **Pre-existing TS error**: `test/security-hardening.e2e-spec.ts:64` — type cast issue, fora do escopo
 3. **Load tests não executados automaticamente**: requerem k6 instalado + tenant real
 4. **Sentry não configurado**: requer `SENTRY_DSN` — funcional quando configurado
+5. **Node.js CI vs Docker divergente**: CI usa `node:22`; Dockerfiles de produção usam `node:20-alpine`. Não bloqueia produção atualmente. **Risco futuro: alinhar em sprint dedicada para garantir paridade de ambiente.**
 
 ## Instruções de deploy seguro
 

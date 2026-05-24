@@ -1,3 +1,6 @@
+> ⚠️ **Documento histórico — arquivado em 2026-05-24.**  
+> Endpoint de diagnóstico desabilitado por feature flag. Preservado para rastreabilidade.
+
 # Endpoint de Diagnóstico — GET /auth/debug-login
 
 ## Status

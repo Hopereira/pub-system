@@ -1,6 +1,6 @@
 # Troubleshooting — Pub System
 
-**Última atualização:** 2026-04-04  
+**Última atualização:** 2026-05-24  
 **Fonte da verdade:** `docs/troubleshooting/`, experiência de desenvolvimento  
 **Status:** Ativo
 
@@ -317,6 +317,78 @@ Ver `docs/sessions/2026-04-11/11-04-2026RELATORIO.md` Bug #5.
 - Novo Pedido → `/garcom/novo-pedido`
 - Pedidos Prontos → `/dashboard/operacional/pedidos-prontos`
 - QR Code → `/garcom/qrcode-comanda`
+
+---
+
+## Upload de Produto / Imagem
+
+### Upload falha com erro 413 (Payload Too Large)
+
+**Sintoma:** Upload de imagem de produto falha com `413 Payload Too Large`.  
+**Causa provável:** Imagem acima de 5MB ou Nginx sem `client_max_body_size 10M`.  
+**Correção:**
+- Frontend valida 5MB antes do envio — verifique a validação em `ProdutoFormDialog.tsx`.
+- Nginx deve estar com `client_max_body_size 10M` em `nginx/nginx.conf`.
+- Após alterar o Nginx, recarregar: `docker exec pub-nginx nginx -s reload`.
+- Erro 413 é reportado automaticamente ao Super Admin via `ClientErrorsService.maybeUpload413Alert()`.
+- 3 ou mais erros 413 em 30 minutos criam um incidente de alta severidade automaticamente.
+
+---
+
+## Sessão e Autenticação
+
+### Login em loop / sessão expirada imediatamente após login
+
+**Sintoma:** Após login bem-sucedido, o usuário é redirecionado de volta para a tela de login.
+
+**Diagnóstico:**
+1. Verificar se `sessionStorage['access_token']` está sendo sobrescrito por outra aba.
+2. Verificar cookies: o `refresh_token` deve estar presente e válido (`path=/auth`, `SameSite=Lax`).
+3. Verificar se o domínio do cookie bate com o domínio usado pela aba (`localhost` vs `127.0.0.1`).
+4. Verificar `X-Tenant-ID` header em todas as requisições autenticadas.
+5. Se o problema for em produção, verificar se `Secure` no cookie está ativo e o ambiente é HTTPS.
+
+---
+
+### Funcionário operacional perde acesso após 8h de turno
+
+**Sintoma:** GARCOM ou COZINHEIRO não consegue mais acessar após 8 horas de turno, mas não foi deslogado explicitamente.
+
+**Causa:** O turno ativo foi encerrado automaticamente pelo `EmployeeSessionGuard` após 8h de check-in (`checkOut` gravado, `ativo=false`). Isso é o comportamento correto — **não é logout global**, apenas encerramento do turno de trabalho.
+
+**Solução:** O funcionário deve fazer um novo check-in (`POST /turnos/check-in`). O login continua válido.
+
+**Se o problema for persistente:** Verificar na base de dados se há turnos ativos antigós (mais de 8h) para o funcionário que possam estar bloqueando as requisições.
+
+---
+
+## WebSocket
+
+### WebSocket não conecta ou cai após reconexão
+
+**Sintoma:** Notificações em tempo real param de funcionar; console mostra `transport close` ou `connect_error`.
+
+**Diagnóstico:**
+1. Verificar se Nginx tem os headers corretos para upgrade de WebSocket:
+   ```nginx
+   proxy_set_header Upgrade $http_upgrade;
+   proxy_set_header Connection "upgrade";
+   ```
+2. Verificar se o endpoint `/socket.io/` está proxied pelo Nginx.
+3. Verificar logs do backend: `docker logs pub-backend 2>&1 | grep -i socket`.
+4. Em multi-node, verificar se `SOCKET_IO_REDIS_ENABLED=true` e o Redis está acessível.
+
+---
+
+## Horário e Timezone
+
+### Horário incorreto nas telas Super Admin
+
+**Sintoma:** Datas em telas de auditoria, erros, notificações ou incidentes aparecem com fuso horário errado (UTC em vez de Brasil).
+
+**Causa:** As telas Super Admin devem usar o helper `formatDateTimeBR()` de `frontend/src/lib/date-br.ts` que aplica `America/Sao_Paulo` via `Intl.DateTimeFormat`.
+
+**Solução:** Verificar se o componente usa `formatDateTimeBR(dateString)` em vez de `new Date(...).toLocaleString()`.
 
 ---
 

@@ -1,10 +1,12 @@
 # Acessos Operacionais — pub-system
 
-**Atualizado:** 2026-04-16  
-**Classificação:** INTERNO — não compartilhar publicamente
+**Atualizado:** 2026-05-24  
+**Classificação:** 🔴 CONFIDENCIAL — não versionar em repositório público
 
 > ⚠️ Este arquivo documenta ONDE encontrar credenciais, não as credenciais em si.
-> Senhas reais ficam no `.env` da VM (não versionado) e nos GitHub Secrets.
+> Senhas e chaves reais ficam no `.env` da VM (não versionado) e nos GitHub Secrets.
+>
+> **Se este repositório for público:** substitua os valores reais pelos placeholders indicados antes de commitar.
 
 ---
 
@@ -12,7 +14,7 @@
 
 | Campo | Valor |
 |-------|-------|
-| **Email** | `admin@admin.com` |
+| **Email** | `<CI_ADMIN_EMAIL>` (ver GitHub Secret `CI_ADMIN_EMAIL`) |
 | **Cargo** | `SUPER_ADMIN` |
 | **Tenant** | `NULL` (sem tenant — acesso global) |
 | **Senha** | Ver `.env` da Oracle VM → variável `CI_ADMIN_PASSWORD` / gerenciado fora do Git |
@@ -26,8 +28,8 @@
 | Secret | Descrição | Onde usar |
 |--------|-----------|-----------|
 | `ORACLE_SSH_KEY` | Chave SSH privada para deploy na Oracle VM | Job deploy-staging |
-| `ORACLE_HOST` | IP da VM (134.65.248.235) | Job deploy-staging |
-| `ORACLE_USER` | Usuário SSH (ubuntu) | Job deploy-staging |
+| `ORACLE_HOST` | IP público da Oracle VM | Job deploy-staging |
+| `ORACLE_USER` | Usuário SSH da Oracle VM | Job deploy-staging |
 | `CI_ADMIN_PASSWORD` | Senha do admin@admin.com (banco de teste do CI) | Job backend — E2E tests |
 
 > Para criar/atualizar secrets:
@@ -54,10 +56,10 @@
 | Campo | Valor |
 |-------|-------|
 | **VM** | Oracle E2.1.Micro — Ubuntu 22.04 |
-| **IP** | `134.65.248.235` |
-| **Usuário** | `ubuntu` |
-| **Chave** | `~/.ssh/oracle_key` (local) / `ORACLE_SSH_KEY` (GitHub Secret) |
-| **Comando** | `ssh -i ~/.ssh/oracle_key ubuntu@134.65.248.235` |
+| **IP** | `<ORACLE_VM_PUBLIC_IP>` (ver GitHub Secret `ORACLE_HOST`) |
+| **Usuário** | `<SSH_USER>` (ver GitHub Secret `ORACLE_USER`) |
+| **Chave** | `~/.ssh/<sua_chave>` (local) / `ORACLE_SSH_KEY` (GitHub Secret) |
+| **Comando** | `ssh -i ~/.ssh/<sua_chave> <SSH_USER>@<ORACLE_VM_PUBLIC_IP>` |
 
 ---
 
@@ -85,8 +87,8 @@
 ## 7. Como Trocar Senha do Admin (Produção)
 
 ```bash
-# 1. SSH na Oracle VM
-ssh -i ~/.ssh/oracle_key ubuntu@134.65.248.235
+# 1. SSH na Oracle VM (substituir placeholders pelos valores reais do seu .env / GitHub Secrets)
+ssh -i ~/.ssh/<sua_chave> <SSH_USER>@<ORACLE_VM_PUBLIC_IP>
 
 # 2. Habilitar setup temporariamente no .env
 # Adicionar: ENABLE_SETUP=true
