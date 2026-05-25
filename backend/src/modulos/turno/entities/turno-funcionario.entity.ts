@@ -15,6 +15,9 @@ import { TenantAwareEntity } from '../../../common/tenant/entities/tenant-aware.
 // ✅ CORREÇÃO DBA: Índice composto para busca de turno ativo por funcionário
 @Index('idx_turno_funcionario_ativo', ['funcionarioId', 'ativo'])
 export class TurnoFuncionario extends TenantAwareEntity {
+  @Column({ type: 'uuid', name: 'tenant_id', nullable: false })
+  declare tenantId: string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

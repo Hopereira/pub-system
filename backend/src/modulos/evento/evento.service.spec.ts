@@ -386,4 +386,63 @@ describe('EventoService', () => {
       );
     });
   });
+
+  // ============================================
+  // TESTES H7: tenantId obrigatório em eventos
+  // ============================================
+  describe('tenantId obrigatório (H7)', () => {
+    it('create() chama eventoRepository.create — tenant injetado pelo BaseTenantRepository', async () => {
+      const dto = { titulo: 'Evento H7', dataEvento: new Date(), valor: 0 };
+      const eventoComTenant = { id: 'evt-h7', ...dto, tenantId: 'tenant-uuid-1' };
+      mockEventoRepository.create.mockReturnValue(eventoComTenant);
+      mockEventoRepository.save.mockResolvedValue(eventoComTenant);
+
+      const result = await service.create(dto);
+
+      expect(mockEventoRepository.create).toHaveBeenCalled();
+      expect(result).toBeDefined();
+    });
+
+    it('findAllPublic() filtra por tenantId do request — nunca retorna todos tenants', async () => {
+      mockEventoRepository.rawRepository.find.mockResolvedValue([mockEvento]);
+
+      await service.findAllPublic();
+
+      expect(mockEventoRepository.rawRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ tenantId: 'tenant-uuid-1' }),
+        }),
+      );
+    });
+
+    it('findAllPublic() retorna vazio quando tenantId não resolvido', async () => {
+      const moduleNoTenant = await Test.createTestingModule({
+        providers: [
+          EventoService,
+          { provide: EventoRepository, useValue: mockEventoRepository },
+          { provide: PaginaEventoRepository, useValue: mockPaginaEventoRepository },
+          { provide: GcsStorageService, useValue: mockStorageService },
+          { provide: REQUEST, useValue: { tenant: null, user: null, headers: {} } },
+        ],
+      }).compile();
+      const serviceNoTenant = await moduleNoTenant.resolve<EventoService>(EventoService);
+
+      const result = await serviceNoTenant.findAllPublic();
+
+      expect(result).toEqual([]);
+      expect(mockEventoRepository.rawRepository.find).not.toHaveBeenCalled();
+    });
+
+    it('findOne() filtra por tenantId — previne cross-tenant', async () => {
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue(mockEvento);
+
+      await service.findOne(mockEvento.id);
+
+      expect(mockEventoRepository.rawRepository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ tenantId: 'tenant-uuid-1', id: mockEvento.id }),
+        }),
+      );
+    });
+  });
 });

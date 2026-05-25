@@ -376,7 +376,7 @@ Diagnósticos de autenticação em produção devem ser feitos por:
 
 ---
 
-## Entidades operacionais com tenant obrigatório (H2 + H4 + H6 — 2026-05-24)
+## Entidades operacionais com tenant obrigatório (H2 + H4 + H6 + H7 — 2026-05-24)
 
 As seguintes entidades possuem `tenant_id NOT NULL` no banco **e** override TypeORM com `nullable: false`:
 
@@ -394,9 +394,20 @@ As seguintes entidades possuem `tenant_id NOT NULL` no banco **e** override Type
 | `MovimentacaoCaixa` | `movimentacoes_caixa` | H6 |
 | `Sangria` | `sangrias` | H6 |
 | `RetiradaItem` | `retiradas_itens` | H6 |
+| `Evento` | `eventos` | H7 |
+| `PaginaEvento` | `paginas_evento` | H7 |
+| `PontoEntrega` | `pontos_entrega` | H7 |
+| `TurnoFuncionario` | `turnos_funcionario` | H7 |
+| `Empresa` | `empresas` | H7 |
 
 O override é feito nas subclasses via `@Column({ type: 'uuid', name: 'tenant_id', nullable: false }) declare tenantId: string;`, sem alterar o `TenantAwareEntity` global.
 
 `AvaliacaoService.findAll()` e `getEstatisticas()` usam `createQueryBuilder('avaliacao')` do `BaseTenantRepository` — o filtro automático `WHERE avaliacao.tenantId = :tenantId` é aplicado por esse método, confirmado por teste e auditoria H6.
+
+**Rotas públicas auditadas H7:** `EventoService.findAllPublic()` e `findOne()` filtram por `tenantId` via `rawRepository`; `PaginaEventoService.findAll()` filtra por `tenantId`; `findOnePublic()` usa UUID global (seguro por design); `PontoEntregaService.findAllAtivos()` filtra por `tenantId` via `rawRepository`. Nenhuma rota cross-tenant detectada.
+
+**Exceções de design H7:**
+- `Funcionario.tenant_id` é **nullable no banco** por design — SUPER_ADMIN não pertence a nenhum tenant (1 registro com `tenant_id IS NULL`, cargo `SUPER_ADMIN`). Não é mismatch: é exceção documentada similar a `Cliente`.
+- `audit_logs`, `commercial_leads`, `support_tickets` — nullable no banco, tabelas de infraestrutura/suporte que não são multi-tenant-scoped em sentido estrito.
 
 `Cliente` permanece exceção documentada por design — ver seção acima e `docs/architecture/adr/ADR-CLIENTES-GLOBAIS-VS-TENANT-SCOPED.md`.

@@ -307,4 +307,51 @@ describe('PontoEntregaService', () => {
       expect(result.tamanho).toEqual(dto.tamanho);
     });
   });
+
+  // ============================================
+  // TESTES H7: tenantId obrigatório em pontos de entrega
+  // ============================================
+  describe('tenantId obrigatório (H7)', () => {
+    it('create() chama pontoEntregaRepository.create — tenant via BaseTenantRepository', async () => {
+      const dto = { nome: 'Ponto H7', ambientePreparoId: 'amb-1' };
+      const pontoComTenant = { id: 'ponto-h7', ...dto, tenantId: 'tenant-uuid-1' };
+      mockPontoEntregaRepository.create.mockReturnValue(pontoComTenant);
+      mockPontoEntregaRepository.save.mockResolvedValue(pontoComTenant);
+      mockPontoEntregaRepository.findByIdComRelacoes.mockResolvedValue(pontoComTenant);
+
+      const result = await service.create(dto);
+
+      expect(mockPontoEntregaRepository.create).toHaveBeenCalled();
+      expect(result.tenantId).toBe('tenant-uuid-1');
+    });
+
+    it('findAllAtivos() filtra por tenantId via rawRepository — previne cross-tenant', async () => {
+      mockPontoEntregaRepository.rawRepository.find.mockResolvedValue([mockPontoEntrega]);
+
+      await service.findAllAtivos();
+
+      expect(mockPontoEntregaRepository.rawRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ tenantId: 'tenant-uuid-1', ativo: true }),
+        }),
+      );
+    });
+
+    it('findAllAtivos() retorna vazio quando tenantId não resolvido', async () => {
+      const moduleNoTenant = await Test.createTestingModule({
+        providers: [
+          PontoEntregaService,
+          { provide: PontoEntregaRepository, useValue: mockPontoEntregaRepository },
+          { provide: TenantResolverService, useValue: { resolveBySlug: jest.fn() } },
+          { provide: REQUEST, useValue: { tenant: null, user: null, headers: {} } },
+        ],
+      }).compile();
+      const serviceNoTenant = await moduleNoTenant.resolve<PontoEntregaService>(PontoEntregaService);
+
+      const result = await serviceNoTenant.findAllAtivos();
+
+      expect(result).toEqual([]);
+      expect(mockPontoEntregaRepository.rawRepository.find).not.toHaveBeenCalled();
+    });
+  });
 });
