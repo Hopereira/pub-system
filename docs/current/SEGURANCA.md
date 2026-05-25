@@ -376,7 +376,7 @@ Diagnósticos de autenticação em produção devem ser feitos por:
 
 ---
 
-## Entidades operacionais com tenant obrigatório (H2 + H4 + H6 + H7 — 2026-05-24)
+## Entidades operacionais com tenant obrigatório (H2–H8 concluído — 2026-05-24)
 
 As seguintes entidades possuem `tenant_id NOT NULL` no banco **e** override TypeORM com `nullable: false`:
 
@@ -399,6 +399,9 @@ As seguintes entidades possuem `tenant_id NOT NULL` no banco **e** override Type
 | `PontoEntrega` | `pontos_entrega` | H7 |
 | `TurnoFuncionario` | `turnos_funcionario` | H7 |
 | `Empresa` | `empresas` | H7 |
+| `Medalha` | `medalhas` | H8 |
+| `MedalhaGarcom` | `medalhas_garcons` | H8 |
+| `ComandaAgregado` | `comanda_agregados` | H8 |
 
 O override é feito nas subclasses via `@Column({ type: 'uuid', name: 'tenant_id', nullable: false }) declare tenantId: string;`, sem alterar o `TenantAwareEntity` global.
 
@@ -411,3 +414,23 @@ O override é feito nas subclasses via `@Column({ type: 'uuid', name: 'tenant_id
 - `audit_logs`, `commercial_leads`, `support_tickets` — nullable no banco, tabelas de infraestrutura/suporte que não são multi-tenant-scoped em sentido estrito.
 
 `Cliente` permanece exceção documentada por design — ver seção acima e `docs/architecture/adr/ADR-CLIENTES-GLOBAIS-VS-TENANT-SCOPED.md`.
+
+**Proteção em `FuncionarioService.create()` (H8):** bloqueia criação de `SUPER_ADMIN` via API com `ForbiddenException`. Funcionários comuns sempre recebem `tenantId` via `BaseTenantRepository`. Testado e confirmado.
+
+---
+
+## Regra para novos módulos (padrão pós-Onda H)
+
+Toda nova entidade de negócio tenant-scoped deve:
+
+1. Possuir `tenant_id NOT NULL` no banco (constraint na migration)
+2. Declarar override TypeORM `nullable: false`:
+   ```typescript
+   @Column({ type: 'uuid', name: 'tenant_id', nullable: false })
+   declare tenantId: string;
+   ```
+3. Ter teste garantindo que `repository.create` é chamado (tenant injetado automaticamente pelo `BaseTenantRepository`)
+4. Ter rotas públicas com filtro explícito por `tenantId` ou retorno vazio seguro quando não há tenant
+5. Ser registrada em `docs/database/orphan-tenant-audit.md`
+
+**Onda H concluída — 2026-05-24:** 20 entidades de negócio alinhadas, 2 exceções design documentadas, zero órfãos operacionais, 1004/1004 testes.

@@ -383,4 +383,63 @@ describe('FuncionarioService', () => {
       );
     });
   });
+
+  // ============================================
+  // TESTES H8: tenant obrigatório em funcionários
+  // ============================================
+  describe('tenantId obrigatório não-SUPER_ADMIN (H8)', () => {
+    it('create() bloqueia criação de SUPER_ADMIN com ForbiddenException', async () => {
+      const dto = {
+        nome: 'Invasor',
+        email: 'invasor@hack.com',
+        senha: 'senha123',
+        cargo: Cargo.SUPER_ADMIN as any,
+      };
+
+      await expect(service.create(dto)).rejects.toThrow(ForbiddenException);
+      expect(mockFuncionarioRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('create() chama funcionarioRepository.create para cargo não-SUPER_ADMIN — tenant via BaseTenantRepository', async () => {
+      const dto = {
+        nome: 'Garçom Novo',
+        email: 'garcom@pub.com',
+        senha: 'senha123',
+        cargo: Cargo.GARCOM,
+      };
+      const funcComTenant = { id: 'func-h8', ...dto, tenantId: 'tenant-uuid-1', senha: 'hashedPassword123' };
+      mockFuncionarioRepository.count.mockResolvedValue(3);
+      mockFuncionarioRepository.create.mockReturnValue(funcComTenant);
+      mockFuncionarioRepository.save.mockResolvedValue(funcComTenant);
+
+      const result = await service.create(dto);
+
+      expect(mockFuncionarioRepository.create).toHaveBeenCalled();
+      expect(result).toBeDefined();
+    });
+
+    it('create() rejeita SUPER_ADMIN mesmo com string literal', async () => {
+      const dto = { nome: 'Hack', email: 'hack@hack.com', senha: '123', cargo: 'SUPER_ADMIN' as any };
+
+      await expect(service.create(dto)).rejects.toThrow(ForbiddenException);
+    });
+
+    it('onModuleInit() cria admin com tenantId explícito do DEFAULT_TENANT_ID', async () => {
+      mockRawRepository.count.mockResolvedValue(0);
+      mockConfigService.get.mockImplementation((key: string) => {
+        if (key === 'ADMIN_SENHA') return 'admin123';
+        if (key === 'ADMIN_EMAIL') return 'admin@pub.com';
+        if (key === 'DEFAULT_TENANT_ID') return 'tenant-uuid-1';
+        return null;
+      });
+      mockFuncionarioRepository.create.mockReturnValue({ ...mockAdmin, tenantId: 'tenant-uuid-1' });
+      mockFuncionarioRepository.save.mockResolvedValue({ ...mockAdmin, tenantId: 'tenant-uuid-1' });
+
+      await service.onModuleInit();
+
+      expect(mockFuncionarioRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 'tenant-uuid-1' }),
+      );
+    });
+  });
 });
