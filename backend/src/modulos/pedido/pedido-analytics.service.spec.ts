@@ -41,7 +41,7 @@ describe('PedidoAnalyticsService', () => {
       ],
     }).compile();
 
-    service = module.get<PedidoAnalyticsService>(PedidoAnalyticsService);
+    service = await module.resolve<PedidoAnalyticsService>(PedidoAnalyticsService);
   });
 
   const dataInicio = new Date('2026-05-01T00:00:00Z');
