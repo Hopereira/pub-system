@@ -23,9 +23,12 @@ import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
 
+const CARGOS_SEM_TURNO = ['ADMIN', 'GERENTE', 'SUPER_ADMIN'];
+
 const CaixaPage = () => {
   const { user } = useAuth();
   const { temCheckIn, verificando: verificandoTurno } = useTurno();
+  const isAdminOuGerente = user?.cargo ? CARGOS_SEM_TURNO.includes(user.cargo) : false;
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
   
@@ -93,7 +96,7 @@ const CaixaPage = () => {
     buscar();
   }, [debouncedSearchTerm]);
 
-  if (!verificandoTurno && !temCheckIn) {
+  if (!isAdminOuGerente && !verificandoTurno && !temCheckIn) {
     return (
       <div className="p-6">
         {user && <div className="mb-4"><CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} /></div>}

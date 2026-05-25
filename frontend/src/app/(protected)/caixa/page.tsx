@@ -29,9 +29,13 @@ import { AberturaCaixaModal } from '@/components/caixa/AberturaCaixaModal';
 import { FechamentoCaixaModal } from '@/components/caixa/FechamentoCaixaModal';
 import { SangriaModal } from '@/components/caixa/SangriaModal';
 
+const CARGOS_SEM_TURNO = ['ADMIN', 'GERENTE', 'SUPER_ADMIN'];
+
 export default function CaixaPage() {
   const { user } = useAuth();
   const { temCheckIn } = useTurno();
+  const isAdminOuGerente = user?.cargo ? CARGOS_SEM_TURNO.includes(user.cargo) : false;
+  const temAcessoCaixa = isAdminOuGerente || temCheckIn;
   const { 
     temCaixaAberto, 
     resumoCaixa, 
@@ -205,8 +209,8 @@ export default function CaixaPage() {
 
       {/* Grid: Check-in + Resumo do Caixa */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Card de Check-in/Check-out */}
-        {user?.id && (
+        {/* Card de Check-in/Check-out — somente para roles operacionais */}
+        {!isAdminOuGerente && user?.id && (
           <CardCheckIn 
             funcionarioId={user.id} 
             funcionarioNome={user.nome || 'Usuário'} 
@@ -214,7 +218,7 @@ export default function CaixaPage() {
         )}
 
         {/* Card de Resumo do Caixa */}
-        {temCheckIn && (
+        {temAcessoCaixa && (
           <ResumoCaixaCard
             resumoCaixa={resumoCaixa}
             temCaixaAberto={temCaixaAberto}
@@ -225,8 +229,8 @@ export default function CaixaPage() {
         )}
       </div>
 
-      {/* Alerta: Faça check-in */}
-      {!temCheckIn && (
+      {/* Alerta: Faça check-in — somente para roles operacionais sem turno */}
+      {!isAdminOuGerente && !temCheckIn && (
         <Card className="bg-yellow-50 dark:bg-yellow-950 border-yellow-500">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-yellow-700 dark:text-yellow-400">
@@ -322,9 +326,9 @@ export default function CaixaPage() {
         <h2 className="text-xl font-semibold mb-4">Ações Rápidas</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Buscar Comanda */}
-          <Link href={temCheckIn ? "/caixa/terminal" : "#"} onClick={(e) => !temCheckIn && e.preventDefault()}>
+          <Link href={temAcessoCaixa ? "/caixa/terminal" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
             <Card className={`transition-all border-2 ${
-              temCheckIn 
+              temAcessoCaixa
                 ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
                 : 'opacity-50 cursor-not-allowed grayscale'
             }`}>
@@ -336,7 +340,7 @@ export default function CaixaPage() {
                   <div>
                     <CardTitle className="text-lg flex items-center gap-2">
                       Terminal de Caixa
-                      {!temCheckIn && <Lock className="h-4 w-4" />}
+                      {!temAcessoCaixa && <Lock className="h-4 w-4" />}
                     </CardTitle>
                     <CardDescription>Buscar e fechar comandas</CardDescription>
                   </div>
@@ -346,9 +350,9 @@ export default function CaixaPage() {
           </Link>
 
           {/* Comandas Abertas */}
-          <Link href={temCheckIn ? "/caixa/comandas-abertas" : "#"} onClick={(e) => !temCheckIn && e.preventDefault()}>
+          <Link href={temAcessoCaixa ? "/caixa/comandas-abertas" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
             <Card className={`transition-all border-2 ${
-              temCheckIn 
+              temAcessoCaixa
                 ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
                 : 'opacity-50 cursor-not-allowed grayscale'
             }`}>
@@ -360,7 +364,7 @@ export default function CaixaPage() {
                   <div>
                     <CardTitle className="text-lg flex items-center gap-2">
                       Comandas Abertas
-                      {!temCheckIn && <Lock className="h-4 w-4" />}
+                      {!temAcessoCaixa && <Lock className="h-4 w-4" />}
                     </CardTitle>
                     <CardDescription>Ver todas as comandas</CardDescription>
                   </div>
@@ -370,9 +374,9 @@ export default function CaixaPage() {
           </Link>
 
           {/* Relatório de Vendas */}
-          <Link href={temCheckIn ? "/caixa/relatorios" : "#"} onClick={(e) => !temCheckIn && e.preventDefault()}>
+          <Link href={temAcessoCaixa ? "/caixa/relatorios" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
             <Card className={`transition-all border-2 ${
-              temCheckIn 
+              temAcessoCaixa
                 ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
                 : 'opacity-50 cursor-not-allowed grayscale'
             }`}>
@@ -384,7 +388,7 @@ export default function CaixaPage() {
                   <div>
                     <CardTitle className="text-lg flex items-center gap-2">
                       Relatórios
-                      {!temCheckIn && <Lock className="h-4 w-4" />}
+                      {!temAcessoCaixa && <Lock className="h-4 w-4" />}
                     </CardTitle>
                     <CardDescription>Visualizar vendas do dia</CardDescription>
                   </div>
@@ -416,9 +420,9 @@ export default function CaixaPage() {
           )}
 
           {/* Clientes */}
-          <Link href={temCheckIn ? "/caixa/clientes" : "#"} onClick={(e) => !temCheckIn && e.preventDefault()}>
+          <Link href={temAcessoCaixa ? "/caixa/clientes" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
             <Card className={`transition-all border-2 ${
-              temCheckIn 
+              temAcessoCaixa
                 ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
                 : 'opacity-50 cursor-not-allowed grayscale'
             }`}>
@@ -430,7 +434,7 @@ export default function CaixaPage() {
                   <div>
                     <CardTitle className="text-lg flex items-center gap-2">
                       Clientes
-                      {!temCheckIn && <Lock className="h-4 w-4" />}
+                      {!temAcessoCaixa && <Lock className="h-4 w-4" />}
                     </CardTitle>
                     <CardDescription>Clientes com comandas</CardDescription>
                   </div>
@@ -442,12 +446,12 @@ export default function CaixaPage() {
           {/* Calculadora */}
           <Card 
             className={`transition-all border-2 ${
-              temCheckIn 
+              temAcessoCaixa
                 ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
                 : 'opacity-50 cursor-not-allowed grayscale'
             }`}
             onClick={() => {
-              if (!temCheckIn) return;
+              if (!temAcessoCaixa) return;
               // Abre a calculadora do sistema operacional
               if (typeof window !== 'undefined') {
                 // Tenta abrir a calculadora
@@ -466,7 +470,7 @@ export default function CaixaPage() {
                 <div>
                   <CardTitle className="text-lg flex items-center gap-2">
                     Calculadora
-                    {!temCheckIn && <Lock className="h-4 w-4" />}
+                    {!temAcessoCaixa && <Lock className="h-4 w-4" />}
                   </CardTitle>
                   <CardDescription>Abre a calculadora do sistema</CardDescription>
                 </div>
@@ -475,9 +479,9 @@ export default function CaixaPage() {
           </Card>
 
           {/* Histórico de Fechamentos */}
-          <Link href={temCheckIn ? "/caixa/historico" : "#"} onClick={(e) => !temCheckIn && e.preventDefault()}>
+          <Link href={temAcessoCaixa ? "/caixa/historico" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
             <Card className={`transition-all border-2 ${
-              temCheckIn 
+              temAcessoCaixa
                 ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
                 : 'opacity-50 cursor-not-allowed grayscale'
             }`}>
@@ -489,7 +493,7 @@ export default function CaixaPage() {
                   <div>
                     <CardTitle className="text-lg flex items-center gap-2">
                       Histórico
-                      {!temCheckIn && <Lock className="h-4 w-4" />}
+                      {!temAcessoCaixa && <Lock className="h-4 w-4" />}
                     </CardTitle>
                     <CardDescription>
                       <Badge variant="outline" className="text-xs">Em breve</Badge>

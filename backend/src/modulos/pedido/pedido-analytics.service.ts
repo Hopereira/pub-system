@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Scope } from '@nestjs/common';
 import { Between } from 'typeorm';
 import { Pedido } from './entities/pedido.entity';
 import { ItemPedido } from './entities/item-pedido.entity';
@@ -13,7 +13,7 @@ import {
 import { PedidoRepository } from './pedido.repository';
 import { ItemPedidoRepository } from './item-pedido.repository';
 
-@Injectable()
+@Injectable({ scope: Scope.REQUEST })
 export class PedidoAnalyticsService {
   private readonly logger = new Logger(PedidoAnalyticsService.name);
 
