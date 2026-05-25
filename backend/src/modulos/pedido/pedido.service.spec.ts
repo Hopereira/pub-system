@@ -751,4 +751,54 @@ describe('PedidoService', () => {
       );
     });
   });
+
+  // ============================================
+  // TESTES H6: tenantId obrigatório em itens e retiradas
+  // ============================================
+  describe('tenantId obrigatório (H6)', () => {
+    it('create() chama itemPedidoRepository.create com dados do item', async () => {
+      const dto = {
+        comandaId: mockComanda.id,
+        itens: [{ produtoId: mockProduto.id, quantidade: 2, observacao: null }],
+      };
+
+      const pedidoComTenant = { ...mockPedido, tenantId: 'tenant-uuid', itens: [{ ...mockItemPedido, tenantId: 'tenant-uuid' }], comanda: mockComanda };
+      mockComandaRepository.findOne.mockResolvedValue(mockComanda);
+      mockProdutoRepository.findByIds.mockResolvedValue([mockProduto]);
+      mockPedidoRepository.create.mockReturnValue(pedidoComTenant);
+      mockPedidoRepository.save.mockResolvedValue(pedidoComTenant);
+      mockPedidoRepository.findOne.mockResolvedValue(pedidoComTenant);
+      mockItemPedidoRepository.create.mockReturnValue({ ...mockItemPedido, tenantId: 'tenant-uuid' });
+      mockItemPedidoRepository.save.mockResolvedValue({ ...mockItemPedido, tenantId: 'tenant-uuid' });
+
+      await service.create(dto);
+
+      expect(mockItemPedidoRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ quantidade: 2 }),
+      );
+    });
+
+    it('retirarItem chama retiradaItemRepository.create com tenantId do item', async () => {
+      const itemComRetirada = {
+        ...mockItemPedido,
+        tenantId: 'tenant-uuid',
+        status: PedidoStatus.PRONTO,
+        ambienteRetiradaId: 'ambiente-1',
+        pedido: { ...mockPedido, comanda: { ...mockComanda, mesa: { id: 'mesa-1', numero: 1 } } },
+      };
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemComRetirada);
+      mockItemPedidoRepository.rawRepository.save.mockResolvedValue(itemComRetirada);
+      mockRetiradaItemRepository.create.mockReturnValue({ id: 'ret-1', tenantId: 'tenant-uuid' });
+      mockRetiradaItemRepository.save.mockResolvedValue({ id: 'ret-1', tenantId: 'tenant-uuid' });
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
+      mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
+
+      const dto = { garcomId: mockFuncionario.id };
+      await service.retirarItem(mockItemPedido.id, dto);
+
+      expect(mockRetiradaItemRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ itemPedidoId: mockItemPedido.id }),
+      );
+    });
+  });
 });

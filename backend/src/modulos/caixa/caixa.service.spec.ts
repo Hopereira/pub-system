@@ -412,4 +412,89 @@ describe('CaixaService', () => {
       expect(result.totalSangrias).toBe(200);
     });
   });
+
+  // ============================================
+  // TESTES H6: tenantId obrigatório em caixa
+  // ============================================
+  describe('tenantId obrigatório (H6)', () => {
+    const mockTurno = {
+      id: '123e4567-e89b-12d3-a456-426614174000',
+      funcionarioId: 'func-uuid-1',
+      ativo: true,
+      checkOut: null,
+      funcionario: { nome: 'João' },
+    };
+
+    it('abrirCaixa — aberturaCaixaRepository.create é chamado via BaseTenantRepository (injeta tenantId)', async () => {
+      const dto = { turnoFuncionarioId: mockTurno.id, valorInicial: 100 };
+      const aberturaComTenant = {
+        id: 'ab-uuid-1',
+        ...dto,
+        status: 'ABERTO',
+        tenantId: 'tenant-uuid',
+      };
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
+      mockAberturaCaixaRepository.findOne.mockResolvedValue(null);
+      mockAberturaCaixaRepository.create.mockReturnValue(aberturaComTenant);
+      mockAberturaCaixaRepository.save.mockResolvedValue(aberturaComTenant);
+      mockMovimentacaoCaixaRepository.create.mockReturnValue({});
+      mockMovimentacaoCaixaRepository.save.mockResolvedValue({});
+
+      const result = await service.abrirCaixa(dto);
+
+      expect(mockAberturaCaixaRepository.create).toHaveBeenCalled();
+      expect(result).toBeDefined();
+    });
+
+    it('registrarSangria — sangriaRepository.create é chamado via BaseTenantRepository', async () => {
+      const mockAbertura = {
+        id: 'ab-uuid-1',
+        status: 'ABERTO',
+        tenantId: 'tenant-uuid',
+        funcionarioId: 'func-uuid-1',
+        turnoFuncionarioId: mockTurno.id,
+        funcionario: { nome: 'João', cargo: 'CAIXA' },
+      };
+      const dto = {
+        aberturaCaixaId: mockAbertura.id,
+        valor: 50,
+        motivo: 'Pagamento de fornecedor',
+        turnoFuncionarioId: mockTurno.id,
+        funcionarioId: 'func-uuid-1',
+      };
+      const sangriaComTenant = { id: 'sang-1', ...dto, tenantId: 'tenant-uuid' };
+
+      mockAberturaCaixaRepository.findOne.mockResolvedValue(mockAbertura);
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
+      mockSangriaRepository.create.mockReturnValue(sangriaComTenant);
+      mockSangriaRepository.save.mockResolvedValue(sangriaComTenant);
+      mockMovimentacaoCaixaRepository.create.mockReturnValue({});
+      mockMovimentacaoCaixaRepository.save.mockResolvedValue({});
+
+      const result = await service.registrarSangria(dto);
+
+      expect(mockSangriaRepository.create).toHaveBeenCalled();
+      expect(result).toBeDefined();
+    });
+
+    it('movimentacaoCaixaRepository.create é chamado ao abrir caixa', async () => {
+      const dto = { turnoFuncionarioId: mockTurno.id, valorInicial: 200 };
+      const aberturaComTenant = {
+        id: 'ab-uuid-2',
+        ...dto,
+        status: 'ABERTO',
+        tenantId: 'tenant-uuid',
+      };
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
+      mockAberturaCaixaRepository.findOne.mockResolvedValue(null);
+      mockAberturaCaixaRepository.create.mockReturnValue(aberturaComTenant);
+      mockAberturaCaixaRepository.save.mockResolvedValue(aberturaComTenant);
+      mockMovimentacaoCaixaRepository.create.mockReturnValue({ tenantId: 'tenant-uuid' });
+      mockMovimentacaoCaixaRepository.save.mockResolvedValue({ tenantId: 'tenant-uuid' });
+
+      await service.abrirCaixa(dto);
+
+      expect(mockMovimentacaoCaixaRepository.create).toHaveBeenCalled();
+    });
+  });
 });

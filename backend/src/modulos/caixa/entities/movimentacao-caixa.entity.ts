@@ -31,6 +31,9 @@ export enum FormaPagamento {
 @Entity('movimentacoes_caixa')
 @Index('idx_movimentacao_abertura_tipo', ['aberturaCaixaId', 'tipo'])
 export class MovimentacaoCaixa extends TenantAwareEntity {
+  @Column({ type: 'uuid', name: 'tenant_id', nullable: false })
+  declare tenantId: string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

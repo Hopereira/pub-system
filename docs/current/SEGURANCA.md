@@ -376,18 +376,27 @@ Diagnósticos de autenticação em produção devem ser feitos por:
 
 ---
 
-## Entidades operacionais com tenant obrigatório (H2 + H4 — 2026-05-24)
+## Entidades operacionais com tenant obrigatório (H2 + H4 + H6 — 2026-05-24)
 
 As seguintes entidades possuem `tenant_id NOT NULL` no banco **e** override TypeORM com `nullable: false`:
 
-| Entidade | Fase de alinhamento |
-|---|---|
-| `Comanda` | H2 |
-| `Pedido` | H2 |
-| `Ambiente` | H4 |
-| `Mesa` | H4 |
-| `Produto` | H4 |
+| Entidade | Tabela | Fase |
+|---|---|---|
+| `Comanda` | `comandas` | H2 |
+| `Pedido` | `pedidos` | H2 |
+| `Ambiente` | `ambientes` | H4 |
+| `Mesa` | `mesas` | H4 |
+| `Produto` | `produtos` | H4 |
+| `ItemPedido` | `itens_pedido` | H6 |
+| `Avaliacao` | `avaliacoes` | H6 |
+| `AberturaCaixa` | `aberturas_caixa` | H6 |
+| `FechamentoCaixa` | `fechamentos_caixa` | H6 |
+| `MovimentacaoCaixa` | `movimentacoes_caixa` | H6 |
+| `Sangria` | `sangrias` | H6 |
+| `RetiradaItem` | `retiradas_itens` | H6 |
 
 O override é feito nas subclasses via `@Column({ type: 'uuid', name: 'tenant_id', nullable: false }) declare tenantId: string;`, sem alterar o `TenantAwareEntity` global.
+
+`AvaliacaoService.findAll()` e `getEstatisticas()` usam `createQueryBuilder('avaliacao')` do `BaseTenantRepository` — o filtro automático `WHERE avaliacao.tenantId = :tenantId` é aplicado por esse método, confirmado por teste e auditoria H6.
 
 `Cliente` permanece exceção documentada por design — ver seção acima e `docs/architecture/adr/ADR-CLIENTES-GLOBAIS-VS-TENANT-SCOPED.md`.

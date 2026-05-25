@@ -17,6 +17,9 @@ import { TenantAwareEntity } from '../../../common/tenant/entities/tenant-aware.
 @Index('idx_fechamento_abertura_caixa', ['aberturaCaixaId'])
 @Index('idx_fechamento_data', ['dataFechamento'])
 export class FechamentoCaixa extends TenantAwareEntity {
+  @Column({ type: 'uuid', name: 'tenant_id', nullable: false })
+  declare tenantId: string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

@@ -25,6 +25,9 @@ export enum StatusCaixa {
 @Index('idx_abertura_caixa_status', ['status'])
 @Index('idx_abertura_caixa_funcionario_status', ['funcionarioId', 'status'])
 export class AberturaCaixa extends TenantAwareEntity {
+  @Column({ type: 'uuid', name: 'tenant_id', nullable: false })
+  declare tenantId: string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
