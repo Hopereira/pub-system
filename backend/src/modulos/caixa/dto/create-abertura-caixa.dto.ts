@@ -3,11 +3,13 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateAberturaCaixaDto {
   @ApiProperty({
-    description: 'ID do turno do funcionário',
+    description: 'ID do turno do funcionário (opcional para ADMIN/GERENTE)',
     example: '123e4567-e89b-12d3-a456-426614174000',
+    required: false,
   })
+  @IsOptional()
   @IsUUID()
-  turnoFuncionarioId: string;
+  turnoFuncionarioId?: string;
 
   @ApiProperty({
     description: 'Valor inicial do caixa em reais',

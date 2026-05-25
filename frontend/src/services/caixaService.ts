@@ -14,7 +14,7 @@ export const caixaService = {
    * Abrir caixa (requer turno ativo)
    */
   async abrirCaixa(data: {
-    turnoFuncionarioId: string;
+    turnoFuncionarioId?: string;
     valorInicial: number;
     observacao?: string;
   }): Promise<AberturaCaixa> {

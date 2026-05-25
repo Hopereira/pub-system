@@ -38,41 +38,84 @@ export class CaixaService {
   ) {}
 
   /**
-   * Abre um novo caixa
+   * Abre um novo caixa.
+   * ADMIN/GERENTE podem abrir sem turnoFuncionarioId — turno é opcional para esses cargos.
    */
-  async abrirCaixa(dto: CreateAberturaCaixaDto): Promise<AberturaCaixa> {
-    // Verifica se turno existe e está ativo
-    const turno = await this.turnoRepository.findOne({
-      where: { id: dto.turnoFuncionarioId },
-      relations: ['funcionario'],
-    });
+  async abrirCaixa(
+    dto: CreateAberturaCaixaDto,
+    currentUser?: { id: string; cargo: string },
+  ): Promise<AberturaCaixa> {
+    const CARGOS_SEM_TURNO = ['ADMIN', 'GERENTE', 'SUPER_ADMIN'];
+    const isAdminOuGerente =
+      currentUser && CARGOS_SEM_TURNO.includes(currentUser.cargo);
 
-    if (!turno) {
-      throw new NotFoundException('Turno não encontrado');
-    }
+    let funcionarioId: string;
 
-    if (!turno.ativo || turno.checkOut) {
-      throw new BadRequestException('Turno não está ativo');
-    }
+    if (dto.turnoFuncionarioId) {
+      // Fluxo normal: valida turno
+      const turno = await this.turnoRepository.findOne({
+        where: { id: dto.turnoFuncionarioId },
+        relations: ['funcionario'],
+      });
 
-    // Verifica se já existe caixa aberto para este turno
-    const caixaAberto = await this.aberturaRepository.findOne({
-      where: {
-        turnoFuncionarioId: dto.turnoFuncionarioId,
-        status: StatusCaixa.ABERTO,
-      },
-    });
+      if (!turno) {
+        throw new NotFoundException('Turno não encontrado');
+      }
 
-    if (caixaAberto) {
+      if (!turno.ativo || turno.checkOut) {
+        throw new BadRequestException('Turno não está ativo');
+      }
+
+      // Verifica se já existe caixa aberto para este turno
+      const caixaAberto = await this.aberturaRepository.findOne({
+        where: {
+          turnoFuncionarioId: dto.turnoFuncionarioId,
+          status: StatusCaixa.ABERTO,
+        },
+      });
+
+      if (caixaAberto) {
+        throw new BadRequestException(
+          'Já existe um caixa aberto para este turno',
+        );
+      }
+
+      funcionarioId = turno.funcionarioId;
+
+      this.logger.log(
+        `💰 Caixa aberto | Funcionário: ${turno.funcionario?.nome ?? turno.funcionarioId} | Valor inicial: R$ ${dto.valorInicial.toFixed(2)}`,
+      );
+    } else if (isAdminOuGerente && currentUser) {
+      // Fluxo ADMIN/GERENTE sem turno: usa funcionarioId do JWT
+      funcionarioId = currentUser.id;
+
+      // Verifica se já tem caixa aberto para este funcionário
+      const caixaAberto = await this.aberturaRepository.findOne({
+        where: {
+          funcionarioId,
+          status: StatusCaixa.ABERTO,
+        },
+      });
+
+      if (caixaAberto) {
+        throw new BadRequestException(
+          'Já existe um caixa aberto para este funcionário',
+        );
+      }
+
+      this.logger.log(
+        `💰 Caixa aberto (sem turno) | Funcionário: ${funcionarioId} | Cargo: ${currentUser.cargo} | Valor inicial: R$ ${dto.valorInicial.toFixed(2)}`,
+      );
+    } else {
       throw new BadRequestException(
-        'Já existe um caixa aberto para este turno',
+        'turnoFuncionarioId é obrigatório para este cargo',
       );
     }
 
     // Cria abertura de caixa
     const abertura = this.aberturaRepository.create({
-      turnoFuncionarioId: dto.turnoFuncionarioId,
-      funcionarioId: turno.funcionarioId,
+      turnoFuncionarioId: dto.turnoFuncionarioId ?? null,
+      funcionarioId,
       dataAbertura: new Date(),
       horaAbertura: new Date().toLocaleTimeString('pt-BR', { hour12: false }),
       valorInicial: dto.valorInicial,
@@ -88,12 +131,8 @@ export class CaixaService {
       tipo: TipoMovimentacao.ABERTURA,
       valor: dto.valorInicial,
       descricao: `Abertura de caixa - Valor inicial: R$ ${dto.valorInicial.toFixed(2)}`,
-      funcionarioId: turno.funcionarioId,
+      funcionarioId,
     });
-
-    this.logger.log(
-      `💰 Caixa aberto | Funcionário: ${turno.funcionario?.nome ?? turno.funcionarioId} | Valor inicial: R$ ${dto.valorInicial.toFixed(2)}`,
-    );
 
     return aberturaSalva;
   }

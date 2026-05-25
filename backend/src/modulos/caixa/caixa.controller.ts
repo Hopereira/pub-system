@@ -42,8 +42,8 @@ export class CaixaController {
   @ApiResponse({ status: 201, description: 'Caixa aberto com sucesso' })
   @ApiResponse({ status: 400, description: 'Dados inválidos ou caixa já aberto' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
-  async abrirCaixa(@Body() dto: CreateAberturaCaixaDto) {
-    return await this.caixaService.abrirCaixa(dto);
+  async abrirCaixa(@Body() dto: CreateAberturaCaixaDto, @CurrentUser() currentUser: { id: string; cargo: string }) {
+    return await this.caixaService.abrirCaixa(dto, currentUser);
   }
 
   /**

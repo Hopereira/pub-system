@@ -31,10 +31,10 @@ export class AberturaCaixa extends TenantAwareEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ name: 'turno_funcionario_id' })
-  turnoFuncionarioId: string;
+  @Column({ name: 'turno_funcionario_id', nullable: true })
+  turnoFuncionarioId: string | null;
 
-  @ManyToOne(() => TurnoFuncionario, { onDelete: 'CASCADE' })
+  @ManyToOne(() => TurnoFuncionario, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'turno_funcionario_id' })
   turnoFuncionario: TurnoFuncionario;
 

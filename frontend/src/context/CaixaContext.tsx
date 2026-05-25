@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { useTurno } from './TurnoContext';
+import { useAuth } from './AuthContext';
 import caixaService from '@/services/caixaService';
 import { AberturaCaixa, ResumoCaixa, FormaPagamento } from '@/types/caixa';
 import { io, Socket } from 'socket.io-client';
@@ -35,8 +36,12 @@ interface CaixaContextData {
 
 const CaixaContext = createContext<CaixaContextData>({} as CaixaContextData);
 
+const CARGOS_SEM_TURNO = ['ADMIN', 'GERENTE', 'SUPER_ADMIN'];
+
 export function CaixaProvider({ children }: { children: ReactNode }) {
   const { turnoAtivo, temCheckIn } = useTurno();
+  const { user } = useAuth();
+  const isAdminOuGerente = user?.cargo ? CARGOS_SEM_TURNO.includes(user.cargo) : false;
   const [caixaAberto, setCaixaAberto] = useState<AberturaCaixa | null>(null);
   const [resumoCaixa, setResumoCaixa] = useState<ResumoCaixa | null>(null);
   const [verificandoCaixa, setVerificandoCaixa] = useState(true);
@@ -53,7 +58,8 @@ export function CaixaProvider({ children }: { children: ReactNode }) {
   }, [caixaAberto?.id]);
 
   const verificarCaixaAberto = useCallback(async () => {
-    if (!temCheckIn || !turnoAtivo?.funcionarioId) {
+    const funcionarioId = turnoAtivo?.funcionarioId ?? (isAdminOuGerente ? user?.id : null);
+    if (!funcionarioId || (!temCheckIn && !isAdminOuGerente)) {
       setCaixaAberto(null);
       setResumoCaixa(null);
       setVerificandoCaixa(false);
@@ -63,7 +69,7 @@ export function CaixaProvider({ children }: { children: ReactNode }) {
     try {
       setVerificandoCaixa(true);
       // Busca caixa aberto DO FUNCIONÁRIO ESPECÍFICO (isolamento de caixas)
-      const caixa = await caixaService.getCaixaAbertoPorFuncionario(turnoAtivo.funcionarioId);
+      const caixa = await caixaService.getCaixaAbertoPorFuncionario(funcionarioId);
       setCaixaAberto(caixa);
       
       // Se tem caixa aberto, buscar resumo
@@ -80,7 +86,7 @@ export function CaixaProvider({ children }: { children: ReactNode }) {
     } finally {
       setVerificandoCaixa(false);
     }
-  }, [temCheckIn, turnoAtivo?.funcionarioId]);
+  }, [temCheckIn, turnoAtivo?.funcionarioId, isAdminOuGerente, user?.id]);
 
   // Verificar caixa aberto quando componente montar ou turno mudar
   useEffect(() => {
@@ -127,12 +133,12 @@ export function CaixaProvider({ children }: { children: ReactNode }) {
   }, [caixaAberto?.id, atualizarResumo]);
 
   const abrirCaixa = async (valorInicial: number, observacao?: string) => {
-    if (!turnoAtivo?.id) {
+    if (!turnoAtivo?.id && !isAdminOuGerente) {
       throw new Error('Turno não está ativo');
     }
 
     const caixa = await caixaService.abrirCaixa({
-      turnoFuncionarioId: turnoAtivo.id,
+      ...(turnoAtivo?.id ? { turnoFuncionarioId: turnoAtivo.id } : {}),
       valorInicial,
       observacao,
     });
