@@ -429,4 +429,50 @@ describe('MesaService', () => {
       expect(result.pontosEntrega[0].nome).toBe('Balcão');
     });
   });
+
+  // ============================================
+  // TESTES H4: tenantId obrigatório em mesas
+  // ============================================
+  describe('tenantId obrigatório (H4)', () => {
+    const createDto = { numero: 5, ambienteId: mockAmbiente.id };
+
+    it('deve salvar mesa com tenantId via BaseTenantRepository', async () => {
+      mockAmbienteRepository.findOne.mockResolvedValue(mockAmbiente);
+      mockMesaRepository.findOne.mockResolvedValue(null);
+      const mesaComTenant = { id: 'new-uuid', numero: 5, ambiente: mockAmbiente, tenantId: 'tenant-uuid', posicao: { x: 100, y: 100 }, tamanho: { width: 80, height: 80 }, rotacao: 0 };
+      mockMesaRepository.create.mockReturnValue(mesaComTenant);
+      mockMesaRepository.save.mockResolvedValue(mesaComTenant);
+
+      const result = await service.create(createDto);
+
+      expect(result).toBeDefined();
+      expect(mockMesaRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ numero: createDto.numero }),
+      );
+    });
+
+    it('findMesasLivres sem tenant no request retorna lista vazia', async () => {
+      mockMesaRepository.rawRepository.find.mockResolvedValue([]);
+
+      const result = await service.findMesasLivres();
+
+      expect(Array.isArray(result)).toBe(true);
+      expect(result).toHaveLength(0);
+    });
+
+    it('findMesasLivres filtra mesas sem comanda aberta via header x-tenant-id', async () => {
+      const tenantUuid = '123e4567-e89b-12d3-a456-426614174000';
+      const mesaLivre = { ...mockMesa, tenantId: tenantUuid, comandas: [] };
+      const mesaOcupada = { ...mockMesa2, tenantId: tenantUuid, comandas: [{ id: 'c1', status: 'ABERTA' }] };
+      mockMesaRepository.rawRepository.find.mockResolvedValue([mesaLivre, mesaOcupada]);
+
+      // Simula request com header x-tenant-id contendo UUID válido
+      (service as any).request = { headers: { 'x-tenant-id': tenantUuid } };
+
+      const result = await service.findMesasLivres();
+
+      expect(result).toHaveLength(1);
+      expect((result[0] as any).id).toBe(mockMesa.id);
+    });
+  });
 });

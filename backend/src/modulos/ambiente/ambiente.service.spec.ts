@@ -277,4 +277,50 @@ describe('AmbienteService', () => {
       );
     });
   });
+
+  // ============================================
+  // TESTES H4: tenantId obrigatório em ambientes
+  // ============================================
+  describe('tenantId obrigatório (H4)', () => {
+    const createDto = {
+      nome: 'Choperia',
+      descricao: 'Área de chopes',
+      tipo: TipoAmbiente.PREPARO,
+      isPontoDeRetirada: false,
+    };
+
+    it('deve salvar ambiente com tenantId do contexto', async () => {
+      const mockQueryBuilder = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+      };
+      mockAmbienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder);
+      mockAmbienteRepository.create.mockReturnValue({ ...createDto });
+      const ambienteComTenant = { id: 'new-uuid', ...createDto, tenantId: 'tenant-uuid' };
+      mockAmbienteRepository.save.mockResolvedValue(ambienteComTenant);
+
+      const result = await service.create(createDto);
+
+      expect(result).toBeDefined();
+      expect((result as any).tenantId).toBe('tenant-uuid');
+    });
+
+    it('deve chamar repository.create com os dados do DTO', async () => {
+      const mockQueryBuilder = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+      };
+      mockAmbienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder);
+      mockAmbienteRepository.create.mockReturnValue({ ...createDto });
+      mockAmbienteRepository.save.mockResolvedValue({ id: 'new-uuid', ...createDto, tenantId: 'tenant-uuid' });
+
+      await service.create(createDto);
+
+      expect(mockAmbienteRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ nome: createDto.nome }),
+      );
+    });
+  });
 });

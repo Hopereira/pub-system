@@ -373,3 +373,21 @@ Diagnósticos de autenticação em produção devem ser feitos por:
 - Sentry (captura erros 5xx com contexto de tenant);
 - auditoria de banco (`funcionarios`, `refresh_tokens`);
 - ferramentas administrativas protegidas por autenticação.
+
+---
+
+## Entidades operacionais com tenant obrigatório (H2 + H4 — 2026-05-24)
+
+As seguintes entidades possuem `tenant_id NOT NULL` no banco **e** override TypeORM com `nullable: false`:
+
+| Entidade | Fase de alinhamento |
+|---|---|
+| `Comanda` | H2 |
+| `Pedido` | H2 |
+| `Ambiente` | H4 |
+| `Mesa` | H4 |
+| `Produto` | H4 |
+
+O override é feito nas subclasses via `@Column({ type: 'uuid', name: 'tenant_id', nullable: false }) declare tenantId: string;`, sem alterar o `TenantAwareEntity` global.
+
+`Cliente` permanece exceção documentada por design — ver seção acima e `docs/architecture/adr/ADR-CLIENTES-GLOBAIS-VS-TENANT-SCOPED.md`.

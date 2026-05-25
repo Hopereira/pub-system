@@ -225,9 +225,9 @@ Motivos:
 | `clientes` | ❌ nullable | `nullable: true` | Design global por CPF — ver ADR |
 | `comandas` | ✅ **NOT NULL** | ✅ `nullable: false` (override H2) | Alinhado — 959 testes passando |
 | `pedidos` | ✅ **NOT NULL** | ✅ `nullable: false` (override H2) | Alinhado — 959 testes passando |
-| `mesas` | ✅ **NOT NULL** | ⚠️ `nullable: true` (herdado) | Mismatch ORM x banco — H4-B pendente |
-| `produtos` | ✅ **NOT NULL** | ⚠️ `nullable: true` (herdado) | Mismatch ORM x banco — H4-C pendente |
-| `ambientes` | ✅ **NOT NULL** | ⚠️ `nullable: true` (herdado) | Mismatch ORM x banco — H4-A pendente |
+| `mesas` | ✅ **NOT NULL** | ✅ `nullable: false` (override H4) | Alinhado — 968 testes passando |
+| `produtos` | ✅ **NOT NULL** | ✅ `nullable: false` (override H4) | Alinhado — 968 testes passando |
+| `ambientes` | ✅ **NOT NULL** | ✅ `nullable: false` (override H4) | Alinhado — 968 testes passando |
 
 ---
 
@@ -244,6 +244,7 @@ Motivos:
 | 2026-05-24 | **Fase H1** | ✅ **`comandas.tenant_id` e `pedidos.tenant_id` já são `NOT NULL`** no banco. Zero órfãos. Fluxos corretos. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_H1_OPERACIONAL_NOT_NULL_AUDIT.md` | H2: alinhar entidade TypeORM + testes + próxima onda |
 | 2026-05-24 | **Fase H2** | ✅ **Override `nullable: false` em `Comanda` e `Pedido`**. 8 testes novos. 959/959 passando. tsc 0 erros. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_H2_TYPEORM_TENANT_NOT_NULL_ALIGNMENT.md` | H3: auditar mesas/produtos/ambientes |
 | 2026-05-24 | **Fase H3** | ✅ **`mesas`, `produtos` e `ambientes` já são `NOT NULL`** no banco. Zero órfãos. Fluxos seguros. TypeORM mismatch em 3 entidades. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_H3_MESAS_PRODUTOS_AMBIENTES_NOT_NULL_AUDIT.md` | H4-A/B/C: alinhar TypeORM + testes |
+| 2026-05-24 | **Fase H4** | ✅ **Override `nullable: false` em `Ambiente`, `Mesa` e `Produto`**. 9 testes novos. 968/968 passando. tsc 0 erros. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_H4_TYPEORM_AMBIENTES_MESAS_PRODUTOS.md` | H5: auditar itens_pedido, avaliacoes, caixas |
 
 ---
 

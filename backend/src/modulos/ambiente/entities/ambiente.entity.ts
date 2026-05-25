@@ -16,6 +16,9 @@ export enum TipoAmbiente {
 @Entity('ambientes')
 @Index('idx_ambiente_nome_tenant', ['nome', 'tenantId'], { unique: true })
 export class Ambiente extends TenantAwareEntity {
+  @Column({ type: 'uuid', name: 'tenant_id', nullable: false })
+  declare tenantId: string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

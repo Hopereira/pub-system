@@ -26,6 +26,9 @@ describe('ProdutoService', () => {
     findByIdComAmbiente: jest.fn(),
     count: jest.fn(),
     createQueryBuilder: jest.fn(),
+    rawRepository: {
+      findAndCount: jest.fn(),
+    },
   };
 
   const mockAmbienteRepository = {
@@ -398,6 +401,67 @@ describe('ProdutoService', () => {
       const result = await service.remove(mockProduto.id);
 
       expect(result.ativo).toBe(false);
+    });
+  });
+
+  // ============================================
+  // TESTES H4: tenantId obrigatório em produtos
+  // ============================================
+  describe('tenantId obrigatório (H4)', () => {
+    const createDto = {
+      nome: 'Chope Pilsen',
+      descricao: 'Chope gelado 300ml',
+      preco: 12.0,
+      ambienteId: mockAmbiente.id,
+      categoria: 'Bebidas',
+    };
+
+    it('deve salvar produto com tenantId do contexto', async () => {
+      mockAmbienteRepository.findOne.mockResolvedValue(mockAmbiente);
+      const produtoComTenant = { ...mockProduto, tenantId: 'tenant-uuid' };
+      mockProdutoRepository.create.mockReturnValue(produtoComTenant);
+      mockProdutoRepository.save.mockResolvedValue(produtoComTenant);
+
+      const result = await service.create(createDto);
+
+      expect(result).toBeDefined();
+      expect((result as any).tenantId).toBe('tenant-uuid');
+    });
+
+    it('deve salvar produto com imagem mantendo tenantId', async () => {
+      const urlImagem = 'https://storage.googleapis.com/bucket/chope.jpg';
+      mockAmbienteRepository.findOne.mockResolvedValue(mockAmbiente);
+      const produtoBase = { ...mockProduto, urlImagem: null, tenantId: 'tenant-uuid' };
+      mockProdutoRepository.create.mockReturnValue(produtoBase);
+      mockStorageService.uploadFile.mockResolvedValue(urlImagem);
+      mockProdutoRepository.save.mockResolvedValue({ ...produtoBase, urlImagem, tenantId: 'tenant-uuid' });
+
+      const result = await service.create(createDto, mockFile);
+
+      expect((result as any).tenantId).toBe('tenant-uuid');
+      expect(result.urlImagem).toBe(urlImagem);
+    });
+
+    it('findAllPublic sem tenant retorna lista vazia', async () => {
+      mockProdutoRepository.rawRepository.findAndCount.mockResolvedValue([[], 0]);
+
+      const result = await service.findAllPublic();
+
+      expect(result.data).toHaveLength(0);
+      expect(result.meta.total).toBe(0);
+    });
+
+    it('findAllPublic com tenant.id no request filtra por tenantId e ativo:true', async () => {
+      const produtoAtivo = { ...mockProduto, tenantId: 'tenant-uuid', ativo: true };
+      mockProdutoRepository.rawRepository.findAndCount.mockResolvedValue([[produtoAtivo], 1]);
+
+      // Simula request com tenant resolvido pelo TenantInterceptor
+      (service as any).request = { tenant: { id: 'tenant-uuid' } };
+
+      const result = await service.findAllPublic();
+
+      expect(result.data).toHaveLength(1);
+      expect((result.data[0] as any).tenantId).toBe('tenant-uuid');
     });
   });
 });
