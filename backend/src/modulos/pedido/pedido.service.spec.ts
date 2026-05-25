@@ -314,6 +314,91 @@ describe('PedidoService', () => {
 
       expect(result.total).toBe(47.97);
     });
+
+    it('deve salvar pedido com tenantId herdado da comanda', async () => {
+      const comandaComTenant = { ...mockComanda, tenantId: 'tenant-uuid' };
+      const pedidoComTenant = { ...mockPedido, tenantId: 'tenant-uuid' };
+
+      mockComandaRepository.findOne.mockResolvedValue(comandaComTenant);
+      mockProdutoRepository.findByIds.mockResolvedValue([mockProduto]);
+      mockItemPedidoRepository.create.mockReturnValue(mockItemPedido);
+      mockPedidoRepository.create.mockImplementation((data) => ({ ...mockPedido, ...data }));
+      mockPedidoRepository.save.mockResolvedValue(pedidoComTenant);
+      mockPedidoRepository.findOne.mockResolvedValue(pedidoComTenant);
+
+      const result = await service.create(createPedidoDto);
+
+      expect(result.tenantId).toBe('tenant-uuid');
+    });
+  });
+
+  // ============================================
+  // TESTES: createPedidoGarcom()
+  // ============================================
+  describe('createPedidoGarcom', () => {
+    const garcomDto = {
+      clienteId: mockComanda.cliente.id,
+      garcomId: '123e4567-e89b-12d3-a456-426614174004',
+      mesaId: mockComanda.mesa.id,
+      itens: [{ produtoId: mockProduto.id, quantidade: 1, observacao: '' }],
+    };
+
+    it('deve criar pedido pelo garçom com tenantId via BaseTenantRepository', async () => {
+      const comandaComTenant = { ...mockComanda, tenantId: 'tenant-uuid' };
+      const pedidoComTenant = { ...mockPedido, tenantId: 'tenant-uuid' };
+
+      mockComandaRepository.findOne.mockResolvedValueOnce(null);
+      mockComandaRepository.create.mockReturnValue(comandaComTenant);
+      mockComandaRepository.save.mockResolvedValue(comandaComTenant);
+      mockProdutoRepository.findOne.mockResolvedValue(mockProduto);
+      mockItemPedidoRepository.create.mockReturnValue(mockItemPedido);
+      mockPedidoRepository.create.mockReturnValue(pedidoComTenant);
+      mockPedidoRepository.save.mockResolvedValue(pedidoComTenant);
+      mockPedidoRepository.findOne.mockResolvedValue(pedidoComTenant);
+
+      const result = await service.createPedidoGarcom(garcomDto);
+
+      expect(result).toBeDefined();
+      expect(result.tenantId).toBe('tenant-uuid');
+      expect(mockComandaRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ cliente: expect.anything() }),
+      );
+    });
+
+    it('deve reusar comanda aberta existente ao criar pedido pelo garçom', async () => {
+      const comandaExistente = { ...mockComanda, tenantId: 'tenant-uuid' };
+      const pedidoComTenant = { ...mockPedido, tenantId: 'tenant-uuid' };
+
+      mockComandaRepository.findOne.mockResolvedValueOnce(comandaExistente);
+      mockProdutoRepository.findOne.mockResolvedValue(mockProduto);
+      mockItemPedidoRepository.create.mockReturnValue(mockItemPedido);
+      mockPedidoRepository.create.mockReturnValue(pedidoComTenant);
+      mockPedidoRepository.save.mockResolvedValue(pedidoComTenant);
+      mockPedidoRepository.findOne.mockResolvedValue(pedidoComTenant);
+
+      await service.createPedidoGarcom(garcomDto);
+
+      expect(mockComandaRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('deve lançar BadRequestException se não houver itens no pedido do garçom', async () => {
+      mockComandaRepository.findOne.mockResolvedValueOnce(mockComanda);
+
+      await expect(
+        service.createPedidoGarcom({ ...garcomDto, itens: [] }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('deve lançar NotFoundException se produto não existir no pedido do garçom', async () => {
+      mockComandaRepository.findOne.mockResolvedValueOnce(null);
+      mockComandaRepository.create.mockReturnValue(mockComanda);
+      mockComandaRepository.save.mockResolvedValue(mockComanda);
+      mockProdutoRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.createPedidoGarcom(garcomDto)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
   });
 
   // ============================================

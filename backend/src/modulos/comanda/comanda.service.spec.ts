@@ -344,6 +344,81 @@ describe('ComandaService', () => {
         /já possui uma comanda aberta/,
       );
     });
+
+    it('deve lançar BadRequestException se tenant não puder ser resolvido', async () => {
+      const createDto = { mesaId: mockMesa.id, clienteId: mockCliente.id };
+
+      mockMesaRepository.rawRepository.findOne.mockResolvedValue(null);
+      mockPaginaEventoRepository.findOne.mockResolvedValue(null);
+      mockEventoRepository.findOne.mockResolvedValue(null);
+
+      const moduleSemTenant: TestingModule = await Test.createTestingModule({
+        providers: [
+          ComandaService,
+          { provide: ComandaRepository, useValue: mockComandaRepository },
+          { provide: MesaRepository, useValue: { ...mockMesaRepository, rawRepository: { findOne: jest.fn().mockResolvedValue(null) } } },
+          { provide: ClienteRepository, useValue: mockClienteRepository },
+          { provide: PaginaEventoRepository, useValue: { rawRepository: { findOne: jest.fn().mockResolvedValue(null) } } },
+          { provide: EventoRepository, useValue: { rawRepository: { findOne: jest.fn().mockResolvedValue(null) } } },
+          { provide: PedidoRepository, useValue: mockPedidoRepository },
+          { provide: ItemPedidoRepository, useValue: mockItemPedidoRepository },
+          { provide: PontoEntregaRepository, useValue: mockPontoEntregaRepository },
+          { provide: ComandaAgregadoRepository, useValue: mockComandaAgregadoRepository },
+          { provide: PedidosGateway, useValue: mockPedidosGateway },
+          { provide: CaixaService, useValue: mockCaixaService },
+          { provide: CACHE_MANAGER, useValue: { get: jest.fn(), set: jest.fn(), del: jest.fn() } },
+          { provide: CacheInvalidationService, useValue: { invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() } },
+          { provide: TenantContextService, useValue: { getTenantId: jest.fn().mockImplementation(() => { throw new Error('no tenant'); }), hasTenant: jest.fn().mockReturnValue(false) } },
+          { provide: REQUEST, useValue: {} },
+        ],
+      }).compile();
+
+      const serviceSemTenant = await moduleSemTenant.resolve<ComandaService>(ComandaService);
+
+      await expect(serviceSemTenant.create(createDto)).rejects.toThrow(
+        'Tenant não identificado. Impossível criar comanda.',
+      );
+    });
+
+    it('deve salvar comanda com tenantId do contexto', async () => {
+      const createDto = { mesaId: mockMesa.id, clienteId: mockCliente.id };
+
+      mockTransactionManager.findOne
+        .mockResolvedValueOnce({ ...mockMesa, status: MesaStatus.LIVRE })
+        .mockResolvedValueOnce(mockCliente)
+        .mockResolvedValueOnce(null);
+
+      const comandaComTenant = { ...mockComanda, tenantId: 'tenant-uuid' };
+      mockTransactionManager.create.mockReturnValue(comandaComTenant);
+      mockTransactionManager.save.mockResolvedValue(comandaComTenant);
+      mockComandaRepository.findOne.mockResolvedValue(comandaComTenant);
+
+      const result = await service.create(createDto);
+
+      expect(result).toBeDefined();
+      expect((result as any).tenantId).toBe('tenant-uuid');
+    });
+
+    it('deve permitir cliente global (tenant_id NULL) associado a comanda tenant-scoped', async () => {
+      const createDto = { mesaId: mockMesa.id, clienteId: mockCliente.id };
+
+      const clienteGlobal = { ...mockCliente, tenantId: null };
+      mockTransactionManager.findOne
+        .mockResolvedValueOnce({ ...mockMesa, status: MesaStatus.LIVRE })
+        .mockResolvedValueOnce(clienteGlobal)
+        .mockResolvedValueOnce(null);
+
+      const comandaComTenant = { ...mockComanda, tenantId: 'tenant-uuid', cliente: clienteGlobal };
+      mockTransactionManager.create.mockReturnValue(comandaComTenant);
+      mockTransactionManager.save.mockResolvedValue(comandaComTenant);
+      mockComandaRepository.findOne.mockResolvedValue(comandaComTenant);
+
+      const result = await service.create(createDto);
+
+      expect(result).toBeDefined();
+      expect((result as any).tenantId).toBe('tenant-uuid');
+      expect((result as any).cliente.tenantId).toBeNull();
+    });
   });
 
   // ============================================

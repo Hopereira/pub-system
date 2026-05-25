@@ -26,6 +26,10 @@ export enum ComandaStatus {
 
 @Entity('comandas')
 export class Comanda extends TenantAwareEntity {
+  @Index()
+  @Column({ type: 'uuid', name: 'tenant_id', nullable: false })
+  declare tenantId: string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

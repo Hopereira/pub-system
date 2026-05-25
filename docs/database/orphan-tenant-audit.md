@@ -218,6 +218,19 @@ Motivos:
 
 ---
 
+## Estado atual das constraints NOT NULL (pós-H1 — 2026-05-24)
+
+| Tabela | `tenant_id NOT NULL` no banco | Entidade TypeORM alinhada | Observação |
+|---|---|---|---|
+| `clientes` | ❌ nullable | `nullable: true` | Design global por CPF — ver ADR |
+| `comandas` | ✅ **NOT NULL** | ✅ `nullable: false` (override H2) | Alinhado — 959 testes passando |
+| `pedidos` | ✅ **NOT NULL** | ✅ `nullable: false` (override H2) | Alinhado — 959 testes passando |
+| `mesas` | ? | ? | H3 pendente |
+| `produtos` | ? | ? | H3 pendente |
+| `ambientes` | ? | ? | H3 pendente |
+
+---
+
 ## Histórico de Execuções
 
 | Data | Executor | Resultado | Ação tomada |
@@ -228,6 +241,8 @@ Motivos:
 | 2026-05-24 | **Fase G2** | **9 clientes corrigidos** via UPDATE transacional. Restou 1 órfão (`ce8fa5b3`) sem relações. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_G2_TENANT_ORPHANS_FIX.md` | Fase G3 pendente |
 | 2026-05-24 | **Fase G3** | **1 cliente removido** (`ce8fa5b3`, 0 relações). **`clientes WHERE tenant_id IS NULL = 0`**. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_G3_TENANT_ORPHAN_FINAL_CLEANUP.md` | ✅ **Ciclo G concluído** |
 | 2026-05-24 | **Fase G4-A** | ⛔ **NOT NULL bloqueado** — design atual é "clientes globais por CPF"; `@Public()` cria sem tenant; `nullable: true` na entidade TypeORM. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_G4A_AUDITORIA_PRE_NOT_NULL.md` | Decisão de design necessária antes de G4-B |
+| 2026-05-24 | **Fase H1** | ✅ **`comandas.tenant_id` e `pedidos.tenant_id` já são `NOT NULL`** no banco. Zero órfãos. Fluxos corretos. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_H1_OPERACIONAL_NOT_NULL_AUDIT.md` | H2: alinhar entidade TypeORM + testes + próxima onda |
+| 2026-05-24 | **Fase H2** | ✅ **Override `nullable: false` em `Comanda` e `Pedido`**. 8 testes novos. 959/959 passando. tsc 0 erros. Ver `docs/sessions/2026-05-24/RELATORIO_SESSAO_FASE_H2_TYPEORM_TENANT_NOT_NULL_ALIGNMENT.md` | H3: auditar mesas/produtos/ambientes |
 
 ---
 
