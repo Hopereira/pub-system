@@ -263,7 +263,10 @@ Se a correção falhar, o workflow já tem um step de rollback (linhas 470-487):
 
 ## 9. Resultado Final
 
-**Commit:** `b32f3a43` — `fix(ci): correção deploy bundle seguro`
+**Commits:**
+- `9b257054` — `fix(ci): corrigir validação de bundle na VM` (correção do list-heads)
+- `b32f3a43` — `fix(ci): correção deploy bundle seguro` (correção inicial)
+- `d01728d9` — `docs(ci): atualizar relatório de correção do deploy bundle`
 
 ### Checklist de Correção — Status
 
