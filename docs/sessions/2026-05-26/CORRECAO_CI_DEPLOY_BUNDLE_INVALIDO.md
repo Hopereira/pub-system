@@ -242,6 +242,80 @@ Se a correção falhar, o workflow já tem um step de rollback (linhas 470-487):
 
 ---
 
+## 9. Resultado Final
+
+**Commit:** `b32f3a43` — `fix(ci): correção deploy bundle seguro`
+
+### Checklist de Correção — Status
+
+| Requisito | Status | Evidência |
+|-----------|--------|-----------|
+| Workflow cria bundle de forma explícita | ✅ SIM | Step `Create and validate Git bundle` adicionado |
+| Bundle é validado no runner com `git bundle verify` | ✅ SIM | Linhas 314-315 do ci.yml |
+| Bundle é enviado para a VM por scp | ✅ SIM | Linha 371: `scp ... ~/pub-system/deploy/repo.bundle.tmp` |
+| Bundle é validado na VM antes de ser usado | ✅ SIM | Linhas 376-377: `test -s` e `git bundle verify` |
+| Caminho usado é o mesmo caminho validado | ✅ SIM | `~/pub-system/deploy/repo.bundle` consistente |
+| VM não usa `git pull` | ✅ SIM | Usa apenas `git fetch` do bundle |
+| VM não tenta acessar GitHub diretamente | ✅ SIM | Sem remote origin, apenas bundle |
+| Cleanup roda após health check | ✅ SIM | Step `Post-deploy cleanup` após `Verify deployment health` |
+| Não existe `docker system prune --volumes` | ✅ SIM | Usa apenas `docker image prune -af` |
+| Deploy usa `--no-deps --force-recreate backend` | ✅ SIM | Linha 447 do ci.yml |
+| Postgres não é recriado | ✅ SIM | Apenas `docker run` do backend, sem tocar postgres |
+| Health check passa antes de cleanup | ✅ SIM | Ordem: deploy → health → cleanup |
+| Logs mostram tamanho e hash do bundle | ✅ SIM | `ls -lh` e `sha256sum` no runner |
+
+### 9.1 Fluxo do Novo Deploy
+
+```
+1. Create and validate Git bundle
+   ├─ Criar /tmp/repo.bundle (HEAD + main)
+   ├─ test -s (não vazio?)
+   ├─ git bundle verify (válido?)
+   └─ sha256sum (registrar hash)
+
+2. Deploy Backend to Oracle VM
+   ├─ Preparar diretório ~/pub-system/deploy/
+   ├─ Enviar repo.bundle.tmp (atômico)
+   ├─ Validar na VM: test -s + git bundle verify
+   ├─ Swap atômico: mv .tmp → .bundle
+   ├─ Atualizar código: git fetch + reset --hard
+   ├─ Enviar imagem Docker
+   └─ Reiniciar container backend
+
+3. Verify deployment health
+   └─ Loop: curl localhost:3000/health (15 tentativas)
+
+4. Post-deploy cleanup ⚠️ SÓ RODA SE HEALTH PASSAR
+   ├─ docker image prune -af (limpar imagens antigas)
+   ├─ truncate logs
+   └─ df -h
+
+5. Post-deploy smoke test
+```
+
+### 9.2 Segurança do Deploy
+
+| Regra | Status | Onde |
+|-------|--------|------|
+| Não usa `git pull` na VM | ✅ | Usa apenas bundle |
+| Não faz build pesado na VM | ✅ | Build no runner, `docker load` na VM |
+| Não usa `docker system prune --volumes` | ✅ | Usa `docker image prune -af` apenas |
+| Não recria Postgres | ✅ | Deploy parcial do backend apenas |
+| Usa SSH keepalive | ✅ | `-o ServerAliveInterval=30` em todos os SSH |
+| Valida bundle antes de usar | ✅ | `git bundle verify` no runner e na VM |
+| Cleanup reordenado com segurança | ✅ | Após health check |
+| Deploy atômico | ✅ | .tmp → verify → mv |
+
+---
+
+## 10. Próximos Passos
+
+1. **Monitorar próximo deploy:** Verificar se o workflow passa sem erros
+2. **Verificar logs:** Confirmar que o bundle é criado, validado, enviado e usado corretamente
+3. **Testar rollback:** Verificar se o `rollback.sh` funciona com a nova imagem
+
+---
+
 ## 9. Resultado Esperado
 
 Após a correção, o log do deploy deve mostrar:
