@@ -297,4 +297,39 @@ export class FuncionarioService implements OnModuleInit {
     this.logger.log(`📸 Foto do funcionário ${funcionarioId} atualizada: ${novaUrl}`);
     return this.funcionarioRepository.save(funcionario);
   }
+
+  /**
+   * I2: Atualiza status do funcionário no login — auto-ativação
+   * Atualiza status, terminalOnline, ultimoLoginAt, ultimoTerminal
+   */
+  async atualizarStatusLogin(
+    funcionarioId: string,
+    dados: {
+      status?: string;
+      terminalOnline?: boolean;
+      ultimoLoginAt?: Date;
+      ultimoTerminal?: string;
+    },
+  ): Promise<Funcionario> {
+    const funcionario = await this.funcionarioRepository.findOne({ where: { id: funcionarioId } });
+    
+    if (!funcionario) {
+      throw new NotFoundException(`Funcionário ${funcionarioId} não encontrado`);
+    }
+
+    if (dados.status !== undefined) {
+      funcionario.status = dados.status as any;
+    }
+    if (dados.terminalOnline !== undefined) {
+      funcionario.terminalOnline = dados.terminalOnline;
+    }
+    if (dados.ultimoLoginAt !== undefined) {
+      funcionario.ultimoLoginAt = dados.ultimoLoginAt;
+    }
+    if (dados.ultimoTerminal !== undefined) {
+      funcionario.ultimoTerminal = dados.ultimoTerminal;
+    }
+
+    return this.funcionarioRepository.save(funcionario);
+  }
 }

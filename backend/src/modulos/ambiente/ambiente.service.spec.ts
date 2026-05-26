@@ -19,6 +19,7 @@ describe('AmbienteService', () => {
     findOne: jest.fn(),
     preload: jest.fn(),
     remove: jest.fn(),
+    count: jest.fn(),
     createQueryBuilder: jest.fn(),
     findComMesasEProdutos: jest.fn(),
   };
@@ -321,6 +322,86 @@ describe('AmbienteService', () => {
       expect(mockAmbienteRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ nome: createDto.nome }),
       );
+    });
+  });
+
+  // ============================================
+  // TESTES I2: 1º ambiente deve ser PREPARO
+  // ============================================
+  describe('I2 - Regra primeiro ambiente PREPARO', () => {
+    it('deve permitir criar 1º ambiente como PREPARO', async () => {
+      const createDto = {
+        nome: 'Cozinha',
+        descricao: 'Cozinha principal',
+        tipo: TipoAmbiente.PREPARO,
+        isPontoDeRetirada: false,
+      };
+      
+      // Simula: não existe nenhum ambiente ainda (count = 0)
+      mockAmbienteRepository.count = jest.fn().mockResolvedValue(0);
+      
+      const mockQueryBuilder = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+      };
+      mockAmbienteRepository.createQueryBuilder = jest.fn().mockReturnValue(mockQueryBuilder);
+      mockAmbienteRepository.create = jest.fn().mockReturnValue({ ...createDto });
+      mockAmbienteRepository.save = jest.fn().mockResolvedValue({ id: 'new-uuid', ...createDto, tenantId: 'tenant-uuid' });
+
+      const result = await service.create(createDto);
+
+      expect(result).toBeDefined();
+      expect(result.tipo).toBe(TipoAmbiente.PREPARO);
+    });
+
+    it('deve rejeitar 1º ambiente como ATENDIMENTO (BadRequestException)', async () => {
+      const createDto = {
+        nome: 'Salão',
+        descricao: 'Área de atendimento',
+        tipo: TipoAmbiente.ATENDIMENTO,
+        isPontoDeRetirada: false,
+      };
+      
+      // Simula: não existe nenhum ambiente ainda (count = 0)
+      mockAmbienteRepository.count = jest.fn().mockResolvedValue(0);
+      
+      const mockQueryBuilder = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+      };
+      mockAmbienteRepository.createQueryBuilder = jest.fn().mockReturnValue(mockQueryBuilder);
+
+      await expect(service.create(createDto)).rejects.toThrow(
+        'O primeiro ambiente do estabelecimento deve ser de tipo PREPARO'
+      );
+    });
+
+    it('deve permitir 2º ambiente como ATENDIMENTO após ter PREPARO', async () => {
+      const createDto = {
+        nome: 'Salão',
+        descricao: 'Área de atendimento',
+        tipo: TipoAmbiente.ATENDIMENTO,
+        isPontoDeRetirada: false,
+      };
+      
+      // Simula: já existe 1 ambiente (Cozinha criada antes)
+      mockAmbienteRepository.count = jest.fn().mockResolvedValue(1);
+      
+      const mockQueryBuilder = {
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+      };
+      mockAmbienteRepository.createQueryBuilder = jest.fn().mockReturnValue(mockQueryBuilder);
+      mockAmbienteRepository.create = jest.fn().mockReturnValue({ ...createDto });
+      mockAmbienteRepository.save = jest.fn().mockResolvedValue({ id: 'new-uuid', ...createDto, tenantId: 'tenant-uuid' });
+
+      const result = await service.create(createDto);
+
+      expect(result).toBeDefined();
+      expect(result.tipo).toBe(TipoAmbiente.ATENDIMENTO);
     });
   });
 });

@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  BadRequestException,
   Inject,
   Logger,
   Scope,
@@ -16,7 +17,7 @@ import { CacheInvalidationService } from '../../cache/cache-invalidation.service
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 import { CreateAmbienteDto } from './dto/create-ambiente.dto';
 import { UpdateAmbienteDto } from './dto/update-ambiente.dto';
-import { Ambiente } from './entities/ambiente.entity';
+import { Ambiente, TipoAmbiente } from './entities/ambiente.entity';
 import { AmbienteRepository } from './ambiente.repository';
 import { PlanFeaturesService } from '../../common/tenant/services/plan-features.service';
 
@@ -81,6 +82,14 @@ export class AmbienteService {
         if (existing) {
           this.logger.warn(`⚠️ Ambiente com nome "${createAmbienteDto.nome}" já existe no tenant ${tenantId}`);
           throw new ConflictException(`Já existe um ambiente com o nome "${createAmbienteDto.nome}" neste estabelecimento.`);
+        }
+        
+        // I2: Validar que o 1º ambiente deve ser do tipo PREPARO
+        const ambientesCount = await this.ambienteRepository.count({ where: { tenantId } });
+        if (ambientesCount === 0 && createAmbienteDto.tipo !== TipoAmbiente.PREPARO) {
+          throw new BadRequestException(
+            'O primeiro ambiente do estabelecimento deve ser de tipo PREPARO (Cozinha ou Bar).'
+          );
         }
       }
       

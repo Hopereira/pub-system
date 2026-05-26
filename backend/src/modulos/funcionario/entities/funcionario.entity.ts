@@ -68,4 +68,14 @@ export class Funcionario extends TenantAwareEntity {
   @JoinColumn({ name: 'ambiente_id' })
   ambiente: Ambiente;
 
+  // I2: Campos para auto-ativação e tracking de terminal
+  @Column({ type: 'boolean', default: false, name: 'terminal_online' })
+  terminalOnline: boolean;
+
+  @Column({ type: 'timestamp', nullable: true, name: 'ultimo_login_at' })
+  ultimoLoginAt: Date;
+
+  @Column({ type: 'varchar', length: 50, nullable: true, name: 'ultimo_terminal' })
+  ultimoTerminal: string;
+
 }

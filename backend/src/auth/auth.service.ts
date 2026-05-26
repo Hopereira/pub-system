@@ -7,6 +7,8 @@ import { AuditAction } from '../modulos/audit/entities/audit-log.entity';
 import { TenantResolverService } from '../common/tenant/tenant-resolver.service';
 import { TenantContextService } from '../common/tenant/tenant-context.service';
 import { normalizeCargo } from '../modulos/funcionario/enums/cargo.enum';
+import { FuncionarioStatus } from '../modulos/funcionario/enums/funcionario-status.enum';
+import { FuncionariosGateway } from '../modulos/funcionario/funcionarios.gateway';
 import * as bcrypt from 'bcrypt';
 import { maskEmail } from '../common/onboarding/onboarding-events';
 
@@ -28,6 +30,7 @@ export class AuthService {
     private auditService: AuditService,
     private tenantResolver: TenantResolverService,
     @Optional() private tenantContext: TenantContextService,
+    @Optional() private funcionariosGateway?: FuncionariosGateway,
   ) {}
 
   /**
@@ -140,11 +143,79 @@ export class AuthService {
   }
 
   /**
+   * Detecta o tipo de terminal a partir do User-Agent
+   */
+  private detectarTerminal(userAgent?: string): string {
+    if (!userAgent) return 'WEB';
+    
+    const ua = userAgent.toLowerCase();
+    if (ua.includes('mobile') || ua.includes('android') || ua.includes('iphone')) {
+      return 'MOBILE';
+    }
+    if (ua.includes('tablet') || ua.includes('ipad')) {
+      return 'TABLET';
+    }
+    return 'WEB';
+  }
+
+  /**
    * Gera JWT e refresh token para o usuário autenticado.
    * tenantId é OBRIGATÓRIO para tenants normais, null para SUPER_ADMIN (escopo plataforma).
+   * 
+   * I2: Auto-ativação do funcionário no login — atualiza status, terminal online,
+   * e emite evento WebSocket para gestores.
    */
   async login(user: any, tenantId: string | null, ipAddress: string, userAgent?: string) {
     const cargoNormalizado = normalizeCargo(user.cargo);
+    
+    // I2: Auto-ativação — atualiza status do funcionário se necessário
+    const terminal = this.detectarTerminal(userAgent);
+    let funcionarioAtualizado = user;
+    
+    if (tenantId && user.id) {
+      try {
+        const precisaAtivacao = user.status === FuncionarioStatus.PENDENTE || user.status === FuncionarioStatus.INATIVO;
+        
+        if (precisaAtivacao || !user.terminalOnline || user.ultimoTerminal !== terminal) {
+          funcionarioAtualizado = await this.funcionarioService.atualizarStatusLogin(
+            user.id,
+            {
+              status: FuncionarioStatus.ATIVO,
+              terminalOnline: true,
+              ultimoLoginAt: new Date(),
+              ultimoTerminal: terminal,
+            }
+          );
+          
+          this.logger.log(
+            `✅ Funcionário ${user.nome} ativado automaticamente no login | Terminal: ${terminal} [tenant: ${tenantId}]`
+          );
+        }
+        
+        // I2: Emitir evento WebSocket para gestores (apenas para cargos operacionais)
+        if (this.funcionariosGateway && tenantId) {
+          this.funcionariosGateway.emitFuncionarioOnline(
+            {
+              funcionarioId: user.id,
+              nome: user.nome,
+              cargo: cargoNormalizado,
+              terminal,
+              timestamp: new Date(),
+            },
+            tenantId
+          );
+          
+          // Registrar no gateway que funcionário está online (para tracking)
+          this.funcionariosGateway.registrarFuncionarioOnline(user.id);
+        }
+      } catch (error) {
+        // Não bloqueia o login se a atualização falhar, apenas loga
+        this.logger.warn(
+          `⚠️ Falha ao atualizar status do funcionário no login: ${error.message}`
+        );
+      }
+    }
+    
     const payload = {
       id: user.id,
       sub: user.id,
@@ -180,7 +251,7 @@ export class AuthService {
       ipAddress,
       userAgent,
       tenantId,
-      description: `Login bem-sucedido [tenant: ${tenantId}]`,
+      description: `Login bem-sucedido [tenant: ${tenantId}] | Terminal: ${terminal}`,
     });
 
     return {
@@ -193,6 +264,8 @@ export class AuthService {
         nome: user.nome,
         email: user.email,
         cargo: cargoNormalizado,
+        terminalOnline: funcionarioAtualizado?.terminalOnline ?? true,
+        ultimoTerminal: funcionarioAtualizado?.ultimoTerminal ?? terminal,
       },
     };
   }
