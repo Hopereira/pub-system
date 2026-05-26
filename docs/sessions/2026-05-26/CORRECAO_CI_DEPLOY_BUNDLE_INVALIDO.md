@@ -38,6 +38,25 @@ Error: Process completed with exit code 128.
 
 ---
 
+## 2.5 Erro Seguinte — `git bundle verify` na VM
+
+Após a primeira correção (commit `b32f3a43`), novo erro apareceu:
+
+```text
+🔎 Validando bundle na VM...
+error: need a repository to verify a bundle
+❌ Bundle inválido na VM!
+```
+
+**Causa:** `git bundle verify` requer estar dentro de um repositório Git. O workflow executava o comando em `~/pub-system/deploy/` que não é um repo Git.
+
+**Solução aplicada:**
+- Trocar `git bundle verify` por `git bundle list-heads` (funciona fora de repo)
+- Adicionar clone temporário do bundle como validação forte
+- Verificar existência de diretórios `backend/` e `frontend/` no clone
+
+---
+
 ## 3. Diagnóstico
 
 ### 3.1 Auditoria do Workflow (`.github/workflows/ci.yml`)
@@ -253,8 +272,8 @@ Se a correção falhar, o workflow já tem um step de rollback (linhas 470-487):
 | Workflow cria bundle de forma explícita | ✅ SIM | Step `Create and validate Git bundle` adicionado |
 | Bundle é validado no runner com `git bundle verify` | ✅ SIM | Linhas 314-315 do ci.yml |
 | Bundle é enviado para a VM por scp | ✅ SIM | Linha 371: `scp ... ~/pub-system/deploy/repo.bundle.tmp` |
-| Bundle é validado na VM antes de ser usado | ✅ SIM | Linhas 376-377: `test -s` e `git bundle verify` |
-| Caminho usado é o mesmo caminho validado | ✅ SIM | `~/pub-system/deploy/repo.bundle` consistente |
+| Bundle é validado na VM antes de ser usado | ✅ SIM | Linhas 384-402: `list-heads` + clone temporário |
+| Caminho usado é o mesmo caminho validado | ✅ SIM | `$HOME/pub-system/deploy/repo.bundle` consistente |
 | VM não usa `git pull` | ✅ SIM | Usa apenas `git fetch` do bundle |
 | VM não tenta acessar GitHub diretamente | ✅ SIM | Sem remote origin, apenas bundle |
 | Cleanup roda após health check | ✅ SIM | Step `Post-deploy cleanup` após `Verify deployment health` |
@@ -276,8 +295,8 @@ Se a correção falhar, o workflow já tem um step de rollback (linhas 470-487):
 2. Deploy Backend to Oracle VM
    ├─ Preparar diretório ~/pub-system/deploy/
    ├─ Enviar repo.bundle.tmp (atômico)
-   ├─ Validar na VM: test -s + git bundle verify
-   ├─ Swap atômico: mv .tmp → .bundle
+   ├─ Validar na VM: list-heads + clone temporário + test dirs
+   ├─ Swap atômico: mv .tmp → .bundle (só se validado)
    ├─ Atualizar código: git fetch + reset --hard
    ├─ Enviar imagem Docker
    └─ Reiniciar container backend
