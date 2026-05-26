@@ -19,8 +19,10 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'; // NOVO: Importamos o AlertDialog
 import { io, Socket } from 'socket.io-client';
+import { toast } from 'sonner';
 
 import { Funcionario } from '@/types/funcionario';
+import { useAuth } from '@/context/AuthContext';
 import { getFuncionarios, deleteFuncionario } from '@/services/funcionarioService';
 import { turnoService } from '@/services/turnoService';
 import { usePlanFeatures } from '@/hooks/usePlanFeatures';
@@ -32,6 +34,7 @@ import { HowToUseButton } from '@/components/help/HowToUseButton';
 
 export default function FuncionarioPageClient() {
   const { getLimit, loading: planLoading } = usePlanFeatures();
+  const { token } = useAuth();
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,25 +69,77 @@ export default function FuncionarioPageClient() {
     fetchFuncionarios();
   }, [fetchFuncionarios]);
 
-  // Escuta eventos WebSocket para atualizar lista automaticamente
+  // I2: WebSocket namespace /funcionarios + polling fallback
   useEffect(() => {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
-    const socket: Socket = io(apiUrl, {
+    
+    const socket: Socket = io(`${apiUrl}/funcionarios`, {
       transports: ['websocket', 'polling'],
+      auth: token ? { token } : {},
     });
+
+    let socketConnected = false;
+    let pollingInterval: NodeJS.Timeout | null = null;
 
     socket.on('connect', () => {
+      socketConnected = true;
+      if (pollingInterval) {
+        clearInterval(pollingInterval);
+        pollingInterval = null;
+      }
     });
 
-    // Atualiza lista quando funcionário faz check-in ou check-out
+    socket.on('disconnect', () => {
+      socketConnected = false;
+    });
+
+    // I2: Evento funcionário ficou online (login)
+    socket.on('funcionario.online', (data: { funcionarioId: string; nome: string; cargo: string; terminal: string }) => {
+      toast.info(`${data.nome} (${data.cargo}) entrou no ${data.terminal}`, {
+        duration: 3000,
+        icon: '🟢',
+      });
+      fetchFuncionarios();
+    });
+
+    // I2: Evento funcionário ficou offline (logout/desconectado)
+    socket.on('funcionario.offline', (data: { funcionarioId: string; nome: string; cargo: string; timestamp: string }) => {
+      toast.info(`${data.nome} (${data.cargo}) saiu`, {
+        duration: 3000,
+        icon: '🔴',
+      });
+      fetchFuncionarios();
+    });
+
+    // Evento legado: atualização geral
     socket.on('funcionarios_ativos_atualizado', () => {
       fetchFuncionarios();
     });
 
+    // Polling fallback: se WebSocket desconectar, faz polling a cada 30s
+    const startPolling = () => {
+      if (!pollingInterval && !socketConnected) {
+        pollingInterval = setInterval(() => {
+          fetchFuncionarios();
+        }, 30000);
+      }
+    };
+
+    socket.on('disconnect', startPolling);
+    
+    // Inicia polling se não conectar em 5s
+    const connectTimeout = setTimeout(() => {
+      if (!socketConnected) {
+        startPolling();
+      }
+    }, 5000);
+
     return () => {
+      clearTimeout(connectTimeout);
+      if (pollingInterval) clearInterval(pollingInterval);
       socket.disconnect();
     };
-  }, [fetchFuncionarios]);
+  }, [fetchFuncionarios, token]);
 
   const handleOpenCreateDialog = () => {
     setFuncionarioToEdit(null);

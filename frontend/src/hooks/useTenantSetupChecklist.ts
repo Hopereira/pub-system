@@ -63,6 +63,13 @@ const STATIC_ITEMS: Omit<ChecklistItem, 'completed' | 'manual'>[] = [
     helpRoute: '/dashboard/admin/empresa',
   },
   {
+    id: 'ambiente_preparo',
+    title: 'Criar ambiente de Preparo: Cozinha/Bar',
+    description: 'O primeiro ambiente deve ser de preparo (Cozinha, Bar, Choperia). Obrigatório para cadastrar produtos.',
+    route: '/dashboard/admin/ambientes',
+    helpRoute: '/dashboard/admin/ambientes',
+  },
+  {
     id: 'funcionario',
     title: 'Criar pelo menos 1 funcionário',
     description: 'Garçom, caixa ou cozinheiro para operar o sistema.',
@@ -70,25 +77,32 @@ const STATIC_ITEMS: Omit<ChecklistItem, 'completed' | 'manual'>[] = [
     helpRoute: '/dashboard/admin/funcionarios',
   },
   {
-    id: 'ambiente',
-    title: 'Criar pelo menos 1 ambiente',
-    description: 'Cozinha, bar, salão — locais do seu estabelecimento.',
+    id: 'ambiente_atendimento',
+    title: 'Criar ambiente de Atendimento: Salão',
+    description: 'Área onde os clientes serão atendidos (Salão, Varanda, etc.).',
     route: '/dashboard/admin/ambientes',
     helpRoute: '/dashboard/admin/ambientes',
   },
   {
     id: 'mesa',
-    title: 'Criar pelo menos 1 mesa',
-    description: 'Mesas são vinculadas a ambientes de atendimento.',
+    title: 'Criar pelo menos 1 mesa no Salão',
+    description: 'Mesas são vinculadas ao ambiente de atendimento.',
     route: '/dashboard/admin/mesas',
     helpRoute: '/dashboard/admin/mesas',
   },
   {
     id: 'produto',
     title: 'Criar pelo menos 1 produto no cardápio',
-    description: 'Adicione itens de comida ou bebida ao seu cardápio.',
+    description: 'Adicione itens de comida ou bebida vinculados à Cozinha/Bar.',
     route: '/dashboard/admin/cardapio',
     helpRoute: '/dashboard/admin/cardapio',
+  },
+  {
+    id: 'teste_login',
+    title: 'Testar login do funcionário',
+    description: 'Faça login como funcionário operacional e verifique se aparece "online" automaticamente.',
+    route: '/login',
+    helpRoute: '/login',
   },
   {
     id: 'slug',
@@ -127,7 +141,7 @@ const STATIC_ITEMS: Omit<ChecklistItem, 'completed' | 'manual'>[] = [
   },
 ];
 
-const MANUAL_IDS = new Set(['backup', 'midias', 'caixa', 'pedido']);
+const MANUAL_IDS = new Set(['backup', 'midias', 'caixa', 'pedido', 'teste_login']);
 
 export function useTenantSetupChecklist(): SetupChecklistResult {
   const [loading, setLoading] = useState(true);
@@ -182,6 +196,17 @@ export function useTenantSetupChecklist(): SetupChecklistResult {
 
         if (ambientes.status === 'fulfilled' && ambientes.value.length > 0) {
           done.add('ambiente');
+          // I2: Verificar tipos de ambiente
+          const ambienteList = ambientes.value;
+          const temPreparo = ambienteList.some(a => a.tipo === 'PREPARO');
+          const temAtendimento = ambienteList.some(a => a.tipo === 'ATENDIMENTO');
+          
+          if (temPreparo) {
+            done.add('ambiente_preparo');
+          }
+          if (temAtendimento) {
+            done.add('ambiente_atendimento');
+          }
         }
 
         if (mesas.status === 'fulfilled' && mesas.value.length > 0) {

@@ -21,6 +21,7 @@ import {
   Image,
   CreditCard,
   ClipboardCheck,
+  LogIn,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
@@ -32,9 +33,12 @@ import { useAuth } from '@/context/AuthContext';
 const ITEM_ICONS: Record<string, React.ElementType> = {
   empresa: Building2,
   funcionario: Users,
+  ambiente_preparo: LayoutGrid,
+  ambiente_atendimento: LayoutGrid,
   ambiente: LayoutGrid,
   mesa: Table2,
   produto: UtensilsCrossed,
+  teste_login: LogIn,
   slug: Link2,
   backup: HardDriveDownload,
   midias: Image,

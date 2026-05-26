@@ -80,7 +80,14 @@ const AmbientesPage = () => {
 
   const handleOpenNewDialog = () => {
     setEditingAmbiente(null);
-    form.reset({ nome: '', descricao: '', tipo: 'ATENDIMENTO', isPontoDeRetirada: false });
+    // I2: Se é o primeiro ambiente, força tipo PREPARO
+    const ehPrimeiroAmbiente = ambientes.length === 0;
+    form.reset({ 
+      nome: '', 
+      descricao: '', 
+      tipo: ehPrimeiroAmbiente ? 'PREPARO' : 'ATENDIMENTO', 
+      isPontoDeRetirada: false 
+    });
     setIsFormDialogOpen(true);
   };
   
@@ -206,7 +213,11 @@ const AmbientesPage = () => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Tipo de Ambiente</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select 
+                      onValueChange={field.onChange} 
+                      value={field.value}
+                      disabled={ambientes.length === 0 && !editingAmbiente}
+                    >
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Selecione o tipo" />
@@ -218,6 +229,15 @@ const AmbientesPage = () => {
                       </SelectContent>
                     </Select>
                     <FormMessage />
+                    {/* I2: Tooltip para primeiro ambiente */}
+                    {ambientes.length === 0 && !editingAmbiente && (
+                      <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          <strong>Primeiro ambiente obrigatório:</strong> Todo estabelecimento precisa de pelo menos 1 ambiente de preparo para receber pedidos. Crie a Cozinha ou Bar primeiro. O tipo "Preparo" está selecionado automaticamente.
+                        </span>
+                      </div>
+                    )}
                     {field.value === 'PREPARO' && (
                       <div className="flex gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800">
                         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
