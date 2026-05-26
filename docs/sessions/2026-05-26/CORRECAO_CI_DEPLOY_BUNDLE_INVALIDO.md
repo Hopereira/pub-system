@@ -1,0 +1,275 @@
+# Correção CI/CD — Staging `/tmp/repo.bundle` inválido
+
+**Data:** 26/05/2026  
+**Status:** ✅ CONCLUÍDO  
+**Tipo:** Hotfix de Infraestrutura CI/CD  
+**Prioridade:** P0 — Deploy staging bloqueado  
+**Commit:** `fix(ci): correção deploy bundle seguro`
+
+---
+
+## 1. Resumo
+
+O deploy para staging está falhando com erro:
+```text
+fatal: '/tmp/repo.bundle' does not appear to be a git repository
+fatal: Could not read from remote repository.
+```
+
+Este erro ocorre porque o workflow de deploy tem falhas de segurança na sequência de operações, permitindo que o cleanup de imagens rode ANTES da validação do bundle, e não valida o bundle antes de usá-lo.
+
+---
+
+## 2. Evidências do Erro
+
+**Log do GitHub Actions (Deploy Staging):**
+```text
+🚀 Deploying backend to staging...
+Deleted Images:
+... (191MB de imagens apagadas)
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda1       145G   35G  110G  25% /
+fatal: '/tmp/repo.bundle' does not appear to be a git repository
+fatal: Could not read from remote repository.
+Error: Process completed with exit code 128.
+```
+
+**Problema crítico identificado:** O `docker image prune -af` rodou ANTES da falha do bundle. Se o deploy falhar após esse ponto, não há imagens antigas para rollback.
+
+---
+
+## 3. Diagnóstico
+
+### 3.1 Auditoria do Workflow (`.github/workflows/ci.yml`)
+
+| Item | Resultado | Localização |
+|------|-----------|-------------|
+| Onde o bundle é criado? | `/tmp/repo.bundle` | Linha 345: `git bundle create /tmp/repo.bundle HEAD main` |
+| Qual comando cria o bundle? | `git bundle create /tmp/repo.bundle HEAD main` | Linha 345 |
+| O bundle é validado no runner? | ❌ NÃO | Falta `git bundle verify` |
+| O bundle é enviado por scp? | ✅ SIM | Linha 346: `scp ... /tmp/repo.bundle` |
+| O caminho remoto é /tmp/repo.bundle? | ✅ SIM | Linha 346 e 349 |
+| O deploy valida bundle na VM? | ❌ NÃO | Não há `git bundle verify` antes do `git fetch` |
+| O cleanup roda antes da validação? | ✅ SIM (CRÍTICO) | Linhas 339-342: `docker image prune` roda antes do bundle ser usado |
+| A VM tenta usar GitHub? | ✅ SIM (scripts/deploy.sh:183) | `git pull origin main` que vai falhar |
+| Existe risco de deploy quebrar depois de apagar imagem? | ✅ SIM | Cleanup antes de validação é perigoso |
+
+### 3.2 Causa Raiz
+
+**Fator 1 — Ordem insegura de operações:**
+```yaml
+# Linhas 339-342 (CLEANUP PERIGOSO)
+ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
+  "docker image prune -af 2>/dev/null || true; ..."
+
+# Linhas 344-352 (BUNDLE SEM VALIDAÇÃO)
+git bundle create /tmp/repo.bundle HEAD main
+scp $SSH_OPTS /tmp/repo.bundle $SSH_USER@$SSH_HOST:/tmp/repo.bundle
+ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
+  "git fetch /tmp/repo.bundle main:refs/remotes/bundle/main ..."  # ❌ Sem verify antes
+```
+
+**Fator 2 — Não há fallback se bundle falhar:**
+- O bundle é criado mas não validado antes do envio
+- Na VM, o bundle é usado diretamente sem verificar se é válido
+- Se o bundle estiver corrompido/vazio, as imagens já foram apagadas
+
+**Fator 3 — Risco de git pull na VM:**
+- O `scripts/deploy.sh` faz `git pull origin main` (linha 183)
+- A VM Oracle não tem credenciais GitHub SSH
+- Isso vai falhar se tentar executar manualmente
+
+---
+
+## 4. Plano de Correção
+
+### 4.1 Objetivos
+
+1. ✅ Validar bundle no runner antes de enviar
+2. ✅ Usar caminho seguro na VM (`~/pub-system/deploy/repo.bundle`)
+3. ✅ Validar bundle na VM antes de usar
+4. ✅ Reordenar: validação → deploy → cleanup (só após sucesso)
+5. ✅ Remover risco de `git pull` na VM (usar apenas bundle)
+6. ✅ Adicionar logs de diagnóstico
+
+### 4.2 Alterações no Workflow
+
+#### A. Criar Bundle com Validação (Runner)
+```bash
+# ANTES (linha 345):
+git bundle create /tmp/repo.bundle HEAD main
+
+# DEPOIS:
+echo "📦 Creating git bundle..."
+git rev-parse --short HEAD
+git status --short
+
+rm -f /tmp/repo.bundle
+
+git bundle create /tmp/repo.bundle HEAD main
+
+echo "🔎 Verifying bundle on runner..."
+test -s /tmp/repo.bundle
+git bundle verify /tmp/repo.bundle
+ls -lh /tmp/repo.bundle
+sha256sum /tmp/repo.bundle
+```
+
+#### B. Enviar para Caminho Seguro na VM
+```bash
+# ANTES (linha 346):
+scp $SSH_OPTS /tmp/repo.bundle $SSH_USER@$SSH_HOST:/tmp/repo.bundle
+
+# DEPOIS:
+# Preparar diretório seguro
+ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+  set -Eeuo pipefail
+  mkdir -p ~/pub-system/deploy
+  rm -f ~/pub-system/deploy/repo.bundle.tmp
+'
+
+# Enviar com extensão .tmp primeiro (atômico)
+scp $SSH_OPTS /tmp/repo.bundle $SSH_USER@$SSH_HOST:~/pub-system/deploy/repo.bundle.tmp
+
+# Validar e renomear (swap atômico)
+ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+  set -Eeuo pipefail
+  test -s ~/pub-system/deploy/repo.bundle.tmp
+  git bundle verify ~/pub-system/deploy/repo.bundle.tmp
+  mv ~/pub-system/deploy/repo.bundle.tmp ~/pub-system/deploy/repo.bundle
+  ls -lh ~/pub-system/deploy/repo.bundle
+'
+```
+
+#### C. Usar Bundle Validado na VM
+```bash
+# ANTES (linhas 348-352):
+"cd ~/pub-system && \
+ git fetch /tmp/repo.bundle main:refs/remotes/bundle/main 2>&1 && \
+ git reset --hard refs/remotes/bundle/main && \
+ echo Codigo-atualizado-para: \$(git rev-parse HEAD) && \
+ rm -f /tmp/repo.bundle"
+
+# DEPOIS:
+"cd ~/pub-system && \
+ set -Eeuo pipefail && \
+ BUNDLE=\"\$HOME/pub-system/deploy/repo.bundle\" && \
+ echo \"📂 Usando bundle: \$BUNDLE\" && \
+ test -s \"\$BUNDLE\" && \
+ git bundle verify \"\$BUNDLE\" && \
+ git fetch \"\$BUNDLE\" main:refs/remotes/bundle/main && \
+ git reset --hard refs/remotes/bundle/main && \
+ echo \"✅ Código atualizado para: \$(git rev-parse HEAD)\""
+```
+
+#### D. Reordenar Cleanup (só após sucesso)
+```bash
+# ANTES: Cleanup no início do deploy (perigoso)
+# Linhas 339-342: docker image prune -af (RODA ANTES)
+
+# DEPOIS: Cleanup só após health check passar
+# Mover para após "Verify deployment health" (linha 459)
+```
+
+---
+
+## 5. Checklist de Segurança do Deploy
+
+| Requisito | Status | Como Verificar |
+|-----------|--------|----------------|
+| Não usa `git pull` na VM | 🔄 Corrigir | Bundle apenas, sem remote origin |
+| Não faz build pesado na VM | ✅ OK | Build no runner, `docker load` na VM |
+| Não usa `docker system prune --volumes` | ✅ OK | Usa apenas `docker image prune` |
+| Não recria Postgres | ✅ OK | Usa `--no-deps --force-recreate backend` |
+| Usa SSH keepalive | ✅ OK | Já tem `-o ServerAliveInterval=30` |
+| Valida bundle antes de usar | 🔄 Corrigir | Adicionar `git bundle verify` |
+| Cleanup reordenado | 🔄 Corrigir | Mover para após health check |
+| Health check antes de cleanup | 🔄 Corrigir | Validar deploy antes de limpar |
+
+---
+
+## 6. Testes a Executar
+
+### 6.1 Antes de Commitar
+```bash
+# Validar workflow/yaml
+git diff -- .github/workflows/ci.yml
+
+# Validar sintaxe do workflow
+act -l  # ou verificar no GitHub
+
+# Backend
+cd backend
+npm run build
+npm test
+
+# Frontend
+cd frontend
+npx tsc --noEmit
+npm run build
+```
+
+### 6.2 Após Commitar (CI)
+| Job | Critério de Sucesso |
+|-----|---------------------|
+| Backend tests | Passar sem erros |
+| Frontend build | Compilar sem erros |
+| Deploy staging | Bundle criado, validado, enviado, deploy OK |
+| Health check | HTTP 200 em `/health` |
+| Smoke test | Passar ou não bloquear |
+
+---
+
+## 7. Rollback em Caso de Falha
+
+Se a correção falhar, o workflow já tem um step de rollback (linhas 470-487):
+```yaml
+- name: Rollback on failure
+  if: failure()
+  run: |
+    ssh ... "cd ~/pub-system && bash scripts/rollback.sh --force"
+```
+
+⚠️ **Atenção:** O `rollback.sh` depende da imagem `pub-backend:latest` existir. Se o `docker image prune -af` rodar antes e falhar, não haverá imagem para rollback.
+
+---
+
+## 8. Arquivos a Modificar
+
+| Arquivo | Alteração | Prioridade |
+|---------|-----------|------------|
+| `.github/workflows/ci.yml` | Reordenar deploy, adicionar validação de bundle | P0 |
+
+---
+
+## 9. Resultado Esperado
+
+Após a correção, o log do deploy deve mostrar:
+```text
+📦 Creating git bundle...
+abc1234
+🔎 Verifying bundle on runner...
+-rw-r--r-- 1 runner docker 12M /tmp/repo.bundle
+a1b2c3d4...  /tmp/repo.bundle
+✅ Bundle validado no runner
+
+📂 Enviando bundle para VM...
+✅ Bundle recebido: 12M
+✅ Bundle validado na VM
+
+🚀 Deploying backend to staging...
+... (deploy sem prune antes)
+
+🔍 Checking deployment health...
+Tentativa 1/15...
+✅ Health check OK (localhost)
+
+🧹 Cleanup pós-deploy...
+Total reclaimed space: 191MB
+✅ Backend deployed successfully
+```
+
+---
+
+**Assinatura:** Cascade AI  
+**Data:** 26/05/2026

@@ -301,6 +301,24 @@ jobs:
           docker save pub-backend:latest | gzip > /tmp/pub-backend.tar.gz
           echo "✅ Imagem construída: $(du -sh /tmp/pub-backend.tar.gz)"
 
+      - name: Create and validate Git bundle
+        run: |
+          echo "📦 Creating git bundle..."
+          echo "📍 Current commit: $(git rev-parse --short HEAD)"
+          git status --short
+
+          rm -f /tmp/repo.bundle
+          git bundle create /tmp/repo.bundle HEAD main
+
+          echo "🔎 Verifying bundle on runner..."
+          test -s /tmp/repo.bundle || { echo "❌ Bundle vazio!"; exit 1; }
+          git bundle verify /tmp/repo.bundle || { echo "❌ Bundle inválido!"; exit 1; }
+
+          echo "📊 Bundle info:"
+          ls -lh /tmp/repo.bundle
+          sha256sum /tmp/repo.bundle
+          echo "✅ Bundle validado no runner"
+
       - name: Deploy Backend to Oracle VM
         env:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
@@ -335,21 +353,49 @@ jobs:
           # Opções SSH comuns (keepalive para evitar Broken pipe)
           SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
 
-          # Liberar espaço no servidor (SEM --volumes para não derrubar postgres)
-          ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
-            "docker image prune -af 2>/dev/null || true; \
-             find /var/lib/docker/containers -name '*.log' -exec truncate -s 0 {} \; 2>/dev/null || true; \
-             df -h / || true"
+          # =============================================================================
+          # 1. PREPARAR DIRETÓRIO SEGURO NA VM
+          # =============================================================================
+          echo "📂 Preparando diretório de deploy na VM..."
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+            mkdir -p ~/pub-system/deploy
+            rm -f ~/pub-system/deploy/repo.bundle.tmp
+            echo "✅ Diretório de deploy pronto"
+          '
 
-          # Enviar bundle git para atualizar o código
-          git bundle create /tmp/repo.bundle HEAD main
-          scp $SSH_OPTS /tmp/repo.bundle $SSH_USER@$SSH_HOST:/tmp/repo.bundle
-          ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
-            "cd ~/pub-system && \
-             git fetch /tmp/repo.bundle main:refs/remotes/bundle/main 2>&1 && \
-             git reset --hard refs/remotes/bundle/main && \
-             echo Codigo-atualizado-para: \$(git rev-parse HEAD) && \
-             rm -f /tmp/repo.bundle"
+          # =============================================================================
+          # 2. ENVIAR BUNDLE (ATÔMICO: .tmp primeiro, depois rename)
+          # =============================================================================
+          echo "📦 Enviando bundle para VM..."
+          scp $SSH_OPTS /tmp/repo.bundle $SSH_USER@$SSH_HOST:~/pub-system/deploy/repo.bundle.tmp
+
+          # Validar bundle na VM e fazer swap atômico
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+            test -s ~/pub-system/deploy/repo.bundle.tmp || { echo "❌ Bundle vazio na VM!"; exit 1; }
+            git bundle verify ~/pub-system/deploy/repo.bundle.tmp || { echo "❌ Bundle inválido na VM!"; exit 1; }
+            mv ~/pub-system/deploy/repo.bundle.tmp ~/pub-system/deploy/repo.bundle
+            echo "✅ Bundle validado na VM: $(ls -lh ~/pub-system/deploy/repo.bundle | awk "{print \$5}")"
+          '
+
+          # =============================================================================
+          # 3. ATUALIZAR CÓDIGO NA VM COM BUNDLE VALIDADO
+          # =============================================================================
+          echo "📥 Atualizando código na VM..."
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+            cd ~/pub-system
+            BUNDLE="$HOME/pub-system/deploy/repo.bundle"
+
+            echo "📂 Usando bundle: $BUNDLE"
+            test -s "$BUNDLE" || { echo "❌ Bundle não encontrado!"; exit 1; }
+            git bundle verify "$BUNDLE" || { echo "❌ Bundle corrompido!"; exit 1; }
+
+            git fetch "$BUNDLE" main:refs/remotes/bundle/main
+            git reset --hard refs/remotes/bundle/main
+            echo "✅ Código atualizado para: $(git rev-parse --short HEAD)"
+          '
 
           # Injetar variáveis de email no .env da VM (adiciona ou atualiza sem apagar outras vars)
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST "
@@ -458,6 +504,38 @@ jobs:
           echo "❌ Health check falhou após 150s"
           exit 1
         continue-on-error: false
+
+      - name: Post-deploy cleanup
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          echo "🧹 Executando cleanup pós-deploy..."
+          mkdir -p ~/.ssh
+          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
+          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+
+          # Cleanup na VM: imagens antigas, logs, bundle temporário
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            echo "🐳 Limpando imagens Docker antigas..."
+            docker image prune -af 2>/dev/null || true
+
+            echo "📝 Limpando logs de containers..."
+            find /var/lib/docker/containers -name "*.log" -exec truncate -s 0 {} \; 2>/dev/null || true
+
+            echo "📦 Removendo bundle temporário..."
+            rm -f ~/pub-system/deploy/repo.bundle.tmp 2>/dev/null || true
+
+            echo "📊 Status do disco:"
+            df -h /
+          '
+
+          rm -f ~/.ssh/deploy_key
+          echo "✅ Cleanup concluído"
+        continue-on-error: true
 
       - name: Post-deploy smoke test
         run: |
