@@ -771,10 +771,54 @@ jobs:
           ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
 
           # =============================================================================
-          # ZD-GLOBAL: Rollback SEMPRE code-only — nunca restaurar banco automaticamente
+          # ZD-GLOBAL: Rollback code-only com suporte ao candidate pattern
+          # Banco NUNCA é restaurado automaticamente
           # =============================================================================
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=10 $SSH_USER@$SSH_HOST \
-            "cd ~/pub-system && bash scripts/rollback.sh --code-only --force"
+          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
+
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -euo pipefail
+            echo "🔄 Rollback code-only (candidate pattern aware)..."
+
+            # 1. Remover candidato (se existir)
+            docker rm -f pub-backend-candidate 2>/dev/null && echo "  Candidato removido" || true
+
+            # 2. Se pub-backend-current existe, é o container bom (renomeado antes do deploy)
+            if docker ps -a --format "{{.Names}}" | grep -q "^pub-backend-current$"; then
+              echo "  Container anterior (pub-backend-current) encontrado"
+
+              # Remover pub-backend quebrado (se existir)
+              docker rm -f pub-backend 2>/dev/null || true
+
+              # Restaurar nome original
+              docker rename pub-backend-current pub-backend
+              echo "  Renomeado pub-backend-current -> pub-backend"
+
+              # Verificar se está rodando
+              if docker ps --format "{{.Names}}" | grep -q "^pub-backend$"; then
+                echo "✅ Container anterior restaurado e rodando"
+              else
+                echo "  Container parado, reiniciando..."
+                docker start pub-backend
+              fi
+            else
+              echo "  Sem pub-backend-current, tentando rollback.sh..."
+              cd ~/pub-system && bash scripts/rollback.sh --code-only --force || true
+            fi
+
+            # 3. Health check
+            echo "🔍 Health check pós-rollback..."
+            for i in $(seq 1 12); do
+              if curl -sf http://localhost:3000/health > /dev/null 2>&1; then
+                echo "✅ Backend saudável na porta 3000"
+                exit 0
+              fi
+              sleep 5
+            done
+            echo "⚠️ Backend não respondeu após rollback"
+            docker ps -a | grep pub-backend || true
+            exit 1
+          '
 
           rm -f ~/.ssh/deploy_key
           echo "✅ Rollback code-only completed — database was NOT modified"

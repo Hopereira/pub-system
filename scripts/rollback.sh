@@ -218,10 +218,20 @@ rebuild_container() {
 
     cd "$PROJECT_DIR"
 
-    # Parar container atual (sem docker compose para nao ter problema de rede)
+    # Parar todos os containers backend (inclusive do candidate pattern do CI)
     log_info "Parando containers..."
-    docker kill pub-backend 2>/dev/null || true
-    docker rm pub-backend 2>/dev/null || true
+    docker rm -f pub-backend 2>/dev/null || true
+    docker rm -f pub-backend-candidate 2>/dev/null || true
+    docker rm -f pub-backend-current 2>/dev/null || true
+
+    # Garantir que a porta 3000 esta livre (matar qualquer container na porta)
+    local port_container
+    port_container=$(docker ps --format '{{.Names}}' --filter 'publish=3000' 2>/dev/null | head -1)
+    if [ -n "$port_container" ]; then
+        log_warn "Container '$port_container' ainda usando porta 3000, removendo..."
+        docker rm -f "$port_container" 2>/dev/null || true
+    fi
+    sleep 2
 
     # Garantir rede e alias postgres
     docker network inspect pub-network &>/dev/null || docker network create pub-network
