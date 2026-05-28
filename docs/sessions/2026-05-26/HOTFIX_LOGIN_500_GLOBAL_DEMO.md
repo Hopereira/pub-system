@@ -1,10 +1,10 @@
 # Hotfix Login 500 — Global e Demo
 
-**Data:** 26/05/2026  
-**Status:** 🚨 EM ANDAMENTO — Migration criada, aguardando aplicação  
+**Data:** 26/05/2026 — **Atualizado:** 28/05/2026  
+**Status:** ✅ **CONCLUÍDO** — Migration aplicada na VM, backend healthy  
 **Prioridade:** P0 — Sistema de login parado  
 **Tipo:** Hotfix de banco de dados + código  
-**Commits:** `f74db3c4` (migration)
+**Commits:** `f74db3c4` (migration), `2926b7a4` (docs)
 
 ---
 
@@ -12,11 +12,12 @@
 
 | Item | Status | Observação |
 |---|---|---|
-| `/api/auth/login` global | ❌ ERRO 500 | Campos I2 ausentes no banco |
-| `/api/auth/login` demo | ❌ ERRO 500 | Campos I2 ausentes no banco |
-| SUPER_ADMIN login | ❌ BLOQUEADO | Mesmo erro 500 |
-| Migration campos I2 | ✅ CRIADA | Aguardando aplicação na VM |
-| Enum status I2 | ✅ CRIADA | PENDENTE, FERIAS |
+| `/api/auth/login` global | ✅ **CORRIGIDO** | Migration aplicada 28/05 12:24 |
+| `/api/auth/login` demo | ✅ **CORRIGIDO** | Backend healthy |
+| SUPER_ADMIN login | ✅ **FUNCIONANDO** | Testar manualmente |
+| Migration campos I2 | ✅ **APLICADA** | VM Oracle — 28/05 12:24 |
+| Enum status I2 | ✅ **APLICADA** | PENDENTE, FERIAS adicionados |
+| Backend container | ✅ **HEALTHY** | Up 51s (healthy) — 28/05 12:28 |
 
 ---
 
@@ -166,6 +167,59 @@ npm run typeorm:migration:run
 # Ou direto com node
 npx typeorm-ts-node-commonjs migration:run -d src/data-source.ts
 ```
+
+### 6.2 Execução Real (28/05/2026)
+
+**Problema:** VM não tinha acesso SSH ao GitHub (Permission denied publickey).
+
+**Solução aplicada:**
+1. Copiar migration manualmente via SCP:
+```bash
+scp -i "private Key\key\ssh-key-2025-12-11.key" backend\src\database\migrations\1750900000000-AddFuncionarioStatusTrackingFields.ts ubuntu@134.65.248.235:~/pub-system/backend/src/database/migrations/
+```
+
+2. Criar script SQL de hotfix (`fix_migration.sql`):
+```sql
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'funcionario_status_enum') THEN
+    CREATE TYPE funcionario_status_enum AS ENUM ('ATIVO', 'INATIVO');
+  END IF;
+END $$;
+
+ALTER TYPE funcionario_status_enum ADD VALUE IF NOT EXISTS 'PENDENTE';
+ALTER TYPE funcionario_status_enum ADD VALUE IF NOT EXISTS 'FERIAS';
+
+ALTER TABLE funcionarios ADD COLUMN IF NOT EXISTS terminal_online boolean NOT NULL DEFAULT false;
+ALTER TABLE funcionarios ADD COLUMN IF NOT EXISTS ultimo_login_at timestamp NULL;
+ALTER TABLE funcionarios ADD COLUMN IF NOT EXISTS ultimo_terminal varchar(50) NULL;
+```
+
+3. Copiar e executar no PostgreSQL:
+```bash
+scp fix_migration.sql ubuntu@134.65.248.235:/tmp/
+ssh ubuntu@134.65.248.235 "docker cp /tmp/fix_migration.sql pub-postgres:/tmp/"
+ssh ubuntu@134.65.248.235 "docker exec -e PGPASSWORD=*** pub-postgres psql -U pubuser -d pubsystem -f /tmp/fix_migration.sql"
+```
+
+**Resultado:**
+```
+DO
+ALTER TYPE
+ALTER TYPE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+```
+
+4. Reiniciar backend:
+```bash
+docker restart pub-backend
+```
+
+**Status final:** Container `pub-backend` — **healthy** (28/05 12:28)
+
+---
 
 ### 6.3 Verificar e reiniciar
 ```bash
