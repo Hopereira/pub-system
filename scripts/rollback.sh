@@ -4,10 +4,11 @@
 # Uso: ./scripts/rollback.sh [--db-only <backup_file>] [--code-only] [--force]
 # Executar na Oracle VM: cd ~/pub-system && ./scripts/rollback.sh
 #
-# Modos:
-#   (sem flag)           Rollback completo: codigo + banco (ultimo backup)
-#   --db-only <file>     Restaurar apenas o banco de um backup especifico
+# Modos (ZD2: code-only por padrao):
+#   (sem flag)           Rollback code-only: apenas codigo, NUNCA banco
+#   --db-only <file>     Restaurar apenas o banco (requer aprovacao explicita)
 #   --code-only          Reverter apenas o codigo (git) sem tocar no banco
+#   --full               Rollback completo: codigo + banco (ultimo backup)
 #   --force              Nao pedir confirmacao
 # =============================================================================
 
@@ -22,7 +23,7 @@ HEALTH_URL="http://localhost:3000/health"
 HEALTH_TIMEOUT=60
 HEALTH_INTERVAL=5
 
-MODE="full"
+MODE="code-only"
 BACKUP_FILE=""
 FORCE=false
 
@@ -50,6 +51,10 @@ while [[ $# -gt 0 ]]; do
             MODE="code-only"
             shift
             ;;
+        --full)
+            MODE="full"
+            shift
+            ;;
         --force)
             FORCE=true
             shift
@@ -57,16 +62,17 @@ while [[ $# -gt 0 ]]; do
         --help|-h)
             echo "Uso: $0 [--db-only <backup_file>] [--code-only] [--force]"
             echo ""
-            echo "Modos:"
-            echo "  (sem flag)           Rollback completo (codigo + banco)"
-            echo "  --db-only <file>     Restaurar apenas o banco"
-            echo "  --code-only          Reverter apenas o codigo (git)"
+            echo "Modos (ZD2: code-only e o padrao seguro):"
+            echo "  (sem flag)           Rollback code-only (padrao ZD2) — NUNCA toca no banco"
+            echo "  --db-only <file>     Restaurar apenas o banco (CUIDADO: perda de dados)"
+            echo "  --code-only          Reverter apenas o codigo (git) — mesmo que sem flag"
+            echo "  --full               Rollback completo (codigo + banco) — EVITAR"
             echo "  --force              Sem confirmacao"
             echo ""
             echo "Exemplos:"
-            echo "  $0                                           # Rollback completo"
-            echo "  $0 --db-only backups/pre_deploy_20260306.sql.gz  # Apenas banco"
-            echo "  $0 --code-only                               # Apenas codigo"
+            echo "  $0                                           # Rollback code-only (seguro)"
+            echo "  $0 --code-only --force                       # Code-only sem confirmar"
+            echo "  $0 --full                                    # Rollback completo (evitar)"
             exit 0
             ;;
         *)

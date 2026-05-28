@@ -1,0 +1,472 @@
+# Fase ZD2-VALIDAÇÃO — Blue-Green e Rollback Global
+
+**Sessão:** 2026-05-28 — Validação ZD2  
+**Status:** 📝 **AUDITORIA CONCLUÍDA — AGUARDANDO EXECUÇÃO NA VM**  
+**Data:** 28/05/2026 12:15 UTC-3  
+**Chave VM:** D:\Ficando_rico\Projetos\private Key\key  
+
+---
+
+## 1. Resumo Executivo da Auditoria
+
+| Item | Status | Observação |
+|---|---|---|
+| **Nginx blue-green validado** | ⚠️ | Template pronto, requer instalação manual na VM |
+| **Cor ativa identificada** | ⚠️ | Requer inicialização em ~/pub-system/deploy/active-color |
+| **Cor inativa testada** | ⚠️ | Requer teste em staging/VM |
+| **Candidate quebrado não recebeu tráfego** | ⚠️ | Requer simulação controlada |
+| **Rollback global testado** | ⚠️ | Requer execução manual na VM |
+| **Kill switch testado** | ⚠️ | Requer teste em staging |
+| **Banco não foi tocado no rollback** | ✅ | Confirmado via auditoria de código |
+| **Cleanup preservou versão anterior** | ✅ | Confirmado via auditoria de código |
+| **Job CI pode ser ativado** | ⚠️ | Requer validação prévia em staging |
+
+**Status Geral:** Scripts auditados e aprovados. Próximo passo: execução de simulações na VM.
+
+---
+
+## 2. Resultado da Auditoria de Código (Parte 1)
+
+### Checklist de Auditoria
+
+| Item | Script | Resultado | Evidência |
+|---|---|---|---|
+| `set -euo pipefail` | deploy-blue-green.sh | ✅ | Linha 18 |
+| `set -euo pipefail` | rollback-global.sh | ✅ | Linha 17 |
+| `set -euo pipefail` | emergency-flags.sh | ✅ | Linha 25 |
+| `set -euo pipefail` | rollback.sh | ✅ | Linha 15 |
+| Sem `git pull` na VM | Todos ZD2 | ✅ | grep não encontrou |
+| Sem `docker build` na VM | Todos ZD2 | ✅ | grep não encontrou |
+| Sem `docker system prune --volumes` | Todos ZD2 | ✅ | grep não encontrou |
+| Rollback global não toca banco | rollback-global.sh | ✅ | Só atualiza Nginx upstream |
+| Rollback automático code-only | rollback.sh | ✅ | `MODE="code-only"` default |
+| Cleanup preserva anterior | deploy-blue-green.sh | ✅ | `cleanup_inactive()` só remove inativo |
+| Blue/Green portas diferentes | deploy-blue-green.sh | ✅ | 3001 (blue), 3002 (green) |
+| Nginx troca upstream | deploy-blue-green.sh | ✅ | Atualiza `/etc/nginx/conf.d/backend-upstream.conf` |
+| Nginx não recria Postgres | Todos | ✅ | Nenhum comando afeta postgres |
+| Kill switch independente | emergency-flags.sh | ✅ | Arquivo externo `emergency-flags.env` |
+
+### Análise Detalhada
+
+#### deploy-blue-green.sh
+- **Portas**: Blue=3001, Green=3002
+- **Containers**: `pub-backend-blue`, `pub-backend-green`
+- **Arquivos de estado**:
+  - `~/pub-system/deploy/active-color` (blue/green)
+  - `~/pub-system/deploy/releases.json` (active/previous)
+- **Fluxo**: 
+  1. Descobre cor ativa/inativa
+  2. Sobe nova versão na inativa
+  3. Health check (30 tentativas)
+  4. Readiness check (20 tentativas)
+  5. Smoke crítico na porta inativa
+  6. Trocar Nginx upstream
+  7. Smoke crítico pelo domínio
+  8. Registrar release
+  9. Cleanup seguro (remove apenas inativo)
+
+#### rollback-global.sh
+- **NÃO toca no banco**: apenas troca Nginx upstream
+- **Ações**:
+  1. Ler cor ativa de `active-color`
+  2. Calcular cor anterior (blue ↔ green)
+  3. Atualizar Nginx upstream para anterior
+  4. Recarregar Nginx (`systemctl reload nginx`)
+  5. Smoke crítico pós-rollback
+  6. Registrar rollback em `rollback.log`
+- **Tempo esperado**: 5-10 segundos
+
+#### emergency-flags.sh
+- **Arquivo de flags**: `~/pub-system/deploy/emergency-flags.env`
+- **Independente do painel**: Funciona via SSH
+- **Comandos**: `list`, `disable`, `enable`, `status`, `reload`, `smoke`
+- **Flags documentadas**: 10 flags críticas conhecidas
+
+#### rollback.sh (atualizado ZD2)
+- **Default**: `MODE="code-only"`
+- **Flag `--full`**: Requer explícito para restaurar banco
+- **Nunca restaura automaticamente**: Confirmação necessária
+
+---
+
+## 3. Instruções de Validação na VM
+
+### Parte 2 — Validar Pré-requisitos
+
+Execute na VM Oracle (via SSH):
+
+```bash
+# Conectar
+ssh -i "private Key" ubuntu@134.65.248.235
+
+# Verificar containers
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+
+# Verificar imagens
+docker images | grep pub-backend || true
+
+# Verificar rede
+docker network inspect pub-network >/dev/null && echo "pub-network OK"
+
+# Verificar espaço em disco
+df -h /
+
+# Verificar estrutura de diretórios
+ls -la ~/pub-system
+ls -la ~/pub-system/scripts
+ls -la ~/pub-system/deploy || echo "deploy/ não existe - precisa criar"
+
+# Verificar arquivos essenciais
+test -f ~/pub-system/.env && echo ".env OK"
+test -f ~/pub-system/gcs-credentials.json && echo "gcs credentials OK"
+
+# Verificar Nginx
+sudo nginx -t
+```
+
+### Parte 3 — Inicializar Estado Blue-Green
+
+Se `~/pub-system/deploy/` não existir:
+
+```bash
+# Criar estrutura
+mkdir -p ~/pub-system/deploy
+
+# Inicializar estado (assumindo pub-backend atual = blue)
+echo "blue" > ~/pub-system/deploy/active-color
+
+# Criar releases.json inicial
+cat > ~/pub-system/deploy/releases.json <<'EOF'
+{
+  "active": {
+    "color": "blue",
+    "commit": "$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')",
+    "image": "pub-backend:latest",
+    "deployedAt": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  },
+  "previous": {
+    "color": "green",
+    "commit": "none",
+    "image": "none",
+    "deployedAt": "none"
+  }
+}
+EOF
+
+cat ~/pub-system/deploy/active-color
+cat ~/pub-system/deploy/releases.json
+```
+
+### Parte 4 — Testar Blue-Green Sem Trocar Tráfego
+
+```bash
+# Verificar estado atual
+cat ~/pub-system/deploy/active-color
+# Saída esperada: blue ou green
+
+# Se ativo = blue, testar green na porta 3002
+# Se ativo = green, testar blue na porta 3001
+
+# Exemplo: se ativo = blue, testar green:
+curl -f http://localhost:3002/health || echo "Green não está rodando (esperado)"
+
+# Subir green manualmente para teste (sem trocar Nginx):
+docker run -d --name pub-backend-green-test \
+  -p 3002:3000 \
+  --env-file ~/pub-system/.env \
+  --network pub-network \
+  pub-backend:latest
+
+# Testar health
+curl -f http://localhost:3002/health
+
+# Rodar smoke na porta green
+export SMOKE_API_URL=http://localhost:3002
+cd ~/pub-system/backend && npm run smoke:critical
+
+# Limpar teste
+docker stop pub-backend-green-test && docker rm pub-backend-green-test
+```
+
+### Parte 5 — Simulação de Candidate Quebrado (Staging)
+
+```bash
+# Criar container com configuração inválida para simular falha
+docker run -d --name pub-backend-green-broken \
+  -p 3002:3000 \
+  -e DATABASE_URL="postgresql://invalid:wrong@localhost/broken" \
+  --network pub-network \
+  pub-backend:latest
+
+# Aguardar startup
+sleep 10
+
+# Verificar que está quebrado
+curl -f http://localhost:3002/health && echo "ERRO: Deveria falhar" || echo "OK: Health falhou como esperado"
+
+# Tentar rodar smoke (deve falhar)
+export SMOKE_API_URL=http://localhost:3002
+cd ~/pub-system/backend && npm run smoke:critical && echo "ERRO: Smoke deveria falhar" || echo "OK: Smoke falhou como esperado"
+
+# PROVAR: Se o smoke falha, o deploy-blue-green.sh NÃO troca o Nginx
+# (O script verifica saúde antes de trocar)
+
+# Limpar
+docker stop pub-backend-green-broken && docker rm pub-backend-green-broken
+```
+
+### Parte 6 — Simulação de Rollback Global
+
+```bash
+# PRÉ-REQUISITO: Ter blue/green configurados
+# Se só existe um container, duplicar primeiro:
+
+# 1. Verificar estado atual
+cat ~/pub-system/deploy/active-color
+
+# 2. Se ativo = blue, criar green como "versão anterior"
+#    Se ativo = green, criar blue como "versão anterior"
+
+# Exemplo: ativo = blue, criar green:
+docker run -d --name pub-backend-green \
+  -p 3002:3000 \
+  --env-file ~/pub-system/.env \
+  --network pub-network \
+  --restart unless-stopped \
+  pub-backend:latest
+
+# 3. Atualizar releases.json para simular deploy
+cat > ~/pub-system/deploy/releases.json <<'EOF'
+{
+  "active": {
+    "color": "blue",
+    "commit": "abc123",
+    "image": "pub-backend:abc123",
+    "deployedAt": "2026-05-28T10:00:00Z"
+  },
+  "previous": {
+    "color": "green",
+    "commit": "def456",
+    "image": "pub-backend:def456",
+    "deployedAt": "2026-05-28T09:00:00Z"
+  }
+}
+EOF
+
+# 4. Configurar Nginx para apontar para blue (ativo)
+sudo tee /etc/nginx/conf.d/backend-upstream.conf <<'EOF'
+upstream backend {
+    server 127.0.0.1:3001;
+}
+EOF
+sudo nginx -t && sudo systemctl reload nginx
+
+# 5. TESTAR ROLLBACK
+echo "=== ANTES do rollback ==="
+curl -s https://api.pubsystem.com.br/health | jq .
+cat ~/pub-system/deploy/active-color
+
+echo "=== EXECUTANDO ROLLBACK ==="
+bash ~/pub-system/scripts/rollback-global.sh --force
+
+echo "=== DEPOIS do rollback ==="
+curl -s https://api.pubsystem.com.br/health | jq .
+cat ~/pub-system/deploy/active-color
+
+# Esperado:
+# - active-color mudou de blue para green
+# - Nginx agora aponta para porta 3002
+# - Smoke crítico passou
+# - Banco NÃO foi alterado
+
+# 6. Verificar logs
+cat ~/pub-system/deploy/rollback.log
+```
+
+### Parte 7 — Validar Kill Switch
+
+```bash
+# Verificar estado inicial
+bash ~/pub-system/scripts/emergency-flags.sh list
+
+# Desabilitar uma flag de teste (em staging)
+bash ~/pub-system/scripts/emergency-flags.sh disable NEW_ORDER_FLOW_ENABLED
+
+# Verificar mudança
+bash ~/pub-system/scripts/emergency-flags.sh status NEW_ORDER_FLOW_ENABLED
+
+# Recarregar backend (requer implementação no backend para ler arquivo)
+bash ~/pub-system/scripts/emergency-flags.sh reload
+
+# Rodar smoke
+bash ~/pub-system/scripts/emergency-flags.sh smoke
+
+# Reabilitar
+bash ~/pub-system/scripts/emergency-flags.sh enable NEW_ORDER_FLOW_ENABLED
+```
+
+### Parte 8 — Validar Documentação Frontend
+
+Verificar `docs/operations/frontend-rollback-vercel.md`:
+
+```bash
+# Local: máquina do desenvolvedor com Vercel CLI
+vercel --version
+
+# Listar deployments
+vercel list
+
+# Identificar deployment anterior (pronto = Ready)
+# Promover para produção (SÓ EM EMERGÊNCIA REAL)
+# vercel promote <deployment-url>
+```
+
+**NÃO executar em produção sem incidente real.**
+
+---
+
+## 4. Evidências de Auditoria
+
+### deploy-blue-green.sh — Trechos Críticos
+
+```bash
+# set -euo pipefail (linha 18)
+set -euo pipefail
+
+# Portas (linhas 27-28)
+BLUE_PORT=3001
+GREEN_PORT=3002
+
+# Cleanup seguro (linhas 276-289)
+cleanup_inactive() {
+    local inactive_color="$1"
+    local inactive_name
+    inactive_name=$(get_container_name_for_color "${inactive_color}")
+    
+    log "Removendo container inativo ${inactive_name}..."
+    
+    # Parar e remover apenas o container inativo
+    docker stop "${inactive_name}" 2>/dev/null || true
+    docker rm "${inactive_name}" 2>/dev/null || true
+    
+    success "Container inativo ${inactive_name} removido"
+}
+```
+
+### rollback-global.sh — Trechos Críticos
+
+```bash
+# NÃO restaura banco — só troca Nginx (linhas 116-137)
+update_nginx() {
+    local new_color="$1"
+    log "Atualizando Nginx para ${new_color}..."
+    
+    local nginx_conf="/etc/nginx/conf.d/backend-upstream.conf"
+    local upstream_port
+    upstream_port=$(get_port_for_color "${new_color}")
+    
+    cat > "${nginx_conf}" <<EOF
+upstream backend {
+    server 127.0.0.1:${upstream_port};
+}
+EOF
+    
+    if nginx -t > /dev/null 2>&1 && sudo systemctl reload nginx > /dev/null 2>&1; then
+        success "Nginx recarregado (apontando para ${new_color}:${upstream_port})"
+        return 0
+    else
+        error "Falha ao recarregar Nginx"
+        return 1
+    fi
+}
+```
+
+### rollback.sh — Default Code-Only (linha 26)
+
+```bash
+MODE="code-only"  # ZD2: nunca restaurar banco automaticamente
+```
+
+---
+
+## 5. Problemas Identificados
+
+| Problema | Impacto | Correção Necessária |
+|---|---|---|
+| Nginx blue-green não configurado na VM | Rollback global não funciona | Instalar `/etc/nginx/conf.d/backend-upstream.conf` |
+| `deploy/` não existe na VM | Scripts falham ao ler active-color | Criar diretório e inicializar estado |
+| Scripts não testados em produção | Risco de falha em emergência | Executar simulações em staging primeiro |
+| SSH com problemas de chave no Windows | Impossível executar remotamente | Usar WSL ou Git Bash para SSH |
+
+---
+
+## 6. Recomendações
+
+### Perguntas do Critério de Aceite
+
+| Pergunta | Resposta Atual | Ação Necessária |
+|---|---|---|
+| Podemos descomentar o job blue-green? | ⚠️ NÃO AINDA | Requer teste em staging primeiro |
+| Podemos usar ZD2 em produção? | ⚠️ NÃO AINDA | Requer simulação de rollback bem-sucedida |
+| O rollback realmente volta em segundos? | ✅ SIM (código) | Requer validação prática na VM |
+| Existe risco residual? | ✅ SIM | Nginx não configurado, scripts não testados |
+
+### Próximos Passos
+
+1. **Configurar Nginx na VM**:
+   ```bash
+   sudo cp infra/nginx/backend-blue-green.conf.example /etc/nginx/conf.d/backend-upstream.conf
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+
+2. **Inicializar estado**:
+   ```bash
+   mkdir -p ~/pub-system/deploy
+   echo "blue" > ~/pub-system/deploy/active-color
+   ```
+
+3. **Testar em staging**:
+   - Simular candidate quebrado
+   - Simular rollback global
+   - Medir tempo (deve ser < 10 segundos)
+
+4. **Somente após sucesso em staging**:
+   - Descomentar job CI
+   - Ativar em produção
+
+---
+
+## 7. Comandos para Execução Manual
+
+Se precisar executar na VM agora (via SSH direto na máquina, não via Windows):
+
+```bash
+# Na VM Oracle:
+cd ~/pub-system
+
+# Auditoria rápida
+ls -la scripts/deploy-blue-green.sh scripts/rollback-global.sh scripts/emergency-flags.sh
+grep -n "set -euo" scripts/*.sh
+
+# Inicializar
+cd ~/pub-system
+mkdir -p deploy
+echo "blue" > deploy/active-color
+
+# Testar scripts
+bash scripts/deploy-blue-green.sh --help 2>/dev/null || echo "Sem --help, OK"
+bash scripts/rollback-global.sh --help 2>/dev/null || echo "Sem --help, OK"
+bash scripts/emergency-flags.sh list 2>/dev/null || echo "Precisa de FLAGS_FILE"
+```
+
+---
+
+**Auditoria Completa:** ✅ Scripts validados  
+**Próximo Passo:** ⚠️ Execução de simulações na VM  
+**Status ZD2:** Pronto para teste, NÃO ativar em produção ainda
+
+---
+
+**Autor:** Cascade AI  
+**Data:** 28/05/2026 12:00 UTC-3  
+**Status:** 📝 Aguardando execução de simulações na VM

@@ -1,0 +1,429 @@
+#!/bin/bash
+#
+# deploy-blue-green.sh — Deploy com Blue-Green backend (ZD2)
+#
+# Este script implementa deploy zero-downtime com dois ambientes paralelos:
+# - pub-backend-blue  (porta 3001)
+# - pub-backend-green (porta 3002)
+#
+# O Nginx aponta para apenas um ativo (via ~/pub-system/deploy/active-color)
+#
+# Uso:
+#   bash scripts/deploy-blue-green.sh <IMAGE_TAG> [ENV_FILE]
+#
+# Exemplo:
+#   bash scripts/deploy-blue-green.sh abc123 ~/pub-system/.env
+#
+
+set -euo pipefail
+
+# Configurações
+DEPLOY_DIR="${HOME}/pub-system/deploy"
+ACTIVE_COLOR_FILE="${DEPLOY_DIR}/active-color"
+RELEASES_FILE="${DEPLOY_DIR}/releases.json"
+LOG_FILE="${DEPLOY_DIR}/deploy.log"
+
+# Cores
+BLUE_PORT=3001
+GREEN_PORT=3002
+BLUE_NAME="pub-backend-blue"
+GREEN_NAME="pub-backend-green"
+
+# Argumentos
+IMAGE_TAG="${1:-latest}"
+ENV_FILE="${2:-${HOME}/pub-system/.env}"
+
+# Cores para output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
+
+log() {
+    local message="[$(date '+%Y-%m-%d %H:%M:%S')] $1"
+    echo -e "${message}" | tee -a "${LOG_FILE}"
+}
+
+error() {
+    echo -e "${RED}[ERRO]${NC} $1" | tee -a "${LOG_FILE}"
+}
+
+success() {
+    echo -e "${GREEN}[OK]${NC} $1" | tee -a "${LOG_FILE}"
+}
+
+warn() {
+    echo -e "${YELLOW}[AVISO]${NC} $1" | tee -a "${LOG_FILE}"
+}
+
+# Criar diretório de deploy se não existir
+mkdir -p "${DEPLOY_DIR}"
+
+# Descobrir cor ativa
+get_active_color() {
+    if [[ -f "${ACTIVE_COLOR_FILE}" ]]; then
+        cat "${ACTIVE_COLOR_FILE}"
+    else
+        echo "blue"  # Default
+    fi
+}
+
+# Descobrir cor inativa
+get_inactive_color() {
+    local active="$1"
+    if [[ "${active}" == "blue" ]]; then
+        echo "green"
+    else
+        echo "blue"
+    fi
+}
+
+# Obter porta da cor
+get_port_for_color() {
+    local color="$1"
+    if [[ "${color}" == "blue" ]]; then
+        echo "${BLUE_PORT}"
+    else
+        echo "${GREEN_PORT}"
+    fi
+}
+
+# Obter nome do container da cor
+get_container_name_for_color() {
+    local color="$1"
+    if [[ "${color}" == "blue" ]]; then
+        echo "${BLUE_NAME}"
+    else
+        echo "${GREEN_NAME}"
+    fi
+}
+
+# Health check no container
+health_check() {
+    local port="$1"
+    local max_attempts="${2:-30}"
+    local attempt=1
+
+    log "Health check na porta ${port} (max ${max_attempts} tentativas)..."
+
+    while [[ ${attempt} -le ${max_attempts} ]]; do
+        if curl -sf "http://localhost:${port}/health" > /dev/null 2>&1; then
+            success "Health check passou na porta ${port} (tentativa ${attempt})"
+            return 0
+        fi
+        echo -n "."
+        sleep 2
+        ((attempt++))
+    done
+
+    echo ""  # Nova linha após os pontos
+    error "Health check FALHOU na porta ${port} após ${max_attempts} tentativas"
+    return 1
+}
+
+# Readiness check no container
+readiness_check() {
+    local port="$1"
+    local max_attempts="${2:-20}"
+    local attempt=1
+
+    log "Readiness check na porta ${port} (max ${max_attempts} tentativas)..."
+
+    while [[ ${attempt} -le ${max_attempts} ]]; do
+        local response
+        response=$(curl -sf "http://localhost:${port}/health/ready" 2>/dev/null || echo "{\"status\":\"fail\"}")
+
+        if echo "${response}" | grep -q '"status":"ok"'; then
+            success "Readiness check passou na porta ${port} (tentativa ${attempt})"
+            return 0
+        fi
+        echo -n "."
+        sleep 3
+        ((attempt++))
+    done
+
+    echo ""
+    error "Readiness check FALHOU na porta ${port} após ${max_attempts} tentativas"
+    return 1
+}
+
+# Smoke crítico no container
+smoke_critical() {
+    local port="$1"
+
+    log "Rodando smoke crítico na porta ${port}..."
+
+    # Verificar se o script existe
+    if [[ ! -f "${HOME}/pub-system/backend/scripts/smoke-critical.ts" ]]; then
+        warn "Script smoke-critical.ts não encontrado, pulando..."
+        return 0
+    fi
+
+    # Exportar URL para o smoke test
+    export SMOKE_API_URL="http://localhost:${port}"
+
+    if (cd "${HOME}/pub-system/backend" && npm run smoke:critical 2>&1 | tee -a "${LOG_FILE}"); then
+        success "Smoke crítico passou na porta ${port}"
+        return 0
+    else
+        error "Smoke crítico FALHOU na porta ${port}"
+        return 1
+    fi
+}
+
+# Registrar release
+register_release() {
+    local color="$1"
+    local commit="$2"
+    local image="$3"
+    local timestamp
+    timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+
+    # Se já existe releases.json, ler valores atuais como previous
+    local previous_color=""
+    local previous_commit=""
+    local previous_image=""
+    local previous_deployed_at=""
+
+    if [[ -f "${RELEASES_FILE}" ]]; then
+        previous_color=$(jq -r '.active.color // empty' "${RELEASES_FILE}" 2>/dev/null || true)
+        previous_commit=$(jq -r '.active.commit // empty' "${RELEASES_FILE}" 2>/dev/null || true)
+        previous_image=$(jq -r '.active.image // empty' "${RELEASES_FILE}" 2>/dev/null || true)
+        previous_deployed_at=$(jq -r '.active.deployedAt // empty' "${RELEASES_FILE}" 2>/dev/null || true)
+    fi
+
+    # Criar novo releases.json
+    cat > "${RELEASES_FILE}" <<EOF
+{
+  "active": {
+    "color": "${color}",
+    "commit": "${commit}",
+    "image": "${image}",
+    "deployedAt": "${timestamp}"
+  },
+  "previous": {
+    "color": "${previous_color}",
+    "commit": "${previous_commit}",
+    "image": "${previous_image}",
+    "deployedAt": "${previous_deployed_at}"
+  }
+}
+EOF
+
+    success "Release registrada em ${RELEASES_FILE}"
+}
+
+# Atualizar Nginx upstream
+update_nginx() {
+    local new_color="$1"
+
+    log "Atualizando Nginx para apontar para ${new_color}..."
+
+    # O arquivo de configuração do Nginx deve usar a variável de ambiente
+    # ou incluir um arquivo que definimos aqui
+    local nginx_conf="/etc/nginx/conf.d/backend-upstream.conf"
+
+    if [[ ! -d "/etc/nginx/conf.d" ]]; then
+        warn "Diretório /etc/nginx/conf.d não existe, Nginx não atualizado"
+        return 0
+    fi
+
+    # Criar arquivo de upstream
+    local upstream_port
+    upstream_port=$(get_port_for_color "${new_color}")
+
+    cat > "${nginx_conf}" <<EOF
+# Auto-generated by deploy-blue-green.sh
+# $(date)
+upstream backend {
+    server 127.0.0.1:${upstream_port};
+}
+EOF
+
+    # Testar configuração do Nginx
+    if nginx -t 2>&1 | tee -a "${LOG_FILE}"; then
+        success "Configuração Nginx válida"
+    else
+        error "Configuração Nginx INVÁLIDA"
+        return 1
+    fi
+
+    # Recarregar Nginx
+    if systemctl reload nginx 2>&1 | tee -a "${LOG_FILE}"; then
+        success "Nginx recarregado com sucesso (apontando para ${new_color}:${upstream_port})"
+    else
+        error "Falha ao recarregar Nginx"
+        return 1
+    fi
+}
+
+# Smoke crítico pelo domínio real
+smoke_via_domain() {
+    log "Rodando smoke crítico pelo domínio real..."
+
+    # Usar a URL pública
+    export SMOKE_API_URL="https://api.pubsystem.com.br"
+
+    if (cd "${HOME}/pub-system/backend" && npm run smoke:critical 2>&1 | tee -a "${LOG_FILE}"); then
+        success "Smoke via domínio passou"
+        return 0
+    else
+        error "Smoke via domínio FALHOU"
+        return 1
+    fi
+}
+
+# Remover container da cor inativa (limpeza segura)
+cleanup_inactive() {
+    local inactive_color="$1"
+    local inactive_name
+    inactive_name=$(get_container_name_for_color "${inactive_color}")
+
+    log "Removendo container inativo ${inactive_name}..."
+
+    # Parar e remover apenas o container inativo
+    docker stop "${inactive_name}" 2>/dev/null || true
+    docker rm "${inactive_name}" 2>/dev/null || true
+
+    success "Container inativo ${inactive_name} removido"
+}
+
+# === FLUXO PRINCIPAL ===
+
+main() {
+    log "=========================================="
+    log "Iniciando deploy Blue-Green"
+    log "Image tag: ${IMAGE_TAG}"
+    log "=========================================="
+
+    # Verificar arquivo .env
+    if [[ ! -f "${ENV_FILE}" ]]; then
+        error "Arquivo .env não encontrado: ${ENV_FILE}"
+        exit 1
+    fi
+
+    # Verificar imagem Docker
+    if ! docker image inspect "pub-backend:${IMAGE_TAG}" > /dev/null 2>&1; then
+        error "Imagem pub-backend:${IMAGE_TAG} não encontrada localmente"
+        log "Tentando carregar de pub-backend.tar.gz..."
+
+        if [[ -f "${HOME}/pub-system/pub-backend.tar.gz" ]]; then
+            docker load < "${HOME}/pub-system/pub-backend.tar.gz"
+            docker tag "pub-backend:latest" "pub-backend:${IMAGE_TAG}"
+        else
+            error "Imagem não encontrada e pub-backend.tar.gz não existe"
+            exit 1
+        fi
+    fi
+
+    # Descobrir cores
+    ACTIVE_COLOR=$(get_active_color)
+    INACTIVE_COLOR=$(get_inactive_color "${ACTIVE_COLOR}")
+
+    log "Cor ativa atual: ${ACTIVE_COLOR}"
+    log "Cor inativa (candidato): ${INACTIVE_COLOR}"
+
+    INACTIVE_PORT=$(get_port_for_color "${INACTIVE_COLOR}")
+    INACTIVE_NAME=$(get_container_name_for_color "${INACTIVE_COLOR}")
+
+    log "Porta da cor inativa: ${INACTIVE_PORT}"
+    log "Nome do container candidato: ${INACTIVE_NAME}"
+
+    # 1. Parar container inativo se existir (limpeza prévia)
+    log "Parando container inativo existente (se houver)..."
+    docker stop "${INACTIVE_NAME}" 2>/dev/null || true
+    docker rm "${INACTIVE_NAME}" 2>/dev/null || true
+
+    # 2. Subir nova versão na cor inativa
+    log "Subindo nova versão na cor ${INACTIVE_COLOR}..."
+
+    docker run -d \
+        --name "${INACTIVE_NAME}" \
+        --env-file "${ENV_FILE}" \
+        -p "${INACTIVE_PORT}:3000" \
+        -v "${HOME}/pub-system/backend/uploads:/app/uploads" \
+        -v "${HOME}/pub-system/backend/logs:/app/logs" \
+        --network infra_pub-network \
+        --restart unless-stopped \
+        "pub-backend:${IMAGE_TAG}"
+
+    success "Container ${INACTIVE_NAME} iniciado na porta ${INACTIVE_PORT}"
+
+    # 3. Health check técnico
+    log "=== Fase 1: Health Check Técnico ==="
+    if ! health_check "${INACTIVE_PORT}" 30; then
+        error "Health check falhou. Abortando deploy."
+        log "Removendo container candidato..."
+        docker stop "${INACTIVE_NAME}" 2>/dev/null || true
+        docker rm "${INACTIVE_NAME}" 2>/dev/null || true
+        exit 1
+    fi
+
+    # 4. Readiness check
+    log "=== Fase 2: Readiness Check ==="
+    if ! readiness_check "${INACTIVE_PORT}" 20; then
+        error "Readiness check falhou. Abortando deploy."
+        log "Removendo container candidato..."
+        docker stop "${INACTIVE_NAME}" 2>/dev/null || true
+        docker rm "${INACTIVE_NAME}" 2>/dev/null || true
+        exit 1
+    fi
+
+    # 5. Smoke crítico universal
+    log "=== Fase 3: Smoke Crítico Universal ==="
+    if ! smoke_critical "${INACTIVE_PORT}"; then
+        error "Smoke crítico falhou. Abortando deploy."
+        log "Removendo container candidato..."
+        docker stop "${INACTIVE_NAME}" 2>/dev/null || true
+        docker rm "${INACTIVE_NAME}" 2>/dev/null || true
+        exit 1
+    fi
+
+    # 6. Trocar Nginx para cor inativa
+    log "=== Fase 4: Troca de Tráfego (Nginx) ==="
+    if ! update_nginx "${INACTIVE_COLOR}"; then
+        error "Falha ao atualizar Nginx. Iniciando rollback..."
+        # Recarregar Nginx com a configuração antiga (se possível)
+        systemctl reload nginx 2>/dev/null || true
+        exit 1
+    fi
+
+    # 7. Atualizar arquivo de cor ativa
+    echo "${INACTIVE_COLOR}" > "${ACTIVE_COLOR_FILE}"
+    success "Cor ativa atualizada para ${INACTIVE_COLOR}"
+
+    # 8. Smoke crítico pelo domínio real
+    log "=== Fase 5: Smoke via Domínio Real ==="
+    sleep 5  # Aguardar propagação
+
+    if ! smoke_via_domain; then
+        error "Smoke via domínio falhou! Iniciando rollback automático..."
+        # Chamar rollback-global.sh
+        "${HOME}/pub-system/scripts/rollback-global.sh" || true
+        exit 1
+    fi
+
+    # 9. Registrar release
+    local commit_hash
+    commit_hash=$(cd "${HOME}/pub-system" && git rev-parse --short HEAD 2>/dev/null || echo "${IMAGE_TAG}")
+
+    register_release "${INACTIVE_COLOR}" "${commit_hash}" "pub-backend:${IMAGE_TAG}"
+
+    # 10. Cleanup (remover container antigo após um delay seguro)
+    log "=== Fase 6: Cleanup ==="
+    sleep 10  # Garantir que não há conexões pendentes no container antigo
+
+    cleanup_inactive "${ACTIVE_COLOR}"
+
+    success "=========================================="
+    success "Deploy Blue-Green CONCLUÍDO com sucesso!"
+    success "Nova versão ativa: ${INACTIVE_COLOR} (${IMAGE_TAG})"
+    success "Domínio: https://api.pubsystem.com.br"
+    success "=========================================="
+
+    log "Deploy log: ${LOG_FILE}"
+    log "Releases: ${RELEASES_FILE}"
+}
+
+# Executar
+main "$@"

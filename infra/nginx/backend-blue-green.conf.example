@@ -1,0 +1,151 @@
+# =============================================================================
+# Nginx Configuration — Blue-Green Backend (ZD2)
+# =============================================================================
+#
+# Este arquivo configura o Nginx para alternar entre dois backends:
+#   - blue:  localhost:3001
+#   - green: localhost:3002
+#
+# A seleção é feita via arquivo de upstream em /etc/nginx/conf.d/
+#
+# Instalação:
+#   1. Copiar para /etc/nginx/sites-available/pub-backend
+#   2. Criar /etc/nginx/conf.d/backend-upstream.conf
+#   3. ln -s /etc/nginx/sites-available/pub-backend /etc/nginx/sites-enabled/
+#   4. nginx -t && systemctl reload nginx
+#
+# =============================================================================
+
+upstream backend {
+    # Este upstream é definido dinamicamente em:
+    # /etc/nginx/conf.d/backend-upstream.conf
+    #
+    # Conteúdo exemplo (gerado pelo deploy-blue-green.sh):
+    #   upstream backend {
+    #       server 127.0.0.1:3001;  # blue
+    #   }
+    #
+    # Ou:
+    #   upstream backend {
+    #       server 127.0.0.1:3002;  # green
+    #   }
+    
+    server 127.0.0.1:3001 backup;  # fallback se arquivo não existir
+}
+
+# API Backend
+server {
+    listen 80;
+    server_name api.pubsystem.com.br;
+    
+    # Redirecionar para HTTPS
+    return 301 https://$server_name$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name api.pubsystem.com.br;
+    
+    # SSL Configuration (Cloudflare ou Let's Encrypt)
+    ssl_certificate /etc/ssl/certs/pubsystem.crt;
+    ssl_certificate_key /etc/ssl/private/pubsystem.key;
+    
+    # Security headers
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-XSS-Protection "1; mode=block" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    
+    # Logs
+    access_log /var/log/nginx/pub-backend-access.log;
+    error_log /var/log/nginx/pub-backend-error.log warn;
+    
+    # Timeouts
+    proxy_connect_timeout 30s;
+    proxy_send_timeout 30s;
+    proxy_read_timeout 30s;
+    
+    # Buffer settings
+    proxy_buffering on;
+    proxy_buffer_size 4k;
+    proxy_buffers 8 4k;
+    
+    # WebSocket support
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        '' close;
+    }
+    
+    # Health check endpoint (bypass rate limiting)
+    location /health {
+        proxy_pass http://backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        
+        # Short timeouts for health checks
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 5s;
+    }
+    
+    # Main API
+    location / {
+        proxy_pass http://backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        
+        # WebSocket support
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        
+        # Error handling
+        proxy_intercept_errors on;
+        error_page 500 502 503 504 /50x.html;
+    }
+    
+    # Error page
+    location = /50x.html {
+        root /var/www/html;
+        internal;
+        
+        # Return JSON for API requests
+        default_type application/json;
+        return 503 '{"error":"Service temporarily unavailable","status":503}';
+    }
+    
+    # Rate limiting (optional)
+    limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
+    limit_req zone=api burst=20 nodelay;
+}
+
+# =============================================================================
+# Blue-Green Switch Script
+# =============================================================================
+#
+# Script auxiliar para trocar manualmente (emergência):
+#
+# #!/bin/bash
+# ACTIVE=$(cat ~/pub-system/deploy/active-color 2>/dev/null || echo "blue")
+# if [ "$ACTIVE" = "blue" ]; then
+#     NEW_PORT=3002  # green
+#     NEW_COLOR="green"
+# else
+#     NEW_PORT=3001  # blue
+#     NEW_COLOR="blue"
+# fi
+# 
+# cat > /etc/nginx/conf.d/backend-upstream.conf <<EOF
+# upstream backend {
+#     server 127.0.0.1:${NEW_PORT};
+# }
+# EOF
+# 
+# nginx -t && systemctl reload nginx
+# echo "$NEW_COLOR" > ~/pub-system/deploy/active-color
+# echo "Switched to $NEW_COLOR (port $NEW_PORT)"
+# 
