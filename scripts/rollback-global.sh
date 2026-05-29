@@ -121,13 +121,13 @@ update_nginx() {
     local upstream_port
     upstream_port=$(get_port_for_color "${new_color}")
     
-    cat > "${nginx_conf}" <<EOF
+    sudo tee "${nginx_conf}" > /dev/null <<EOF
 upstream backend {
     server 127.0.0.1:${upstream_port};
 }
 EOF
     
-    if nginx -t > /dev/null 2>&1 && sudo systemctl reload nginx > /dev/null 2>&1; then
+    if sudo nginx -t > /dev/null 2>&1 && sudo systemctl reload nginx > /dev/null 2>&1; then
         success "Nginx recarregado (apontando para ${new_color}:${upstream_port})"
         return 0
     else

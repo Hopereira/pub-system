@@ -28,12 +28,12 @@ FAIL=0
 
 pass() {
     echo -e "${GREEN}✓${NC} $1"
-    ((PASS++))
+    ((PASS++)) || true
 }
 
 fail() {
     echo -e "${RED}✗${NC} $1"
-    ((FAIL++))
+    ((FAIL++)) || true
 }
 
 warn() {
