@@ -64,20 +64,52 @@ Recomendação: após **3-5 execuções manuais bem-sucedidas** do ZD2, podemos:
 |---|---|---|
 | `((PASS++))` mata script com `set -e` | `((PASS++)) \|\| true` | `6c166c99` |
 | `rollback-global.sh` permission denied no Nginx | `sudo tee` + `sudo nginx -t` | `6c166c99` |
-| `deploy-blue-green.sh` mesma issue + rede errada | `sudo`, `pub-network`, `DB_HOST=postgres` | `7a2b0190` |
+| `deploy-blue-green.sh` rede errada + sem sudo | `pub-network`, `DB_HOST=postgres`, `sudo` | `7a2b0190` |
+| `smoke_via_domain` usa npm (axios ausente na VM) | Substituído por curl health+ready | `52e82ed9` |
+| Health timeout insuficiente (60s) p/ micro instance | 45 tentativas × 2s = 90s | `52e82ed9` |
+| Rollback call sem `bash` + permission denied | `bash ... --force` | `52e82ed9` |
 
 ---
 
-## 5. Estado Final da VM (29/05/2026 15:30)
+## 5. Execução Real do Deploy Blue-Green
+
+### Deploy 1: blue→green (18:45 UTC)
+- ✅ Health check: tentativa 23/45
+- ✅ Readiness: tentativa 1
+- ✅ Smoke curl: OK
+- ✅ Nginx swap: green:3002
+- ⚠️ npm smoke: falhou (axios ausente — corrigido depois)
+
+### Deploy 2: green→blue (18:57 UTC) — CICLO COMPLETO
+- ✅ Health check: tentativa 16/45
+- ✅ Readiness: tentativa 1
+- ✅ Smoke curl: OK (npm warning não-bloqueante)
+- ✅ Nginx swap: blue:3001
+- ✅ Smoke domínio real: health + ready OK
+- ✅ Release registrada
+- ✅ Cleanup: green removido
+- ✅ **DEPLOY CONCLUÍDO COM SUCESSO**
+
+---
+
+## 6. Estado Final da VM (29/05/2026 18:59 UTC)
 
 ```
 pub-backend-blue  | Up (healthy) | porta 3001 ← ATIVO (Nginx upstream)
-pub-backend-green | Up (healthy) | porta 3002 (standby)
 pub-redis         | Up 4 weeks
 pub-postgres      | Up 4 weeks (healthy)
 Nginx upstream    → 127.0.0.1:3001 (blue)
 Disco             → 25% usado (110G livre)
-Banco             → 12 tenants, 31 pedidos (intacto)
+Banco             → 12 tenants (intacto, NUNCA tocado)
+Commit ativo      → 7a2b01906e
+```
+
+### releases.json
+```json
+{
+  "active": {"color": "blue", "commit": "7a2b01906e", "image": "pub-backend:latest", "deployedAt": "2026-05-29T18:58:49Z"},
+  "previous": {"color": "blue", "commit": "607db8b83b", "image": "pub-backend:current", "deployedAt": "2026-05-29T12:15:19Z"}
+}
 ```
 
 ---
