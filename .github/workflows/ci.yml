@@ -818,34 +818,7 @@ jobs:
           echo "✅ Rollback code-only completed — database was NOT modified"
 
       # =========================================================================
-      # ALTERNATIVA ZD2: Deploy Blue-Green (quando infra nginx estiver pronta)
+      # ZD2: Deploy Blue-Green agora é um workflow separado (manual)
+      # Arquivo: .github/workflows/zd2-deploy.yml
+      # Executar via: GitHub Actions → ZD2 Blue-Green Deploy → Run workflow
       # =========================================================================
-      # Descomentar quando Nginx blue-green config estiver ativo:
-      #
-      # - name: Deploy Blue-Green (ZD2)
-      #   if: github.ref == 'refs/heads/main'
-      #   env:
-      #     SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
-      #     SSH_HOST: ${{ secrets.ORACLE_HOST }}
-      #     SSH_USER: ${{ secrets.ORACLE_USER }}
-      #   run: |
-      #     echo "🚀 ZD2: Deploy com Blue-Green..."
-      #     mkdir -p ~/.ssh
-      #     echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-      #     chmod 600 ~/.ssh/deploy_key
-      #     ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-      #     SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
-      #
-      #     # Enviar imagem
-      #     scp $SSH_OPTS /tmp/pub-backend.tar.gz $SSH_USER@$SSH_HOST:/tmp/pub-backend.tar.gz
-      #     ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
-      #       "gunzip -c /tmp/pub-backend.tar.gz | docker load && rm -f /tmp/pub-backend.tar.gz"
-      #
-      #     # Executar deploy blue-green
-      #     COMMIT_SHA=${{ github.sha }}
-      #     ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
-      #       "cd ~/pub-system && bash scripts/deploy-blue-green.sh ${COMMIT_SHA:0:7}"
-      #
-      #     rm -f ~/.ssh/deploy_key
-      #     echo "✅ Blue-Green deploy completed"
-      #   continue-on-error: false

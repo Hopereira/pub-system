@@ -113,7 +113,7 @@ health_check() {
         fi
         echo -n "."
         sleep 2
-        ((attempt++))
+        ((attempt++)) || true
     done
 
     echo ""  # Nova linha após os pontos
@@ -139,7 +139,7 @@ readiness_check() {
         fi
         echo -n "."
         sleep 3
-        ((attempt++))
+        ((attempt++)) || true
     done
 
     echo ""
@@ -340,10 +340,15 @@ main() {
     docker run -d \
         --name "${INACTIVE_NAME}" \
         --env-file "${ENV_FILE}" \
+        -e DB_HOST=postgres \
+        -e DB_PORT=5432 \
+        -e NODE_ENV=production \
+        -e "NODE_OPTIONS=--max-old-space-size=384" \
         -p "${INACTIVE_PORT}:3000" \
-        -v "${HOME}/pub-system/backend/uploads:/app/uploads" \
-        -v "${HOME}/pub-system/backend/logs:/app/logs" \
-        --network infra_pub-network \
+        -v "${HOME}/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro" \
+        -v "${HOME}/pub-system/backups:/backups" \
+        -e BACKUP_DIR=/backups \
+        --network pub-network \
         --restart unless-stopped \
         "pub-backend:${IMAGE_TAG}"
 
@@ -384,7 +389,7 @@ main() {
     if ! update_nginx "${INACTIVE_COLOR}"; then
         error "Falha ao atualizar Nginx. Iniciando rollback..."
         # Recarregar Nginx com a configuração antiga (se possível)
-        systemctl reload nginx 2>/dev/null || true
+        sudo systemctl reload nginx 2>/dev/null || true
         exit 1
     fi
 
