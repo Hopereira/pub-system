@@ -7,6 +7,32 @@
 
 ---
 
+# Primeiro Deploy ZD2 via GitHub Actions (29/05/2026 21:42 UTC)
+
+**Run:** #530 → corrigido em `8e99ea2a` · **Resultado:** ✅ SUCESSO · blue → **green**
+
+## Bug encontrado e corrigido no 1º deploy real
+- **Sintoma:** Fase 3 (Smoke Crítico) abortava em `/health/ready` na porta 3002, mesmo após Fase 2 (Readiness) passar 1s antes.
+- **Causa raiz:** `/health/ready` é check composto (db+redis+bullmq+rls+smtp) → retorna 503 se qualquer dependência oscilar. No cold-start da micro instance, o Redis/cache pisca. `readiness_check` fazia 20 retries, mas `smoke_critical` fazia **curl single-shot**.
+- **Fix (`scripts/deploy-blue-green.sh`):** `smoke_critical` agora faz 6 tentativas × 3s por endpoint. Removido bloco npm smoke (axios ausente na VM, só gerava ruído TSError). Commit `8e99ea2a`.
+
+## Validação do deploy (5 critérios)
+| # | Critério | Resultado |
+|---|---|---|
+| 1 | Job Deploy Blue-Green rodou | ✅ success (6m) |
+| 2 | Cor ativa alternou blue ↔ green | ✅ blue → green (Nginx → 3002) |
+| 3 | https://api.pubsystem.com.br/health OK | ✅ database up |
+| 4 | Banco intocado | ✅ 12 tenants |
+| 5 | Deploy Legacy Candidate parado | ✅ skipped |
+
+## Classificação das Annotations (Run #529)
+| Annotation | Severidade | Bloqueia? | Ação |
+|---|---|---|---|
+| RLS readiness exit code 2 | failure (step `continue-on-error`) | ❌ Não | Documentar — check informativo (banco CI usa schema:sync sem migrations RLS). Testes reais passaram: 52 testes (18 isolation + 11 rls-modes + 23 auth). |
+| Node.js 20 deprecated (×5) | warning | ❌ Não | Documentar — deprecation futura de `actions/checkout@v4`/`setup-node@v4`. Sem prazo crítico. |
+
+---
+
 # Correção CI/CD — Deploy antigo manual e sem colisão com ZD2
 
 ## 1. Resumo
