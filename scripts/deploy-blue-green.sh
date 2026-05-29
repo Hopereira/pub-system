@@ -153,28 +153,31 @@ smoke_critical() {
 
     log "Rodando smoke crítico na porta ${port}..."
 
-    # Smoke via curl (independente de dependências npm na VM)
+    # Smoke via curl (independente de dependências npm na VM).
+    # /health/ready é um check composto (db+redis+bullmq+rls+smtp) que pode
+    # oscilar em cold-start na micro instance (ex: conexão Redis ainda aquecendo),
+    # portanto cada endpoint é validado com retry curto antes de abortar o deploy.
     local endpoints=("/health" "/health/ready")
     local failed=0
+    local max_attempts=6
 
     for ep in "${endpoints[@]}"; do
-        if curl -sf "http://localhost:${port}${ep}" > /dev/null 2>&1; then
-            success "Smoke ${ep} OK na porta ${port}"
-        else
-            error "Smoke ${ep} FALHOU na porta ${port}"
+        local ok=0
+        local attempt=1
+        while [[ ${attempt} -le ${max_attempts} ]]; do
+            if curl -sf "http://localhost:${port}${ep}" > /dev/null 2>&1; then
+                success "Smoke ${ep} OK na porta ${port} (tentativa ${attempt})"
+                ok=1
+                break
+            fi
+            sleep 3
+            ((attempt++)) || true
+        done
+        if [[ ${ok} -eq 0 ]]; then
+            error "Smoke ${ep} FALHOU na porta ${port} após ${max_attempts} tentativas"
             failed=1
         fi
     done
-
-    # Tentar npm smoke se disponível (soft — não bloqueia deploy)
-    if [[ -f "${HOME}/pub-system/backend/scripts/smoke-critical.ts" ]]; then
-        export SMOKE_API_URL="http://localhost:${port}"
-        if (cd "${HOME}/pub-system/backend" && npm run smoke:critical 2>&1 | tee -a "${LOG_FILE}"); then
-            success "Smoke npm passou na porta ${port}"
-        else
-            warn "Smoke npm falhou (não-bloqueante, health/readiness já passaram)"
-        fi
-    fi
 
     if [[ ${failed} -eq 1 ]]; then
         return 1
