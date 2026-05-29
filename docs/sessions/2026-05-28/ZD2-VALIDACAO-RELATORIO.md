@@ -1,9 +1,55 @@
 # Fase ZD2-VALIDAÇÃO — Blue-Green e Rollback Global
 
 **Sessão:** 2026-05-28/29 — Validação ZD2  
-**Status:** ✅ **VALIDAÇÃO COMPLETA — CI FORMALIZADO**  
-**Data conclusão:** 29/05/2026 15:30 UTC-3  
-**Commit:** `7a2b0190`  
+**Status:** ✅ **VALIDAÇÃO COMPLETA — CI FORMALIZADO + COLISÃO RESOLVIDA**  
+**Data conclusão:** 29/05/2026 16:15 UTC-3  
+**Commit final:** `85e1510b`  
+
+---
+
+# Correção CI/CD — Deploy antigo manual e sem colisão com ZD2
+
+## 1. Resumo
+
+| Item | Status | Observação |
+|---|---|---|
+| Deploy antigo removido do push | ✅ | `if: workflow_dispatch && legacy-candidate && confirm_legacy==LEGACY` |
+| Deploy antigo preservado manualmente | ✅ | Job `deploy-legacy-candidate` intacto, apenas manual |
+| ZD2 mantido manual | ✅ | `if: workflow_dispatch && blue-green` |
+| Concurrency único | ✅ | `group: pub-system-production-deploy`, cancel-in-progress: false |
+| Porta 3001 preservada para blue | ✅ | Legacy não usa mais 3001 |
+| Porta 3002 preservada para green | ✅ | Legacy não usa 3002 |
+| Legacy candidate não colide | ✅ | Validação migrada para porta **3099** |
+| Deploy antigo exige confirmação | ✅ | `confirm_legacy == 'LEGACY'` |
+
+## 2. Arquivos alterados
+
+| Arquivo | Alteração |
+|---|---|
+| `.github/workflows/ci.yml` | workflow_dispatch + deploy_strategy; legacy manual+3099; novo job blue-green; concurrency |
+| `.github/workflows/zd2-deploy.yml` | **Removido** (consolidado como job `deploy-blue-green` no ci.yml) |
+
+## 3. Como executar agora
+
+### Deploy blue-green (recomendado)
+Actions → **CI/CD Pipeline** → Run workflow → `deploy_strategy=blue-green`
+
+### Deploy antigo (somente emergência)
+Actions → **CI/CD Pipeline** → Run workflow → `deploy_strategy=legacy-candidate` → `confirm_legacy=LEGACY`
+
+## 4. Conclusão
+
+- **O push ainda roda checks?** ✅ Sim — lint/build/test/security/smoke continuam em push.
+- **O push parou de rodar deploy antigo?** ✅ Sim — validado: após push do commit `85e1510b`, nenhum container candidate/pub-backend foi criado.
+- **Existe risco de colisão na porta 3001?** ❌ Não — legacy usa 3099; blue/green usam 3001/3002.
+- **ZD2 pode ser testado manualmente por 3-5 deploys?** ✅ Sim — job `deploy-blue-green` disponível via Run workflow.
+
+**Ordem operacional:**
+```text
+push          → lint/build/test/security/smoke (sem deploy)
+manual BG     → deploy real recomendado (deploy_strategy=blue-green)
+manual legacy → fallback raro/emergência (legacy-candidate + LEGACY)
+```
 
 ---
 
