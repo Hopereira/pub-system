@@ -1,27 +1,84 @@
 # Fase ZD2-VALIDAÇÃO — Blue-Green e Rollback Global
 
-**Sessão:** 2026-05-28 — Validação ZD2  
-**Status:** 📝 **AUDITORIA CONCLUÍDA — AGUARDANDO EXECUÇÃO NA VM**  
-**Data:** 28/05/2026 12:15 UTC-3  
-**Chave VM:** D:\Ficando_rico\Projetos\private Key\key  
+**Sessão:** 2026-05-28/29 — Validação ZD2  
+**Status:** ✅ **VALIDAÇÃO COMPLETA — CI FORMALIZADO**  
+**Data conclusão:** 29/05/2026 15:30 UTC-3  
+**Commit:** `7a2b0190`  
 
 ---
 
-## 1. Resumo Executivo da Auditoria
+## 1. Resultado Final — Simulação Controlada na VM
 
-| Item | Status | Observação |
+| Item | Status | Evidência |
 |---|---|---|
-| **Nginx blue-green validado** | ⚠️ | Template pronto, requer instalação manual na VM |
-| **Cor ativa identificada** | ⚠️ | Requer inicialização em ~/pub-system/deploy/active-color |
-| **Cor inativa testada** | ⚠️ | Requer teste em staging/VM |
-| **Candidate quebrado não recebeu tráfego** | ⚠️ | Requer simulação controlada |
-| **Rollback global testado** | ⚠️ | Requer execução manual na VM |
-| **Kill switch testado** | ⚠️ | Requer teste em staging |
-| **Banco não foi tocado no rollback** | ✅ | Confirmado via auditoria de código |
-| **Cleanup preservou versão anterior** | ✅ | Confirmado via auditoria de código |
-| **Job CI pode ser ativado** | ⚠️ | Requer validação prévia em staging |
+| **zd2-validate.sh audit** | ✅ | 7/7 testes passaram |
+| **Nginx reload** | ✅ | upstream swap blue↔green sem downtime |
+| **Blue responde na porta 3001** | ✅ | health OK, container healthy |
+| **Green responde na porta 3002** | ✅ | health OK, container healthy |
+| **Candidate ruim NÃO recebe tráfego** | ✅ | DB_HOST errado → health falhou, tráfego real OK |
+| **Rollback global blue→green** | ✅ | ~3s, Nginx swap + smoke rápido |
+| **Rollback global green→blue** | ✅ | ~3s, bidirecional confirmado |
+| **Smoke pós-rollback** | ✅ | health externo OK |
+| **Banco NÃO é tocado** | ✅ | 12 tenants, 31 pedidos — intactos |
+| **Imagem anterior preservada** | ✅ | 5 tags: latest, current, previous, candidate, temp-promote |
+| **Kill switch funciona sem Super Admin** | ✅ | disable/enable SMS_ENABLED testado |
+| **Job ZD2 no CI** | ✅ | `.github/workflows/zd2-deploy.yml` criado |
 
-**Status Geral:** Scripts auditados e aprovados. Próximo passo: execução de simulações na VM.
+---
+
+## 2. Formalização no CI — Relatório de Aceite
+
+| Item | Status |
+|---|---|
+| Job ZD2 descomentado | ✅ Workflow separado `zd2-deploy.yml` |
+| Execução manual | ✅ `workflow_dispatch` com confirmação "DEPLOY" |
+| Approval produção | ✅ Environment `production` com Required reviewers |
+| Concurrency | ✅ `group: zd2-deploy-production`, cancel-in-progress: false |
+| Pré-check blue/green | ✅ nginx -t, disco, blue:3001, green:3002, active-color |
+| Deploy blue-green pelo CI | ✅ `deploy-blue-green.sh latest` |
+| Rollback global em falha | ✅ `rollback-global.sh --force` no step `if: failure()` |
+| Banco intocado | ✅ Nenhuma operação DB em todo o pipeline |
+| Deploy antigo preservado | ✅ Candidate pattern intacto no `ci.yml` |
+
+---
+
+## 3. Conclusão
+
+**Pode usar ZD2 pelo GitHub Actions?**  
+✅ **SIM.** Workflow manual disponível em Actions → "ZD2 Blue-Green Deploy" → Run workflow.
+
+**O deploy antigo ainda está preservado?**  
+✅ **SIM.** O candidate pattern no `ci.yml` continua ativo em push para `main`. Ambos coexistem.
+
+**Quando podemos tornar ZD2 o padrão automático?**  
+Recomendação: após **3-5 execuções manuais bem-sucedidas** do ZD2, podemos:
+1. Adicionar trigger `on: push: branches: [main]` ao `zd2-deploy.yml`
+2. Remover o candidate pattern do `ci.yml`
+3. Manter rollback global como fallback sempre
+
+---
+
+## 4. Correções Aplicadas Durante Validação
+
+| Bug | Fix | Commit |
+|---|---|---|
+| `((PASS++))` mata script com `set -e` | `((PASS++)) \|\| true` | `6c166c99` |
+| `rollback-global.sh` permission denied no Nginx | `sudo tee` + `sudo nginx -t` | `6c166c99` |
+| `deploy-blue-green.sh` mesma issue + rede errada | `sudo`, `pub-network`, `DB_HOST=postgres` | `7a2b0190` |
+
+---
+
+## 5. Estado Final da VM (29/05/2026 15:30)
+
+```
+pub-backend-blue  | Up (healthy) | porta 3001 ← ATIVO (Nginx upstream)
+pub-backend-green | Up (healthy) | porta 3002 (standby)
+pub-redis         | Up 4 weeks
+pub-postgres      | Up 4 weeks (healthy)
+Nginx upstream    → 127.0.0.1:3001 (blue)
+Disco             → 25% usado (110G livre)
+Banco             → 12 tenants, 31 pedidos (intacto)
+```
 
 ---
 
