@@ -522,6 +522,14 @@
       "justification": "findMesasPublicas: rawRepository com WHERE tenantId explícito passado pelo caller — rota pública de seleção de mesa via QR code.",
       "owner": "backend",
       "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/operations/operations.service.ts",
+      "pattern": "dataSource.query",
+      "reason": "PLATFORM_HEALTH",
+      "justification": "SELECT 1 para health check de conectividade do banco — operação de infra de plataforma sem tenant_id. Usado pelo painel de operações Super Admin para verificar latência do DB.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-30"
     }
   ]
 }
