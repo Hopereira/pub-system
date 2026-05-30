@@ -1,11 +1,11 @@
-# Blue-Green Deployment — Pub System (ZD2)
+# Blue-Green Deployment — Pub System (ZD3)
 
 **Documento:** Estratégia de Blue-Green Deploy  
-**Versão:** 2.0  
-**Data:** 28/05/2026  
-**Status:** ✅ Implementado  
+**Versão:** 3.0  
+**Data:** 30/05/2026  
+**Status:** ✅ **Deploy Padrão Automático (ZD3 ativo)**
 
-> **ZD2:** Rollback global imediato via troca de upstream em segundos.
+> **ZD3:** Blue-green é o deploy padrão. Todo push para main dispara deploy automático após checks. Rollback global em ~3s via troca de upstream Nginx sem tocar banco.
 
 ---
 

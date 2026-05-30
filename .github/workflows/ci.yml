@@ -9,7 +9,7 @@ on:
     inputs:
       deploy_strategy:
         description: "Estratégia de deploy"
-        required: true
+        required: false
         default: "blue-green"
         type: choice
         options:
@@ -297,9 +297,11 @@ jobs:
   # JOB 4: Deploy Legacy Candidate — Manual Only
   # ============================================
   # LEGACY DEPLOY:
-  # Mantido temporariamente como fallback manual de emergência.
-  # NÃO roda em push. NÃO usar como deploy padrão enquanto ZD2 blue-green estiver ativo.
+  # Mantido temporariamente por segurança durante a transição ZD3.
+  # NÃO roda automaticamente em push.
+  # Usar somente em emergência com confirm_legacy=LEGACY.
   # Valida candidato na porta 3099 (NUNCA 3001/3002, que pertencem a blue/green).
+  # Candidato para aposentadoria em ZD4 (após 30 dias ou 10 deploys BG automáticos).
   deploy-legacy-candidate:
     name: Deploy Legacy Candidate — Manual Only
     runs-on: ubuntu-latest
@@ -839,15 +841,18 @@ jobs:
           echo "✅ Rollback code-only completed — database was NOT modified"
 
   # ============================================
-  # JOB 5: Deploy Blue-Green (ZD2) — Manual
+  # JOB 5: Deploy Blue-Green (ZD3) — Padrão Automático
   # ============================================
   # Deploy zero-downtime via blue/green (portas 3001=blue, 3002=green).
-  # Manual por enquanto. Após 3-5 deploys OK, pode virar padrão em push.
+  # ZD3: roda automaticamente em push para main após todos os checks críticos.
+  # Também disponível via workflow_dispatch para deploy manual.
   deploy-blue-green:
     name: Deploy Blue-Green (ZD2)
     runs-on: ubuntu-latest
     needs: [backend, frontend, security, tenant-isolation, e2e-public-smoke]
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy_strategy == 'blue-green'
+    if: |
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.deploy_strategy == 'blue-green')
     environment: production
     concurrency:
       group: pub-system-production-deploy

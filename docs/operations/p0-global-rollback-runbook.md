@@ -1,6 +1,7 @@
 # Incidente P0 Global — Sistema Inteiro Quebrado
 
-**Runbook ZD2 — Rollback Global Imediato**
+**Runbook ZD3 — Rollback Global Imediato**  
+**Atualizado:** 30/05/2026 — ZD3 ativo (blue-green automático em push/main)
 
 ---
 

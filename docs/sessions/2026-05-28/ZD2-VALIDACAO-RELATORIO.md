@@ -7,6 +7,108 @@
 
 ---
 
+# Deploys ZD2 via GitHub Actions — Histórico Completo
+
+## Tabela Consolidada (meta: 3–5 deploys manuais bem-sucedidos)
+
+| # | Run GitHub | Cor antes | Cor depois | Duração deploy | Job ZD2 | Health | Banco | Legacy | Rollback disponível | releases.json |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | #531 `8e99ea2a` | blue | green | 6m | ✅ success | ✅ OK | ✅ 12 tenants | ✅ skipped | ✅ previous=blue | ✅ coerente |
+| 2 | #212 `26664174336` | green | blue | 6m33s | ✅ success | ✅ OK | ✅ 12 tenants | ✅ skipped | ✅ previous=green | ✅ coerente |
+| 3 | #212 `26665339978` | blue | green | 6m15s | ✅ success | ✅ OK | ✅ 12 tenants | ✅ skipped | ✅ previous=blue | ✅ coerente |
+| 4 | #212 `26682300580` | green | blue | 5m36s | ✅ success | ✅ OK | ✅ 12 tenants | ✅ skipped | ✅ previous=green | ✅ coerente |
+
+**Status ZD2: ✅ META ATINGIDA — 4 deploys manuais bem-sucedidos. Pronto para Fase ZD3.**
+
+---
+
+# Deploy ZD2 #2 via GitHub Actions (29/05/2026 22:04 UTC)
+
+**Run:** `26664174336` · **Resultado:** ✅ SUCESSO · green → **blue** · 6m33s
+
+### Validação
+| # | Critério | Resultado |
+|---|---|---|
+| 1 | Job Deploy Blue-Green rodou | ✅ success (6m33s) |
+| 2 | Cor ativa alternou green → blue | ✅ Nginx → 127.0.0.1:3001 |
+| 3 | https://api.pubsystem.com.br/health OK | ✅ database up |
+| 4 | Banco intocado | ✅ 12 tenants |
+| 5 | Deploy Legacy Candidate parado | ✅ skipped |
+| 6 | Rollback disponível | ✅ previous=green commit 8e99ea2a5e |
+| 7 | releases.json coerente | ✅ active=blue, previous=green |
+
+---
+
+# Deploy ZD2 #3 via GitHub Actions (29/05/2026 22:35 UTC)
+
+**Run:** `26665339978` · **Resultado:** ✅ SUCESSO · blue → **green** · 6m15s
+
+### Validação
+| # | Critério | Resultado |
+|---|---|---|
+| 1 | Job Deploy Blue-Green rodou | ✅ success (6m15s) |
+| 2 | Cor ativa alternou blue → green | ✅ Nginx → 127.0.0.1:3002 |
+| 3 | https://api.pubsystem.com.br/health OK | ✅ database up |
+| 4 | Banco intocado | ✅ 12 tenants |
+| 5 | Deploy Legacy Candidate parado | ✅ skipped |
+| 6 | Rollback disponível | ✅ previous=blue commit 1630b6fad8 |
+| 7 | releases.json coerente | ✅ active=green, previous=blue |
+
+---
+
+# Deploy ZD2 #4 via GitHub Actions (30/05/2026 11:18 UTC)
+
+**Run:** `26682300580` · **Resultado:** ✅ SUCESSO · green → **blue** · 5m36s
+
+### Validação
+| # | Critério | Resultado |
+|---|---|---|
+| 1 | Job Deploy Blue-Green rodou | ✅ success (5m36s) |
+| 2 | Cor ativa alternou green → blue | ✅ Nginx → 127.0.0.1:3001 |
+| 3 | https://api.pubsystem.com.br/health OK | ✅ database up |
+| 4 | Banco intocado | ✅ 12 tenants |
+| 5 | Deploy Legacy Candidate parado | ✅ skipped |
+| 6 | Rollback disponível | ✅ previous=green commit 1630b6fad8 |
+| 7 | releases.json coerente | ✅ active=blue, previous=green |
+
+### Estado final VM (30/05/2026 11:19 UTC)
+```
+pub-backend-blue  | Up 5 minutes (healthy) | porta 3001 ← ATIVO
+pub-redis         | Up 4 weeks
+pub-postgres      | Up 4 weeks (healthy)
+Nginx upstream    → 127.0.0.1:3001 (blue)
+Disco             → 26% usado
+Banco             → 12 tenants (intacto)
+Commit ativo      → 1630b6fad8
+```
+
+---
+
+# Conclusão ZD2 — Validação Operacional Completa
+
+**Critério original:** 3–5 deploys manuais ZD2 bem-sucedidos antes de ativar automático.
+**Resultado:** ✅ **4/4 deploys bem-sucedidos** — meta atingida.
+
+## Padrão observado em todos os deploys
+- Duração média: ~6min (build CI + transferência + deploy na VM)
+- Smoke crítico (Fase 3): 6 retries × 3s por endpoint — nunca falhou após fix `8e99ea2a`
+- Alternância perfeita: blue↔green a cada deploy
+- Banco: sempre intocado (0 operações de schema em todo pipeline)
+- Legacy: sempre skipped (concurrency group protege contra deploy duplo)
+- Annotations: apenas Node.js 20 deprecated (não-bloqueante) + RLS readiness exit code 2 (continue-on-error, não-bloqueante)
+
+## Próxima fase: ZD3 — Tornar Blue-Green o Deploy Padrão
+
+Quando iniciar ZD3:
+1. Adicionar trigger `on: push: branches: [main]` ao job `deploy-blue-green` no `ci.yml`
+2. Aposentar job `deploy-legacy-candidate` (mover para backup/emergência apenas)
+3. Manter `rollback-global.sh` como fallback permanente
+4. Documentar SLA: rollback < 10s, deploy zero-downtime confirmado
+
+**Status:** ✅ ZD2 concluído. Sistema pronto para ZD3 quando o usuário decidir.
+
+---
+
 # Primeiro Deploy ZD2 via GitHub Actions (29/05/2026 21:42 UTC)
 
 **Run:** #530 → corrigido em `8e99ea2a` · **Resultado:** ✅ SUCESSO · blue → **green**
