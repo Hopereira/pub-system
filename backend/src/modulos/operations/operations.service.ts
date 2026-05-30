@@ -182,7 +182,7 @@ export class OperationsService {
     try {
       const start = Date.now();
       const testKey = '__ops_health__';
-      await this.cacheManager.set(testKey, 'ok', 5);
+      await this.cacheManager.set(testKey, 'ok', 5000);
       const val = await this.cacheManager.get(testKey);
       const latencyMs = Date.now() - start;
       return {
@@ -205,7 +205,7 @@ export class OperationsService {
     }
     try {
       const testKey = '__ops_bullmq__';
-      await this.cacheManager.set(testKey, 'ok', 5);
+      await this.cacheManager.set(testKey, 'ok', 5000);
       const val = await this.cacheManager.get(testKey);
       return {
         status: val === 'ok' ? 'ok' : 'degraded',
