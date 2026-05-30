@@ -1,6 +1,12 @@
-import { IsOptional, IsIn, IsUUID, IsDateString, IsInt, Min, Max } from 'class-validator';
-import { Type } from 'class-transformer';
-import { IncidentSeverity, IncidentStatus, IncidentService } from '../entities/incident.entity';
+import { IsOptional, IsIn, IsBoolean, IsUUID, IsDateString, IsInt, IsString, MaxLength, Min, Max } from 'class-validator';
+import { Type, Transform } from 'class-transformer';
+import { IncidentSeverity, IncidentStatus, IncidentService, ImpactScope } from '../entities/incident.entity';
+
+const IMPACT_SCOPES: ImpactScope[] = [
+  'GLOBAL', 'MULTI_TENANT', 'SINGLE_TENANT', 'SINGLE_FEATURE', 'SINGLE_ROUTE',
+  'INFRASTRUCTURE', 'FRONTEND_ONLY', 'BACKEND_ONLY', 'DEPLOY_RELATED',
+  'BACKUP_ONLY', 'PAYMENT_ONLY', 'WEBSOCKET_ONLY', 'UNKNOWN',
+];
 
 const SEVERITIES: IncidentSeverity[] = ['info', 'low', 'medium', 'high', 'critical'];
 const STATUSES: IncidentStatus[] = ['open', 'investigating', 'identified', 'monitoring', 'resolved', 'closed', 'cancelled'];
@@ -33,6 +39,20 @@ export class ListIncidentsQueryDto {
   @IsOptional()
   @IsDateString()
   dateTo?: string;
+
+  @IsOptional()
+  @IsIn(IMPACT_SCOPES)
+  impactScope?: ImpactScope;
+
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  acknowledged?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  source?: string;
 
   @IsOptional()
   search?: string;

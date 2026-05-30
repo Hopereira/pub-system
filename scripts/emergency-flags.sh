@@ -44,6 +44,25 @@ KNOWN_FLAGS=(
     "ADVANCED_ANALYTICS_ENABLED"
 )
 
+# URL interna para notificações operacionais (best-effort)
+INTERNAL_OPS_URL="${INTERNAL_OPERATIONS_URL:-http://localhost:3000/internal/operations}"
+
+notify_internal_kill_switch() {
+  local action="$1"
+  local flag="$2"
+  local old_val="$3"
+  local new_val="$4"
+  local secret="${INTERNAL_ALERTS_SECRET:-}"
+  if [[ -z "${secret}" ]]; then return 0; fi
+  local payload
+  payload=$(printf '{"event":"kill_switch_changed","source":"emergency-flags.sh","flag":"%s","oldValue":"%s","newValue":"%s","action":"%s","timestamp":"%s"}' \
+    "${flag}" "${old_val}" "${new_val}" "${action}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+  curl -sS -m 5 -X POST "${INTERNAL_OPS_URL}/kill-switch-event" \
+    -H "Content-Type: application/json" \
+    -H "X-Internal-Secret: ${secret}" \
+    -d "${payload}" >/dev/null 2>&1 || true
+}
+
 log() {
     local message="[$(date '+%Y-%m-%d %H:%M:%S')] $1"
     echo -e "${message}" | tee -a "${LOG_FILE}"
@@ -175,10 +194,13 @@ set_flag() {
 # Desabilitar flag
 disable_flag() {
     local flag_name="$1"
+    local old_val
+    old_val=$(get_flag "${flag_name}")
     
     log "Desabilitando flag: ${flag_name}"
     
     if set_flag "${flag_name}" "false"; then
+        notify_internal_kill_switch "disable" "${flag_name}" "${old_val}" "false"
         warn "⚠️  Flag ${flag_name} DESABILITADA"
         warn "   Isso pode afetar funcionalidades do sistema"
         warn "   Considere recarregar o backend: bash $0 reload"
@@ -188,10 +210,13 @@ disable_flag() {
 # Habilitar flag
 enable_flag() {
     local flag_name="$1"
+    local old_val
+    old_val=$(get_flag "${flag_name}")
     
     log "Habilitando flag: ${flag_name}"
     
     if set_flag "${flag_name}" "true"; then
+        notify_internal_kill_switch "enable" "${flag_name}" "${old_val}" "true"
         success "Flag ${flag_name} HABILITADA"
         warn "   Considere recarregar o backend: bash $0 reload"
     fi

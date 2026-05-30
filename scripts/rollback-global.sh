@@ -30,6 +30,25 @@ FORCE=0
 SKIP_SMOKE=0
 VERBOSE=0
 
+# URL interna para notificações operacionais (best-effort)
+INTERNAL_OPS_URL="${INTERNAL_OPERATIONS_URL:-http://localhost:3000/internal/operations}"
+
+notify_internal_rollback() {
+  local event="$1"
+  local from_color="$2"
+  local to_color="$3"
+  local reason="${4:-manual_p0}"
+  local secret="${INTERNAL_ALERTS_SECRET:-}"
+  if [[ -z "${secret}" ]]; then return 0; fi
+  local payload
+  payload=$(printf '{"event":"%s","source":"rollback-global.sh","fromColor":"%s","toColor":"%s","reason":"%s","timestamp":"%s"}' \
+    "${event}" "${from_color}" "${to_color}" "${reason}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+  curl -sS -m 5 -X POST "${INTERNAL_OPS_URL}/rollback-event" \
+    -H "Content-Type: application/json" \
+    -H "X-Internal-Secret: ${secret}" \
+    -d "${payload}" >/dev/null 2>&1 || true
+}
+
 log() {
     local message="[$(date '+%Y-%m-%d %H:%M:%S')] $1"
     echo -e "${message}" | tee -a "${LOG_FILE}"
@@ -234,6 +253,7 @@ fi
 
 # Verificar se cor anterior está saudável
 if ! check_container_health "${PREVIOUS_COLOR}"; then
+    notify_internal_rollback "rollback_failed" "${ACTIVE_COLOR}" "${PREVIOUS_COLOR}" "target_unhealthy"
     error "Container ${PREVIOUS_COLOR} não está saudável!"
     error "Rollback abortado para evitar downtime total."
     exit 1
@@ -272,6 +292,7 @@ fi
 
 # 5. Registrar rollback
 register_rollback "${ACTIVE_COLOR}" "${PREVIOUS_COLOR}"
+notify_internal_rollback "rollback_executed" "${ACTIVE_COLOR}" "${PREVIOUS_COLOR}" "manual_p0"
 
 success "=========================================="
 success "ROLLBACK CONCLUÍDO em segundos!"

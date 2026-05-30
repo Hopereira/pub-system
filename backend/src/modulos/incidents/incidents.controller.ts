@@ -201,4 +201,40 @@ export class IncidentsController {
     await this.incidentsService.removeAffectedTenant(id, tenantId, { id: user?.sub ?? user?.id, email: user?.email });
     return { success: true };
   }
+
+  // ─── Acknowledge ──────────────────────────────────────────────────────────
+
+  @Post('super-admin/incidents/:id/acknowledge')
+  async acknowledge(
+    @CurrentUser() user: any,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    this.checkSuperAdmin(user);
+    const result = await this.incidentsService.acknowledgeIncident(id, { id: user?.sub ?? user?.id, email: user?.email });
+    return {
+      incident: result.incident,
+      alreadyAcknowledged: result.alreadyAcknowledged,
+      message: result.alreadyAcknowledged
+        ? `Incidente já foi reconhecido por ${result.incident.acknowledgedBy}`
+        : 'Incidente reconhecido com sucesso.',
+    };
+  }
+
+  // ─── Convert ClientError to Incident ─────────────────────────────────────
+
+  @Post('super-admin/incidents/from-client-error/:clientErrorId')
+  async createFromClientError(
+    @CurrentUser() user: any,
+    @Param('clientErrorId', ParseUUIDPipe) clientErrorId: string,
+  ) {
+    this.checkSuperAdmin(user);
+    const result = await this.incidentsService.createFromClientError(clientErrorId, { id: user?.sub ?? user?.id, email: user?.email });
+    return {
+      incident: result.incident,
+      created: result.created,
+      message: result.created
+        ? 'Incidente criado com sucesso a partir do erro.'
+        : 'Incidente existente vinculado ao erro (deduplicação).',
+    };
+  }
 }

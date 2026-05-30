@@ -102,6 +102,15 @@ async function bootstrap() {
 
   // CORS is configured above (before Helmet)
 
+  // ✅ SEGURANÇA: Limite de 32KB para webhooks externos (antes do body parser global)
+  app.use('/internal/alerts', json({ limit: '32kb' }));
+  // Error handler do body-parser para rotas /internal/alerts — converte 413 para JSON
+  app.use('/internal/alerts', (err: any, _req: any, res: any, next: any) => {
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      return res.status(413).json({ statusCode: 413, message: 'Payload excede o limite permitido' });
+    }
+    next(err);
+  });
   // ✅ SEGURANÇA: Limite de JSON reduzido (era 50mb)
   app.use(json({ limit: '10mb' }));
 

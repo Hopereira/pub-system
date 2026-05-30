@@ -51,6 +51,10 @@ import { IncidentsModule } from './modulos/incidents/incidents.module';
 import { BackupMonitorModule } from './modulos/backup-monitor/backup-monitor.module';
 import { SentryTestModule } from './modulos/sentry-test/sentry-test.module';
 import { CommercialLeadModule } from './modulos/commercial-lead/commercial-lead.module';
+import { OperationsModule } from './modulos/operations/operations.module';
+import { AlertingModule } from './modulos/alerting/alerting.module';
+import { RunbooksModule } from './modulos/runbooks/runbooks.module';
+import { ExternalAlertsModule } from './modulos/external-alerts/external-alerts.module';
 
 @Module({
   imports: [
@@ -279,6 +283,10 @@ import { CommercialLeadModule } from './modulos/commercial-lead/commercial-lead.
     IncidentsModule, // 🚨 Painel de Incidentes e Alertas 24/7
     BackupMonitorModule, // 💾 Backup com Validação Operacional
     CommercialLeadModule, // 📋 Leads comerciais — captura e gestão de conversão
+    AlertingModule, // 🔔 ZD4.3 — Alertas externos mínimos (Telegram, e-mail, webhook)
+    OperationsModule, // 🔭 ZD4.1 — Operations Overview read-only (deploy, infra, smoke)
+    RunbooksModule, // 📖 ZD4.4 — Runbooks acoplados a incidentes
+    ExternalAlertsModule, // 🌐 ZD4.6 — Webhooks externos: GitHub Actions, Sentry, Uptime, Synthetic
     SentryTestModule, // 🧪 Teste Sentry backend (remover após validação)
   ],
   controllers: [],

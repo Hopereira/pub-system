@@ -2,7 +2,7 @@
 
 **Sessão:** 2026-05-30  
 **Status:** ✅ **CONCLUÍDO — Blue-Green automático ativo em push/main**  
-**Commit ZD3:** (preenchido após push)  
+**Commit ZD3:** `ecd8b8b1b7`  
 **Pré-requisito:** ZD2 — 4 deploys manuais bem-sucedidos ✅
 
 ---
@@ -59,14 +59,17 @@ deploy-blue-green:
 
 | Verificação | Resultado |
 |---|---|
-| Run ID | (preenchido após monitoramento) |
+| Run ID | `26682875026` — disparado via `push` |
 | Cor antes | blue |
 | Cor depois | green |
-| Duração | ~6min |
-| Health externo | ✅ OK |
+| Duração | 5m57s |
+| Health externo | ✅ `{"status":"ok","database":"up"}` |
 | Banco | ✅ 12 tenants intactos |
-| Legacy skipped | ✅ |
-| Rollback disponível | ✅ previous=blue |
+| Legacy skipped | ✅ `Deploy Legacy Candidate` = skipped |
+| Rollback disponível | ✅ previous=blue commit `1630b6fad8` |
+| Commit deploy | `ecd8b8b1b7` (mesmo commit do push ZD3) |
+| Nginx upstream | `127.0.0.1:3002` (green) |
+| Disco | 27% usado |
 
 ---
 

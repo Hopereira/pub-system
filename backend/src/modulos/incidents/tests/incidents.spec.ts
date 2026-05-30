@@ -7,6 +7,8 @@ import { IncidentEvent } from '../entities/incident-event.entity';
 import { IncidentAffectedTenant } from '../entities/incident-affected-tenant.entity';
 import { AuditService } from '../../audit/audit.service';
 import { TenantTimelineService } from '../../tenant-timeline/tenant-timeline.service';
+import { RunbooksService } from '../../runbooks/runbooks.service';
+import { ClientErrorReport } from '../../client-errors/entities/client-error-report.entity';
 import { DataSource } from 'typeorm';
 
 const mockAudit = { log: jest.fn().mockResolvedValue(null) };
@@ -103,10 +105,39 @@ const makeAffectedRepo = () => ({
   remove: jest.fn().mockResolvedValue(undefined),
 });
 
+const mockRunbooks = {
+  resolveSlugForAutoIncident: jest.fn().mockReturnValue({ runbookSlug: null, recommendedAction: null }),
+};
+
+const makeClientErrorReport = (overrides: Partial<ClientErrorReport> = {}): ClientErrorReport =>
+  Object.assign(new ClientErrorReport(), {
+    id: 'cerr-1',
+    tenantId: 'tenant-a',
+    message: 'Cannot read property of undefined',
+    severity: 'error',
+    source: 'window.onerror',
+    route: '/dashboard',
+    errorType: 'TypeError',
+    stack: null,
+    browser: 'Chrome',
+    os: 'macOS',
+    occurrenceCount: 5,
+    firstSeenAt: new Date(),
+    lastSeenAt: new Date(),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  } as any);
+
+const makeClientErrorRepo = () => ({
+  findOne: jest.fn(),
+});
+
 const makeService = async (
   incidentRepo: ReturnType<typeof makeRepo>,
   eventRepo: ReturnType<typeof makeEventRepo>,
   affectedRepo: ReturnType<typeof makeAffectedRepo>,
+  clientErrorRepo?: ReturnType<typeof makeClientErrorRepo>,
 ) => {
   const module: TestingModule = await Test.createTestingModule({
     providers: [
@@ -114,9 +145,11 @@ const makeService = async (
       { provide: getRepositoryToken(Incident), useValue: incidentRepo },
       { provide: getRepositoryToken(IncidentEvent), useValue: eventRepo },
       { provide: getRepositoryToken(IncidentAffectedTenant), useValue: affectedRepo },
+      { provide: getRepositoryToken(ClientErrorReport), useValue: clientErrorRepo ?? makeClientErrorRepo() },
       { provide: DataSource, useValue: mockDataSource },
       { provide: AuditService, useValue: mockAudit },
       { provide: TenantTimelineService, useValue: mockTimeline },
+      { provide: RunbooksService, useValue: mockRunbooks },
     ],
   }).compile();
   return module.get<IncidentsService>(IncidentsService);
@@ -378,6 +411,49 @@ describe('IncidentsService', () => {
         service.autoCreateOrUpdate({ title: 'X', service: 'api', source: 'test', severity: 'high' }),
       ).resolves.toBeUndefined();
     });
+
+    it('atribui runbookSlug quando RunbooksService retorna slug', async () => {
+      mockRunbooks.resolveSlugForAutoIncident.mockReturnValueOnce({
+        runbookSlug: 'p1-deploy-failed',
+        recommendedAction: 'Verificar deploy e executar rollback se necessário',
+      });
+      incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
+      incidentRepo.save.mockResolvedValue(makeIncident());
+
+      await service.autoCreateOrUpdate({
+        title: 'Deploy falhou',
+        service: 'api',
+        source: 'deploy_failed',
+        severity: 'high',
+      });
+
+      expect(incidentRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runbookSlug: 'p1-deploy-failed',
+          recommendedAction: 'Verificar deploy e executar rollback se necessário',
+        }),
+      );
+    });
+
+    it('runbookSlug null quando sem mapeamento', async () => {
+      mockRunbooks.resolveSlugForAutoIncident.mockReturnValueOnce({
+        runbookSlug: null,
+        recommendedAction: null,
+      });
+      incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
+      incidentRepo.save.mockResolvedValue(makeIncident());
+
+      await service.autoCreateOrUpdate({
+        title: 'Evento desconhecido',
+        service: 'unknown',
+        source: 'xyz',
+        severity: 'low',
+      });
+
+      expect(incidentRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ runbookSlug: null }),
+      );
+    });
   });
 
   // ── publishIncident ────────────────────────────────────────────────────────
@@ -561,6 +637,170 @@ describe('IncidentsService', () => {
     it('endpoint works without authentication (no auth dependencies called)', async () => {
       incidentRepo.find.mockResolvedValue([]);
       await expect(service.getPublicStatus()).resolves.toBeDefined();
+    });
+  });
+
+  // ── resolveImpactScope (ZD4.5) ──────────────────────────────────────────────
+  describe('resolveImpactScope', () => {
+    it('returns GLOBAL for /health source', async () => {
+      expect(service.resolveImpactScope({ source: '/health' })).toBe('GLOBAL');
+    });
+
+    it('returns GLOBAL for login source', async () => {
+      expect(service.resolveImpactScope({ source: '/auth/login' })).toBe('GLOBAL');
+    });
+
+    it('returns DEPLOY_RELATED for rollback_executed', async () => {
+      expect(service.resolveImpactScope({ source: 'rollback_executed' })).toBe('DEPLOY_RELATED');
+    });
+
+    it('returns DEPLOY_RELATED for deploy_failed', async () => {
+      expect(service.resolveImpactScope({ source: 'deploy_failed' })).toBe('DEPLOY_RELATED');
+    });
+
+    it('returns INFRASTRUCTURE for /health/ready', async () => {
+      expect(service.resolveImpactScope({ source: '/health/ready' })).toBe('INFRASTRUCTURE');
+    });
+
+    it('returns INFRASTRUCTURE for redis', async () => {
+      expect(service.resolveImpactScope({ source: 'redis_down' })).toBe('INFRASTRUCTURE');
+    });
+
+    it('returns BACKUP_ONLY for service=backup', async () => {
+      expect(service.resolveImpactScope({ service: 'backup' })).toBe('BACKUP_ONLY');
+    });
+
+    it('returns PAYMENT_ONLY for service=payment', async () => {
+      expect(service.resolveImpactScope({ service: 'payment' })).toBe('PAYMENT_ONLY');
+    });
+
+    it('returns WEBSOCKET_ONLY for service=websocket', async () => {
+      expect(service.resolveImpactScope({ service: 'websocket' })).toBe('WEBSOCKET_ONLY');
+    });
+
+    it('returns FRONTEND_ONLY for service=frontend', async () => {
+      expect(service.resolveImpactScope({ service: 'frontend' })).toBe('FRONTEND_ONLY');
+    });
+
+    it('returns SINGLE_ROUTE for /pedidos route', async () => {
+      expect(service.resolveImpactScope({ source: '/pedidos/123' })).toBe('SINGLE_ROUTE');
+    });
+
+    it('returns SINGLE_TENANT for service=tenant', async () => {
+      expect(service.resolveImpactScope({ service: 'tenant' })).toBe('SINGLE_TENANT');
+    });
+
+    it('returns UNKNOWN for unrecognized input', async () => {
+      expect(service.resolveImpactScope({ source: 'xyz_unknown', service: 'unknown' })).toBe('UNKNOWN');
+    });
+  });
+
+  // ── acknowledgeIncident (ZD4.5) ─────────────────────────────────────────────
+  describe('acknowledgeIncident', () => {
+    it('sets acknowledgedAt and acknowledgedBy and creates event + audit', async () => {
+      const incident = makeIncident({ acknowledgedAt: null, acknowledgedBy: null });
+      incidentRepo.findOne.mockResolvedValue({ ...incident, events: [], affectedTenants: [] });
+      const saved = makeIncident({ acknowledgedAt: new Date(), acknowledgedBy: actor.email });
+      incidentRepo.save.mockResolvedValue(saved);
+
+      const result = await service.acknowledgeIncident('inc-1', actor);
+
+      expect(result.alreadyAcknowledged).toBe(false);
+      expect(incidentRepo.save).toHaveBeenCalled();
+      expect(eventRepo.save).toHaveBeenCalled();
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'INCIDENT_ACKNOWLEDGED' }),
+      );
+    });
+
+    it('returns alreadyAcknowledged=true if already acked', async () => {
+      const incident = makeIncident({ acknowledgedAt: new Date(), acknowledgedBy: 'other@system.com' });
+      incidentRepo.findOne.mockResolvedValue({ ...incident, events: [], affectedTenants: [] });
+
+      const result = await service.acknowledgeIncident('inc-1', actor);
+
+      expect(result.alreadyAcknowledged).toBe(true);
+      expect(incidentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('throws NotFoundException if incident does not exist', async () => {
+      incidentRepo.findOne.mockResolvedValue(null);
+      await expect(service.acknowledgeIncident('missing', actor)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  // ── createFromClientError (ZD4.5) ────────────────────────────────────────────
+  describe('createFromClientError', () => {
+    let clientErrorRepo: ReturnType<typeof makeClientErrorRepo>;
+
+    beforeEach(async () => {
+      clientErrorRepo = makeClientErrorRepo();
+      service = await makeService(incidentRepo, eventRepo, affectedRepo, clientErrorRepo);
+    });
+
+    it('creates new incident from critical error and returns created=true', async () => {
+      const err = makeClientErrorReport({ severity: 'critical', route: '/dashboard', tenantId: null });
+      clientErrorRepo.findOne.mockResolvedValue(err);
+      incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
+      const saved = makeIncident({ service: 'frontend', source: 'client_errors', sourceId: err.id, impactScope: 'FRONTEND_ONLY' } as any);
+      incidentRepo.save.mockResolvedValue(saved);
+
+      const result = await service.createFromClientError('cerr-1', actor);
+
+      expect(result.created).toBe(true);
+      expect(incidentRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ service: 'frontend', source: 'client_errors', sourceId: err.id }),
+      );
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'CLIENT_ERROR_CONVERTED_TO_INCIDENT' }),
+      );
+    });
+
+    it('returns created=false if open incident already exists for this error', async () => {
+      const err = makeClientErrorReport({ tenantId: null });
+      clientErrorRepo.findOne.mockResolvedValue(err);
+      const existing = makeIncident({ source: 'client_errors', sourceId: err.id });
+      incidentRepo.createQueryBuilder().getOne.mockResolvedValue(existing);
+
+      const result = await service.createFromClientError('cerr-1', actor);
+
+      expect(result.created).toBe(false);
+      expect(result.incident.id).toBe(existing.id);
+    });
+
+    it('throws NotFoundException if clientError does not exist', async () => {
+      clientErrorRepo.findOne.mockResolvedValue(null);
+      await expect(service.createFromClientError('missing', actor)).rejects.toThrow(NotFoundException);
+    });
+
+    it('assigns impactScope=FRONTEND_ONLY for frontend errors', async () => {
+      const err = makeClientErrorReport({ severity: 'error', route: '/some-route', source: 'window.onerror', tenantId: null });
+      clientErrorRepo.findOne.mockResolvedValue(err);
+      incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
+      incidentRepo.save.mockResolvedValue(makeIncident());
+
+      await service.createFromClientError('cerr-1', actor);
+
+      expect(incidentRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ impactScope: 'FRONTEND_ONLY' }),
+      );
+    });
+
+    it('runbook continues to be assigned during conversion', async () => {
+      mockRunbooks.resolveSlugForAutoIncident.mockReturnValueOnce({
+        runbookSlug: 'p1-frontend-react-errors',
+        recommendedAction: 'Verificar erros no Sentry',
+      });
+      const err = makeClientErrorReport({ severity: 'critical', tenantId: null });
+      clientErrorRepo.findOne.mockResolvedValue(err);
+      incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
+      incidentRepo.save.mockResolvedValue(makeIncident());
+
+      await service.createFromClientError('cerr-1', actor);
+
+      expect(incidentRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ runbookSlug: 'p1-frontend-react-errors' }),
+      );
     });
   });
 });

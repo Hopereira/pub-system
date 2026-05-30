@@ -3,10 +3,11 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, ILike, MoreThanOrEqual, LessThanOrEqual, And } from 'typeorm';
-import { Incident, IncidentStatus } from './entities/incident.entity';
+import { Incident, IncidentStatus, ImpactScope } from './entities/incident.entity';
 import { IncidentEvent } from './entities/incident-event.entity';
 import { IncidentAffectedTenant } from './entities/incident-affected-tenant.entity';
 import { CreateIncidentDto } from './dto/create-incident.dto';
@@ -18,6 +19,8 @@ import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 import { TenantTimelineService } from '../tenant-timeline/tenant-timeline.service';
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
+import { RunbooksService } from '../runbooks/runbooks.service';
+import { ClientErrorReport } from '../client-errors/entities/client-error-report.entity';
 
 const AUTO_DEDUP_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
 
@@ -35,6 +38,10 @@ export class IncidentsService {
     private readonly dataSource: DataSource,
     private readonly auditService: AuditService,
     private readonly timeline: TenantTimelineService,
+    private readonly runbooksService: RunbooksService,
+    @Optional()
+    @InjectRepository(ClientErrorReport)
+    private readonly clientErrorRepo: Repository<ClientErrorReport> | null,
   ) {}
 
   // ─── List ─────────────────────────────────────────────────────────────────
@@ -57,6 +64,10 @@ export class IncidentsService {
     if (query.tenantId) qb.andWhere('at.tenant_id = :tenantId', { tenantId: query.tenantId });
     if (query.dateFrom) qb.andWhere('i.detected_at >= :from', { from: query.dateFrom });
     if (query.dateTo) qb.andWhere('i.detected_at <= :to', { to: query.dateTo });
+    if (query.impactScope) qb.andWhere('i.impact_scope = :impactScope', { impactScope: query.impactScope });
+    if (query.source) qb.andWhere('i.source ILIKE :source', { source: `%${query.source}%` });
+    if (query.acknowledged === true) qb.andWhere('i.acknowledged_at IS NOT NULL');
+    if (query.acknowledged === false) qb.andWhere('i.acknowledged_at IS NULL');
     if (query.search) {
       qb.andWhere('(i.title ILIKE :s OR i.description ILIKE :s)', { s: `%${query.search}%` });
     }
@@ -434,6 +445,185 @@ export class IncidentsService {
     };
   }
 
+  // ─── Resolve ImpactScope ────────────────────────────────────────────────
+
+  resolveImpactScope(input: { source?: string; service?: string; severity?: string }): ImpactScope {
+    const src = (input.source ?? '').toLowerCase();
+    const svc = (input.service ?? '').toLowerCase();
+
+    if (src.includes('rollback') || src.includes('deploy_fail') || src.includes('smoke_fail')) return 'DEPLOY_RELATED';
+    if (src.includes('kill_switch')) return 'DEPLOY_RELATED';
+    if (src.includes('/health/ready') || src === 'infra' || src.includes('disk') || src.includes('redis') || src.includes('bullmq')) return 'INFRASTRUCTURE';
+    if (src.includes('/health') && !src.includes('/health/ready')) return 'GLOBAL';
+    if (src.includes('/auth/login') || src.includes('login')) return 'GLOBAL';
+    if (svc === 'backup') return 'BACKUP_ONLY';
+    if (svc === 'payment') return 'PAYMENT_ONLY';
+    if (svc === 'websocket') return 'WEBSOCKET_ONLY';
+    if (svc === 'frontend') return 'FRONTEND_ONLY';
+    if (svc === 'api' || svc === 'database') return 'BACKEND_ONLY';
+    if (src.includes('/pedidos') || src.includes('/comandas') || src.includes('orders')) return 'SINGLE_ROUTE';
+    if (svc === 'tenant') return 'SINGLE_TENANT';
+    return 'UNKNOWN';
+  }
+
+  // ─── Acknowledge ──────────────────────────────────────────────────────────
+
+  async acknowledgeIncident(
+    id: string,
+    actor: { id?: string; email?: string },
+  ): Promise<{ incident: Incident; alreadyAcknowledged: boolean }> {
+    const incident = await this.findById(id);
+
+    if (incident.acknowledgedAt) {
+      return { incident, alreadyAcknowledged: true };
+    }
+
+    incident.acknowledgedAt = new Date();
+    incident.acknowledgedBy = actor.email ?? actor.id ?? 'unknown';
+    const saved = await this.incidentRepo.save(incident);
+
+    await this.addEventInternal(
+      saved.id,
+      'incident_acknowledged',
+      `Incidente reconhecido por ${actor.email ?? 'super admin'}`,
+      actor,
+    );
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.INCIDENT_ACKNOWLEDGED,
+        entityName: 'Incident',
+        entityId: saved.id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: 'info',
+        source: 'incidents',
+        description: `Incidente reconhecido: ${saved.title}`,
+        newData: { acknowledgedAt: saved.acknowledgedAt, acknowledgedBy: saved.acknowledgedBy },
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for INCIDENT_ACKNOWLEDGED: ${e.message}`);
+    }
+
+    return { incident: saved, alreadyAcknowledged: false };
+  }
+
+  // ─── Create from ClientError ──────────────────────────────────────────────
+
+  async createFromClientError(
+    clientErrorId: string,
+    actor: { id?: string; email?: string },
+  ): Promise<{ incident: Incident; created: boolean }> {
+    if (!this.clientErrorRepo) throw new BadRequestException('ClientErrorRepository not available');
+
+    const err = await this.clientErrorRepo.findOne({ where: { id: clientErrorId } });
+    if (!err) throw new NotFoundException(`ClientError ${clientErrorId} not found`);
+
+    // Check for existing open incident already linked to this error
+    const windowStart = new Date(Date.now() - AUTO_DEDUP_WINDOW_MS);
+    const existing = await this.incidentRepo
+      .createQueryBuilder('i')
+      .where('i.source = :source', { source: 'client_errors' })
+      .andWhere('i.source_id = :sourceId', { sourceId: err.id })
+      .andWhere('i.status NOT IN (:...closed)', { closed: ['closed', 'cancelled'] })
+      .getOne()
+      ?? await this.incidentRepo
+        .createQueryBuilder('i')
+        .where('i.service = :service', { service: 'frontend' })
+        .andWhere('i.source = :source', { source: 'client_errors' })
+        .andWhere('i.created_at >= :window', { window: windowStart })
+        .andWhere('i.status NOT IN (:...closed)', { closed: ['closed', 'cancelled'] })
+        .getOne();
+
+    if (existing) {
+      if (err.tenantId) {
+        await this.addAffectedTenant(existing.id, err.tenantId, undefined, undefined, undefined, actor);
+      }
+      return { incident: existing, created: false };
+    }
+
+    const impactScope = this.resolveImpactScope({ source: err.route ?? err.source ?? '', service: 'frontend', severity: err.severity });
+    const { runbookSlug, recommendedAction } = this.runbooksService.resolveSlugForAutoIncident({ source: err.route ?? err.source ?? '', service: 'frontend' });
+
+    const severity = err.severity === 'critical' ? 'critical' : err.severity === 'error' ? 'high' : 'medium';
+    const title = `Erro frontend: ${err.message.substring(0, 180)}`;
+
+    const incident = this.incidentRepo.create({
+      title: title.substring(0, 255),
+      description: err.stack ? `Stack: ${err.stack.substring(0, 500)}` : null,
+      severity: severity as any,
+      status: 'open',
+      service: 'frontend',
+      source: 'client_errors',
+      sourceId: err.id,
+      detectedAt: new Date(),
+      createdById: actor.id ?? null,
+      createdByEmail: actor.email ?? null,
+      affectedRoutes: err.route ? [err.route] : null,
+      impactScope,
+      runbookSlug: runbookSlug ?? null,
+      recommendedAction: recommendedAction ?? null,
+      metadata: sanitizeAuditData({
+        clientErrorId: err.id,
+        route: err.route,
+        errorType: err.errorType,
+        browser: err.browser,
+        os: err.os,
+        occurrenceCount: err.occurrenceCount,
+      }) as Record<string, unknown>,
+    });
+
+    const saved = await this.incidentRepo.save(incident);
+    await this.addEventInternal(saved.id, 'auto_created', `Convertido do erro de cliente: ${err.message.substring(0, 120)}`, actor);
+
+    if (err.tenantId) {
+      await this.addAffectedTenant(saved.id, err.tenantId, undefined, undefined, undefined, actor);
+    }
+
+    try {
+      await this.auditService.log({
+        action: AuditAction.CLIENT_ERROR_CONVERTED_TO_INCIDENT,
+        entityName: 'Incident',
+        entityId: saved.id,
+        funcionarioEmail: actor.email,
+        actorId: actor.id,
+        severity: 'warning',
+        source: 'client_errors',
+        description: `Erro ${err.id} convertido em incidente ${saved.id}`,
+        newData: { incidentId: saved.id, clientErrorId: err.id, severity: saved.severity },
+      });
+    } catch (e) {
+      this.logger.warn(`Audit log failed for CLIENT_ERROR_CONVERTED_TO_INCIDENT: ${e.message}`);
+    }
+
+    return { incident: saved, created: true };
+  }
+
+  // ─── Add event to open incident by source/sourceId ──────────────────────
+
+  async addEventToOpenIncidentBySource(
+    source: string,
+    sourceId: string,
+    type: string,
+    message: string,
+  ): Promise<void> {
+    try {
+      const existing = await this.incidentRepo
+        .createQueryBuilder('i')
+        .where('i.source = :source', { source })
+        .andWhere('i.source_id = :sourceId', { sourceId })
+        .andWhere('i.status NOT IN (:...closed)', { closed: ['closed', 'cancelled', 'resolved'] })
+        .orderBy('i.created_at', 'DESC')
+        .getOne();
+
+      if (existing) {
+        await this.addEventInternal(existing.id, type, message, {});
+      }
+    } catch (e) {
+      this.logger.warn(`addEventToOpenIncidentBySource failed: ${e?.message}`);
+    }
+  }
+
   // ─── Auto-create from external sources ───────────────────────────────────
 
   async autoCreateOrUpdate(params: {
@@ -447,6 +637,15 @@ export class IncidentsService {
     tenantSlug?: string;
     description?: string;
     metadata?: Record<string, unknown>;
+    // Optional override fields (e.g. from external webhooks)
+    impactScope?: ImpactScope;
+    affectedRoutes?: string[];
+    affectedServices?: string[];
+    firstSeenRelease?: string;
+    activeColor?: string;
+    activeCommit?: string;
+    runbookSlug?: string;
+    recommendedAction?: string;
   }): Promise<void> {
     try {
       const windowStart = new Date(Date.now() - AUTO_DEDUP_WINDOW_MS);
@@ -490,6 +689,15 @@ export class IncidentsService {
         return;
       }
 
+      // Resolve runbook + impactScope for new incident (caller may override)
+      const resolved = this.runbooksService.resolveSlugForAutoIncident({
+        source: params.source,
+        service: params.service,
+      });
+      const finalRunbookSlug = params.runbookSlug ?? resolved.runbookSlug ?? null;
+      const finalRecommendedAction = params.recommendedAction ?? resolved.recommendedAction ?? null;
+      const finalImpactScope = params.impactScope ?? this.resolveImpactScope({ source: params.source, service: params.service, severity: params.severity });
+
       // Create new
       const incident = this.incidentRepo.create({
         title: params.title.substring(0, 255),
@@ -501,6 +709,14 @@ export class IncidentsService {
         sourceId: params.sourceId ?? null,
         detectedAt: new Date(),
         metadata: params.metadata ? (sanitizeAuditData(params.metadata) as Record<string, unknown>) : null,
+        runbookSlug: finalRunbookSlug,
+        recommendedAction: finalRecommendedAction,
+        impactScope: finalImpactScope,
+        affectedRoutes: params.affectedRoutes ?? null,
+        affectedServices: params.affectedServices ?? null,
+        firstSeenRelease: params.firstSeenRelease ?? null,
+        activeColor: params.activeColor ?? null,
+        activeCommit: params.activeCommit ?? null,
       });
 
       const saved = await this.incidentRepo.save(incident);

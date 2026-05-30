@@ -22,6 +22,9 @@ import {
   Link2,
   X,
 } from 'lucide-react';
+import { RunbookPanel } from '@/components/runbooks/RunbookPanel';
+import runbooksService, { RunbookDefinition } from '@/services/runbooksService';
+import superAdminIncidentService from '@/services/superAdminIncidentService';
 
 type View = 'list' | 'detail';
 
@@ -43,6 +46,11 @@ export default function SuperAdminErrosPage() {
 
   const [linkTicketId, setLinkTicketId] = useState('');
   const [linkLoading, setLinkLoading] = useState(false);
+  const [suggestedRunbook, setSuggestedRunbook] = useState<RunbookDefinition | null>(null);
+  const [runbookLoading, setRunbookLoading] = useState(false);
+  const [convertLoading, setConvertLoading] = useState(false);
+  const [convertedIncidentId, setConvertedIncidentId] = useState<string | null>(null);
+  const [convertMessage, setConvertMessage] = useState<string | null>(null);
 
   const loadErrors = useCallback(async () => {
     setLoading(true);
@@ -67,14 +75,46 @@ export default function SuperAdminErrosPage() {
 
   const openDetail = async (id: string) => {
     setLoading(true);
+    setSuggestedRunbook(null);
     try {
       const d = await superAdminClientErrorService.getError(id);
       setDetail(d);
       setView('detail');
+      // Tentar sugerir runbook baseado na rota e severidade do erro
+      if (d.severity === 'critical' || d.severity === 'error') {
+        setRunbookLoading(true);
+        try {
+          const rb = await runbooksService.recommend({
+            source: d.route ?? d.source ?? '',
+            service: 'frontend',
+            severity: d.severity,
+          });
+          setSuggestedRunbook(rb);
+        } catch {
+          // silent
+        } finally {
+          setRunbookLoading(false);
+        }
+      }
     } catch {
       setError('Não foi possível carregar o erro.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleConvertToIncident = async () => {
+    if (!detail) return;
+    setConvertLoading(true);
+    setConvertMessage(null);
+    try {
+      const result = await superAdminIncidentService.createFromClientError(detail.id);
+      setConvertedIncidentId(result.incident.id);
+      setConvertMessage(result.message);
+    } catch (e: any) {
+      setConvertMessage(e?.response?.data?.message || 'Erro ao converter em incidente');
+    } finally {
+      setConvertLoading(false);
     }
   };
 
@@ -317,6 +357,51 @@ export default function SuperAdminErrosPage() {
                   )}
                 </div>
               </div>
+
+              {/* Runbook sugerido */}
+              {(runbookLoading || suggestedRunbook) && (
+                <div className="space-y-2">
+                  {runbookLoading && (
+                    <div className="flex items-center gap-2 text-xs text-gray-400 py-2">
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Buscando runbook...
+                    </div>
+                  )}
+                  {!runbookLoading && suggestedRunbook && (
+                    <RunbookPanel
+                      runbook={suggestedRunbook}
+                      collapsed={true}
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Converter em Incidente */}
+              {(detail.severity === 'critical' || detail.severity === 'error') && (
+                <div className="bg-white dark:bg-gray-800 rounded-xl border border-orange-200 dark:border-orange-800 p-4 space-y-3">
+                  <p className="text-sm font-medium flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4 text-orange-500" /> Converter em Incidente
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    Cria ou vincula um incidente operacional a partir deste erro, com impacto e runbook sugeridos automaticamente.
+                  </p>
+                  {convertMessage && (
+                    <p className={`text-xs ${convertedIncidentId ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                      {convertMessage}
+                      {convertedIncidentId && (
+                        <a href="/super-admin/incidentes" className="ml-1 underline">Ver incidentes →</a>
+                      )}
+                    </p>
+                  )}
+                  <button
+                    onClick={handleConvertToIncident}
+                    disabled={convertLoading || !!convertedIncidentId}
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-40 text-sm"
+                  >
+                    {convertLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <AlertTriangle className="h-4 w-4" />}
+                    {convertedIncidentId ? 'Já convertido' : 'Criar incidente'}
+                  </button>
+                </div>
+              )}
 
               {/* Link to ticket */}
               <div className="bg-white dark:bg-gray-800 rounded-xl border p-4 space-y-3">

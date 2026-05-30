@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual, IsNull } from 'typeorm';
 import { SuperAdminNotification } from './entities/super-admin-notification.entity';
+import { AlertingService } from '../alerting/alerting.service';
 
 export enum SuperAdminAlertType {
   BACKUP_FAILED = 'backup_failed',
@@ -77,6 +78,7 @@ export class SuperAdminAlertService {
   constructor(
     @InjectRepository(SuperAdminNotification)
     private readonly repo: Repository<SuperAdminNotification>,
+    @Optional() private readonly alertingService?: AlertingService,
   ) {}
 
   /**
@@ -131,6 +133,17 @@ export class SuperAdminAlertService {
 
       await this.repo.save(notification);
       this.logger.log(`[SuperAdminAlert] Criado: type=${params.type} severity=${params.severity}`);
+
+      if (params.severity === 'critical' || params.severity === 'warning') {
+        this.alertingService?.send({
+          severity: params.severity,
+          title: params.title.substring(0, 255),
+          message: params.message?.substring(0, 400) ?? params.title.substring(0, 255),
+          source: params.source ?? 'super_admin_alert',
+          actionRoute: actionRoute ?? undefined,
+          tenantId: params.tenantId ?? undefined,
+        }).catch(() => {});
+      }
     } catch (err: any) {
       this.logger.warn(`[SuperAdminAlert] Falha ao criar alerta (non-blocking): ${err.message}`);
     }

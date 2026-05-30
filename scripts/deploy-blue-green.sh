@@ -56,6 +56,28 @@ warn() {
     echo -e "${YELLOW}[AVISO]${NC} $1" | tee -a "${LOG_FILE}"
 }
 
+# URL interna para notificações de eventos operacionais (best-effort)
+INTERNAL_OPS_URL="${INTERNAL_OPERATIONS_URL:-http://localhost:3000/internal/operations}"
+
+# Notificar evento operacional — best-effort, nunca falha o deploy
+notify_internal_deploy() {
+  local event="$1"
+  local run_id="${GITHUB_RUN_ID:-unknown}"
+  local commit="${IMAGE_TAG:-unknown}"
+  local color_before="${ACTIVE_COLOR:-unknown}"
+  local color_after="${INACTIVE_COLOR:-unknown}"
+  local smoke_st="${DEPLOY_SMOKE_STATUS:-unknown}"
+  local secret="${INTERNAL_ALERTS_SECRET:-}"
+  if [[ -z "${secret}" ]]; then return 0; fi
+  local payload
+  payload=$(printf '{"event":"%s","source":"deploy-blue-green.sh","runId":"%s","commit":"%s","branch":"main","activeColorBefore":"%s","activeColorAfter":"%s","smokeStatus":"%s","timestamp":"%s"}' \
+    "${event}" "${run_id}" "${commit}" "${color_before}" "${color_after}" "${smoke_st}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+  curl -sS -m 5 -X POST "${INTERNAL_OPS_URL}/deploy-event" \
+    -H "Content-Type: application/json" \
+    -H "X-Internal-Secret: ${secret}" \
+    -d "${payload}" >/dev/null 2>&1 || true
+}
+
 # Criar diretório de deploy se não existir
 mkdir -p "${DEPLOY_DIR}"
 
@@ -315,6 +337,8 @@ main() {
     log "Image tag: ${IMAGE_TAG}"
     log "=========================================="
 
+    notify_internal_deploy "deploy_started"
+
     # Verificar arquivo .env
     if [[ ! -f "${ENV_FILE}" ]]; then
         error "Arquivo .env não encontrado: ${ENV_FILE}"
@@ -420,12 +444,15 @@ main() {
     log "=== Fase 5: Smoke via Domínio Real ==="
     sleep 5  # Aguardar propagação
 
+    DEPLOY_SMOKE_STATUS="unknown"
     if ! smoke_via_domain; then
+        DEPLOY_SMOKE_STATUS="failed"
+        notify_internal_deploy "deploy_failed"
         error "Smoke via domínio falhou! Iniciando rollback automático..."
-        # Chamar rollback-global.sh
         bash "${HOME}/pub-system/scripts/rollback-global.sh" --force || true
         exit 1
     fi
+    DEPLOY_SMOKE_STATUS="ok"
 
     # 9. Registrar release
     local commit_hash
@@ -440,6 +467,7 @@ main() {
     cleanup_inactive "${ACTIVE_COLOR}"
 
     success "=========================================="
+    notify_internal_deploy "deploy_succeeded"
     success "Deploy Blue-Green CONCLUÍDO com sucesso!"
     success "Nova versão ativa: ${INACTIVE_COLOR} (${IMAGE_TAG})"
     success "Domínio: https://api.pubsystem.com.br"

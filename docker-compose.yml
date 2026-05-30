@@ -26,6 +26,11 @@ services:
       - NODE_OPTIONS=--max-old-space-size=1024
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - NODE_ENV=development
+      - INTERNAL_ALERTS_SECRET=${INTERNAL_ALERTS_SECRET:-dev-gh-secret-zd46}
+      - SENTRY_WEBHOOK_SECRET=${SENTRY_WEBHOOK_SECRET:-dev-sentry-secret-zd46}
+      - UPTIME_WEBHOOK_SECRET=${UPTIME_WEBHOOK_SECRET:-dev-uptime-secret-zd46}
+      - SYNTHETIC_WEBHOOK_SECRET=${SYNTHETIC_WEBHOOK_SECRET:-dev-synth-secret-zd46}
     env_file:
       - ./.env
     command: npm run start:dev
@@ -59,7 +64,7 @@ services:
 
   # --- Serviço do Banco de Dados PostgreSQL ---
   db:
-    image: postgres:17-alpine
+    image: postgres:15-alpine
     container_name: pub_system_db
     ports:
       - "5432:5432"

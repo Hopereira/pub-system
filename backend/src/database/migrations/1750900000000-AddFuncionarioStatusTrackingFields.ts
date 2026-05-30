@@ -15,25 +15,30 @@ export class AddFuncionarioStatusTrackingFields1750900000000 implements Migratio
     // Adicionar valores ao enum funcionario_status_enum se não existirem
     // PostgreSQL não suporta IF NOT EXISTS em ALTER TYPE ADD VALUE
     // Então verificamos primeiro
-    const enumValues = await queryRunner.query(`
-      SELECT e.enumlabel
-      FROM pg_type t
-      JOIN pg_enum e ON t.oid = e.enumtypid
-      WHERE t.typname = 'funcionario_status_enum'
+    // Detecta o nome real do enum (singular ou plural, dependendo de como o schema foi criado)
+    const enumNameRows = await queryRunner.query(`
+      SELECT typname FROM pg_type
+      WHERE typname IN ('funcionario_status_enum', 'funcionarios_status_enum')
+        AND typtype = 'e'
+      LIMIT 1
     `);
 
-    const existingValues = enumValues.map((v: any) => v.enumlabel);
+    const enumName: string | null = enumNameRows[0]?.typname ?? null;
 
-    if (!existingValues.includes('PENDENTE')) {
-      await queryRunner.query(`
-        ALTER TYPE funcionario_status_enum ADD VALUE IF NOT EXISTS 'PENDENTE'
+    if (enumName) {
+      const enumValues = await queryRunner.query(`
+        SELECT e.enumlabel FROM pg_type t
+        JOIN pg_enum e ON t.oid = e.enumtypid
+        WHERE t.typname = '${enumName}'
       `);
-    }
+      const existingValues = enumValues.map((v: any) => v.enumlabel);
 
-    if (!existingValues.includes('FERIAS')) {
-      await queryRunner.query(`
-        ALTER TYPE funcionario_status_enum ADD VALUE IF NOT EXISTS 'FERIAS'
-      `);
+      if (!existingValues.includes('PENDENTE')) {
+        await queryRunner.query(`ALTER TYPE ${enumName} ADD VALUE IF NOT EXISTS 'PENDENTE'`);
+      }
+      if (!existingValues.includes('FERIAS')) {
+        await queryRunner.query(`ALTER TYPE ${enumName} ADD VALUE IF NOT EXISTS 'FERIAS'`);
+      }
     }
 
     // Verificar se colunas existem antes de adicionar

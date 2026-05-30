@@ -12,6 +12,10 @@ import { IncidentAffectedTenant } from './incident-affected-tenant.entity';
 
 export type IncidentStatus = 'open' | 'investigating' | 'identified' | 'monitoring' | 'resolved' | 'closed' | 'cancelled';
 export type IncidentSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
+export type ImpactScope =
+  | 'GLOBAL' | 'MULTI_TENANT' | 'SINGLE_TENANT' | 'SINGLE_FEATURE' | 'SINGLE_ROUTE'
+  | 'INFRASTRUCTURE' | 'FRONTEND_ONLY' | 'BACKEND_ONLY' | 'DEPLOY_RELATED'
+  | 'BACKUP_ONLY' | 'PAYMENT_ONLY' | 'WEBSOCKET_ONLY' | 'UNKNOWN';
 export type IncidentService =
   | 'api' | 'database' | 'frontend' | 'websocket' | 'email' | 'backup'
   | 'payment' | 'storage' | 'cloudflare' | 'vercel' | 'support' | 'security' | 'tenant' | 'unknown';
@@ -44,7 +48,7 @@ export class Incident {
   @Column({ type: 'varchar', length: 50, nullable: true })
   source: string | null;
 
-  @Column({ type: 'uuid', nullable: true, name: 'source_id' })
+  @Column({ type: 'varchar', length: 255, nullable: true, name: 'source_id' })
   sourceId: string | null;
 
   @Column({ type: 'timestamp', nullable: true, name: 'started_at' })
@@ -97,6 +101,36 @@ export class Incident {
 
   @Column({ name: 'published_by_email', type: 'varchar', length: 255, nullable: true })
   publishedByEmail: string | null;
+
+  @Column({ name: 'runbook_slug', type: 'varchar', length: 128, nullable: true })
+  runbookSlug: string | null;
+
+  @Column({ name: 'recommended_action', type: 'text', nullable: true })
+  recommendedAction: string | null;
+
+  @Column({ name: 'impact_scope', type: 'varchar', length: 50, nullable: true })
+  impactScope: ImpactScope | null;
+
+  @Column({ name: 'affected_routes', type: 'jsonb', nullable: true })
+  affectedRoutes: string[] | null;
+
+  @Column({ name: 'affected_services', type: 'jsonb', nullable: true })
+  affectedServices: string[] | null;
+
+  @Column({ name: 'first_seen_release', type: 'varchar', length: 128, nullable: true })
+  firstSeenRelease: string | null;
+
+  @Column({ name: 'active_color', type: 'varchar', length: 32, nullable: true })
+  activeColor: string | null;
+
+  @Column({ name: 'active_commit', type: 'varchar', length: 64, nullable: true })
+  activeCommit: string | null;
+
+  @Column({ name: 'acknowledged_at', type: 'timestamptz', nullable: true })
+  acknowledgedAt: Date | null;
+
+  @Column({ name: 'acknowledged_by', type: 'varchar', length: 255, nullable: true })
+  acknowledgedBy: string | null;
 
   @OneToMany(() => IncidentEvent, (e) => e.incident, { cascade: ['insert'] })
   events: IncidentEvent[];

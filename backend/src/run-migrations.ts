@@ -20,7 +20,7 @@ async function runMigrations() {
     await dataSource.initialize();
     
     console.log('🔄 Executando migrations...');
-    const migrations = await dataSource.runMigrations({ transaction: 'all' });
+    const migrations = await dataSource.runMigrations({ transaction: 'each' });
     
     if (migrations.length === 0) {
       console.log('ℹ️  Nenhuma migration pendente');

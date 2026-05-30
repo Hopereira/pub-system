@@ -61,14 +61,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const errorMessage = exception instanceof Error ? exception.message : String(exception);
       const errorStack = exception instanceof Error ? exception.stack : undefined;
       const errorName = exception instanceof Error ? exception.name : 'Unknown';
-      
-      this.logger.error(
-        `💥 EXCEÇÃO NÃO CAPTURADA: ${request.method} ${request.url} | ${errorName}: ${errorMessage}`,
-        errorStack,
-      );
-      
-      if (exception instanceof Error) {
-        message = 'Algo não saiu como esperado. Tente novamente em instantes.';
+      const errorType = (exception as any)?.type;
+
+      // Erro nativo do body-parser do Express (PayloadTooLargeError)
+      if (errorType === 'entity.too.large' || (exception as any)?.status === 413) {
+        status = 413;
+        message = 'Payload excede o limite permitido';
+      } else {
+        this.logger.error(
+          `💥 EXCEÇÃO NÃO CAPTURADA: ${request.method} ${request.url} | ${errorName}: ${errorMessage}`,
+          errorStack,
+        );
+
+        if (exception instanceof Error) {
+          message = 'Algo não saiu como esperado. Tente novamente em instantes.';
+        }
       }
     }
 

@@ -7,6 +7,10 @@ export type IncidentSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 export type IncidentService =
   | 'api' | 'database' | 'frontend' | 'websocket' | 'email' | 'backup'
   | 'payment' | 'storage' | 'cloudflare' | 'vercel' | 'support' | 'security' | 'tenant' | 'unknown';
+export type ImpactScope =
+  | 'GLOBAL' | 'MULTI_TENANT' | 'SINGLE_TENANT' | 'SINGLE_FEATURE' | 'SINGLE_ROUTE'
+  | 'INFRASTRUCTURE' | 'FRONTEND_ONLY' | 'BACKEND_ONLY' | 'DEPLOY_RELATED'
+  | 'BACKUP_ONLY' | 'PAYMENT_ONLY' | 'WEBSOCKET_ONLY' | 'UNKNOWN';
 
 export interface IncidentEvent {
   id: string;
@@ -48,6 +52,16 @@ export interface IncidentItem {
   assignedToId: string | null;
   assignedToEmail: string | null;
   metadata: Record<string, unknown> | null;
+  runbookSlug: string | null;
+  recommendedAction: string | null;
+  impactScope: ImpactScope | null;
+  affectedRoutes: string[] | null;
+  affectedServices: string[] | null;
+  firstSeenRelease: string | null;
+  activeColor: string | null;
+  activeCommit: string | null;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
   events?: IncidentEvent[];
   affectedTenants?: IncidentAffectedTenant[];
   createdAt: string;
@@ -68,9 +82,24 @@ export interface IncidentFilters {
   tenantId?: string;
   dateFrom?: string;
   dateTo?: string;
+  impactScope?: ImpactScope;
+  acknowledged?: boolean;
+  source?: string;
   search?: string;
   page?: number;
   limit?: number;
+}
+
+export interface AcknowledgeResult {
+  incident: IncidentItem;
+  alreadyAcknowledged: boolean;
+  message: string;
+}
+
+export interface ConvertFromErrorResult {
+  incident: IncidentItem;
+  created: boolean;
+  message: string;
 }
 
 export interface ServiceHealth {
@@ -156,6 +185,22 @@ export const INCIDENT_SERVICE_LABELS: Record<IncidentService, string> = {
   unknown:    'Desconhecido',
 };
 
+export const IMPACT_SCOPE_CONFIG: Record<ImpactScope, { label: string; className: string }> = {
+  GLOBAL:          { label: 'Global',          className: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200' },
+  MULTI_TENANT:    { label: 'Multi-Tenant',    className: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200' },
+  SINGLE_TENANT:   { label: 'Tenant único',    className: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200' },
+  SINGLE_FEATURE:  { label: 'Funcionalidade',  className: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200' },
+  SINGLE_ROUTE:    { label: 'Rota isolada',    className: 'bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-200' },
+  INFRASTRUCTURE:  { label: 'Infraestrutura',  className: 'bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300' },
+  FRONTEND_ONLY:   { label: 'Frontend',        className: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200' },
+  BACKEND_ONLY:    { label: 'Backend',         className: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200' },
+  DEPLOY_RELATED:  { label: 'Deploy',          className: 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200' },
+  BACKUP_ONLY:     { label: 'Backup',          className: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300' },
+  PAYMENT_ONLY:    { label: 'Pagamentos',      className: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' },
+  WEBSOCKET_ONLY:  { label: 'WebSocket',       className: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900 dark:text-cyan-200' },
+  UNKNOWN:         { label: 'Desconhecido',    className: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400' },
+};
+
 export const PLATFORM_HEALTH_STATUS_CONFIG: Record<PlatformHealth['overallStatus'], { label: string; className: string }> = {
   ok:       { label: 'Operacional',  className: 'text-green-600 dark:text-green-400' },
   degraded: { label: 'Degradado',    className: 'text-yellow-600 dark:text-yellow-400' },
@@ -173,6 +218,9 @@ function buildQuery(filters: IncidentFilters): string {
   if (filters.tenantId) params.set('tenantId', filters.tenantId);
   if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
   if (filters.dateTo) params.set('dateTo', filters.dateTo);
+  if (filters.impactScope) params.set('impactScope', filters.impactScope);
+  if (filters.acknowledged !== undefined) params.set('acknowledged', String(filters.acknowledged));
+  if (filters.source) params.set('source', filters.source);
   if (filters.search) params.set('search', filters.search);
   if (filters.page) params.set('page', String(filters.page));
   if (filters.limit) params.set('limit', String(filters.limit));
@@ -238,6 +286,16 @@ const superAdminIncidentService = {
 
   publishIncident: async (id: string, data: PublishIncidentData): Promise<IncidentItem> => {
     const res = await api.patch(`/super-admin/incidents/${id}/publish`, data);
+    return res.data;
+  },
+
+  acknowledgeIncident: async (id: string): Promise<AcknowledgeResult> => {
+    const res = await api.post(`/super-admin/incidents/${id}/acknowledge`);
+    return res.data;
+  },
+
+  createFromClientError: async (clientErrorId: string): Promise<ConvertFromErrorResult> => {
+    const res = await api.post(`/super-admin/incidents/from-client-error/${clientErrorId}`);
     return res.data;
   },
 };

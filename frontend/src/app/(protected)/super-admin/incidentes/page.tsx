@@ -5,11 +5,18 @@ import {
   AlertTriangle, CheckCircle, XCircle, Clock, RefreshCw, Plus, ChevronDown, ChevronUp,
   Activity, Shield, Database, Zap, Mail, HardDrive, CreditCard, Cloud, Server,
   Wifi, Lock, Users, HelpCircle, Filter, Search, X, Eye, Globe, EyeOff,
+  Cpu, GitBranch, MonitorCheck, BookOpen,
 } from 'lucide-react';
 import { formatDateTimeBR } from '@/lib/date-br';
+import { RunbookPanel } from '@/components/runbooks/RunbookPanel';
+import runbooksService, { RunbookDefinition } from '@/services/runbooksService';
+import operationsService, {
+  DeployStatus, InfraStatus, SmokeStatus, HealthStatus,
+} from '@/services/operationsService';
 import superAdminIncidentService, {
-  IncidentItem, IncidentFilters, PlatformHealth, IncidentStatus, IncidentSeverity, IncidentService,
+  IncidentItem, IncidentFilters, PlatformHealth, IncidentStatus, IncidentSeverity, IncidentService, ImpactScope,
   INCIDENT_STATUS_CONFIG, INCIDENT_SEVERITY_CONFIG, INCIDENT_SERVICE_LABELS, PLATFORM_HEALTH_STATUS_CONFIG,
+  IMPACT_SCOPE_CONFIG,
   CreateIncidentData, PublicIncidentStatus,
 } from '@/services/superAdminIncidentService';
 
@@ -21,6 +28,27 @@ const SERVICE_OPTIONS: IncidentService[] = [
   'api', 'database', 'frontend', 'websocket', 'email', 'backup',
   'payment', 'storage', 'cloudflare', 'vercel', 'support', 'security', 'tenant', 'unknown',
 ];
+const IMPACT_SCOPE_OPTIONS = Object.keys(IMPACT_SCOPE_CONFIG) as ImpactScope[];
+
+const SOURCE_OPTIONS: { value: string; label: string }[] = [
+  { value: 'github-actions',   label: 'GitHub Actions' },
+  { value: 'sentry',           label: 'Sentry' },
+  { value: 'uptime-monitor',   label: 'Uptime Monitor' },
+  { value: 'synthetic-monitor',label: 'Synthetic Monitor' },
+  { value: 'client_errors',    label: 'Erro de cliente' },
+  { value: 'backup',           label: 'Backup' },
+  { value: 'deploy',           label: 'Deploy' },
+];
+
+const SOURCE_BADGE_CONFIG: Record<string, { label: string; className: string }> = {
+  'github-actions':    { label: 'GitHub Actions',   className: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300' },
+  'sentry':            { label: 'Sentry',           className: 'bg-violet-100 text-violet-800 dark:bg-violet-900 dark:text-violet-200' },
+  'uptime-monitor':    { label: 'Uptime Monitor',   className: 'bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-200' },
+  'synthetic-monitor': { label: 'Synthetic',        className: 'bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200' },
+  'client_errors':     { label: 'Erro cliente',     className: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200' },
+  'backup':            { label: 'Backup',           className: 'bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-300' },
+  'deploy':            { label: 'Deploy',           className: 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200' },
+};
 
 const SERVICE_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
   api: Server, database: Database, frontend: Activity, websocket: Wifi,
@@ -46,9 +74,25 @@ function SeverityBadge({ severity }: { severity: IncidentSeverity }) {
   return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${cfg.className}`}>{cfg.label}</span>;
 }
 
+function ImpactScopeBadge({ scope }: { scope: ImpactScope }) {
+  const cfg = IMPACT_SCOPE_CONFIG[scope];
+  return <span className={`px-2 py-0.5 rounded text-xs font-medium ${cfg.className}`}>{cfg.label}</span>;
+}
+
+function SourceBadge({ source }: { source: string }) {
+  const cfg = SOURCE_BADGE_CONFIG[source];
+  if (!cfg) return null;
+  return <span className={`px-2 py-0.5 rounded text-xs font-medium ${cfg.className}`}>{cfg.label}</span>;
+}
+
 function HealthStatusDot({ status }: { status: 'ok' | 'degraded' | 'down' | 'unknown' }) {
   const colors = { ok: 'bg-green-500', degraded: 'bg-yellow-400', down: 'bg-red-500', unknown: 'bg-gray-400' };
   return <span className={`inline-block w-2.5 h-2.5 rounded-full ${colors[status]}`} />;
+}
+
+function OpsStatusDot({ status }: { status: HealthStatus }) {
+  const colors: Record<HealthStatus, string> = { ok: 'bg-green-500', degraded: 'bg-yellow-400', down: 'bg-red-500', unknown: 'bg-gray-400' };
+  return <span className={`inline-block w-2 h-2 rounded-full shrink-0 ${colors[status]}`} />;
 }
 
 function formatDate(iso: string) {
@@ -70,6 +114,8 @@ export default function IncidentesPage() {
 
   const [selected, setSelected] = useState<IncidentItem | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [selectedRunbook, setSelectedRunbook] = useState<RunbookDefinition | null>(null);
+  const [runbookLoading, setRunbookLoading] = useState(false);
 
   const [showCreate, setShowCreate] = useState(false);
   const [createForm, setCreateForm] = useState<Partial<CreateIncidentData>>({});
@@ -82,10 +128,55 @@ export default function IncidentesPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionReason, setActionReason] = useState('');
   const [showReasonModal, setShowReasonModal] = useState<{ type: 'resolve' | 'close'; incidentId: string } | null>(null);
+  const [ackLoading, setAckLoading] = useState(false);
+  const [ackMessage, setAckMessage] = useState<string | null>(null);
+
+  const [deployStatus, setDeployStatus] = useState<DeployStatus | null>(null);
+  const [deployLoading, setDeployLoading] = useState(false);
+  const [infraStatus, setInfraStatus] = useState<InfraStatus | null>(null);
+  const [infraLoading, setInfraLoading] = useState(false);
+  const [smokeStatus, setSmokeStatus] = useState<SmokeStatus | null>(null);
+  const [smokeLoading, setSmokeLoading] = useState(false);
 
   const [publishForm, setPublishForm] = useState<{ publicTitle: string; publicMessage: string; publicStatus: PublicIncidentStatus | '' }>({ publicTitle: '', publicMessage: '', publicStatus: '' });
   const [publishLoading, setPublishLoading] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+
+  const loadDeployStatus = useCallback(async () => {
+    try {
+      setDeployLoading(true);
+      const d = await operationsService.getDeployStatus();
+      setDeployStatus(d);
+    } catch {
+      // silent — painel não pode quebrar por falha neste card
+    } finally {
+      setDeployLoading(false);
+    }
+  }, []);
+
+  const loadInfraStatus = useCallback(async () => {
+    try {
+      setInfraLoading(true);
+      const d = await operationsService.getInfraStatus();
+      setInfraStatus(d);
+    } catch {
+      // silent
+    } finally {
+      setInfraLoading(false);
+    }
+  }, []);
+
+  const loadSmokeStatus = useCallback(async () => {
+    try {
+      setSmokeLoading(true);
+      const d = await operationsService.getSmokeStatus();
+      setSmokeStatus(d);
+    } catch {
+      // silent
+    } finally {
+      setSmokeLoading(false);
+    }
+  }, []);
 
   const loadHealth = useCallback(async () => {
     try {
@@ -114,13 +205,26 @@ export default function IncidentesPage() {
   }, [filters, search]);
 
   useEffect(() => { loadHealth(); }, [loadHealth]);
+  useEffect(() => { loadDeployStatus(); loadInfraStatus(); loadSmokeStatus(); }, [loadDeployStatus, loadInfraStatus, loadSmokeStatus]);
   useEffect(() => { loadIncidents(1, filters); }, []);
 
   const openDetail = async (id: string) => {
     setDetailLoading(true);
+    setSelectedRunbook(null);
     try {
       const inc = await superAdminIncidentService.getIncident(id);
       setSelected(inc);
+      if (inc.runbookSlug) {
+        setRunbookLoading(true);
+        try {
+          const rb = await runbooksService.getRunbook(inc.runbookSlug);
+          setSelectedRunbook(rb);
+        } catch {
+          // silent — painel de runbook não pode quebrar o modal
+        } finally {
+          setRunbookLoading(false);
+        }
+      }
     } catch {
       // silent
     } finally {
@@ -206,6 +310,22 @@ export default function IncidentesPage() {
     }
   };
 
+  const handleAcknowledge = async () => {
+    if (!selected) return;
+    setAckLoading(true);
+    setAckMessage(null);
+    try {
+      const result = await superAdminIncidentService.acknowledgeIncident(selected.id);
+      setSelected(result.incident);
+      setAckMessage(result.message);
+      await loadIncidents(page);
+    } catch (e: any) {
+      setAckMessage(e?.response?.data?.message || 'Erro ao reconhecer incidente');
+    } finally {
+      setAckLoading(false);
+    }
+  };
+
   const healthCfg = health ? PLATFORM_HEALTH_STATUS_CONFIG[health.overallStatus] : null;
 
   return (
@@ -221,7 +341,7 @@ export default function IncidentesPage() {
         </div>
         <div className="flex gap-2">
           <button
-            onClick={() => { loadHealth(); loadIncidents(page); }}
+            onClick={() => { loadHealth(); loadDeployStatus(); loadInfraStatus(); loadSmokeStatus(); loadIncidents(page); }}
             className="flex items-center gap-1 px-3 py-2 border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 text-sm"
           >
             <RefreshCw className="h-4 w-4" /> Atualizar
@@ -281,6 +401,124 @@ export default function IncidentesPage() {
         )}
       </div>
 
+      {/* ── Operations Overview ─────────────────────────────────────── */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+        {/* Card Deploy Ativo */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-gray-800 dark:text-white flex items-center gap-1.5">
+              <GitBranch className="h-4 w-4 text-blue-500" /> Deploy Ativo
+            </h2>
+            {deployLoading && <RefreshCw className="h-3.5 w-3.5 animate-spin text-gray-400" />}
+          </div>
+          {!deployStatus ? (
+            <p className="text-xs text-gray-400">Não foi possível carregar este status agora.</p>
+          ) : (
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center gap-2">
+                <OpsStatusDot status={deployStatus.status} />
+                <span className="font-medium capitalize">{deployStatus.status === 'ok' ? 'Operacional' : deployStatus.status === 'unknown' ? 'Desconhecido' : deployStatus.status}</span>
+              </div>
+              {deployStatus.activeColor && (
+                <div className="flex gap-2 flex-wrap">
+                  <span className={`px-2 py-0.5 rounded-full font-medium ${ deployStatus.activeColor === 'green' ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' }`}>
+                    {deployStatus.activeColor.toUpperCase()} :{deployStatus.activePort}
+                  </span>
+                  {deployStatus.rollbackAvailable && (
+                    <span className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-500">rollback disponível</span>
+                  )}
+                </div>
+              )}
+              {deployStatus.activeCommit && (
+                <p className="text-gray-500">Commit: <span className="font-mono text-gray-700 dark:text-gray-300">{deployStatus.activeCommit.slice(0, 10)}</span></p>
+              )}
+              {deployStatus.deployedAt && (
+                <p className="text-gray-500">Deploy: {formatDateTimeBR(deployStatus.deployedAt)}</p>
+              )}
+              {deployStatus.lastRollbackAt && (
+                <p className="text-orange-500">Último rollback: {formatDateTimeBR(deployStatus.lastRollbackAt)}</p>
+              )}
+              {deployStatus.message && (
+                <p className="text-gray-400 italic">{deployStatus.message}</p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Card Infraestrutura */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-gray-800 dark:text-white flex items-center gap-1.5">
+              <Cpu className="h-4 w-4 text-purple-500" /> Infraestrutura
+            </h2>
+            {infraLoading && <RefreshCw className="h-3.5 w-3.5 animate-spin text-gray-400" />}
+          </div>
+          {!infraStatus ? (
+            <p className="text-xs text-gray-400">Não foi possível carregar este status agora.</p>
+          ) : (
+            <div className="space-y-1.5 text-xs">
+              {([
+                { label: 'Redis', value: infraStatus.redis.status, sub: infraStatus.redis.latencyMs != null ? `${infraStatus.redis.latencyMs}ms` : infraStatus.redis.mode },
+                { label: 'BullMQ', value: infraStatus.bullmq.status, sub: infraStatus.bullmq.mode },
+                { label: 'Banco', value: infraStatus.database.status, sub: infraStatus.database.latencyMs != null ? `${infraStatus.database.latencyMs}ms` : undefined },
+                { label: 'Disco', value: infraStatus.disk.status, sub: infraStatus.disk.usedPercent != null ? `${infraStatus.disk.usedPercent}% usado` : 'n/d' },
+              ] as Array<{ label: string; value: HealthStatus; sub?: string }>).map((row) => (
+                <div key={row.label} className="flex items-center justify-between">
+                  <span className="text-gray-500">{row.label}</span>
+                  <div className="flex items-center gap-1.5">
+                    {row.sub && <span className="text-gray-400">{row.sub}</span>}
+                    <OpsStatusDot status={row.value} />
+                    <span className={`font-medium ${ row.value === 'ok' ? 'text-green-600' : row.value === 'degraded' ? 'text-yellow-600' : row.value === 'down' ? 'text-red-600' : 'text-gray-400' }`}>
+                      {row.value}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Card Smoke */}
+        <div className="bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-gray-800 dark:text-white flex items-center gap-1.5">
+              <MonitorCheck className="h-4 w-4 text-green-500" /> Smoke Check
+            </h2>
+            <button
+              onClick={loadSmokeStatus}
+              disabled={smokeLoading}
+              className="flex items-center gap-1 px-2 py-1 text-xs border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${smokeLoading ? 'animate-spin' : ''}`} />
+              Verificar
+            </button>
+          </div>
+          {!smokeStatus ? (
+            <p className="text-xs text-gray-400">Não foi possível carregar este status agora.</p>
+          ) : (
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center gap-2">
+                <OpsStatusDot status={smokeStatus.status} />
+                <span className="font-medium capitalize">{smokeStatus.status === 'ok' ? 'Passou' : smokeStatus.status === 'down' ? 'Falhou' : smokeStatus.status === 'degraded' ? 'Degradado' : 'Desconhecido'}</span>
+              </div>
+              {smokeStatus.checks.map((chk) => (
+                <div key={chk.name} className="flex items-center justify-between">
+                  <span className="text-gray-500 font-mono">/health{chk.name === 'ready' ? '/ready' : ''}</span>
+                  <div className="flex items-center gap-1.5">
+                    {chk.latencyMs != null && <span className="text-gray-400">{chk.latencyMs}ms</span>}
+                    {chk.httpStatus != null && <span className="text-gray-400">{chk.httpStatus}</span>}
+                    <OpsStatusDot status={chk.status} />
+                  </div>
+                </div>
+              ))}
+              <p className="text-gray-400">Verificado: {formatDateTimeBR(smokeStatus.checkedAt)}</p>
+            </div>
+          )}
+        </div>
+
+      </div>
+
       {/* Filters */}
       <div className="bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700 p-4">
         <div className="flex flex-wrap gap-2 items-center">
@@ -318,6 +556,35 @@ export default function IncidentesPage() {
           >
             <option value="">Serviço</option>
             {SERVICE_OPTIONS.map((s) => <option key={s} value={s}>{INCIDENT_SERVICE_LABELS[s]}</option>)}
+          </select>
+          <select
+            value={filters.impactScope ?? ''}
+            onChange={(e) => { const f = { ...filters, impactScope: (e.target.value as ImpactScope) || undefined }; setFilters(f); loadIncidents(1, f); }}
+            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+          >
+            <option value="">Impacto</option>
+            {IMPACT_SCOPE_OPTIONS.map((s) => <option key={s} value={s}>{IMPACT_SCOPE_CONFIG[s].label}</option>)}
+          </select>
+          <select
+            value={filters.acknowledged === true ? 'yes' : filters.acknowledged === false ? 'no' : ''}
+            onChange={(e) => {
+              const val = e.target.value;
+              const f = { ...filters, acknowledged: val === 'yes' ? true : val === 'no' ? false : undefined };
+              setFilters(f); loadIncidents(1, f);
+            }}
+            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+          >
+            <option value="">ACK</option>
+            <option value="yes">Reconhecido</option>
+            <option value="no">Não reconhecido</option>
+          </select>
+          <select
+            value={filters.source ?? ''}
+            onChange={(e) => { const f = { ...filters, source: e.target.value || undefined }; setFilters(f); loadIncidents(1, f); }}
+            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+          >
+            <option value="">Origem</option>
+            {SOURCE_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
           <button
             onClick={() => { setFilters({ limit: 20 }); setSearch(''); loadIncidents(1, { limit: 20 }); }}
@@ -360,6 +627,13 @@ export default function IncidentesPage() {
                         <span className="font-medium text-sm text-gray-900 dark:text-white truncate">{inc.title}</span>
                         <StatusBadge status={inc.status} />
                         <SeverityBadge severity={inc.severity} />
+                        {inc.impactScope && <ImpactScopeBadge scope={inc.impactScope} />}
+                        {inc.source && SOURCE_BADGE_CONFIG[inc.source] && <SourceBadge source={inc.source} />}
+                        {inc.acknowledgedAt && (
+                          <span className="px-2 py-0.5 rounded text-xs font-medium bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200 flex items-center gap-0.5">
+                            <CheckCircle className="h-3 w-3" /> ACK
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
                         <span>{INCIDENT_SERVICE_LABELS[inc.service]}</span>
@@ -407,6 +681,8 @@ export default function IncidentesPage() {
                 <div className="flex flex-wrap items-center gap-2 mb-1">
                   <StatusBadge status={selected.status} />
                   <SeverityBadge severity={selected.severity} />
+                  {selected.impactScope && <ImpactScopeBadge scope={selected.impactScope} />}
+                  {selected.source && SOURCE_BADGE_CONFIG[selected.source] && <SourceBadge source={selected.source} />}
                   <span className="text-xs text-gray-500 flex items-center gap-1">
                     <ServiceIcon service={selected.service} className="h-3.5 w-3.5" />
                     {INCIDENT_SERVICE_LABELS[selected.service]}
@@ -428,6 +704,41 @@ export default function IncidentesPage() {
               {selected.createdByEmail && <div><p className="font-medium text-gray-400 mb-0.5">Criado por</p><p>{selected.createdByEmail}</p></div>}
               {selected.assignedToEmail && <div><p className="font-medium text-gray-400 mb-0.5">Atribuído a</p><p>{selected.assignedToEmail}</p></div>}
               {selected.source && <div><p className="font-medium text-gray-400 mb-0.5">Origem</p><p>{selected.source}</p></div>}
+              {selected.affectedRoutes && selected.affectedRoutes.length > 0 && (
+                <div><p className="font-medium text-gray-400 mb-0.5">Rotas afetadas</p><p>{selected.affectedRoutes.join(', ')}</p></div>
+              )}
+              {selected.activeColor && <div><p className="font-medium text-gray-400 mb-0.5">Cor ativa</p><p className="uppercase">{selected.activeColor}</p></div>}
+              {selected.activeCommit && <div><p className="font-medium text-gray-400 mb-0.5">Commit ativo</p><p className="font-mono truncate">{selected.activeCommit}</p></div>}
+              {selected.firstSeenRelease && <div><p className="font-medium text-gray-400 mb-0.5">Release inicial</p><p>{selected.firstSeenRelease}</p></div>}
+            </div>
+
+            {/* ACK */}
+            <div className="p-5 border-b dark:border-gray-700">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1 flex items-center gap-1">
+                    <CheckCircle className="h-3.5 w-3.5 text-teal-500" /> Reconhecimento (ACK)
+                  </p>
+                  {selected.acknowledgedAt ? (
+                    <p className="text-xs text-teal-700 dark:text-teal-300">
+                      Reconhecido por <strong>{selected.acknowledgedBy}</strong> em {formatDate(selected.acknowledgedAt)}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-gray-400">Ainda não reconhecido — ninguém confirmou estar tratando este incidente.</p>
+                  )}
+                  {ackMessage && <p className="text-xs mt-1 text-blue-600 dark:text-blue-400">{ackMessage}</p>}
+                </div>
+                {!selected.acknowledgedAt && (
+                  <button
+                    onClick={handleAcknowledge}
+                    disabled={ackLoading}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium"
+                  >
+                    {ackLoading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />}
+                    Reconhecer incidente
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Affected tenants */}
@@ -464,6 +775,33 @@ export default function IncidentesPage() {
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* Runbook */}
+            {(runbookLoading || selectedRunbook || selected.recommendedAction) && (
+              <div className="p-5 border-b dark:border-gray-700">
+                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-1">
+                  <BookOpen className="h-3.5 w-3.5 text-orange-500" /> Runbook / Ação Recomendada
+                </p>
+                {runbookLoading && (
+                  <div className="flex items-center gap-2 text-xs text-gray-400">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Carregando runbook...
+                  </div>
+                )}
+                {!runbookLoading && selectedRunbook && (
+                  <RunbookPanel
+                    runbook={selectedRunbook}
+                    recommendedAction={selected.recommendedAction}
+                    collapsed={false}
+                  />
+                )}
+                {!runbookLoading && !selectedRunbook && selected.recommendedAction && (
+                  <div className="flex items-start gap-2 p-3 bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-800 rounded-lg">
+                    <AlertTriangle className="h-4 w-4 text-orange-500 shrink-0 mt-0.5" />
+                    <p className="text-sm text-orange-800 dark:text-orange-200">{selected.recommendedAction}</p>
+                  </div>
+                )}
               </div>
             )}
 

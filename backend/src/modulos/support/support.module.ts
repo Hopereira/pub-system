@@ -16,12 +16,14 @@ import { ClientErrorsModule } from '../client-errors/client-errors.module';
 import { TenantTimelineModule } from '../tenant-timeline/tenant-timeline.module';
 import { IncidentsModule } from '../incidents/incidents.module';
 import { StorageModule } from '../../shared/storage/storage.module';
+import { AlertingModule } from '../alerting/alerting.module';
 @Module({
   imports: [
     TypeOrmModule.forFeature([SupportTicket, SupportTicketComment, SupportTicketEvent, SuperAdminNotification, SupportAttachment, TenantSupportNotification]),
     ClientErrorsModule,
     TenantTimelineModule,
     StorageModule,
+    AlertingModule,
     forwardRef(() => IncidentsModule),
   ],
   controllers: [SupportController, SuperAdminSupportController, SuperAdminNotificationsController],

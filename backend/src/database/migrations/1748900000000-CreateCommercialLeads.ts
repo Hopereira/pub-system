@@ -5,15 +5,19 @@ export class CreateCommercialLeads1748900000000 implements MigrationInterface {
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TYPE "public"."commercial_lead_status_enum" AS ENUM(
-        'new', 'contacted', 'qualified', 'trial_started', 'converted', 'lost', 'invalid'
-      )
+      DO $$ BEGIN
+        CREATE TYPE "public"."commercial_lead_status_enum" AS ENUM(
+          'new', 'contacted', 'qualified', 'trial_started', 'converted', 'lost', 'invalid'
+        );
+      EXCEPTION WHEN duplicate_object THEN null; END $$
     `);
 
     await queryRunner.query(`
-      CREATE TYPE "public"."commercial_lead_plan_interest_enum" AS ENUM(
-        'FREE', 'BASIC', 'PRO', 'ENTERPRISE'
-      )
+      DO $$ BEGIN
+        CREATE TYPE "public"."commercial_lead_plan_interest_enum" AS ENUM(
+          'FREE', 'BASIC', 'PRO', 'ENTERPRISE'
+        );
+      EXCEPTION WHEN duplicate_object THEN null; END $$
     `);
 
     await queryRunner.query(`
