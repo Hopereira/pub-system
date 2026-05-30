@@ -391,6 +391,8 @@ main() {
         -v "${HOME}/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro" \
         -v "${HOME}/pub-system/backups:/backups" \
         -e BACKUP_DIR=/backups \
+        -v "${DEPLOY_DIR}:/app/deploy:ro" \
+        -e OPERATIONS_DEPLOY_DIR=/app/deploy \
         --network pub-network \
         --restart unless-stopped \
         "pub-backend:${IMAGE_TAG}"
