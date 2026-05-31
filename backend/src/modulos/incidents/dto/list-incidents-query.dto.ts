@@ -1,4 +1,4 @@
-import { IsOptional, IsIn, IsBoolean, IsUUID, IsDateString, IsInt, IsString, MaxLength, Min, Max } from 'class-validator';
+import { IsOptional, IsIn, IsBoolean, IsUUID, IsDateString, IsInt, IsString, MaxLength, Min, Max, IsArray } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { IncidentSeverity, IncidentStatus, IncidentService, ImpactScope } from '../entities/incident.entity';
 
@@ -19,6 +19,11 @@ export class ListIncidentsQueryDto {
   @IsOptional()
   @IsIn(STATUSES)
   status?: IncidentStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  statusIn?: string;
 
   @IsOptional()
   @IsIn(SEVERITIES)

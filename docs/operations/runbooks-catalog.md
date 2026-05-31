@@ -23,7 +23,7 @@
 | `p0-rollback-failed` | Rollback Global FALHOU | P0 | DEPLOY |
 | `p1-deploy-failed` | Deploy Blue-Green Falhou | P1 | DEPLOY |
 | `p1-kill-switch-changed` | Kill Switch Ativado ou Desativado | P1 | INFRA |
-| `p1-backup-degraded` | Backup Atrasado ou Falhou | P1 | BACKUP |
+| `p1-backup-degraded` | Backup Atrasado, Falhou ou Restore Test Falhou | P1 | BACKUP |
 | `p1-redis-down` | Redis / BullMQ Indisponível | P1 | INFRA |
 | `p1-disk-high` | Uso de Disco Alto | P1 | INFRA |
 | `p1-frontend-react-errors` | Spike de Erros no Frontend | P1 | FRONTEND |
@@ -98,6 +98,54 @@ O `IncidentsService.autoCreateOrUpdate()` chama `RunbooksService.resolveSlugForA
 - Nenhum comando é executado automaticamente pelo sistema.
 - Comandos marcados como `dangerous-manual-approval` exibem aviso visual e requerem confirmação humana antes de execução manual.
 - Nenhum segredo, senha ou token é exposto nos runbooks.
+
+---
+
+## ZD4.8 — Backup Restore Test Automático
+
+A partir de ZD4.8, o sistema valida automaticamente que o backup pode ser restaurado:
+
+### Como funciona
+
+1. **Job cron semanal** (`BackupCheckJob.runScheduledRestoreTest`) — toda segunda-feira às 3h
+2. **Ativado por** `BACKUP_RESTORE_TEST_ENABLED=true` (default: false — não ativo em produção sem configuração manual)
+3. **Banco isolado** — cria `restore_test_TIMESTAMP_HASH` dentro do mesmo Postgres, **nunca** toca em produção
+4. **Cleanup garantido** — banco temporário é dropado mesmo em falha
+
+### Variáveis de ambiente necessárias
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `BACKUP_RESTORE_TEST_ENABLED` | `false` | Ativar restore test automático |
+| `BACKUP_RESTORE_TEST_DATABASE_URL` | — | URL do Postgres para criar DB temporário (≠ banco de produção) |
+| `BACKUP_RESTORE_TEST_MAX_BACKUP_SIZE_MB` | `512` | Tamanho máximo do backup para testar |
+| `BACKUP_RESTORE_TEST_TIMEOUT_SECONDS` | `300` | Timeout total em segundos |
+| `BACKUP_RESTORE_TEST_RETENTION_DAYS` | `7` | Retenção dos eventos de validação |
+
+### Status possíveis no painel
+
+| Status | Significado |
+|---|---|
+| `not_configured` | `BACKUP_RESTORE_TEST_ENABLED=false` ou URL não definida |
+| `not_tested` | Nunca executado desde criação do registro |
+| `passed` | Último restore test passou ✓ |
+| `failed` | Último restore test falhou — incidente criado automaticamente |
+| `skipped` | Backup grande demais ou nenhum backup disponível |
+| `running` | Teste em andamento |
+| `disabled` | Desativado por env |
+
+### Segurança
+
+- `validateRestoreUrlSafety()` bloqueia qualquer URL que aponte para o banco de produção
+- `PROIBIDO`: `docker system prune --volumes` (apaga `pub_postgres_data`)
+- Cleanup é chamado no `finally` — DB temporário nunca fica sobrando em caso normal
+- Se cleanup falhar: verificar via `docker exec pub-postgres psql -U pubuser -c '\l' | grep restore_test`
+
+### Endpoints
+
+- `GET /super-admin/backups/restore-test/status` — último resultado
+- `POST /super-admin/backups/restore-test/run` — executar manualmente
+- `GET /super-admin/backups/restore-test/events` — histórico de eventos
 
 ---
 

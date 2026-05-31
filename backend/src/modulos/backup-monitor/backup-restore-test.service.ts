@@ -80,10 +80,10 @@ export class BackupRestoreTestService {
       return this.buildResult(BackupRestoreTestStatus.NOT_CONFIGURED, null, null);
     }
 
-    const lastRecord = await this.recordRepo.findOne({
-      where: {},
-      order: { lastRestoreTestAt: 'DESC' },
-    });
+    const lastRecord = await this.recordRepo
+      .createQueryBuilder('br')
+      .orderBy('br.last_restore_test_at', 'DESC', 'NULLS LAST')
+      .getOne();
 
     if (!lastRecord || !lastRecord.lastRestoreTestAt) {
       return this.buildResult(BackupRestoreTestStatus.NOT_CONFIGURED, null, null);
@@ -158,9 +158,9 @@ export class BackupRestoreTestService {
     const tempDbName = `restore_test_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
     try {
-      // Criar banco temporário
+      // Criar banco temporário via psql (compatível com PostgreSQL 15+)
       await this.execWithTimeout(
-        'createdb', ['-d', restoreUrl, tempDbName],
+        'psql', ['-d', restoreUrl, '-c', `CREATE DATABASE "${tempDbName}"`, '--quiet'],
         this.getTimeoutMs(),
       );
 
@@ -400,8 +400,8 @@ export class BackupRestoreTestService {
   private async dropTempDb(restoreUrl: string, tempDbName: string): Promise<void> {
     try {
       await this.execWithTimeout(
-        'dropdb',
-        ['-d', restoreUrl, '--if-exists', tempDbName],
+        'psql',
+        ['-d', restoreUrl, '-c', `DROP DATABASE IF EXISTS "${tempDbName}"`, '--quiet'],
         30_000,
       );
       this.logger.log(`Banco temporário removido: ${tempDbName}`, 'BackupRestoreTestService');

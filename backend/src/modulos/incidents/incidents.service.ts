@@ -58,7 +58,12 @@ export class IncidentsService {
       .offset(skip)
       .limit(limit);
 
-    if (query.status) qb.andWhere('i.status = :status', { status: query.status });
+    if (query.statusIn) {
+      const statuses = query.statusIn.split(',').map((s) => s.trim()).filter(Boolean);
+      if (statuses.length > 0) qb.andWhere('i.status IN (:...statuses)', { statuses });
+    } else if (query.status) {
+      qb.andWhere('i.status = :status', { status: query.status });
+    }
     if (query.severity) qb.andWhere('i.severity = :severity', { severity: query.severity });
     if (query.service) qb.andWhere('i.service = :service', { service: query.service });
     if (query.tenantId) qb.andWhere('at.tenant_id = :tenantId', { tenantId: query.tenantId });
@@ -356,7 +361,7 @@ export class IncidentsService {
 
   // ─── Platform Health ──────────────────────────────────────────────────────
 
-  async getPlatformHealth(backupStatus?: { status: string; message: string }): Promise<PlatformHealth> {
+  async getPlatformHealth(backupStatus?: { status: string; message: string; lastBackupAt?: string; ageHours?: number; warnings?: string[]; restoreTestStatus?: string }): Promise<PlatformHealth> {
     const services: ServiceHealth[] = [];
     const checkedAt = new Date().toISOString();
 
@@ -374,7 +379,12 @@ export class IncidentsService {
     // 3. Backup
     if (backupStatus) {
       const bStatus = backupStatus.status === 'ok' ? 'ok' : backupStatus.status === 'warning' ? 'degraded' : 'down';
-      services.push({ service: 'backup', status: bStatus as any, message: backupStatus.message });
+      services.push({
+        service: 'backup',
+        status: bStatus as any,
+        message: backupStatus.message,
+        restoreTestStatus: backupStatus.restoreTestStatus ?? 'not_configured',
+      });
     } else {
       services.push({ service: 'backup', status: 'unknown', message: 'Backup status unavailable' });
     }
@@ -959,6 +969,7 @@ export interface ServiceHealth {
   status: 'ok' | 'degraded' | 'down' | 'unknown';
   message: string;
   latencyMs?: number;
+  restoreTestStatus?: string;
 }
 
 export interface PlatformHealth {

@@ -77,6 +77,7 @@ export interface IncidentListResult {
 
 export interface IncidentFilters {
   status?: IncidentStatus;
+  statusIn?: IncidentStatus[];
   severity?: IncidentSeverity;
   service?: IncidentService;
   tenantId?: string;
@@ -107,6 +108,7 @@ export interface ServiceHealth {
   status: 'ok' | 'degraded' | 'down' | 'unknown';
   message: string;
   latencyMs?: number;
+  restoreTestStatus?: string;
 }
 
 export interface PlatformHealth {
@@ -212,7 +214,8 @@ export const PLATFORM_HEALTH_STATUS_CONFIG: Record<PlatformHealth['overallStatus
 
 function buildQuery(filters: IncidentFilters): string {
   const params = new URLSearchParams();
-  if (filters.status) params.set('status', filters.status);
+  if (filters.statusIn && filters.statusIn.length > 0) params.set('statusIn', filters.statusIn.join(','));
+  else if (filters.status) params.set('status', filters.status);
   if (filters.severity) params.set('severity', filters.severity);
   if (filters.service) params.set('service', filters.service);
   if (filters.tenantId) params.set('tenantId', filters.tenantId);

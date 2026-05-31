@@ -105,6 +105,8 @@ export default function IncidentesPage() {
   const [health, setHealth] = useState<PlatformHealth | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
 
+  const [tab, setTab] = useState<'active' | 'closed' | 'all'>('active');
+
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -204,9 +206,18 @@ export default function IncidentesPage() {
     }
   }, [filters, search]);
 
+  const ACTIVE_STATUSES: IncidentStatus[] = ['open', 'investigating', 'identified', 'monitoring'];
+  const CLOSED_STATUSES: IncidentStatus[] = ['resolved', 'closed', 'cancelled'];
+
+  const tabFilters = (t: typeof tab, f: IncidentFilters): IncidentFilters => {
+    if (t === 'active') return { ...f, statusIn: ACTIVE_STATUSES, status: undefined };
+    if (t === 'closed') return { ...f, statusIn: CLOSED_STATUSES, status: undefined };
+    return { ...f, statusIn: undefined };
+  };
+
   useEffect(() => { loadHealth(); }, [loadHealth]);
   useEffect(() => { loadDeployStatus(); loadInfraStatus(); loadSmokeStatus(); }, [loadDeployStatus, loadInfraStatus, loadSmokeStatus]);
-  useEffect(() => { loadIncidents(1, filters); }, []);
+  useEffect(() => { loadIncidents(1, tabFilters('active', filters)); }, []);
 
   const openDetail = async (id: string) => {
     setDetailLoading(true);
@@ -341,7 +352,7 @@ export default function IncidentesPage() {
         </div>
         <div className="flex gap-2">
           <button
-            onClick={() => { loadHealth(); loadDeployStatus(); loadInfraStatus(); loadSmokeStatus(); loadIncidents(page); }}
+            onClick={() => { loadHealth(); loadDeployStatus(); loadInfraStatus(); loadSmokeStatus(); loadIncidents(page, tabFilters(tab, filters)); }}
             className="flex items-center gap-1 px-3 py-2 border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 text-sm"
           >
             <RefreshCw className="h-4 w-4" /> Atualizar
@@ -386,16 +397,32 @@ export default function IncidentesPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {health.services.map((svc) => (
+              {health.services.map((svc) => {
+                const restoreLabel = svc.restoreTestStatus === 'passed' ? 'Restore test OK ✓'
+                  : svc.restoreTestStatus === 'failed' ? 'Restore test falhou'
+                  : svc.restoreTestStatus === 'running' ? 'Restore test rodando...'
+                  : svc.restoreTestStatus === 'skipped' ? 'Restore test ignorado'
+                  : svc.restoreTestStatus === 'disabled' ? 'Restore test desabilitado'
+                  : svc.restoreTestStatus === 'not_tested' ? 'Restore test pendente'
+                  : svc.restoreTestStatus === 'not_configured' ? 'Restore test não configurado'
+                  : null;
+                const restoreClass = svc.restoreTestStatus === 'passed' ? 'text-green-500'
+                  : svc.restoreTestStatus === 'failed' ? 'text-red-500'
+                  : 'text-gray-400';
+                return (
                 <div key={svc.service} className="flex items-center gap-2 px-3 py-2 border dark:border-gray-600 rounded-lg">
                   <HealthStatusDot status={svc.status} />
                   <ServiceIcon service={svc.service} className="h-4 w-4 text-gray-400" />
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-medium text-gray-700 dark:text-gray-300 capitalize">{INCIDENT_SERVICE_LABELS[svc.service as IncidentService] ?? svc.service}</p>
                     <p className="text-xs text-gray-400 truncate">{svc.message}</p>
+                    {svc.service === 'backup' && restoreLabel && (
+                      <p className={`text-xs ${restoreClass}`}>{restoreLabel}</p>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </>
         )}
@@ -519,48 +546,84 @@ export default function IncidentesPage() {
 
       </div>
 
-      {/* Filters */}
-      <div className="bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700 p-4">
-        <div className="flex flex-wrap gap-2 items-center">
-          <div className="flex items-center gap-1 flex-1 min-w-[160px] border rounded-lg px-2 py-1.5 dark:border-gray-600">
+      {/* ── Abas + Filtros + Lista ──────────────────────────────────── */}
+      <div className="bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700">
+
+        {/* Abas */}
+        <div className="flex items-center gap-0 border-b dark:border-gray-700 px-4 pt-3">
+          {([
+            { key: 'active', label: 'Ativos', desc: 'Abertos, investigando, identificados, monitorando' },
+            { key: 'closed', label: 'Fechados', desc: 'Resolvidos, fechados, cancelados' },
+            { key: 'all',    label: 'Todos',   desc: 'Sem filtro de status' },
+          ] as const).map(({ key, label, desc }) => (
+            <button
+              key={key}
+              title={desc}
+              onClick={() => {
+                setTab(key);
+                const f = { ...filters, status: undefined };
+                setFilters(f);
+                loadIncidents(1, tabFilters(key, f));
+              }}
+              className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+                tab === key
+                  ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                  : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+              }`}
+            >
+              {label}
+              {key === 'active' && health && health.openIncidents > 0 && (
+                <span className="ml-1.5 px-1.5 py-0.5 text-xs rounded-full bg-red-500 text-white font-bold">
+                  {health.openIncidents}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        {/* Filtros secundários */}
+        <div className="flex flex-wrap gap-2 items-center px-4 py-3 border-b dark:border-gray-700 bg-gray-50 dark:bg-gray-700/30">
+          <div className="flex items-center gap-1 flex-1 min-w-[160px] border rounded-lg px-2 py-1.5 bg-white dark:bg-gray-700 dark:border-gray-600">
             <Search className="h-4 w-4 text-gray-400 shrink-0" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') loadIncidents(1, filters); }}
+              onKeyDown={(e) => { if (e.key === 'Enter') loadIncidents(1, tabFilters(tab, filters)); }}
               placeholder="Buscar título ou descrição..."
               className="flex-1 text-xs bg-transparent outline-none"
             />
           </div>
-          <select
-            value={filters.status ?? ''}
-            onChange={(e) => { const f = { ...filters, status: (e.target.value as IncidentStatus) || undefined }; setFilters(f); loadIncidents(1, f); }}
-            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
-          >
-            <option value="">Status</option>
-            {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{INCIDENT_STATUS_CONFIG[s].label}</option>)}
-          </select>
+          {tab === 'all' && (
+            <select
+              value={filters.status ?? ''}
+              onChange={(e) => { const f = { ...filters, status: (e.target.value as IncidentStatus) || undefined }; setFilters(f); loadIncidents(1, tabFilters(tab, f)); }}
+              className="px-2 py-1.5 border rounded-lg text-xs bg-white dark:bg-gray-700 dark:border-gray-600"
+            >
+              <option value="">Status</option>
+              {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{INCIDENT_STATUS_CONFIG[s].label}</option>)}
+            </select>
+          )}
           <select
             value={filters.severity ?? ''}
-            onChange={(e) => { const f = { ...filters, severity: (e.target.value as IncidentSeverity) || undefined }; setFilters(f); loadIncidents(1, f); }}
-            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+            onChange={(e) => { const f = { ...filters, severity: (e.target.value as IncidentSeverity) || undefined }; setFilters(f); loadIncidents(1, tabFilters(tab, f)); }}
+            className="px-2 py-1.5 border rounded-lg text-xs bg-white dark:bg-gray-700 dark:border-gray-600"
           >
             <option value="">Severidade</option>
             {SEVERITY_OPTIONS.map((s) => <option key={s} value={s}>{INCIDENT_SEVERITY_CONFIG[s].label}</option>)}
           </select>
           <select
             value={filters.service ?? ''}
-            onChange={(e) => { const f = { ...filters, service: (e.target.value as IncidentService) || undefined }; setFilters(f); loadIncidents(1, f); }}
-            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+            onChange={(e) => { const f = { ...filters, service: (e.target.value as IncidentService) || undefined }; setFilters(f); loadIncidents(1, tabFilters(tab, f)); }}
+            className="px-2 py-1.5 border rounded-lg text-xs bg-white dark:bg-gray-700 dark:border-gray-600"
           >
             <option value="">Serviço</option>
             {SERVICE_OPTIONS.map((s) => <option key={s} value={s}>{INCIDENT_SERVICE_LABELS[s]}</option>)}
           </select>
           <select
             value={filters.impactScope ?? ''}
-            onChange={(e) => { const f = { ...filters, impactScope: (e.target.value as ImpactScope) || undefined }; setFilters(f); loadIncidents(1, f); }}
-            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+            onChange={(e) => { const f = { ...filters, impactScope: (e.target.value as ImpactScope) || undefined }; setFilters(f); loadIncidents(1, tabFilters(tab, f)); }}
+            className="px-2 py-1.5 border rounded-lg text-xs bg-white dark:bg-gray-700 dark:border-gray-600"
           >
             <option value="">Impacto</option>
             {IMPACT_SCOPE_OPTIONS.map((s) => <option key={s} value={s}>{IMPACT_SCOPE_CONFIG[s].label}</option>)}
@@ -570,9 +633,9 @@ export default function IncidentesPage() {
             onChange={(e) => {
               const val = e.target.value;
               const f = { ...filters, acknowledged: val === 'yes' ? true : val === 'no' ? false : undefined };
-              setFilters(f); loadIncidents(1, f);
+              setFilters(f); loadIncidents(1, tabFilters(tab, f));
             }}
-            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+            className="px-2 py-1.5 border rounded-lg text-xs bg-white dark:bg-gray-700 dark:border-gray-600"
           >
             <option value="">ACK</option>
             <option value="yes">Reconhecido</option>
@@ -580,29 +643,32 @@ export default function IncidentesPage() {
           </select>
           <select
             value={filters.source ?? ''}
-            onChange={(e) => { const f = { ...filters, source: e.target.value || undefined }; setFilters(f); loadIncidents(1, f); }}
-            className="px-2 py-1.5 border rounded-lg text-xs dark:bg-gray-700 dark:border-gray-600"
+            onChange={(e) => { const f = { ...filters, source: e.target.value || undefined }; setFilters(f); loadIncidents(1, tabFilters(tab, f)); }}
+            className="px-2 py-1.5 border rounded-lg text-xs bg-white dark:bg-gray-700 dark:border-gray-600"
           >
             <option value="">Origem</option>
             {SOURCE_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
           <button
-            onClick={() => { setFilters({ limit: 20 }); setSearch(''); loadIncidents(1, { limit: 20 }); }}
-            className="flex items-center gap-1 px-2 py-1.5 border rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-700"
+            onClick={() => {
+              const f: IncidentFilters = { limit: 20 };
+              setFilters(f);
+              setSearch('');
+              loadIncidents(1, tabFilters(tab, f));
+            }}
+            className="flex items-center gap-1 px-2 py-1.5 border rounded-lg text-xs hover:bg-gray-100 dark:hover:bg-gray-600 bg-white dark:bg-gray-700 dark:border-gray-600"
           >
             <X className="h-3 w-3" /> Limpar
           </button>
           <button
-            onClick={() => loadIncidents(1, filters)}
+            onClick={() => loadIncidents(1, tabFilters(tab, filters))}
             className="flex items-center gap-1 px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs hover:bg-slate-800"
           >
             <Filter className="h-3 w-3" /> Buscar
           </button>
         </div>
-      </div>
 
-      {/* Incidents list */}
-      <div className="bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700">
+        {/* Lista */}
         {loading && (
           <div className="flex items-center justify-center py-12">
             <RefreshCw className="h-6 w-6 animate-spin text-gray-400" />
@@ -611,50 +677,72 @@ export default function IncidentesPage() {
         {!loading && incidents.length === 0 && (
           <div className="text-center py-12 text-gray-500 dark:text-gray-400">
             <CheckCircle className="h-10 w-10 mx-auto mb-2 text-green-400" />
-            <p className="font-medium">Nenhum incidente encontrado</p>
-            <p className="text-sm">Sistema operacional ou sem dados para os filtros atuais</p>
+            <p className="font-medium">
+              {tab === 'active' ? 'Nenhum incidente ativo — sistema operacional ✓' : 'Nenhum incidente encontrado'}
+            </p>
+            <p className="text-sm">
+              {tab === 'active' ? 'Abertos, em investigação e monitoramento aparecem aqui' : 'Sem dados para os filtros atuais'}
+            </p>
           </div>
         )}
         {!loading && incidents.length > 0 && (
           <div className="divide-y dark:divide-gray-700">
-            {incidents.map((inc) => (
-              <div key={inc.id} className="p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 flex-1 min-w-0">
-                    <ServiceIcon service={inc.service} className="h-5 w-5 text-gray-400 mt-0.5 shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span className="font-medium text-sm text-gray-900 dark:text-white truncate">{inc.title}</span>
-                        <StatusBadge status={inc.status} />
-                        <SeverityBadge severity={inc.severity} />
-                        {inc.impactScope && <ImpactScopeBadge scope={inc.impactScope} />}
-                        {inc.source && SOURCE_BADGE_CONFIG[inc.source] && <SourceBadge source={inc.source} />}
-                        {inc.acknowledgedAt && (
-                          <span className="px-2 py-0.5 rounded text-xs font-medium bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200 flex items-center gap-0.5">
-                            <CheckCircle className="h-3 w-3" /> ACK
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
-                        <span>{INCIDENT_SERVICE_LABELS[inc.service]}</span>
-                        <span>Detectado: {formatDate(inc.detectedAt)}</span>
-                        {inc.affectedTenants && inc.affectedTenants.length > 0 && (
-                          <span className="flex items-center gap-0.5">
-                            <Users className="h-3 w-3" /> {inc.affectedTenants.length} tenant(s)
-                          </span>
-                        )}
+            {incidents.map((inc) => {
+              const needsAction = tab === 'active'
+                && !inc.acknowledgedAt
+                && (inc.severity === 'critical' || inc.severity === 'high');
+              return (
+                <div
+                  key={inc.id}
+                  className={`p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${needsAction ? 'border-l-4 border-l-red-500 bg-red-50/40 dark:bg-red-950/10' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 flex-1 min-w-0">
+                      {needsAction && (
+                        <span title="Exige ação — alta severidade sem ACK">
+                          <AlertTriangle className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
+                        </span>
+                      )}
+                      <ServiceIcon service={inc.service} className="h-5 w-5 text-gray-400 mt-0.5 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                          <span className={`font-medium text-sm truncate ${needsAction ? 'text-red-700 dark:text-red-300' : 'text-gray-900 dark:text-white'}`}>{inc.title}</span>
+                          <StatusBadge status={inc.status} />
+                          <SeverityBadge severity={inc.severity} />
+                          {inc.impactScope && <ImpactScopeBadge scope={inc.impactScope} />}
+                          {inc.source && SOURCE_BADGE_CONFIG[inc.source] && <SourceBadge source={inc.source} />}
+                          {inc.acknowledgedAt && (
+                            <span className="px-2 py-0.5 rounded text-xs font-medium bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200 flex items-center gap-0.5">
+                              <CheckCircle className="h-3 w-3" /> ACK
+                            </span>
+                          )}
+                          {needsAction && (
+                            <span className="px-2 py-0.5 rounded text-xs font-bold bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300 animate-pulse">
+                              Exige ação
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+                          <span>{INCIDENT_SERVICE_LABELS[inc.service]}</span>
+                          <span>Detectado: {formatDate(inc.detectedAt)}</span>
+                          {inc.affectedTenants && inc.affectedTenants.length > 0 && (
+                            <span className="flex items-center gap-0.5">
+                              <Users className="h-3 w-3" /> {inc.affectedTenants.length} tenant(s)
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
+                    <button
+                      onClick={() => openDetail(inc.id)}
+                      className="shrink-0 flex items-center gap-1 px-2 py-1 text-xs border rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> Ver
+                    </button>
                   </div>
-                  <button
-                    onClick={() => openDetail(inc.id)}
-                    className="shrink-0 flex items-center gap-1 px-2 py-1 text-xs border rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
-                  >
-                    <Eye className="h-3.5 w-3.5" /> Ver
-                  </button>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -663,9 +751,9 @@ export default function IncidentesPage() {
           <div className="flex items-center justify-between px-4 py-3 border-t dark:border-gray-700 text-xs text-gray-500">
             <span>{total} incidente(s)</span>
             <div className="flex gap-1">
-              <button disabled={page <= 1} onClick={() => loadIncidents(page - 1)} className="px-2 py-1 border rounded disabled:opacity-40">‹</button>
+              <button disabled={page <= 1} onClick={() => loadIncidents(page - 1, tabFilters(tab, filters))} className="px-2 py-1 border rounded disabled:opacity-40">‹</button>
               <span className="px-2 py-1">{page}</span>
-              <button disabled={page * 20 >= total} onClick={() => loadIncidents(page + 1)} className="px-2 py-1 border rounded disabled:opacity-40">›</button>
+              <button disabled={page * 20 >= total} onClick={() => loadIncidents(page + 1, tabFilters(tab, filters))} className="px-2 py-1 border rounded disabled:opacity-40">›</button>
             </div>
           </div>
         )}
