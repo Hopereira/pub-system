@@ -316,6 +316,14 @@
       "reviewedAt": "2026-05-24"
     },
     {
+      "file": "src/modulos/backup-monitor/backup-restore-test.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "getLastResult usa createQueryBuilder exclusivamente para ORDER BY last_restore_test_at DESC NULLS LAST — necessário porque findOne do TypeORM não suporta NULLS LAST. backup_records é tabela de plataforma global sem tenant_id.",
+      "owner": "backend",
+      "reviewedAt": "2026-05-31"
+    },
+    {
       "file": "src/modulos/caixa/caixa.service.ts",
       "pattern": "createQueryBuilder",
       "reason": "SAFE_TENANT_SCOPED",
