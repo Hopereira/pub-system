@@ -187,6 +187,12 @@ export interface DeletionReportItem {
   sample?: string[];
 }
 
+export interface ScheduleDeletionResult {
+  success: boolean;
+  scheduledDeletionAt: string;
+  message: string;
+}
+
 export interface DeletionReport {
   tenantId: string;
   tenantSlug: string;
@@ -460,6 +466,22 @@ const superAdminService = {
    */
   async unmarkAsDemo(tenantId: string, reason: string): Promise<void> {
     await api.post(`/super-admin/tenants/${tenantId}/unmark-as-demo`, { reason });
+  },
+
+  /**
+   * Agenda exclusão permanente de um tenant (INATIVO ou SUSPENSO).
+   * NÃO apaga dados — define scheduledDeletionAt e deletionNoticeSentAt.
+   */
+  async scheduleTenantDeletion(
+    tenantId: string,
+    reason: string,
+    daysUntilDeletion: number = 15,
+  ): Promise<ScheduleDeletionResult> {
+    const res = await api.post(`/super-admin/tenants/${tenantId}/schedule-deletion`, {
+      reason,
+      daysUntilDeletion,
+    });
+    return res.data;
   },
 
   async getDeletionReport(tenantId: string): Promise<DeletionReport> {

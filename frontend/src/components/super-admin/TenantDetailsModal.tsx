@@ -7,6 +7,7 @@ import superAdminService, {
   TenantEmpresa,
   TenantHealth,
   AlertSeverity,
+  ScheduleDeletionResult,
 } from '@/services/superAdminService';
 import {
   getTenantDisplayStatus,
@@ -117,6 +118,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   const [healthLoading, setHealthLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [actionRunning, setActionRunning] = useState<string | null>(null);
+  const [schedulingDeletion, setSchedulingDeletion] = useState(false);
   
   // Form states
   const [nome, setNome] = useState('');
@@ -376,6 +378,53 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   };
 
   const hardDeleteEnabled = process.env.NEXT_PUBLIC_HARD_DELETE_ENABLED === 'true';
+
+  const getHardDeleteBlockReason = (): string | null => {
+    if (!tenant) return 'Tenant não carregado';
+    const lifecycle = getTenantDisplayStatus(tenant);
+    if (!hardDeleteEnabled) return 'Hard delete desabilitado neste ambiente (NEXT_PUBLIC_HARD_DELETE_ENABLED não está ativo)';
+    if (!lifecycle.canHardDelete) {
+      if (isTenantDemo(tenant)) return 'Tenant DEMO_INTERNAL — protegido contra exclusão';
+      if (tenant.status === 'ATIVO') return 'Tenant está ATIVO — desative ou suspenda primeiro';
+      if (tenant.status === 'TRIAL') return 'Tenant está em TRIAL — encerre o trial primeiro';
+      if (!tenant.scheduledDeletionAt) return 'Exclusão não foi agendada — use "Agendar Exclusão" primeiro';
+      const scheduled = new Date(tenant.scheduledDeletionAt);
+      if (scheduled > new Date()) {
+        return `Aguardando data agendada: ${scheduled.toLocaleDateString('pt-BR')}`;
+      }
+      return 'Exclusão não liberada para o status atual';
+    }
+    return null;
+  };
+
+  const hardDeleteBlockReason = tenant ? getHardDeleteBlockReason() : 'Carregando...';
+  const isHardDeleteEnabled = !hardDeleteBlockReason && !saving;
+
+  const canScheduleDeletion = !!tenant &&
+    !isTenantDemo(tenant) &&
+    (tenant.status === 'INATIVO' || tenant.status === 'SUSPENSO') &&
+    !tenant.scheduledDeletionAt;
+
+  const handleScheduleDeletion = () => {
+    if (!tenant) return;
+    openConfirm({
+      title: '🗓️ Agendar Exclusão Permanente',
+      description: `O tenant "${tenant.nome}" (slug: ${tenant.slug}) terá sua exclusão agendada para 15 dias a partir de hoje. NENHUM dado será apagado agora. Após o prazo, o hard delete ficará disponível (se as flags de ambiente estiverem ativas). Esta ação é registrada em auditoria.`,
+      variant: 'warning',
+      requireReason: true,
+      onConfirm: async (reason) => {
+        setSchedulingDeletion(true);
+        try {
+          const result: ScheduleDeletionResult = await superAdminService.scheduleTenantDeletion(tenantId, reason, 15);
+          setActionMsg({ type: 'success', text: result.message });
+          await loadData();
+          onUpdate();
+        } finally {
+          setSchedulingDeletion(false);
+        }
+      },
+    });
+  };
 
   const handleHardDelete = () => {
     if (!tenant) return;
@@ -715,11 +764,22 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                     <Trash2 className="h-4 w-4" />
                     Desativar
                   </button>
+                  {canScheduleDeletion && (
+                    <button
+                      onClick={handleScheduleDeletion}
+                      disabled={saving || schedulingDeletion}
+                      className="flex items-center gap-2 px-4 py-2 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
+                      title="Agenda exclusão permanente para 15 dias — não apaga dados agora"
+                    >
+                      <Calendar className="h-4 w-4" />
+                      Agendar Exclusão
+                    </button>
+                  )}
                   <button
                     onClick={handleHardDelete}
-                    disabled={saving || !hardDeleteEnabled}
+                    disabled={!isHardDeleteEnabled}
                     className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
-                    title={!hardDeleteEnabled ? 'Hard delete desabilitado neste ambiente (NEXT_PUBLIC_HARD_DELETE_ENABLED não está ativo)' : 'Remove permanentemente todos os dados (IRREVERSÍVEL)'}
+                    title={hardDeleteBlockReason ?? 'Remove permanentemente todos os dados (IRREVERSÍVEL)'}
                   >
                     <Trash2 className="h-4 w-4" />
                     Deletar Permanente
@@ -1114,17 +1174,45 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                     <p className="text-xs text-gray-500">Soft delete — pode ser reativado</p>
                   </div>
                 </button>
+                {canScheduleDeletion && (
+                  <button
+                    disabled={!!actionRunning || schedulingDeletion}
+                    onClick={handleScheduleDeletion}
+                    className="w-full flex items-center gap-3 p-3 text-left border border-amber-300 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Calendar className="h-5 w-5 text-amber-600" />
+                    <div>
+                      <p className="font-medium text-sm text-amber-700 dark:text-amber-400">Agendar Exclusão</p>
+                      <p className="text-xs text-gray-500">Define prazo de 15 dias — não apaga dados agora</p>
+                    </div>
+                  </button>
+                )}
+                {tenant?.scheduledDeletionAt && !isTenantDemo(tenant) && (
+                  <div className="p-3 border border-red-200 rounded-lg bg-red-50/40 dark:bg-red-900/10">
+                    <p className="text-xs font-medium text-red-700 dark:text-red-400 flex items-center gap-1">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Exclusão agendada para {new Date(tenant.scheduledDeletionAt).toLocaleDateString('pt-BR')}
+                    </p>
+                    {new Date(tenant.scheduledDeletionAt) > new Date() ? (
+                      <p className="text-xs text-gray-500 mt-0.5">Aguardando o prazo para liberar o hard delete.</p>
+                    ) : (
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {hardDeleteEnabled ? 'Prazo vencido — hard delete disponível abaixo.' : 'Prazo vencido, mas hard delete está desabilitado neste ambiente.'}
+                      </p>
+                    )}
+                  </div>
+                )}
                 <button
-                  disabled={!!actionRunning || !hardDeleteEnabled}
+                  disabled={!!actionRunning || !isHardDeleteEnabled}
                   onClick={handleHardDelete}
-                  title={!hardDeleteEnabled ? 'Hard delete desabilitado neste ambiente. Ative NEXT_PUBLIC_HARD_DELETE_ENABLED=true para habilitar.' : undefined}
+                  title={hardDeleteBlockReason ?? undefined}
                   className="w-full flex items-center gap-3 p-3 text-left border border-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="h-5 w-5 text-red-600" />
                   <div>
                     <p className="font-medium text-sm text-red-700 dark:text-red-400">Deletar Permanentemente</p>
                     <p className="text-xs text-gray-500">
-                      {hardDeleteEnabled ? '⚠️ IRREVERSÍVEL — remove todos os dados' : '🔒 Desabilitado neste ambiente'}
+                      {isHardDeleteEnabled ? '⚠️ IRREVERSÍVEL — remove todos os dados' : hardDeleteBlockReason ? `🔒 ${hardDeleteBlockReason}` : '🔒 Bloqueado'}
                     </p>
                   </div>
                 </button>

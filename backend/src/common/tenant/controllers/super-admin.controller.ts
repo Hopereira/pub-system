@@ -543,6 +543,33 @@ export class SuperAdminController {
   }
 
   /**
+   * Agenda a exclusão permanente de um tenant (INATIVO ou SUSPENSO).
+   * NÃO apaga dados — apenas define scheduledDeletionAt e deletionNoticeSentAt.
+   * O hard delete só é possível após a data vencer e com as flags ativas.
+   */
+  @Post('tenants/:id/schedule-deletion')
+  @ApiOperation({ summary: 'Agenda exclusão permanente do tenant (INATIVO/SUSPENSO) — NÃO apaga dados' })
+  @ApiResponse({ status: 200, description: 'Exclusão agendada com sucesso' })
+  @ApiResponse({ status: 400, description: 'Reason inválido, tenant ATIVO ou TRIAL' })
+  @ApiResponse({ status: 403, description: 'Acesso negado ou tenant DEMO_INTERNAL' })
+  async scheduleTenantDeletion(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Body('daysUntilDeletion') daysUntilDeletion: number,
+    @Req() req: Request,
+  ) {
+    this.checkSuperAdmin(user);
+    const validReason = validateReason(reason);
+    return this.superAdminService.scheduleTenantDeletion(
+      id,
+      validReason,
+      daysUntilDeletion ?? 15,
+      this.getActor(user, req),
+    );
+  }
+
+  /**
    * Relatório de exclusão (dry-run) — mostra o que seria apagado sem executar
    */
   @Get('tenants/:id/deletion-report')

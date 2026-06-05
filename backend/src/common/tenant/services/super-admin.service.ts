@@ -870,12 +870,94 @@ export class SuperAdminService {
   }
 
   /**
-   * Hard delete - Remove completamente um tenant e todos os dados relacionados.
-   * CUIDADO: Esta ação é irreversível!
+   * Agenda a exclusão permanente de um tenant (INATIVO ou SUSPENSO).
    *
-   * Requer: SUPER_ADMIN_HARD_DELETE_ENABLED=true, reason, confirmSlug, confirmText.
-   * Registra audit log ANTES e DEPOIS da deleção.
-   * Se o audit log antes falhar, a deleção é abortada.
+   * NÃO executa deleção de dados.
+   * Grava scheduledDeletionAt e deletionNoticeSentAt no tenant.
+   * O hard delete real só será possível após a data vencer e com flags ativas.
+   *
+   * @param tenantId ID do tenant
+   * @param reason Motivo (mín. 10 chars)
+   * @param daysUntilDeletion Prazo em dias (1–90, padrão 15)
+   * @param actor Quem executou a ação
+   */
+  async scheduleTenantDeletion(
+    tenantId: string,
+    reason: string,
+    daysUntilDeletion: number = 15,
+    actor?: { id: string; email: string; ip?: string; userAgent?: string },
+  ): Promise<{ success: boolean; scheduledDeletionAt: Date; message: string }> {
+    if (typeof reason !== 'string' || reason.trim().length < 10) {
+      throw new BadRequestException('O campo "reason" é obrigatório e deve ter no mínimo 10 caracteres.');
+    }
+
+    const days = Math.max(1, Math.min(90, Math.round(daysUntilDeletion ?? 15)));
+
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      throw new ForbiddenException('Tenant DEMO_INTERNAL não pode ter exclusão agendada. Remova a proteção DEMO_INTERNAL primeiro.');
+    }
+    if (tenant.status === TenantStatus.ATIVO) {
+      throw new BadRequestException('Tenant está ATIVO. Desative ou suspenda a conta antes de agendar exclusão.');
+    }
+    if (tenant.status === TenantStatus.TRIAL) {
+      throw new BadRequestException('Tenant está em TRIAL. Encerre o trial antes de agendar exclusão.');
+    }
+
+    const now = new Date();
+    const scheduledDeletionAt = new Date(now);
+    scheduledDeletionAt.setDate(scheduledDeletionAt.getDate() + days);
+
+    tenant.scheduledDeletionAt = scheduledDeletionAt;
+    tenant.deletionNoticeSentAt = now;
+    await this.tenantRepository.save(tenant);
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_UPDATED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { scheduledDeletionAt: null },
+      newData: { scheduledDeletionAt, deletionNoticeSentAt: now },
+      description: `Exclusão agendada para ${scheduledDeletionAt.toISOString()} (${days} dias). Motivo: ${reason.trim()}`,
+      reason: reason.trim(),
+      tenantId,
+      funcionarioEmail: actor?.email,
+      actorId: actor?.id,
+      ipAddress: actor?.ip,
+      userAgent: actor?.userAgent,
+    });
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_updated',
+      severity: 'critical',
+      title: `Exclusão agendada para ${scheduledDeletionAt.toLocaleDateString('pt-BR')}`,
+      description: `Agendado manualmente pelo Super Admin. Motivo: ${reason.trim()}`,
+      actorType: 'super_admin',
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      metadata: { scheduledDeletionAt, deletionNoticeSentAt: now, daysUntilDeletion: days, reason: reason.trim() },
+    });
+
+    this.logger.warn(`🗓️ Exclusão agendada: tenant ${tenant.slug} → ${scheduledDeletionAt.toISOString()} (${days} dias)`);
+
+    return {
+      success: true,
+      scheduledDeletionAt,
+      message: `Exclusão agendada para ${scheduledDeletionAt.toLocaleDateString('pt-BR')} (${days} dias).`,
+    };
+  }
+
+  /**
+   * @deprecated Método legado — NÃO é chamado pelo controller atual.
+   * O controller usa TenantDeletionService.executeHardDelete, que contém
+   * todas as validações de segurança (scheduledDeletionAt, assinatura ativa,
+   * feature flag, confirmText, audit log transacional).
+   * Mantido apenas para compatibilidade com código legado que possa chamar
+   * superAdminService.hardDeleteTenant() diretamente.
+   * TODO: Remover após confirmar que nenhum outro código usa este método.
    */
   async hardDeleteTenant(
     tenantId: string,
