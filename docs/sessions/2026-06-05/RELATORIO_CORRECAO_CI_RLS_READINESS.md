@@ -160,7 +160,15 @@ Node.js 20 is deprecated. actions/checkout@v4 and actions/setup-node@v4
 are being forced to run on Node.js 24.
 ```
 
-**Não bloqueia deploy.** Ação necessária futura: atualizar `actions/checkout` e `actions/setup-node` para versões que alvejam Node.js 24+ (atualmente `@v4` já roda em Node 24 por coerção do GitHub — o warning é apenas informativo). Não há prazo crítico.
+**Não bloqueia deploy.** Ação futura: atualizar os actions abaixo para versões que alvejam Node.js 24+ nativamente.
+
+| Action | Afetado | Tarefa |
+|--------|---------|--------|
+| `actions/checkout@v4` | Todos os jobs | Atualizar para `@v5` quando disponível e estável |
+| `actions/setup-node@v4` | Todos os jobs | Idem |
+| `actions/upload-artifact@v4` | E2E Public Smoke | Idem |
+
+Atualmente `@v4` já roda em Node 24 por coerção do GitHub — o warning é apenas informativo. Não há prazo crítico.
 
 ---
 
@@ -178,6 +186,7 @@ are being forced to run on Node.js 24.
 | `continue-on-error` removido do step RLS | ✅ |
 | Falha real ainda bloqueia deploy | ✅ `exit 1` em `RLS enabled but no policy` |
 | GitHub Actions annotation vermelha | ✅ corrigido — `exit 0` em modo monitoramento |
+| **Resultado confirmado no CI (run pós-push)** | ✅ 0 erros, 7 warnings — todos não bloqueantes |
 
 ---
 
@@ -187,3 +196,30 @@ are being forced to run on Node.js 24.
 |---------|---------|
 | `backend/scripts/rls-readiness.ts` | `FAIL` → `WARN` para tabelas em monitor mode; `exit 2` → `exit 0` para MONITOR; `exit 2` → `exit 1` para falhas reais; `::warning` annotation do GitHub Actions para modo monitoramento |
 | `.github/workflows/ci.yml` | Removido `continue-on-error: true` do step `RLS readiness check` |
+
+---
+
+## Resultado final confirmado (run pós-push)
+
+```
+Annotations: 7 warnings, 0 errors
+
+⚠️  Frontend (lint + build)         — Node.js 20 deprecated (não bloqueante)
+⚠️  Backend (lint + build + test)   — Node.js 20 deprecated (não bloqueante)
+⚠️  Security Audit                  — Node.js 20 deprecated (não bloqueante)
+⚠️  E2E Public Smoke                — Node.js 20 deprecated (não bloqueante)
+⚠️  Multi-Tenant Isolation Tests    — Node.js 20 deprecated (não bloqueante)
+⚠️  RLS monitor mode                — RLS está em modo monitoramento (rls.enabled=false).
+                                    Isolation garantida via aplicação (TenantGuard).
+                                    22+ tabelas preparadas. Não é bloqueador de deploy.
+⚠️  Deploy Blue-Green (ZD2)         — Node.js 20 deprecated (não bloqueante)
+```
+
+**Annotation vermelha removida.** O `RLS monitor mode` agora aparece como warning controlado, consistente com o design atual do Pub System.
+
+### Tarefas futuras registradas
+
+| ID | Tarefa | Prioridade | Critério |
+|----|--------|------------|----------|
+| MAINT-01 | Atualizar `actions/checkout`, `actions/setup-node`, `actions/upload-artifact` para versões Node 24 nativas | Baixa | Quando `@v5` ou equivalente estiver estável |
+| MAINT-02 | Ativar RLS no banco (Fase 2) | Média | Após 30+ dias de monitoramento `TENANT_SECURITY_MODE=hybrid` sem `TENANT_CONTEXT_MISSING` em produção |
