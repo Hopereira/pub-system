@@ -50,7 +50,7 @@
 
 | Documento | Descrição |
 |-----------|-----------|
-| [`database/migration-registry.md`](database/migration-registry.md) | **30 migrations oficiais** em `backend/src/database/migrations/` |
+| [`database/migration-registry.md`](database/migration-registry.md) | **38 migrations oficiais** em `backend/src/database/migrations/` |
 | [`database/migration-freeze-policy.md`](database/migration-freeze-policy.md) | Política de congelamento de migrations |
 | [`database/schema.md`](database/schema.md) | Schema completo com todas as tabelas |
 | [`database/production-db-checklist.md`](database/production-db-checklist.md) | Checklist pré/pós-deploy |

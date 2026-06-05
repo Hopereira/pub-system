@@ -10,10 +10,10 @@ export interface PlatformMetrics {
   pedidosHoje: number;
   pedidos24h: number;
   comandasAbertas: number;
-  faturamentoHoje: number;
+  faturamentoHoje: number | null; // null = not_available
   mrr: number;
   novosTrials7dias: number;
-  tenantsAtrasados: number;
+  tenantsAtrasados: number | null; // null = not_available
 }
 
 export interface TenantSummary {

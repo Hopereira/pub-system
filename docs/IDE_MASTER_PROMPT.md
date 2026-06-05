@@ -11,8 +11,8 @@
 - Backend: NestJS 11, TypeORM, PostgreSQL 17, Redis, BullMQ, Socket.IO
 - Frontend: Next.js 16.2.6 (App Router; Turbopack no build), React 19.1.0, Tailwind CSS 4, shadcn/ui
 - Infra: Docker, Nginx, Vercel, Oracle VM, Cloudflare, GitHub Actions CI/CD
-- 923 testes passando, 56 suites, em produção
-- 30 migrations oficiais em `backend/src/database/migrations/`
+- 1148 testes passando, 67 suites, em produção
+- 38 migrations oficiais em `backend/src/database/migrations/`
 - Fases 13–14 concluídas: upload produto até 5MB, erro 413 reportado ao Super Admin, timezone `America/Sao_Paulo` aplicado em telas Super Admin, WebSocket público de comanda via token HMAC (`PUBLIC_COMANDA_TOKEN_SECRET`)
 
 ---

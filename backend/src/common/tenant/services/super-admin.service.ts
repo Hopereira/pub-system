@@ -28,10 +28,10 @@ export interface PlatformMetrics {
   pedidosHoje: number;
   pedidos24h: number;
   comandasAbertas: number;
-  faturamentoHoje: number;
-  mrr: number; // Monthly Recurring Revenue
+  faturamentoHoje: number | null; // null = not_available (sem gateway configurado globalmente)
+  mrr: number; // Monthly Recurring Revenue — calculado via subscriptions ACTIVE
   novosTrials7dias: number;
-  tenantsAtrasados: number;
+  tenantsAtrasados: number | null; // null = not_available (requer reconciliação de pagamentos)
 }
 
 /**
@@ -223,7 +223,7 @@ export class SuperAdminService {
       where: { status: 'ABERTA' as any },
     });
 
-    const faturamentoHoje = 0;
+    const faturamentoHoje = null;
 
     // MRR calculado via subscriptions reais (ACTIVE) — fonte confiável
     const activeSubscriptions = await this.subscriptionRepository.find({
@@ -251,7 +251,7 @@ export class SuperAdminService {
       .andWhere('tenant.createdAt >= :seteDiasAtras', { seteDiasAtras })
       .getCount();
 
-    const tenantsAtrasados = 0;
+    const tenantsAtrasados = null;
 
     return {
       totalTenants,

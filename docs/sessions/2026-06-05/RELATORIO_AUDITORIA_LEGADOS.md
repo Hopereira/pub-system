@@ -177,6 +177,45 @@ Auditar o repositório `pub-system`, identificar mocks/hardcoded em telas tenant
 
 ### Riscos Residuais
 
-- `faturamentoHoje` e `tenantsAtrasados` continuam retornando `0` — correto como `not_available` implícito, sem enganar usuário
-- Dashboard tenant `t/[slug]/dashboard` ainda sem integração real — exibe zeros, que é o comportamento correto para tela em desenvolvimento
-- `scripts/deploy.sh` mantido como histórico com aviso — não é usado em produção (CI usa `deploy-blue-green.sh`)
+- `faturamentoHoje` e `tenantsAtrasados` agora retornam `null` (not_available explícito) — nenhuma tela renderiza esses campos; `payment-reconciliation.service.ts` tem implementação real para contexto de pagamentos
+- Dashboard tenant `t/[slug]/dashboard` substituído por banner "em desenvolvimento" — não exibe nenhuma métrica falsa
+- `scripts/deploy.sh` bloqueado por `exit 1` + mantido como histórico — não executa acidentalmente
+
+---
+
+## 9. Validação Final Pós-Correção (2026-06-05)
+
+| Validação | Resultado |
+|-----------|-----------|
+| Backend build | ✅ exit 0 |
+| Backend tests | ✅ 67 suítes / 1148 testes |
+| Frontend tsc `src/` | ✅ zero erros |
+| Frontend build | ✅ exit 0 |
+| Busca por mocks/hardcoded em telas tenant-scoped | ✅ zero ocorrências |
+| `scripts/deploy.sh` seguro | ✅ `exit 1` logo no início |
+| Docs atualizadas | ✅ README, IDE_MASTER_PROMPT, MASTER_ARCHITECTURE, migration-registry |
+| Métricas `null` (not_available) | ✅ `faturamentoHoje` e `tenantsAtrasados` retornam `null` |
+| Dashboard tenant sem métricas falsas | ✅ banner "em desenvolvimento" |
+
+### Arquivos modificados nesta sessão (Validação Final)
+
+| Arquivo | Mudança |
+|---------|---------|
+| `frontend/src/app/t/[slug]/dashboard/page.tsx` | Removidos todos os cards de métricas fake; substituído por banner "em desenvolvimento" + ações rápidas; removidos imports não usados |
+| `scripts/deploy.sh` | `exit 1` bloqueador adicionado logo após o shebang |
+| `backend/src/common/tenant/services/super-admin.service.ts` | `faturamentoHoje` e `tenantsAtrasados`: tipo `number` → `number \| null`; retorno `0` → `null` |
+| `frontend/src/services/superAdminService.ts` | `PlatformMetrics`: mesmos campos → `number \| null` |
+| `docs/database/migration-registry.md` | Linha residual "30 migrations em 2026-05-24" → "38 migrations em 2026-06-05" |
+| `docs/README.md` | "30 migrations oficiais" → "38 migrations oficiais" |
+| `docs/architecture/MASTER_ARCHITECTURE.md` | "(30 migrations)" → "(38 migrations)" |
+| `docs/IDE_MASTER_PROMPT.md` | 923 testes/56 suites/30 migrations → 1148/67/38 |
+
+### Riscos Residuais Finais
+
+| Item | Status | Justificativa |
+|------|--------|---------------|
+| `caixa/historico` sem API real | 🟡 Aceito | API de fechamentos não existe ainda; empty state exibido |
+| `t/[slug]/dashboard` sem métricas reais | 🟡 Aceito | Banner explícito "em desenvolvimento"; nenhuma métrica falsa exibida |
+| `faturamentoHoje` sem implementação real | 🟡 Aceito | `null` retornado; `payment-reconciliation.service.ts` tem base para implementação futura |
+| TODOs de roadmap em 75 arquivos frontend | 🟢 Normal | TODOs são comentários de funcionalidades futuras, não dados falsos em produção |
+| `scripts/deploy.sh` mantido no repo | 🟢 Seguro | `exit 1` bloqueia execução; arquivo é apenas referência histórica |

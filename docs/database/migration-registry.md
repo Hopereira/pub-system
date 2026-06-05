@@ -298,7 +298,7 @@ Hashes calculados para verificação de integridade:
 
 **Duplicatas:** 0  
 **Build:** ✅ exit 0  
-**Sincronização banco ↔ repo:** ✅ 100% (30 migrations em 2026-05-24)
+**Sincronização banco ↔ repo:** ✅ 100% (38 migrations em 2026-06-05)
 
 ---
 

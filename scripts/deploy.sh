@@ -16,6 +16,12 @@
 # Uso original: ./scripts/deploy.sh [--skip-backup] [--force]
 # =============================================================================
 
+# Bloquear execução acidental
+echo "❌ ERRO: scripts/deploy.sh é LEGACY e não deve ser executado."
+echo "   Deploy em produção: CI/CD via .github/workflows/ci.yml"
+echo "   Script ativo: scripts/deploy-blue-green.sh (executado pelo runner, não na VM)"
+exit 1
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -155,7 +155,7 @@ WebSocket público de comanda:
 
 ### 3.6 Migrations
 
-**Localização oficial:** `backend/src/database/migrations/` (30 migrations)  
+**Localização oficial:** `backend/src/database/migrations/` (38 migrations)  
 **Comando:** `npm run typeorm:migration:run`  
 **DataSource:** `backend/src/database/data-source.ts`
 
