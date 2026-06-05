@@ -90,14 +90,19 @@ export class BackupRestoreTestService {
     }
 
     const meta = lastRecord.metadata as Record<string, unknown> | null;
+    const currentStatus = lastRecord.restoreTestStatus as BackupRestoreTestStatus;
     return {
-      status: lastRecord.restoreTestStatus as BackupRestoreTestStatus,
+      status: currentStatus,
       backupFileName: lastRecord.fileName,
       backupSizeBytes: lastRecord.fileSizeBytes,
       startedAt: (meta?.restoreTestStartedAt as string) ?? null,
       finishedAt: lastRecord.lastRestoreTestAt.toISOString(),
       durationMs: (meta?.restoreTestDurationMs as number) ?? null,
-      safeErrorMessage: (meta?.restoreTestSafeError as string) ?? null,
+      // Nunca retornar erro antigo quando o status atual é passed — dados legados no JSONB
+      // podem conter restoreTestSafeError de execução anterior à correção do persistTestResult.
+      safeErrorMessage: currentStatus === BackupRestoreTestStatus.PASSED
+        ? null
+        : (meta?.restoreTestSafeError as string) ?? null,
       sanityCounts: (meta?.restoreTestSanityCounts as Record<string, number>) ?? null,
     };
   }
@@ -477,8 +482,15 @@ export class BackupRestoreTestService {
     safeError: string | null,
     sanityCounts: Record<string, number> | null,
   ): Promise<void> {
+    const prevMeta = { ...(record.metadata ?? {}) };
+
+    // Limpar sempre campos do teste anterior para evitar que erro antigo
+    // sobreviva no JSONB quando o novo teste passou sem erro.
+    delete prevMeta['restoreTestSafeError'];
+    delete prevMeta['restoreTestSanityCounts'];
+
     const meta: Record<string, unknown> = {
-      ...(record.metadata ?? {}),
+      ...prevMeta,
       restoreTestStartedAt: startedAt.toISOString(),
       restoreTestDurationMs: durationMs,
       ...(safeError ? { restoreTestSafeError: safeError } : {}),

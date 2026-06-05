@@ -241,7 +241,7 @@ export default function BackupsPage() {
                 </div>
               </div>
             )}
-            {restoreTestResult.safeErrorMessage && (
+            {restoreTestResult.status === 'failed' && restoreTestResult.safeErrorMessage && (
               <div className="mt-3 pt-3 border-t border-red-200">
                 <p className="text-xs text-red-700"><span className="font-medium">Erro:</span> {restoreTestResult.safeErrorMessage}</p>
               </div>

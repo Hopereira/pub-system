@@ -12,6 +12,7 @@ const makeRepo = <T>(overrides: Partial<Repository<T>> = {}): jest.Mocked<Reposi
     create: jest.fn().mockImplementation((data) => data),
     save: jest.fn().mockImplementation((e) => Promise.resolve(e)),
     update: jest.fn().mockResolvedValue({}),
+    createQueryBuilder: jest.fn(),
     ...overrides,
   } as unknown as jest.Mocked<Repository<T>>);
 
@@ -217,6 +218,166 @@ describe('BackupRestoreTestService', () => {
     it('trunca mensagens longas em 500 chars', () => {
       const err = new Error('x'.repeat(1000));
       expect(service.safeguardError(err).length).toBeLessThanOrEqual(500);
+    });
+  });
+
+  // ─── getLastResult — status + safeErrorMessage ────────────────────────────
+
+  describe('getLastResult()', () => {
+    it('retorna DISABLED quando env não configurada', async () => {
+      const result = await service.getLastResult();
+      expect(result.status).toBe(BackupRestoreTestStatus.DISABLED);
+    });
+
+    it('retorna NOT_CONFIGURED quando URL ausente', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      const result = await service.getLastResult();
+      expect(result.status).toBe(BackupRestoreTestStatus.NOT_CONFIGURED);
+    });
+
+    it('retorna NOT_CONFIGURED quando não há registro no banco', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
+      const qb: any = {
+        orderBy: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+      };
+      (recordRepo as any).createQueryBuilder.mockReturnValue(qb);
+      const result = await service.getLastResult();
+      expect(result.status).toBe(BackupRestoreTestStatus.NOT_CONFIGURED);
+    });
+
+    it('não retorna safeErrorMessage quando status é passed — mesmo com dado legado no JSONB', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
+      const legacyRecord = {
+        id: 'rec-1',
+        fileName: 'backup_2026-05-30.sql.gz',
+        fileSizeBytes: 1024,
+        restoreTestStatus: 'passed',
+        lastRestoreTestAt: new Date('2026-05-30T03:00:00Z'),
+        metadata: {
+          restoreTestStartedAt: '2026-05-30T02:59:00Z',
+          restoreTestDurationMs: 45000,
+          // erro legado de execução anterior com createdb -d
+          restoreTestSafeError: 'psql falhou: Command failed: createdb -d [DB_URL_MASKED]',
+          restoreTestSanityCounts: { migrations: 38, tenants: 2, plans: 4 },
+        },
+      } as any;
+      const qb: any = {
+        orderBy: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(legacyRecord),
+      };
+      (recordRepo as any).createQueryBuilder.mockReturnValue(qb);
+
+      const result = await service.getLastResult();
+
+      expect(result.status).toBe(BackupRestoreTestStatus.PASSED);
+      expect(result.safeErrorMessage).toBeNull(); // erro legado não deve aparecer
+      expect(result.sanityCounts).toEqual({ migrations: 38, tenants: 2, plans: 4 });
+    });
+
+    it('retorna safeErrorMessage quando status é failed', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
+      const failedRecord = {
+        id: 'rec-2',
+        fileName: 'backup_2026-05-31.sql.gz',
+        fileSizeBytes: 2048,
+        restoreTestStatus: 'failed',
+        lastRestoreTestAt: new Date('2026-05-31T03:00:00Z'),
+        metadata: {
+          restoreTestStartedAt: '2026-05-31T02:59:00Z',
+          restoreTestDurationMs: 5000,
+          restoreTestSafeError: 'Tabelas essenciais ausentes no banco restaurado: migrations',
+        },
+      } as any;
+      const qb: any = {
+        orderBy: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(failedRecord),
+      };
+      (recordRepo as any).createQueryBuilder.mockReturnValue(qb);
+
+      const result = await service.getLastResult();
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(result.safeErrorMessage).toBe('Tabelas essenciais ausentes no banco restaurado: migrations');
+    });
+  });
+
+  // ─── persistTestResult — limpeza de erro legado ───────────────────────────
+
+  describe('persistTestResult() — limpeza de campos antigos', () => {
+    it('limpa restoreTestSafeError quando novo teste passou', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
+
+      const recordWithLegacyError = {
+        id: 'rec-3',
+        fileName: 'backup_test.sql.gz',
+        fileSizeBytes: 1024,
+        restoreTestStatus: 'failed',
+        lastRestoreTestAt: new Date('2026-05-29T03:00:00Z'),
+        metadata: {
+          restoreTestStartedAt: '2026-05-29T02:59:00Z',
+          restoreTestDurationMs: 5000,
+          restoreTestSafeError: 'erro antigo de execução anterior',
+          restoreTestSanityCounts: null,
+        },
+      } as any;
+
+      const start = new Date('2026-05-30T03:00:00Z');
+      const finish = new Date('2026-05-30T03:01:00Z');
+
+      await (service as any).persistTestResult(
+        recordWithLegacyError,
+        BackupRestoreTestStatus.PASSED,
+        start,
+        finish,
+        60000,
+        null,
+        { migrations: 38, tenants: 2, plans: 4 },
+      );
+
+      expect(recordRepo.update).toHaveBeenCalledWith(
+        'rec-3',
+        expect.objectContaining({
+          restoreTestStatus: 'passed',
+          metadata: expect.not.objectContaining({ restoreTestSafeError: expect.anything() }),
+        }),
+      );
+    });
+
+    it('mantém restoreTestSafeError quando teste falhou', async () => {
+      const recordClean = {
+        id: 'rec-4',
+        fileName: 'backup_test2.sql.gz',
+        fileSizeBytes: 1024,
+        restoreTestStatus: 'passed',
+        lastRestoreTestAt: new Date('2026-05-28T03:00:00Z'),
+        metadata: {},
+      } as any;
+
+      const start = new Date('2026-05-30T03:00:00Z');
+      const finish = new Date('2026-05-30T03:00:05Z');
+
+      await (service as any).persistTestResult(
+        recordClean,
+        BackupRestoreTestStatus.FAILED,
+        start,
+        finish,
+        5000,
+        'psql falhou: exit 1',
+        null,
+      );
+
+      expect(recordRepo.update).toHaveBeenCalledWith(
+        'rec-4',
+        expect.objectContaining({
+          restoreTestStatus: 'failed',
+          metadata: expect.objectContaining({ restoreTestSafeError: 'psql falhou: exit 1' }),
+        }),
+      );
     });
   });
 
