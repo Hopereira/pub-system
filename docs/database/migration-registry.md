@@ -1,8 +1,8 @@
 # Registro de Migrations - Pub System
 
-**Data:** 2026-05-09 (atualizado 2026-05-15)  
-**Fase:** 3 - Auditoria e Consolidação + Atualização pós-sprints  
-**Status:** ✅ Mapeamento completo — 30 migrations oficiais
+**Data:** 2026-05-09 (atualizado 2026-06-05)  
+**Fase:** 3 - Auditoria e Consolidação + Atualização pós-sprints ZD4  
+**Status:** ✅ Mapeamento completo — 38 migrations oficiais
 
 ---
 
@@ -89,8 +89,16 @@ migrations: [
 | 28 | `1748900000000-CreateCommercialLeads.ts` | 1748900000000 | commercial_leads | ✅ Oficial | Baixo |
 | 29 | `1748950000000-AddPublicFieldsToIncidents.ts` | 1748950000000 | incidents (is_public, published_at, public_summary, public_title) | ✅ Oficial | Baixo |
 | 30 | `1749000000000-AddActionRouteToNotifications.ts` | 1749000000000 | super_admin_notifications (action_route) | ✅ Oficial | Baixo |
+| 31 | `1749100000000-CreatePaymentConfigsAndHomologationStatus.ts` | 1749100000000 | payment_configs, homologation_status | ✅ Oficial | Baixo |
+| 32 | `1749200000000-CreatePlansTable.ts` | 1749200000000 | plans | ✅ Oficial | Baixo |
+| 33 | `1750900000000-AddFuncionarioStatusTrackingFields.ts` | 1750900000000 | funcionarios (status tracking) | ✅ Oficial | Baixo |
+| 34 | `1750950000000-AddOperationalEventsAuditActions.ts` | 1750950000000 | audit_logs enum (operational events) | ✅ Oficial | Baixo |
+| 35 | `1751000000000-AddRunbookFieldsToIncidents.ts` | 1751000000000 | incidents (runbook_slug, recommended_action) | ✅ Oficial | Baixo |
+| 36 | `1751100000000-AddImpactFieldsToIncidents.ts` | 1751100000000 | incidents (impact_scope, acknowledged_at, +6 campos) | ✅ Oficial | Baixo |
+| 37 | `1751150000000-AddExternalWebhooksAuditActions.ts` | 1751150000000 | audit_logs enum (webhook events) | ✅ Oficial | Baixo |
+| 38 | `1751200000000-AlterIncidentSourceIdToVarchar.ts` | 1751200000000 | incidents (source_id varchar(255)) | ✅ Oficial | Baixo |
 
-**Total:** 30 migrations oficiais ativas (verificado em 2026-05-24 via `ls backend/src/database/migrations/*.ts`)
+**Total:** 38 migrations oficiais ativas (verificado em 2026-06-05 via `ls backend/src/database/migrations/*.ts`)
 
 ---
 
@@ -283,7 +291,7 @@ Hashes calculados para verificação de integridade:
 
 | Pasta | Arquivos | Status | Aplicadas no Banco |
 |-------|----------|--------|--------------------|
-| `database/migrations/` | **30** | ✅ OFICIAL | **30/30** |
+| `database/migrations/` | **38** | ✅ OFICIAL | **38/38** |
 | `src/migrations/` | 6 | 🔒 Congelada | 0/6 |
 | `migrations_backup/` | 25 (+2 em resolved-duplicates/) | 🔒 Congelada | 0/25 |
 | `migrations_old/` | 8 | 🔒 Congelada | 0/8 |
@@ -306,4 +314,5 @@ Hashes calculados para verificação de integridade:
 | 2026-05-09 | Fase 3C: duplicata 1760100000000 arquivada em resolved-duplicates/ | IA |
 | 2026-05-15 | Atualização: +9 migrations oficiais (sprints suporte/incidentes/backup/audit/SLA) | IA |
 | 2026-05-24 | Registry sincronizado com o código real após Fases 7–14. Total oficial: 30 migrations (+8 novas: TenantLifecycle, BackupRestoreTest, HardDeleteAudit, SupportAttachments, TenantSupportNotifications, CommercialLeads, PublicFieldsIncidents, ActionRouteNotifications) | IA |
+| 2026-06-05 | Atualização pós-ZD4: +8 migrations novas (31-38). Total oficial: 38 (PaymentConfigs, PlansTable, FuncionarioStatusTracking, OperationalEventsAudit, RunbookFieldsIncidents, ImpactFieldsIncidents, ExternalWebhooksAudit, IncidentSourceIdVarchar) | IA |
 

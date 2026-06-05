@@ -1,9 +1,19 @@
 #!/bin/bash
 # =============================================================================
-# Deploy Seguro — Pub System
-# Uso: ./scripts/deploy.sh [--skip-backup] [--force]
-# Requer: Docker, Docker Compose, git, pg_dump
-# Executar na Oracle VM: cd ~/pub-system && ./scripts/deploy.sh
+# ⚠️  LEGACY — NÃO USAR EM PRODUÇÃO
+#
+# Este script faz `git pull` e `docker build` diretamente na VM Oracle.
+# Ambas as operações são PROIBIDAS em produção:
+#   - `git pull`: VM não tem credenciais GitHub
+#   - `docker build`: Oracle VM tem 1GB RAM — OOM Kill garantido
+#
+# Deploy em produção: feito pelo CI/CD via .github/workflows/ci.yml
+# usando scripts/deploy-blue-green.sh (build no runner, não na VM).
+#
+# Mantido apenas como referência histórica (pré-ZD3/blue-green).
+# =============================================================================
+# Deploy Seguro — Pub System (LEGACY)
+# Uso original: ./scripts/deploy.sh [--skip-backup] [--force]
 # =============================================================================
 
 set -euo pipefail

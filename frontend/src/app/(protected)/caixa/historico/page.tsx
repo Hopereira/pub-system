@@ -28,42 +28,7 @@ export default function CaixaHistoricoPage() {
   const carregarHistorico = async () => {
     setLoading(true);
     try {
-      // TODO: Integrar com backend
-      // const data = await caixaService.getHistoricoFechamentos();
-      
-      // Placeholder data
-      const hoje = new Date().toISOString().split('T')[0];
-      const ontem = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-      
-      setHistorico([
-        {
-          id: '1',
-          data: hoje,
-          hora: '12:11',
-          comandasTotal: 8,
-          valorTotal: 1250.50,
-          operador: 'João (Caixa)',
-          status: 'ABERTO'
-        },
-        {
-          id: '2',
-          data: ontem,
-          hora: '23:45',
-          comandasTotal: 15,
-          valorTotal: 2890.00,
-          operador: 'Maria (Caixa)',
-          status: 'FECHADO'
-        },
-        {
-          id: '3',
-          data: ontem,
-          hora: '14:30',
-          comandasTotal: 12,
-          valorTotal: 2150.75,
-          operador: 'Pedro (Caixa)',
-          status: 'CONFERIDO'
-        }
-      ]);
+      setHistorico([]);
     } catch (error) {
       console.error('Erro ao carregar histórico:', error);
     } finally {

@@ -26,7 +26,7 @@ export default function TenantDashboardPage() {
   const [stats, setStats] = useState<DashboardStats>({
     pedidosHoje: 0,
     mesasOcupadas: 0,
-    totalMesas: 10,
+    totalMesas: 0,
     comandasAbertas: 0,
     faturamentoHoje: 0,
     pedidosPendentes: 0,

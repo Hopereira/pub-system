@@ -57,10 +57,15 @@ Pub System e um SaaS multi-tenant para gestao de bares, pubs e restaurantes. Per
                                                   │   └────────┬─────────┘   │
                                                   │            │             │
                                                   │   ┌────────▼─────────┐   │
-                                                  │   │ Docker           │   │
-                                                  │   │ pub-backend      │   │
-                                                  │   │ NestJS :3000     │   │
-                                                  │   │ 512MB RAM limit  │   │
+                                                  │   │ Docker blue-green│   │
+                                                  │   │ pub-backend-blue │   │
+                                                  │   │ NestJS :3001     │   │
+                                                  │   │ (ativo)          │   │
+                                                  │   └────────┬─────────┘   │
+                                                  │   ┌────────▼─────────┐   │
+                                                  │   │ pub-backend-green│   │
+                                                  │   │ NestJS :3002     │   │
+                                                  │   │ (standby/canary) │   │
                                                   │   └────────┬─────────┘   │
                                                   │            │             │
                                                   │   ┌────────▼─────────┐   │
@@ -108,11 +113,11 @@ Docker Compose (docker-compose.yml)
 | Componente | Servico | Detalhes |
 |-----------|---------|----------|
 | **Frontend** | Vercel (Hobby) | Deploy automatico via git push main |
-| **Backend** | Docker na Oracle VM | Dockerfile.micro, docker-compose.micro.yml |
+| **Backend** | Docker blue-green na Oracle VM | pub-backend-blue (:3001) / pub-backend-green (:3002) |
+| **Deploy** | CI/CD GitHub Actions | Build no runner → push imagem → deploy-blue-green.sh na VM |
 | **Banco** | PostgreSQL 17 Docker | Volume persistente postgres_data |
-| **Proxy** | Nginx no host Ubuntu | :80 → proxy_pass :3000 |
+| **Proxy** | Nginx no host Ubuntu | :80 → proxy_pass :3001 (ativo) |
 | **DNS/SSL** | Cloudflare Free | Modo Flexivel (SSL termina no CF) |
-| **Auto-update** | Watchtower | Poll a cada 24h, 64MB limit |
 | **Cache prod** | In-memory | Sem Redis em producao |
 | **Cache dev** | Redis 7 Alpine | docker-compose.yml inclui Redis |
 
@@ -262,7 +267,7 @@ Executam em TODA requisicao, nesta ordem:
 | `decimal.js` | ^10.6.0 | Calculos monetarios |
 | `@google-cloud/storage` | ^7.19.0 | |
 
-### 4.5 API (~130 endpoints)
+### 4.5 API (~160 endpoints)
 
 Fonte: todos os `*.controller.ts` em `backend/src/`.
 
@@ -433,19 +438,23 @@ Apos login, redireciona automaticamente:
 | SSL | Nao | Nao (DB local) |
 | Extensoes | uuid-ossp | uuid-ossp |
 
-### 6.2 Tabelas (30 totais)
+### 6.2 Tabelas (~38+ totais)
 
-**Operacionais com tenant_id (24):**
+**Operacionais com tenant_id (~24):**
 ambientes, avaliacoes, abertura_caixa, clientes, comandas, comanda_agregados,
 empresas, eventos, funcionarios, item_pedido, medalhas, medalha_funcionario,
-mesas, paginas_evento, pedidos, pontos_entrega, produtos, subscription,
+mesas, paginas_evento, pedidos, pontos_entrega, produtos, subscriptions,
 payment_transactions, turnos, audit_logs, pagina_evento_media
 
-**Globais sem tenant_id (4):**
-tenants, plans, payment_configs, refresh_tokens
+**Globais sem tenant_id (~14):**
+tenants, plans, payment_configs, refresh_tokens, incidents, incident_events,
+incident_affected_tenants, backup_records, backup_validation_events,
+tenant_timeline_events, support_tickets, support_comments, support_attachments,
+tenant_support_notifications, super_admin_notifications, commercial_leads,
+legal_acceptances, privacy_requests, client_error_reports
 
 **Tabela de sistema:**
-migrations
+migrations (38 aplicadas)
 
 ### 6.3 Problemas Criticos do Banco
 
@@ -459,7 +468,8 @@ migrations
 | empresaId **legado** | Coexiste com tenant_id em funcionarios e pontos_entrega |
 | Faltam **7 indices compostos** | tenant_id + data/status para relatorios |
 
-Documentacao completa: `docs/database/schema.md` (716 linhas, todas 30 tabelas).
+Documentacao completa: `docs/database/schema.md` (atualizar — schema.md pode estar desatualizado).
+Registro de migrations: `docs/database/migration-registry.md` (38 migrations — atualizado 2026-06-05).
 
 ### 6.4 TypeORM Config
 

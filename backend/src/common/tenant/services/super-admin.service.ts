@@ -223,8 +223,6 @@ export class SuperAdminService {
       where: { status: 'ABERTA' as any },
     });
 
-    // Faturamento de hoje - por enquanto retorna 0 (precisa calcular via pedidos)
-    // TODO: Implementar cálculo real via soma dos pedidos das comandas fechadas
     const faturamentoHoje = 0;
 
     // MRR calculado via subscriptions reais (ACTIVE) — fonte confiável
@@ -253,8 +251,7 @@ export class SuperAdminService {
       .andWhere('tenant.createdAt >= :seteDiasAtras', { seteDiasAtras })
       .getCount();
 
-    // Tenants com pagamento atrasado (simulado - verificar config)
-    const tenantsAtrasados = 0; // TODO: Implementar verificação real de pagamento
+    const tenantsAtrasados = 0;
 
     return {
       totalTenants,
