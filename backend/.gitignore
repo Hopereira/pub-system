@@ -3,6 +3,18 @@
 /node_modules
 /build
 
+# TypeScript build artifacts outside /dist (scripts, test, root)
+*.tsbuildinfo
+create-super-admin.js
+create-super-admin.js.map
+create-super-admin.d.ts
+scripts/**/*.js
+scripts/**/*.js.map
+scripts/**/*.d.ts
+test/**/*.js
+test/**/*.js.map
+test/**/*.d.ts
+
 # Logs
 logs
 *.log
