@@ -1,9 +1,13 @@
 # Deploy de Producao — Pub System
 
-**Versao:** 1.0
-**Atualizado:** 2026-03-06
-**Fonte da verdade:** Este documento define o processo oficial de deploy
+**Versao:** 2.0 (atualizado 2026-06-05 — blue-green)
+**Atualizado:** 2026-06-05
+**Fonte da verdade:** `.github/workflows/ci.yml` + `scripts/deploy-blue-green.sh`
 **Auditoria:** `docs/audits/infrastructure-audit.md`
+
+> ⚠️ **ATENÇÃO:** Este documento foi atualizado em 2026-06-05. O processo de deploy
+> mudou de `scripts/deploy.sh` (LEGACY — bloqueado com `exit 1`) para deploy
+> **blue-green automatizado via CI/CD**. Nunca executar `scripts/deploy.sh` em produção.
 
 ---
 
@@ -21,15 +25,15 @@
 │    │                                                         │
 │    ├─ Frontend ──▶ Vercel (deploy automatico via Git)        │
 │    │                                                         │
-│    └─ Backend ──▶ SSH na Oracle VM                           │
-│                     └─ scripts/deploy.sh                     │
-│                          ├─ 1. Backup banco                  │
-│                          ├─ 2. git pull                      │
-│                          ├─ 3. docker build                  │
-│                          ├─ 4. migrations                    │
-│                          ├─ 5. docker up                     │
-│                          ├─ 6. health check                  │
-│                          └─ 7. rollback se falhar            │
+│    └─ Backend ──▶ GitHub Actions Runner (CI)                 │
+│                     └─ scripts/deploy-blue-green.sh          │
+│                          ├─ 1. Build imagem no runner (7GB)  │
+│                          ├─ 2. docker save | gzip | scp VM   │
+│                          ├─ 3. docker load na VM             │
+│                          ├─ 4. Sobe container candidato      │
+│                          ├─ 5. Migrations no candidato       │
+│                          ├─ 6. Health check candidato        │
+│                          └─ 7. Swap blue/green + rollback    │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -38,7 +42,7 @@
 | Componente | Onde | Deploy |
 |-----------|-----|--------|
 | **Frontend** | Vercel | Automatico (git push main) |
-| **Backend** | Oracle VM (Docker) | Manual via `scripts/deploy.sh` |
+| **Backend** | Oracle VM (Docker) | Automatico via CI (`deploy-blue-green.sh`) |
 | **Banco** | Oracle VM (Docker PG 17) | Migrations automaticas no deploy |
 | **Nginx** | Oracle VM (host) | Raramente muda |
 
@@ -75,24 +79,25 @@ cd ~/pub-system
 
 ## 3. Processo de Deploy — Backend
 
-### 3.1 Deploy Seguro (Recomendado)
+### 3.1 Deploy Automatico via CI/CD (ÚNICO MÉTODO APROVADO)
 
 ```bash
-# Na Oracle VM
-cd ~/pub-system
-./scripts/deploy.sh
+# Apenas fazer push para main — o CI cuida de tudo
+git push origin main
 ```
 
-O script `deploy.sh` executa automaticamente:
+O workflow `.github/workflows/ci.yml` executa `scripts/deploy-blue-green.sh`:
 
-1. **Pre-flight checks** — verifica Docker, disco, .env
-2. **Backup do banco** — pg_dump antes de qualquer mudanca
-3. **Pull do codigo** — git pull origin main
-4. **Build da imagem** — docker compose build
-5. **Migrations** — executa dentro do container
-6. **Swap de container** — para antigo, sobe novo
-7. **Health check** — verifica /health em ate 60s
-8. **Rollback automatico** — se health falhar, restaura backup e imagem anterior
+1. **Build da imagem** — no runner CI (7GB RAM), nunca na VM (1GB = OOM)
+2. **Transfer via bundle** — `docker save | gzip | ssh scp` para a VM
+3. **Sobe container candidato** — porta alternativa (blue/green)
+4. **Migrations automaticas** — dentro do container candidato
+5. **Health check candidato** — verifica /health em ate 90s
+6. **Swap atomico** — nginx aponta para nova cor
+7. **Rollback automatico** — `scripts/rollback-global.sh` se health falhar
+
+> ❌ **NUNCA** executar `scripts/deploy.sh` — está bloqueado com `exit 1`.
+> ❌ **NUNCA** fazer `git pull` nem `docker build` na VM Oracle diretamente.
 
 ### 3.2 Deploy Manual (Emergencia)
 
