@@ -184,7 +184,6 @@ jobs:
 
       - name: RLS readiness check
         run: npm run rls:readiness
-        continue-on-error: true
 
       - name: Auth + permissions E2E tests
         run: npx jest --config ./test/jest-e2e.json --testPathPattern='(auth|gerente-permissions)' --passWithNoTests
