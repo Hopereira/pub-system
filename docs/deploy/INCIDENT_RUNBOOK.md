@@ -77,8 +77,8 @@ ssh oracle "docker exec pub-backend wget -qO- http://localhost:3000/health/ready
 **Resolução Imediata (Code-Only Rollback):**
 
 ```bash
-# ROLLBACK — NUNCA restaura banco automaticamente (ZD-GLOBAL)
-ssh oracle "cd ~/pub-system && bash scripts/rollback.sh --code-only --force"
+# ROLLBACK — promover cor anterior via rollback-global (não usa git checkout)
+ssh oracle "cd ~/pub-system && ./scripts/rollback-global.sh"
 
 # Resultado esperado:
 # ✅ Código anterior restaurado
@@ -136,8 +136,8 @@ ssh oracle "docker exec pub-backend npx typeorm-ts-node-commonjs migration:run -
 **Resolução — Caso Bug de Código:**
 
 ```bash
-# Rollback code-only
-ssh oracle "cd ~/pub-system && bash scripts/rollback.sh --code-only --force"
+# Rollback — promover cor anterior
+ssh oracle "cd ~/pub-system && ./scripts/rollback-global.sh"
 ```
 
 ---
@@ -285,8 +285,8 @@ ssh oracle "docker stats pub-backend pub-postgres --no-stream"
 # ROLLBACK E RECUPERAÇÃO
 # =============================================================================
 
-# Rollback code-only (ZD-GLOBAL)
-ssh oracle "cd ~/pub-system && bash scripts/rollback.sh --code-only --force"
+# Rollback — promover cor anterior (ZD-GLOBAL)
+ssh oracle "cd ~/pub-system && ./scripts/rollback-global.sh"
 
 # Restart serviços
 ssh oracle "docker restart pub-backend"
@@ -365,7 +365,7 @@ Coluna `autoAtivado` faltando causou 500 no login.
 
 ## 7. Referências
 
-- [Rollback Script](../../scripts/rollback.sh) — Detalhes do rollback
+- [Rollback Global](../../scripts/rollback-global.sh) — Script de rollback blue-green aprovado
 - [Deploy Guide](./DEPLOYMENT_GUIDE.md) — Guia completo de deploy
 - [Feature Flags](./FEATURE_FLAGS.md) — Kill switches
 - [Migrations](./MIGRATIONS_EXPAND_CONTRACT.md) — Política de migrations

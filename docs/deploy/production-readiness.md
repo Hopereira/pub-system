@@ -57,7 +57,7 @@
 
 - **RLS**: `RLS_ENABLED=false` + `RLS_DRY_RUN=false` + restart
 - **Socket.IO Redis**: `SOCKET_IO_REDIS_ENABLED=false` + restart
-- **Deploy completo**: `bash scripts/rollback.sh --force`
+- **Deploy completo**: `./scripts/rollback-global.sh` (❌ não usar `scripts/rollback.sh`)
 
 ## Arquivos criados/modificados
 

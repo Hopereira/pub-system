@@ -364,12 +364,12 @@ export class TemplateExpandPhase implements MigrationInterface {
 Se uma migration EXPAND causar problema grave em produção:
 
 ```bash
-# 1. Rollback code-only (não restaura banco!)
-scripts/rollback.sh --code-only --force
+# 1. Rollback — promover cor anterior (não restaura banco, não faz git checkout)
+./scripts/rollback-global.sh
 
-# 2. Código antigo volta a rodar (ainda escreve/lê do antigo)
+# 2. Código antigo volta a rodar (ainda escreve/lê do schema antigo)
 # 3. Nova coluna fica populada com dados, mas não é usada
-# 4. Corrigir código e fazer novo deploy quando pronto
+# 4. Corrigir código e fazer novo deploy quando pronto via CI
 ```
 
 ⚠️ **Importante:** Nunca fazer `migration:revert` em produção sem aprovação do DBA/SRE. Pode perder dados se já houver writes na nova estrutura.

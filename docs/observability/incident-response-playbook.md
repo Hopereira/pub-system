@@ -79,9 +79,11 @@ docker system df -v | grep infra_postgres_data
 
 # 6. Se espaço em disco cheio
 df -h /
-# Limpar logs antigos do Docker
-docker system prune --volumes --filter "until=24h"
-# ATENÇÃO: nunca incluir infra_postgres_data
+docker system df
+# Limpar apenas imagens sem container ativo — NUNCA usar --volumes (apaga infra_postgres_data)
+docker image prune -af
+docker builder prune -af
+sudo journalctl --vacuum-size=200M
 ```
 
 **Verificação de integridade pós-restauração:**

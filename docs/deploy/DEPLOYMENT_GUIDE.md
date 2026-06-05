@@ -126,23 +126,18 @@ docker ps
 
 ### 2.4 Build e start do backend
 
+> ❌ **Não executar `docker build` na VM Oracle** — VM tem 1GB RAM e o build causa OOM kill.  
+> O primeiro deploy é feito pelo CI/CD após o push para `main`.
+
+Apara provisionamento inicial (apenas primeira vez, sem CI ainda configurado), consultar
+`docs/deploy/production-deploy.md` seção 2 e executar o workflow manualmente:
+
 ```bash
-cd ~/pub-system
-docker build -f backend/Dockerfile.micro -t pub-backend:latest ./backend
+# No GitHub: Actions → ci.yml → Run workflow → main
+gh workflow run ci.yml --ref main
 
-docker run -d --name pub-backend \
-  --network pub-network \
-  -p 3000:3000 \
-  --env-file ~/pub-system/.env \
-  -e NODE_ENV=production \
-  -e DB_HOST=postgres \
-  -e REDIS_HOST=redis \
-  -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
-  --restart unless-stopped \
-  pub-backend:latest
-
-# Verificar health
-sleep 20 && curl http://localhost:3000/health
+# Verificar health externo após workflow concluir
+curl https://api.pubsystem.com.br/health
 ```
 
 ### 2.5 Configurar Nginx
@@ -185,62 +180,48 @@ git push origin main
 # GitHub Actions cuida do resto
 ```
 
-### Manual (emergência)
+### Em emergência
+
+> ❌ **Nunca `git pull` nem `docker build` na VM Oracle.**
 
 ```bash
+# Opção 1: Reexecutar workflow CI/CD
+gh workflow run ci.yml --ref main
+
+# Opção 2: Rollback para cor anterior (se novo deploy quebrou)
 ssh -i ~/.ssh/oracle_key ubuntu@<HOST>
-cd ~/pub-system
-
-# Atualizar código
-git pull origin main
-
-# Rebuild
-docker build -f backend/Dockerfile.micro -t pub-backend:latest ./backend
-
-# Restart sem downtime
-docker kill pub-backend && docker rm pub-backend
-docker run -d --name pub-backend \
-  --network pub-network \
-  -p 3000:3000 \
-  --env-file ~/pub-system/.env \
-  -e NODE_ENV=production \
-  -e DB_HOST=postgres \
-  -e REDIS_HOST=redis \
-  -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
-  --restart unless-stopped \
-  pub-backend:latest
-
-# Health check
-for i in {1..15}; do
-  sleep 10
-  curl -sf http://localhost:3000/health && echo "✅ OK" && break
-  echo "Tentativa $i/15..."
-done
+cd ~/pub-system && ./scripts/rollback-global.sh
 ```
+
+Ver procedimento completo em `docs/deploy/production-deploy.md` seção 3.2.
 
 ---
 
 ## 4. Rollback
 
+> ❌ **Não usar `scripts/rollback.sh`** — faz `git checkout` + `docker build` na VM (proibido).
+
+**Rollback aprovado:**
+
 ```bash
+# Promover cor anterior sem rebuild
 ssh -i ~/.ssh/oracle_key ubuntu@<HOST>
-cd ~/pub-system
-bash scripts/rollback.sh --force
+cd ~/pub-system && ./scripts/rollback-global.sh
 ```
 
-O `rollback.sh` usa a imagem Docker anterior (`pub-backend:previous` tag).
-
-**Para rollback de banco (CUIDADO — perda de dados):**
+**Rollback via CI (cor anterior removida):**
 ```bash
-# Ver backups disponíveis
-ls -lh ~/backups/
-
-# Restore (destrói dados atuais)
-docker exec -i pub-postgres pg_restore \
-  -U pubuser -d pubsystem \
-  --clean --if-exists \
-  < ~/backups/pubsystem-YYYYMMDD-HHMM.dump
+# Localmente
+git revert HEAD --no-edit && git push origin main
 ```
+
+**Rollback de banco (CUIDADO — perda de dados, requer autorização):**
+```bash
+ls -lh ~/pub-system/backups/
+./scripts/restore-db.sh backups/pub_system_YYYYMMDD_HHMMSS.sql.gz
+```
+
+Ver procedimento completo em `docs/deploy/production-deploy.md` seção 7.
 
 ---
 

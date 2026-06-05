@@ -128,48 +128,43 @@ crontab -l | grep backup
 
 ---
 
-## 5. Deploy Manual
+## 5. Deploy
+
+> ❌ **Deploy manual direto na VM (git pull + docker build) é proibido.**  
+> ❌ **Nunca executar `scripts/deploy.sh`** — bloqueado com `exit 1`.
+
+O único método aprovado é via CI/CD:
 
 ```bash
-ssh -i ~/.ssh/oracle_key ubuntu@<ORACLE_HOST>
-cd ~/pub-system
+# Localmente — o CI cuida de tudo (build no runner, deploy blue-green)
+git push origin main
 
-# Atualizar código
-git pull origin main
-
-# Rebuild e restart do backend
-docker build -f backend/Dockerfile.micro -t pub-backend:latest ./backend
-docker kill pub-backend && docker rm pub-backend
-
-docker run -d --name pub-backend \
-  --network pub-network \
-  -p 3000:3000 \
-  --env-file ~/pub-system/.env \
-  -e NODE_ENV=production \
-  -e DB_HOST=postgres \
-  -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
-  -v ~/pub-system/backups:/backups \
-  -e BACKUP_DIR=/backups \
-  --restart unless-stopped \
-  pub-backend:latest
-
-# Verificar saúde
-sleep 15 && curl -sf http://localhost:3000/health
+# Para reexecutar sem novo commit:
+gh workflow run ci.yml --ref main
 ```
 
-Guia completo: [`docs/deploy/DEPLOYMENT_GUIDE.md`](../deploy/DEPLOYMENT_GUIDE.md)
+Guia completo: [`docs/deploy/production-deploy.md`](../deploy/production-deploy.md)
 
 ---
 
 ## 6. Rollback
 
+> ❌ **Não usar `scripts/rollback.sh`** — faz `git checkout` + `docker build` na VM (proibido).
+
+**Rollback aprovado — promover cor anterior via `rollback-global.sh`:**
+
 ```bash
 ssh -i ~/.ssh/oracle_key ubuntu@<ORACLE_HOST>
 cd ~/pub-system
-bash scripts/rollback.sh --force
+./scripts/rollback-global.sh
 ```
 
-O script `rollback.sh` para o container atual, carrega a imagem anterior e reinicia.
+Se a cor anterior não estiver mais disponível, reverter via CI:
+
+```bash
+# Localmente
+git revert HEAD --no-edit && git push origin main
+```
 
 ---
 

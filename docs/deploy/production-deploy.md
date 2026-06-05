@@ -99,38 +99,72 @@ O workflow `.github/workflows/ci.yml` executa `scripts/deploy-blue-green.sh`:
 > ❌ **NUNCA** executar `scripts/deploy.sh` — está bloqueado com `exit 1`.
 > ❌ **NUNCA** fazer `git pull` nem `docker build` na VM Oracle diretamente.
 
-### 3.2 Deploy Manual (Emergencia)
+### 3.2 Deploy em Emergencia
 
-Se o script falhar, deploy manual passo a passo:
+> ❌ **Deploy manual direto na VM NÃO é aprovado.**  
+> ❌ **Nunca executar `git pull` nem `docker build` na Oracle VM.**  
+> ❌ **Nunca executar `scripts/deploy.sh`** — bloqueado com `exit 1`.
 
+Em caso de emergência, use **uma** das opções abaixo em ordem de preferência:
+
+**Opção 1 — Reexecutar o workflow CI/CD (preferida):**
 ```bash
-cd ~/pub-system
-
-# 1. Backup
-./scripts/backup.sh
-
-# 2. Pull
-git pull origin main
-
-# 3. Build + Restart
-docker compose -f docker-compose.micro.yml up -d --build
-
-# 4. Verificar
-docker logs pub-backend --tail 50
-curl http://localhost:3000/health
-
-# 5. Se falhar, rollback
-./scripts/rollback.sh
+# No GitHub: Actions → deploy-blue-green → Re-run workflow
+# Ou via CLI:
+gh workflow run ci.yml --ref main
 ```
+
+**Opção 2 — Push de commit de correção:**
+```bash
+# Localmente — corrigir e fazer push; CI cuida de tudo
+git push origin main
+```
+
+**Opção 3 — Rollback para a cor anterior (se novo deploy quebrou):**
+```bash
+# Na VM — apenas executar rollback, sem build
+./scripts/rollback-global.sh
+```
+
+**Opção 4 — CI indisponível:**  
+Seguir o runbook específico documentado em `docs/operations/runbooks-catalog.md` (DEPLOY_RELATED).  
+Nenhum comando de build ou git pull na VM é autorizado sem aprovação explícita.
 
 ### 3.3 Hotfix (Correcao urgente)
 
-```bash
-cd ~/pub-system
-git pull origin main
-docker compose -f docker-compose.micro.yml up -d --build --no-deps backend
-docker logs pub-backend -f
-```
+> ❌ **Nunca fazer hotfix direto na VM** — sem `git pull`, sem `docker build`, sem `docker compose up --build`.
+
+Fluxo seguro de hotfix:
+
+1. **Criar branch de hotfix localmente:**
+   ```bash
+   git checkout -b hotfix/descricao-curta
+   # Aplicar correção mínima
+   git commit -m "fix: descricao-curta"
+   ```
+
+2. **Validar localmente:**
+   ```bash
+   cd backend && npm run build && npm test
+   ```
+
+3. **Merge para main e push:**
+   ```bash
+   git checkout main
+   git merge --no-ff hotfix/descricao-curta
+   git push origin main
+   ```
+
+4. **GitHub Actions executa blue-green automaticamente.**  
+   - Health check candidato → swap Nginx  
+   - Rollback automático via `rollback-global.sh` se health falhar
+
+5. **Monitorar:**
+   ```bash
+   # No GitHub: Actions → acompanhar workflow
+   # Externo:
+   curl https://api.pubsystem.com.br/health
+   ```
 
 ---
 
@@ -242,43 +276,56 @@ Adicionar ao crontab da Oracle VM:
 
 ## 7. Rollback
 
-### 7.1 Rollback Automatico (via deploy.sh)
+> ❌ `scripts/rollback.sh` — LEGACY, não usar.  
+> ❌ `git checkout <hash>` + `docker compose up --build` na VM — proibido.  
+> ✅ Método aprovado: `scripts/rollback-global.sh` ou redeployar via CI.
 
-O `deploy.sh` faz rollback automatico se o health check falhar apos o deploy.
+### 7.1 Rollback Automatico (durante deploy blue-green)
 
-### 7.2 Rollback Manual
+O `scripts/deploy-blue-green.sh` — executado pelo CI — faz rollback automático:
+- Se o health check do container candidato falhar dentro de 90s, o script invoca `rollback-global.sh` e a cor anterior permanece ativa.
+- Nenhuma ação manual é necessária; o deploy simplesmente falha no CI com log.
+
+### 7.2 Rollback Manual (cor anterior ainda disponivel)
 
 ```bash
-./scripts/rollback.sh
+# Na VM — promove a cor anterior sem rebuild
+./scripts/rollback-global.sh
 ```
 
-O script:
-1. Para o container atual
-2. Reverte o git para o commit anterior
-3. Rebuilda a imagem com o codigo anterior
-4. Restaura o backup do banco (se existir)
-5. Inicia o container
-6. Verifica health
+O que o script faz:
+1. Identifica qual cor (blue/green) está ativa no Nginx
+2. Verifica se o container da cor anterior está saudável
+3. Atualiza o Nginx para apontar para a cor anterior
+4. Verifica health da cor restaurada
 
-### 7.3 Rollback Apenas do Banco
+> ⚠️ A cor anterior só está disponível se o container ainda existir.  
+> Se o container foi removido, é necessário redeployar via CI com o commit anterior.
+
+### 7.3 Rollback via CI (cor anterior removida)
+
+```bash
+# Localmente — reverter commit e fazer push; CI reconstrói e deploya
+git revert HEAD --no-edit
+git push origin main
+# GitHub Actions executa novo deploy blue-green com o commit revertido
+```
+
+### 7.4 Rollback Apenas do Banco
+
+> ⚠️ Operação destrutiva — apaga dados inseridos após o backup. Executar apenas com autorização explícita.
 
 ```bash
 # Listar backups disponiveis
-ls -lh backups/
+ls -lh ~/pub-system/backups/
 
 # Restaurar backup especifico
-./scripts/restore-db.sh backups/pub_system_20260306_120000.sql.gz pub_system_db
+./scripts/restore-db.sh backups/pub_system_YYYYMMDD_HHMMSS.sql.gz
 ```
 
-### 7.4 Rollback Apenas do Codigo
-
+Apos o restore do banco, o backend deve ser reiniciado:
 ```bash
-# Ver commits recentes
-git log --oneline -5
-
-# Voltar para commit especifico
-git checkout <commit-hash>
-docker compose -f docker-compose.micro.yml up -d --build
+docker restart pub-backend-blue  # ou pub-backend-green (verificar qual está ativo)
 ```
 
 ---
@@ -322,20 +369,27 @@ curl https://api.pubsystem.com.br/health
 - [ ] Verificar se ha migrations novas
 - [ ] Se migration destrutiva: planejar janela de manutencao
 
-### Durante deploy
+### Durante deploy (acompanhar no GitHub Actions)
 
-- [ ] SSH na Oracle VM
-- [ ] Executar `./scripts/deploy.sh`
-- [ ] Aguardar conclusao (backup + build + health check)
-- [ ] Verificar logs: `docker logs pub-backend --tail 50`
+- [ ] Workflow `ci.yml` iniciado automaticamente após push
+- [ ] Job 1 — Backend build + testes: verde
+- [ ] Job 2 — Frontend build: verde
+- [ ] Job 3 — Deploy blue-green: `deploy-blue-green.sh` executando
+  - [ ] Build da imagem no runner (não na VM)
+  - [ ] Transfer `docker save | gzip | scp` para VM
+  - [ ] Container candidato subindo
+  - [ ] Migrations executadas no candidato
+  - [ ] Health check candidato passou
+  - [ ] Swap Nginx para nova cor concluído
 
 ### Pos-deploy
 
-- [ ] Verificar https://api.pubsystem.com.br/health
-- [ ] Verificar https://pubsystem.com.br (login funciona?)
-- [ ] Verificar WebSocket (pedidos em tempo real)
-- [ ] Manter backup por 72h
-- [ ] Se problemas: `./scripts/rollback.sh`
+- [ ] Health externo: `curl https://api.pubsystem.com.br/health` → HTTP 200
+- [ ] Login no frontend: `https://pubsystem.com.br` funciona
+- [ ] WebSocket ativo (pedidos em tempo real)
+- [ ] Manter backup pre-deploy por 72h
+- [ ] Confirmar rollback disponível: `./scripts/rollback-global.sh` acessível
+- [ ] Se problemas: executar `./scripts/rollback-global.sh` (não `rollback.sh`)
 
 ---
 
@@ -361,8 +415,8 @@ docker exec pub-backend node -e "
   });
 "
 
-# Rollback manual se necessario
-./scripts/rollback.sh
+# Rollback manual se necessario (ver secao 7)
+./scripts/rollback-global.sh
 ```
 
 ### Nginx nao faz proxy
@@ -387,15 +441,35 @@ df -h
 
 ### Disco cheio
 
+> ❌ **NUNCA** executar `docker system prune --volumes` em produção.  
+> O flag `--volumes` remove **todos os volumes Docker**, incluindo `infra_postgres_data` (o banco inteiro).  
+> Isso causa **perda total de dados** em produção.
+
+Comandos seguros para liberar espaço:
+
 ```bash
-# Limpar imagens Docker antigas
-docker system prune -af --volumes
+# Limpar apenas imagens sem container ativo (seguro)
+docker image prune -af
 
-# Limpar backups antigos
-find backups/ -name "*.sql.gz" -mtime +7 -delete
+# Limpar cache de build (seguro — não remove volumes)
+docker builder prune -af
 
-# Limpar logs Docker
-truncate -s 0 /var/lib/docker/containers/*/*-json.log
+# Limpar logs do systemd/journald
+sudo journalctl --vacuum-size=200M
+
+# Limpar backups antigos (>7 dias)
+find ~/pub-system/backups/ -name "*.sql.gz" -mtime +7 -delete
+
+# Truncar logs do container (sem parar)
+sudo truncate -s 0 /var/lib/docker/containers/*/*-json.log
+```
+
+Verificar o que está ocupando espaço antes de agir:
+
+```bash
+df -h
+docker system df
+du -sh ~/pub-system/backups/
 ```
 
 ---
