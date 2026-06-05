@@ -34,7 +34,7 @@ Toda vez que uma IA (ou você) receber uma tarefa de criação, refatoração ou
 - [ ] 5. ESTADO ATUAL CONFIRMADO?
   - ✅ Código compilando sem erros
   - ✅ Sistema rodando em produção (Oracle VM — api.pubsystem.com.br)
-  - ✅ Última sessão: 2026-04-16 (auditoria completa)
+  - ✅ Última sessão: 2026-05-30 (ZD4 completo — operations, runbooks, incidents, webhooks, restore test)
 
 ---
 
@@ -152,7 +152,7 @@ Antes de tocar em código, verifique se a mudança afeta estas áreas de RISCO:
 
 Antes de refatorar, confirme se a documentação está correta vs código real:
 
-**Status da documentação (atualizado 2026-05-22):**
+**Status da documentação (atualizado 2026-05-31):**
 
 | Documento | Status |
 |-----------|--------|
@@ -163,6 +163,23 @@ Antes de refatorar, confirme se a documentação está correta vs código real:
 | `docs/sessions/2026-04-16/` | ✅ Auditoria completa + sessão deploy infra |
 | `docs/sessions/2026-05-21/` | ✅ Landing/login fix, lifecycle unificação, insertBefore fix, demo login fix |
 | `docs/sessions/2026-05-22/` | ✅ insertBefore (commit) + checkout automático 8h gracioso |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD3.md` | ✅ Blue-green automático via CI |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_1_OPERATIONS_READONLY.md` | ✅ Painel operations readonly |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_2_EVENTOS_OPERACIONAIS.md` | ✅ Audit events operacionais |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_3_ALERTAS_EXTERNOS.md` | ✅ Alerting BullMQ |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_4_RUNBOOKS_INCIDENTES.md` | ✅ 14 runbooks acoplados |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_5_INCIDENT_IMPACT_ACK.md` | ✅ ImpactScope x13 + ACK |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_6_WEBHOOKS_EXTERNOS.md` | ✅ GitHub/Sentry/Uptime/Synthetic |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_7_OPERATIONS_HEALTH.md` | ✅ Volume fix + TTL fix + allowlist |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_8_RESTORE_TEST_PRODUCAO.md` | ✅ PostgreSQL 18 fix + validação produção |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_9_UX_COCKPIT_INCIDENTES.md` | ✅ Abas Ativos/Fechados/Todos + highlight |
+| `docs/sessions/2026-05-30/RELATORIO_SESSAO_ZD4_FINAL_VALIDACAO_PRODUCAO.md` | ✅ Checklist completo + restore PASSED |
+| `docs/operations/ZD4-FINAL-validacao-producao.md` | ✅ Checklist operacional |
+| `docs/operations/incident-impact-scope.md` | ✅ 13 escopos de impacto |
+| `docs/operations/external-alerting.md` | ✅ Configuração dos 4 providers |
+| `docs/operations/external-webhooks.md` | ✅ Referência de endpoints e formatos |
+| `docs/operations/operations-events.md` | ✅ Audit events operacionais |
+| `docs/operations/runbooks-catalog.md` | ✅ Catálogo 14 runbooks |
 | `regra-de-ouro.md` | ✅ Atualizado com regras 6-13 (2026-04-16) |
 
 **Padrões atuais confirmados:**
@@ -175,6 +192,10 @@ Antes de refatorar, confirme se a documentação está correta vs código real:
 | Logs | Winston (não `console.log`) |
 | Frontend HTTP | `axios` com interceptor JWT via `api.ts` |
 | Frontend URL base | `NEXT_PUBLIC_API_URL` (env var) |
+| Deploy | Blue-green automático: `pub-backend-blue` (3001) ↔ `pub-backend-green` (3002) |
+| Backup restore | `psql -d URL -c 'CREATE/DROP DATABASE'` (PostgreSQL 18 compat) |
+| Incidents API | `statusIn` (comma-separated) para filtro multi-status |
+| Runbooks | 14 definições em `runbooks.registry.ts` — auto-attached a incidentes |
 
 ---
 
