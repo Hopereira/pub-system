@@ -33,6 +33,11 @@ GREEN_NAME="pub-backend-green"
 IMAGE_TAG="${1:-latest}"
 ENV_FILE="${2:-${HOME}/pub-system/.env}"
 
+# Caminho do arquivo de credenciais GCS
+# Deve coincidir com GCS_CREDENTIALS_HOST_PATH no docker-compose.micro.yml
+# Sobrescritível por variável de ambiente para consistência com o compose
+GCS_CREDENTIALS_HOST_PATH="${GCS_CREDENTIALS_HOST_PATH:-${HOME}/pub-system/gcs-credentials.json}"
+
 # Cores para output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -345,6 +350,20 @@ main() {
         exit 1
     fi
 
+    # Verificar arquivo de credenciais GCS (obrigatório para uploads de imagem)
+    if [[ ! -f "${GCS_CREDENTIALS_HOST_PATH}" ]]; then
+        error "Arquivo de credenciais GCS não encontrado: ${GCS_CREDENTIALS_HOST_PATH}"
+        error "Configure GCS_CREDENTIALS_HOST_PATH ou crie o arquivo em ${HOME}/pub-system/gcs-credentials.json"
+        exit 1
+    fi
+    local gcs_size
+    gcs_size=$(wc -c < "${GCS_CREDENTIALS_HOST_PATH}" 2>/dev/null || echo 0)
+    if [[ "${gcs_size}" -lt 100 ]]; then
+        error "Arquivo de credenciais GCS parece inválido ou vazio (${gcs_size} bytes): ${GCS_CREDENTIALS_HOST_PATH}"
+        exit 1
+    fi
+    success "Credenciais GCS OK: ${GCS_CREDENTIALS_HOST_PATH} (${gcs_size} bytes)"
+
     # Verificar imagem Docker
     if ! docker image inspect "pub-backend:${IMAGE_TAG}" > /dev/null 2>&1; then
         error "Imagem pub-backend:${IMAGE_TAG} não encontrada localmente"
@@ -388,7 +407,7 @@ main() {
         -e NODE_ENV=production \
         -e "NODE_OPTIONS=--max-old-space-size=384" \
         -p "${INACTIVE_PORT}:3000" \
-        -v "${HOME}/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro" \
+        -v "${GCS_CREDENTIALS_HOST_PATH}:/app/gcs-credentials.json:ro" \
         -v "${HOME}/pub-system/backups:/backups" \
         -e BACKUP_DIR=/backups \
         -v "${DEPLOY_DIR}:/app/deploy:ro" \

@@ -116,11 +116,7 @@ export const uploadEventoImagem = async (id: string, imagemFile: File): Promise<
   formData.append('file', imagemFile);
 
   try {
-    const response = await api.patch<Evento>(`/eventos/${id}/upload`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    const response = await api.patch<Evento>(`/eventos/${id}/upload`, formData);
     return response.data;
   } catch (error) {
     console.error('Erro ao fazer upload da imagem do evento:', error);

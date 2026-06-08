@@ -143,9 +143,15 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
 
     return nextResponse;
   } catch (error: any) {
-    console.error(`[BFF Proxy ${method}] Error:`, error);
+    const isTimeout = error?.name === 'AbortError';
+    const safeMessage = isTimeout
+      ? 'Proxy timeout ao enviar requisição — o backend não respondeu a tempo'
+      : `Proxy error: ${error?.message ?? 'unknown'}`;
+
+    console.error(`[BFF Proxy] method=${method} path=${pathSegments?.join('/') ?? '?'} timeout=${isTimeout} error=${error?.message ?? error}`);
+
     return NextResponse.json(
-      { statusCode: 500, message: 'Proxy error', error: error.message },
+      { statusCode: 500, message: safeMessage, timeout: isTimeout },
       { status: 500 }
     );
   }

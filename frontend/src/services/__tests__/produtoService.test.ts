@@ -33,6 +33,7 @@ describe('produtoService', () => {
 
       expect(api.get).toHaveBeenCalledWith('/produtos', {
         headers: { 'Cache-Control': 'no-cache' },
+        params: { limit: 100 },
       });
       expect(result).toHaveLength(1);
       expect(result[0].nome).toBe('Cerveja');
@@ -54,7 +55,7 @@ describe('produtoService', () => {
       const result = await createProduto(formData);
 
       expect(api.post).toHaveBeenCalledWith('/produtos', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 120000,
       });
       expect(result).toEqual(mockProduto);
     });
@@ -70,7 +71,7 @@ describe('produtoService', () => {
       const result = await updateProduto('produto-uuid-1', formData);
 
       expect(api.patch).toHaveBeenCalledWith('/produtos/produto-uuid-1', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 120000,
       });
       expect(result.nome).toBe('Cerveja Premium');
     });

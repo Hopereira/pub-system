@@ -54,11 +54,7 @@ export const uploadFotoPropria = async (file: File): Promise<Funcionario> => {
   try {
     const formData = new FormData();
     formData.append('file', file);
-    const response = await api.patch<Funcionario>('/funcionarios/upload-foto', formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    const response = await api.patch<Funcionario>('/funcionarios/upload-foto', formData);
     return response.data;
   } catch (error) {
     console.error('Erro ao fazer upload da foto:', error);
@@ -71,11 +67,7 @@ export const uploadFotoFuncionario = async (id: string, file: File): Promise<Fun
   try {
     const formData = new FormData();
     formData.append('file', file);
-    const response = await api.patch<Funcionario>(`/funcionarios/${id}/upload-foto`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    const response = await api.patch<Funcionario>(`/funcionarios/${id}/upload-foto`, formData);
     return response.data;
   } catch (error) {
     console.error(`Erro ao fazer upload da foto do funcionário ${id}:`, error);

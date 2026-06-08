@@ -255,7 +255,7 @@ describe('ProdutoService', () => {
       expect(mockStorageService.uploadFile).not.toHaveBeenCalled();
     });
 
-    it('deve atualizar produto com nova imagem e deletar antiga', async () => {
+    it('deve atualizar produto com nova imagem e deletar antiga após salvar', async () => {
       const novaUrl = 'https://storage.googleapis.com/bucket/nova.jpg';
       const urlImagemAntiga = 'https://storage.googleapis.com/bucket/imagem.jpg';
       mockProdutoRepository.preload.mockResolvedValue({
@@ -271,9 +271,25 @@ describe('ProdutoService', () => {
 
       const result = await service.update(mockProduto.id, updateDto, mockFile);
 
-      expect(mockStorageService.deleteFile).toHaveBeenCalledWith(urlImagemAntiga);
+      // Upload ocorre antes do save
       expect(mockStorageService.uploadFile).toHaveBeenCalledWith(mockFile, 'produtos', 'tenant-uuid');
       expect(result.urlImagem).toBe(novaUrl);
+      // deleteFile é fire-and-forget após o save — flush microtasks
+      await Promise.resolve();
+      expect(mockStorageService.deleteFile).toHaveBeenCalledWith(urlImagemAntiga);
+    });
+
+    it('update() não deleta imagem antiga se upload da nova falhar', async () => {
+      const urlImagemAntiga = 'https://storage.googleapis.com/bucket/imagem.jpg';
+      mockProdutoRepository.preload.mockResolvedValue({
+        ...mockProduto,
+        urlImagem: urlImagemAntiga,
+      });
+      mockStorageService.uploadFile.mockRejectedValue(new Error('GCS quota exceeded'));
+
+      await expect(service.update(mockProduto.id, updateDto, mockFile)).rejects.toThrow('GCS quota exceeded');
+      // deleteFile NUNCA deve ser chamado se o upload falhou
+      expect(mockStorageService.deleteFile).not.toHaveBeenCalled();
     });
 
     it('update() sem imagem não deve chamar uploadFile', async () => {
@@ -332,17 +348,19 @@ describe('ProdutoService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('deve continuar mesmo se falhar ao deletar imagem antiga', async () => {
+    it('deve continuar mesmo se falhar ao deletar imagem antiga (fire-and-forget)', async () => {
       const novaUrl = 'https://storage.googleapis.com/bucket/nova.jpg';
       mockProdutoRepository.preload.mockResolvedValue(mockProduto);
-      mockStorageService.deleteFile.mockRejectedValue(new Error('GCS error'));
       mockStorageService.uploadFile.mockResolvedValue(novaUrl);
+      mockStorageService.deleteFile.mockRejectedValue(new Error('GCS error'));
       mockProdutoRepository.save.mockResolvedValue({
         ...mockProduto,
         urlImagem: novaUrl,
       });
 
+      // Não deve lançar mesmo que deleteFile faça reject
       const result = await service.update(mockProduto.id, updateDto, mockFile);
+      await Promise.resolve(); // flush fire-and-forget
 
       expect(result.urlImagem).toBe(novaUrl);
     });
@@ -352,7 +370,7 @@ describe('ProdutoService', () => {
   // TESTES: remove() - Soft Delete
   // ============================================
   describe('remove', () => {
-    it('deve inativar produto (soft delete)', async () => {
+    it('deve inativar produto (soft delete) antes de tentar deletar imagem', async () => {
       mockProdutoRepository.findOne.mockResolvedValue(mockProduto);
       mockStorageService.deleteFile.mockResolvedValue(undefined);
       mockProdutoRepository.save.mockResolvedValue({
@@ -362,10 +380,12 @@ describe('ProdutoService', () => {
 
       const result = await service.remove(mockProduto.id);
 
+      // save (inativar) deve ser chamado antes de deleteFile
+      expect(mockProdutoRepository.save).toHaveBeenCalled();
       expect(result.ativo).toBe(false);
-      expect(mockStorageService.deleteFile).toHaveBeenCalledWith(
-        mockProduto.urlImagem,
-      );
+      // deleteFile é fire-and-forget após o save
+      await Promise.resolve();
+      expect(mockStorageService.deleteFile).toHaveBeenCalledWith(mockProduto.urlImagem);
     });
 
     it('deve inativar produto sem imagem', async () => {
@@ -390,7 +410,7 @@ describe('ProdutoService', () => {
       );
     });
 
-    it('deve continuar mesmo se falhar ao deletar imagem', async () => {
+    it('deve continuar mesmo se falhar ao deletar imagem (fire-and-forget)', async () => {
       mockProdutoRepository.findOne.mockResolvedValue(mockProduto);
       mockStorageService.deleteFile.mockRejectedValue(new Error('GCS error'));
       mockProdutoRepository.save.mockResolvedValue({
@@ -398,7 +418,9 @@ describe('ProdutoService', () => {
         ativo: false,
       });
 
+      // Não deve lançar mesmo que deleteFile faça reject
       const result = await service.remove(mockProduto.id);
+      await Promise.resolve(); // flush fire-and-forget
 
       expect(result.ativo).toBe(false);
     });

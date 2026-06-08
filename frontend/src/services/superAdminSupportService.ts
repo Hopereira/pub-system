@@ -71,9 +71,7 @@ const superAdminSupportService = {
   async uploadAttachment(ticketId: string, file: File): Promise<SupportAttachment> {
     const form = new FormData();
     form.append('file', file);
-    const res = await api.post<SupportAttachment>(`/super-admin/support/tickets/${ticketId}/attachments`, form, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    const res = await api.post<SupportAttachment>(`/super-admin/support/tickets/${ticketId}/attachments`, form);
     return res.data;
   },
 

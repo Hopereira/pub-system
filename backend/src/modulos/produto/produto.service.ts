@@ -115,23 +115,12 @@ export class ProdutoService {
       throw new NotFoundException(`Produto com ID "${id}" não encontrado.`);
     }
 
-    // Se uma NOVA imagem foi enviada no update
+    // Se uma NOVA imagem foi enviada no update:
+    // 1. Faz upload da nova imagem primeiro — se falhar, antiga é preservada
+    // 2. Salva o produto com a nova URL
+    // 3. Só depois tenta deletar a antiga (falha aqui não é crítica)
+    const oldImageUrl = produto.urlImagem || null;
     if (imagemFile) {
-      // Deleta a imagem antiga do GCS, se ela existir
-      if (produto.urlImagem) {
-        try {
-          await this.storageService.deleteFile(produto.urlImagem);
-          this.logger.log(
-            `Imagem antiga deletada do GCS: ${produto.urlImagem}`,
-          );
-        } catch (error) {
-          this.logger.error(
-            `Falha ao deletar imagem antiga do GCS: ${produto.urlImagem}`,
-            error,
-          );
-        }
-      }
-      // Faz o upload da nova imagem e atualiza a URL
       produto.urlImagem = await this.storageService.uploadFile(imagemFile, 'produtos', tenantId ?? undefined);
       this.logger.log(`Nova URL de imagem do GCS: ${produto.urlImagem}`);
     }
@@ -149,40 +138,40 @@ export class ProdutoService {
     }
 
     const updatedProduto = await this.produtoRepository.save(produto);
-    
+
+    // Após salvar com sucesso, tenta deletar imagem antiga (falha aqui é apenas warning)
+    if (imagemFile && oldImageUrl) {
+      this.storageService.deleteFile(oldImageUrl).catch((err) => {
+        this.logger.warn(`Falha ao deletar imagem antiga do GCS (não crítico): ${oldImageUrl} — ${err?.message ?? err}`);
+      });
+    }
+
     // Invalidar cache após atualizar produto
     await this.invalidateProductCache();
-    
+
     return updatedProduto;
   }
 
   // --- 5. MÉTODO 'REMOVE' ATUALIZADO ---
   async remove(id: string): Promise<Produto> {
     const produto = await this.findOne(id);
+    const imageUrlToDelete = produto.urlImagem || null;
 
-    // Se o produto que está a ser inativado tem uma imagem, deleta-a do GCS
-    if (produto.urlImagem) {
-      try {
-        await this.storageService.deleteFile(produto.urlImagem);
-        this.logger.log(
-          `Imagem do produto inativado deletada do GCS: ${produto.urlImagem}`,
-        );
-      } catch (error) {
-        this.logger.error(
-          `Falha ao deletar imagem do GCS: ${produto.urlImagem}`,
-          error,
-        );
-      }
-    }
-
-    produto.ativo = false; // Soft delete
+    // Inativa primeiro — garante consistência mesmo se delete da imagem falhar
+    produto.ativo = false;
     this.logger.log(`Inativando produto: ${produto.nome}`);
-
     const removedProduto = await this.produtoRepository.save(produto);
-    
+
     // Invalidar cache após remover produto
     await this.invalidateProductCache();
-    
+
+    // Tenta deletar imagem após salvar (falha aqui não reverte o soft delete)
+    if (imageUrlToDelete) {
+      this.storageService.deleteFile(imageUrlToDelete).catch((err) => {
+        this.logger.warn(`Falha ao deletar imagem do GCS após inativação (não crítico): ${imageUrlToDelete} — ${err?.message ?? err}`);
+      });
+    }
+
     return removedProduto;
   }
 

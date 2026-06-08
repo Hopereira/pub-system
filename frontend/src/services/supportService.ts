@@ -158,9 +158,7 @@ const supportService = {
     const form = new FormData();
     form.append('file', file);
     if (commentId) form.append('commentId', commentId);
-    const res = await api.post<SupportAttachment>(`/support/tickets/${ticketId}/attachments`, form, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    const res = await api.post<SupportAttachment>(`/support/tickets/${ticketId}/attachments`, form);
     return res.data;
   },
 

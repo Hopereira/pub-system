@@ -58,11 +58,6 @@ export const uploadPaginaEventoMedia = async (id: string, mediaFile: File): Prom
     const response = await api.patch<PaginaEvento>(
       `/paginas-evento/${id}/upload-media`,
       formData,
-      {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      }
     );
     return response.data;
   } catch (error) {

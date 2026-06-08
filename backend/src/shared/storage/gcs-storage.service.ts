@@ -82,7 +82,7 @@ export class GcsStorageService {
 
       blobStream.on('error', (err) => {
         this.logger.error(`🔴 GCS Upload Error [${module}]:`, err);
-        reject(`Não foi possível fazer o upload do ficheiro: ${err.message}`);
+        reject(new Error(`Não foi possível fazer o upload do arquivo: ${err.message}`));
       });
 
       blobStream.on('finish', async () => {
@@ -165,7 +165,7 @@ export class GcsStorageService {
 
       blobStream.on('error', (err) => {
         this.logger.error('GCS Upload Error:', err);
-        reject(`Não foi possível fazer o upload do ficheiro: ${err.message}`);
+        reject(new Error(`Não foi possível fazer o upload do arquivo: ${err.message}`));
       });
 
       blobStream.on('finish', async () => {
