@@ -44,15 +44,17 @@ export class AddFinancialAnalyticsIndexes1751200000000 implements MigrationInter
     `);
 
     // Índice para join Pedido -> Comanda
+    // CORREÇÃO: Entity usa camelCase 'comandaId', não 'comanda_id'
     await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS "idx_pedidos_comanda"
-      ON pedidos (comanda_id)
+      ON pedidos ("comandaId")
     `);
 
     // Índice para join ItemPedido -> Produto
+    // CORREÇÃO: Entity usa camelCase 'pedidoId' e 'produtoId'
     await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS "idx_itens_pedido_pedido_produto"
-      ON itens_pedido (pedido_id, produto_id)
+      ON itens_pedido ("pedidoId", "produtoId")
     `);
 
     // Índice opcional: funcionário (para filtros avançados)
@@ -74,9 +76,10 @@ export class AddFinancialAnalyticsIndexes1751200000000 implements MigrationInter
     `);
 
     // Índice opcional: comandas por mesa e ambiente
+    // CORREÇÃO: Entity usa camelCase 'mesaId' e 'ambienteId'
     await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS "idx_comandas_mesa_ambiente"
-      ON comandas (mesa_id, ambiente_id)
+      ON comandas ("mesaId", "ambienteId")
     `);
   }
 
