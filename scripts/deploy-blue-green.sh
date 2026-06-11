@@ -319,6 +319,36 @@ smoke_via_domain() {
     return 0
 }
 
+# Diagnóstico do container candidato em caso de falha
+diagnose_candidate_container() {
+    local container_name="$1"
+    local port="$2"
+
+    error "=== INICIANDO DIAGNÓSTICO DO CONTAINER CANDIDATO ==="
+    
+    log "Container: ${container_name}"
+    log "Porta: ${port}"
+    
+    # 1. Listar containers (incluindo parados)
+    log "--- Status dos containers ---"
+    docker ps -a --filter "name=${container_name}" 2>&1 | tee -a "${LOG_FILE}" || true
+    
+    # 2. Logs do container (últimas 300 linhas)
+    log "--- Logs do container (últimas 300 linhas) ---"
+    docker logs --tail=300 "${container_name}" 2>&1 | tee -a "${LOG_FILE}" || true
+    
+    # 3. Inspeção do estado do container
+    log "--- Inspeção do container ---"
+    docker inspect "${container_name}" --format='Status={{.State.Status}} ExitCode={{.State.ExitCode}} Error={{.State.Error}} StartedAt={{.State.StartedAt}} FinishedAt={{.State.FinishedAt}}' 2>&1 | tee -a "${LOG_FILE}" || true
+    
+    # 4. Teste local de health check
+    log "--- Teste local de health check ---"
+    curl -v "http://127.0.0.1:${port}/health" 2>&1 | tee -a "${LOG_FILE}" || true
+    
+    error "=== FIM DO DIAGNÓSTICO ==="
+    error "Verifique ${LOG_FILE} para detalhes completos"
+}
+
 # Remover container da cor inativa (limpeza segura)
 cleanup_inactive() {
     local inactive_color="$1"
@@ -422,6 +452,7 @@ main() {
     log "=== Fase 1: Health Check Técnico ==="
     if ! health_check "${INACTIVE_PORT}" 45; then
         error "Health check falhou. Abortando deploy."
+        diagnose_candidate_container "${INACTIVE_NAME}" "${INACTIVE_PORT}"
         log "Removendo container candidato..."
         docker stop "${INACTIVE_NAME}" 2>/dev/null || true
         docker rm "${INACTIVE_NAME}" 2>/dev/null || true
@@ -432,6 +463,7 @@ main() {
     log "=== Fase 2: Readiness Check ==="
     if ! readiness_check "${INACTIVE_PORT}" 20; then
         error "Readiness check falhou. Abortando deploy."
+        diagnose_candidate_container "${INACTIVE_NAME}" "${INACTIVE_PORT}"
         log "Removendo container candidato..."
         docker stop "${INACTIVE_NAME}" 2>/dev/null || true
         docker rm "${INACTIVE_NAME}" 2>/dev/null || true
@@ -442,6 +474,7 @@ main() {
     log "=== Fase 3: Smoke Crítico Universal ==="
     if ! smoke_critical "${INACTIVE_PORT}"; then
         error "Smoke crítico falhou. Abortando deploy."
+        diagnose_candidate_container "${INACTIVE_NAME}" "${INACTIVE_PORT}"
         log "Removendo container candidato..."
         docker stop "${INACTIVE_NAME}" 2>/dev/null || true
         docker rm "${INACTIVE_NAME}" 2>/dev/null || true
