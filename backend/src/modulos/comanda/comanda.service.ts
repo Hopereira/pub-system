@@ -704,37 +704,37 @@ export class ComandaService {
 
     this.logger.log(`💰 Total da comanda: R$ ${totalNumber.toFixed(2)}`);
 
-    // ✅ NOVO: Validar e registrar venda no caixa
-    try {
-      // Buscar caixa aberto (pode estar vinculado ao funcionário que abriu a comanda ou ao atual)
-      // Por simplicidade, vamos buscar qualquer caixa aberto no momento
-      const caixaAberto = await this.caixaService.getCaixaAbertoAtual(funcionarioId);
+    // ✅ CRITICAL FIX: Validar caixa ANTES de modificar comanda
+    // Buscar caixa aberto primeiro — se não existir, abortar sem modificar comanda
+    const caixaAberto = await this.caixaService.getCaixaAbertoAtual(funcionarioId);
 
-      if (!caixaAberto) {
+    if (!caixaAberto) {
+      throw new BadRequestException(
+        'Não há caixa aberto no momento. Por favor, abra o caixa antes de fechar comandas.',
+      );
+    }
+
+    // Validar valor pago se for DINHEIRO
+    if (dto.formaPagamento === 'DINHEIRO') {
+      if (!dto.valorPago) {
         throw new BadRequestException(
-          'Não há caixa aberto no momento. Por favor, abra o caixa antes de fechar comandas.',
+          'Valor pago é obrigatório quando a forma de pagamento é DINHEIRO.',
         );
       }
-
-      // Validar valor pago se for DINHEIRO
-      if (dto.formaPagamento === 'DINHEIRO') {
-        if (!dto.valorPago) {
-          throw new BadRequestException(
-            'Valor pago é obrigatório quando a forma de pagamento é DINHEIRO.',
-          );
-        }
-        if (dto.valorPago < totalNumber) {
-          throw new BadRequestException(
-            `Valor pago (R$ ${dto.valorPago.toFixed(2)}) é menor que o total da comanda (R$ ${totalNumber.toFixed(2)}).`,
-          );
-        }
+      if (dto.valorPago < totalNumber) {
+        throw new BadRequestException(
+          `Valor pago (R$ ${dto.valorPago.toFixed(2)}) é menor que o total da comanda (R$ ${totalNumber.toFixed(2)}).`,
+        );
       }
+    }
 
-      // Registrar venda no caixa
+    // ✅ CRITICAL FIX: Só fecha comanda se conseguir registrar no caixa
+    // Se falhar, comanda permanece ABERTA e pode ser tentada novamente
+    try {
       await this.caixaService.registrarVenda({
         aberturaCaixaId: caixaAberto.id,
         comandaId: comanda.id,
-        comandaNumero: comanda.id, // Usando ID como identificador único
+        comandaNumero: comanda.id,
         valor: totalNumber,
         formaPagamento: dto.formaPagamento,
         descricao: dto.observacao,
@@ -745,24 +745,18 @@ export class ComandaService {
       );
     } catch (error) {
       this.logger.error(
-        `❌ Erro ao registrar venda no caixa: ${error.message}`,
+        `❌ Falha ao registrar venda no caixa para comanda ${comanda.id}: ${error.message}`,
       );
 
-      // Se for erro de validação (BadRequestException), propagar
-      if (
-        error instanceof BadRequestException ||
-        error instanceof NotFoundException
-      ) {
-        throw error;
-      }
-
-      // Outros erros
+      // Qualquer erro no caixa = comanda NÃO é fechada
+      // Operador pode tentar novamente ou investigar
       throw new BadRequestException(
-        `Erro ao registrar venda no caixa: ${error.message}. Por favor, tente novamente.`,
+        `Não foi possível registrar a venda no caixa: ${error.message}. ` +
+        `A comanda permanece aberta. Verifique se o caixa está aberto e tente novamente.`,
       );
     }
 
-    // Fechar comanda
+    // ✅ Só fecha comanda após sucesso no caixa
     comanda.status = ComandaStatus.FECHADA;
 
     // Liberar mesa se houver

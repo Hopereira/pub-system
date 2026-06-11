@@ -6,6 +6,7 @@ import { SangriaRepository } from './repositories/sangria.repository';
 import { MovimentacaoCaixaRepository } from './repositories/movimentacao-caixa.repository';
 import { TurnoRepository } from '../turno/turno.repository';
 import { PedidosGateway } from '../pedido/pedidos.gateway';
+import { ComandaRepository } from '../comanda/comanda.repository';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 
 describe('CaixaService', () => {
@@ -49,6 +50,11 @@ describe('CaixaService', () => {
     emitCaixaAtualizado: jest.fn(),
   };
 
+  const mockComandaRepository = {
+    find: jest.fn(),
+    findOne: jest.fn(),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -76,6 +82,10 @@ describe('CaixaService', () => {
         {
           provide: PedidosGateway,
           useValue: mockPedidosGateway,
+        },
+        {
+          provide: ComandaRepository,
+          useValue: mockComandaRepository,
         },
       ],
     }).compile();
@@ -495,6 +505,34 @@ describe('CaixaService', () => {
       await service.abrirCaixa(dto);
 
       expect(mockMovimentacaoCaixaRepository.create).toHaveBeenCalled();
+    });
+  });
+
+  describe('auditoriaVendasDashboard - CRITICAL', () => {
+    const mockTenantId = 'tenant-uuid-123';
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+
+    it('deve retornar estrutura correta de auditoria', async () => {
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([]);
+      mockComandaRepository.find.mockResolvedValue([]);
+
+      const result = await service.auditoriaVendasDashboard({
+        periodo: 'hoje',
+        tenantId: mockTenantId,
+      });
+
+      expect(result).toHaveProperty('caixa');
+      expect(result).toHaveProperty('pedidos');
+      expect(result).toHaveProperty('divergencia');
+      expect(result).toHaveProperty('possiveisProblemas');
+      expect(result.metadata.tenantId).toBe(mockTenantId);
+    });
+
+    it('deve lançar erro se tenantId não for fornecido', async () => {
+      await expect(service.auditoriaVendasDashboard({})).rejects.toThrow('TenantId é obrigatório');
     });
   });
 });

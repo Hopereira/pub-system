@@ -248,4 +248,41 @@ export class CaixaController {
       funcionarioId,
     });
   }
+
+  /**
+   * GET /caixa/auditoria/vendas-dashboard
+   * AUDITORIA CRÍTICA: Compara vendas no caixa vs comandas fechadas
+   * Detecta divergências onde dinheiro deveria estar no caixa mas não está
+   * Disponível apenas para ADMIN e GERENTE
+   */
+  @Get('auditoria/vendas-dashboard')
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @ApiOperation({
+    summary: 'Auditoria de vendas: Caixa vs Dashboard',
+    description: 'Compara vendas registradas no caixa (movimentações) com comandas/pedidos fechados. Detecta divergências críticas onde vendas aparecem no dashboard/relatórios mas não no caixa.',
+  })
+  @ApiQuery({
+    name: 'periodo',
+    required: false,
+    enum: ['hoje', 'mes', 'personalizado'],
+    description: 'Período da auditoria',
+  })
+  @ApiQuery({ name: 'dataInicio', required: false, description: 'Data inicial (YYYY-MM-DD) - obrigatório se período=personalizado' })
+  @ApiQuery({ name: 'dataFim', required: false, description: 'Data final (YYYY-MM-DD) - obrigatório se período=personalizado' })
+  @ApiResponse({ status: 200, description: 'Auditoria concluída com dados de divergência' })
+  @ApiResponse({ status: 401, description: 'Não autenticado' })
+  @ApiResponse({ status: 403, description: 'Acesso negado - apenas ADMIN e GERENTE' })
+  async auditoriaVendasDashboard(
+    @Query('periodo') periodo?: 'hoje' | 'mes' | 'personalizado',
+    @Query('dataInicio') dataInicio?: string,
+    @Query('dataFim') dataFim?: string,
+    @CurrentUser() user?: { tenantId: string },
+  ) {
+    return await this.caixaService.auditoriaVendasDashboard({
+      periodo,
+      dataInicio: dataInicio ? new Date(dataInicio) : undefined,
+      dataFim: dataFim ? new Date(dataFim) : undefined,
+      tenantId: user?.tenantId,
+    });
+  }
 }

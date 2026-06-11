@@ -5,6 +5,7 @@ import {
   Logger,
   Scope,
 } from '@nestjs/common';
+import { Between } from 'typeorm';
 import { AberturaCaixa, StatusCaixa } from './entities/abertura-caixa.entity';
 import { FechamentoCaixa } from './entities/fechamento-caixa.entity';
 import { Sangria } from './entities/sangria.entity';
@@ -23,6 +24,7 @@ import { FechamentoCaixaRepository } from './repositories/fechamento-caixa.repos
 import { SangriaRepository } from './repositories/sangria.repository';
 import { MovimentacaoCaixaRepository } from './repositories/movimentacao-caixa.repository';
 import { TurnoRepository } from '../turno/turno.repository';
+import { ComandaRepository } from '../comanda/comanda.repository';
 
 @Injectable({ scope: Scope.REQUEST })
 export class CaixaService {
@@ -35,6 +37,7 @@ export class CaixaService {
     private movimentacaoRepository: MovimentacaoCaixaRepository,
     private turnoRepository: TurnoRepository,
     private pedidosGateway: PedidosGateway,
+    private comandaRepository: ComandaRepository,
   ) {}
 
   /**
@@ -324,7 +327,7 @@ export class CaixaService {
     );
 
     // Emitir evento WebSocket para atualizar caixa em tempo real
-    this.pedidosGateway.emitCaixaAtualizado(abertura.id);
+    this.pedidosGateway.emitCaixaAtualizado(abertura.id, abertura.tenantId);
 
     return sangriaSalva;
   }
@@ -364,7 +367,7 @@ export class CaixaService {
     );
 
     // Emitir evento WebSocket para atualizar caixa em tempo real
-    this.pedidosGateway.emitCaixaAtualizado(abertura.id);
+    this.pedidosGateway.emitCaixaAtualizado(abertura.id, abertura.tenantId);
 
     return movimentacao;
   }
@@ -420,7 +423,7 @@ export class CaixaService {
     );
 
     // Emitir evento WebSocket para atualizar caixa em tempo real
-    this.pedidosGateway.emitCaixaAtualizado(abertura.id);
+    this.pedidosGateway.emitCaixaAtualizado(abertura.id, abertura.tenantId);
 
     return movimentacao;
   }
@@ -829,5 +832,219 @@ export class CaixaService {
         quantidadeVendas: vendasPorForma.length,
       };
     });
+  }
+
+  /**
+   * AUDITORIA CRÍTICA: Compara vendas no caixa vs comandas/pedidos fechados
+   * Detecta divergências onde dinheiro deveria estar no caixa mas não está
+   */
+  async auditoriaVendasDashboard(params: {
+    periodo?: 'hoje' | 'mes' | 'personalizado';
+    dataInicio?: Date;
+    dataFim?: Date;
+    tenantId?: string;
+  }): Promise<{
+    periodo: { tipo: string; inicio: string; fim: string };
+    caixa: { totalVendas: number; quantidadeMovimentacoesVenda: number; aberturasCaixaIds: string[] };
+    pedidos: { totalPedidosFechados: number; quantidadePedidosFechados: number; comandasFechadasIds: string[] };
+    divergencia: { valor: number; temDivergencia: boolean; percentualDiferenca: number };
+    possiveisProblemas: string[];
+    comandasComPedidoSemVendaNoCaixa: any[];
+    vendasNoCaixaSemPedidoRelacionado: any[];
+    metadata: { tenantId: string; geradoEm: string; versaoAuditoria: string };
+  }> {
+    const targetTenantId = params.tenantId || this.getTenantId();
+    
+    if (!targetTenantId) {
+      throw new Error('TenantId é obrigatório para auditoria');
+    }
+
+    // Calcular período
+    let dataInicio: Date;
+    let dataFim: Date = new Date();
+    dataFim.setHours(23, 59, 59, 999);
+
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+
+    switch (params.periodo) {
+      case 'mes':
+        dataInicio = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+        break;
+      case 'personalizado':
+        dataInicio = params.dataInicio || hoje;
+        dataFim = params.dataFim || dataFim;
+        break;
+      case 'hoje':
+      default:
+        dataInicio = hoje;
+        break;
+    }
+
+    this.logger.log(
+      `🔍 Iniciando auditoria de vendas | Tenant: ${targetTenantId} | Período: ${dataInicio.toISOString()} até ${dataFim.toISOString()}`,
+    );
+
+    // 1. Buscar TODAS as movimentações de VENDA no período (incluindo aberturas de caixa fechadas)
+    const movimentacoesVenda = await this.movimentacaoRepository.find({
+      where: {
+        tenantId: targetTenantId,
+        tipo: TipoMovimentacao.VENDA,
+        data: Between(dataInicio, dataFim),
+      },
+      relations: ['aberturaCaixa'],
+    });
+
+    // 2. Buscar TODAS as comandas fechadas no período
+    // Usar dataAbertura como proxy para quando a comanda foi criada
+    const comandasFechadas = await this.comandaRepository.find({
+      where: {
+        tenantId: targetTenantId,
+        status: 'FECHADA' as any, // ComandaStatus.FECHADA
+        dataAbertura: Between(dataInicio, dataFim),
+      },
+      relations: ['pedidos', 'pedidos.itens'],
+    });
+
+    // Fallback: buscar todas as comandas FECHADA e filtrar manualmente
+    let comandasNoPeriodo = comandasFechadas;
+    if (comandasFechadas.length === 0) {
+      // Buscar comandas sem filtro de data e verificar manualmente
+      const todasComandasFechadas = await this.comandaRepository.find({
+        where: {
+          tenantId: targetTenantId,
+          status: 'FECHADA' as any,
+        },
+        relations: ['pedidos', 'pedidos.itens'],
+      });
+      
+      // Filtrar manualmente por dataAbertura
+      comandasNoPeriodo = todasComandasFechadas.filter(c => {
+        return c.dataAbertura >= dataInicio && c.dataAbertura <= dataFim;
+      });
+    }
+
+    // 3. Calcular totais
+    const totalNoCaixa = movimentacoesVenda.reduce((sum, m) => sum + Number(m.valor), 0);
+    const totalEmComandas = comandasNoPeriodo.reduce((sum, c) => {
+      const totalComanda = c.pedidos?.reduce((pedidoSum, p) => {
+        const totalPedido = p.itens?.reduce((itemSum, item) => 
+          itemSum + (Number(item.precoUnitario) * Number(item.quantidade)), 0) || 0;
+        return pedidoSum + totalPedido;
+      }, 0) || 0;
+      return sum + totalComanda;
+    }, 0);
+
+    // 4. Detectar comandas sem movimentação correspondente
+    const comandasSemVendaNoCaixa: any[] = [];
+    for (const comanda of comandasNoPeriodo) {
+      const totalComanda = comanda.pedidos?.reduce((sum, p) => {
+        const pedidoTotal = p.itens?.reduce((itemSum, item) => 
+          itemSum + (Number(item.precoUnitario) * Number(item.quantidade)), 0) || 0;
+        return sum + pedidoTotal;
+      }, 0) || 0;
+
+      // Buscar movimentação correspondente
+      const movimentacaoCorrespondente = movimentacoesVenda.find(m => 
+        m.comandaId === comanda.id || m.descricao?.includes(comanda.id),
+      );
+
+      if (!movimentacaoCorrespondente) {
+        comandasSemVendaNoCaixa.push({
+          comandaId: comanda.id,
+          valor: totalComanda,
+          formaPagamento: 'DESCONHECIDO',
+          dataFechamento: comanda.dataAbertura,
+          funcionarioId: comanda.criadoPorId || 'DESCONHECIDO',
+        });
+      }
+    }
+
+    // 5. Detectar movimentações sem comanda correspondente
+    const vendasSemComanda = movimentacoesVenda.filter(m => {
+      if (!m.comandaId) return true;
+      const comandaExiste = comandasNoPeriodo.find(c => c.id === m.comandaId);
+      return !comandaExiste;
+    });
+
+    // 6. Analisar possíveis problemas
+    const problemas: string[] = [];
+    
+    if (comandasSemVendaNoCaixa.length > 0) {
+      problemas.push(`CRÍTICO: ${comandasSemVendaNoCaixa.length} comandas fechadas SEM registro no caixa`);
+    }
+    
+    if (vendasSemComanda.length > 0) {
+      problemas.push(`ALERTA: ${vendasSemComanda.length} vendas no caixa SEM comanda relacionada`);
+    }
+    
+    const diferenca = Math.abs(totalEmComandas - totalNoCaixa);
+    if (diferenca > 0.01) {
+      problemas.push(`DIVERGÊNCIA: R$ ${diferenca.toFixed(2)} de diferença entre comandas e caixa`);
+    }
+    
+    if (totalNoCaixa === 0 && totalEmComandas > 0) {
+      problemas.push('CRÍTICO: Caixa sem vendas mas comandas indicam vendas realizadas');
+    }
+
+    const aberturasUnicas = [...new Set(movimentacoesVenda.map(m => m.aberturaCaixaId))];
+
+    const resultado = {
+      periodo: {
+        tipo: params.periodo || 'hoje',
+        inicio: dataInicio.toISOString(),
+        fim: dataFim.toISOString(),
+      },
+      caixa: {
+        totalVendas: totalNoCaixa,
+        quantidadeMovimentacoesVenda: movimentacoesVenda.length,
+        aberturasCaixaIds: aberturasUnicas,
+      },
+      pedidos: {
+        totalPedidosFechados: totalEmComandas,
+        quantidadePedidosFechados: comandasNoPeriodo.length,
+        comandasFechadasIds: comandasNoPeriodo.map(c => c.id),
+      },
+      divergencia: {
+        valor: diferenca,
+        temDivergencia: diferenca > 0.01 || comandasSemVendaNoCaixa.length > 0,
+        percentualDiferenca: totalEmComandas > 0 
+          ? ((diferenca / totalEmComandas) * 100) 
+          : 0,
+      },
+      possiveisProblemas: problemas,
+      comandasComPedidoSemVendaNoCaixa: comandasSemVendaNoCaixa,
+      vendasNoCaixaSemPedidoRelacionado: vendasSemComanda.map(m => ({
+        movimentacaoId: m.id,
+        valor: Number(m.valor),
+        formaPagamento: m.formaPagamento,
+        dataMovimentacao: m.data,
+        comandaId: m.comandaId,
+      })),
+      metadata: {
+        tenantId: targetTenantId,
+        geradoEm: new Date().toISOString(),
+        versaoAuditoria: '1.0.0',
+      },
+    };
+
+    this.logger.log(
+      `✅ Auditoria concluída | Caixa: R$ ${totalNoCaixa.toFixed(2)} | Comandas: R$ ${totalEmComandas.toFixed(2)} | Divergências: ${comandasSemVendaNoCaixa.length}`,
+    );
+
+    return resultado;
+  }
+
+  private getTenantId(): string | null {
+    // Implementação similar ao ComandaService - extrair do contexto
+    try {
+      // Acessar via request scope se disponível
+      const request = (this as any).request;
+      if (request?.tenant?.id) return request.tenant.id;
+      if (request?.user?.tenantId) return request.user.tenantId;
+    } catch {
+      // Ignorar erros de contexto
+    }
+    return null;
   }
 }

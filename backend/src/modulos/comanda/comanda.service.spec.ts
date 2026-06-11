@@ -645,6 +645,34 @@ describe('ComandaService', () => {
         service.fecharComanda(mockComanda.id, dtoDinheiro),
       ).rejects.toThrow(/Valor pago é obrigatório/);
     });
+
+    it('CRITICAL: deve manter comanda ABERTA se registrarVenda falhar', async () => {
+      // Mock: Caixa aberto
+      const mockCaixaAberto = {
+        id: 'caixa-uuid',
+        status: 'ABERTO',
+      };
+      mockCaixaService.getCaixaAbertoAtual.mockResolvedValue(mockCaixaAberto);
+
+      // Mock: Comanda ABERTA
+      mockComandaRepository.findOne.mockResolvedValue({
+        ...mockComanda,
+        status: ComandaStatus.ABERTA,
+      });
+
+      // Mock: registrarVenda FALHA
+      mockCaixaService.registrarVenda.mockRejectedValue(
+        new BadRequestException('Erro simulado no caixa'),
+      );
+
+      // Tenta fechar comanda
+      await expect(
+        service.fecharComanda(mockComanda.id, fecharDto),
+      ).rejects.toThrow(/Não foi possível registrar a venda no caixa/);
+
+      // Verifica que save NÃO foi chamado (comanda permanece ABERTA)
+      expect(mockComandaRepository.save).not.toHaveBeenCalled();
+    });
   });
 
   // ============================================
