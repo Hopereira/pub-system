@@ -17,6 +17,7 @@ import { CreateFechamentoCaixaDto } from './dto/create-fechamento-caixa.dto';
 import { CreateSangriaDto } from './dto/create-sangria.dto';
 import { CreateVendaDto } from './dto/create-venda.dto';
 import { CreateSuprimentoDto } from './dto/create-suprimento.dto';
+import { FiltroAnalyticsFinanceiroDto } from './dto/filtro-analytics-financeiro.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
@@ -251,38 +252,92 @@ export class CaixaController {
 
   /**
    * GET /caixa/auditoria/vendas-dashboard
-   * AUDITORIA CRÍTICA: Compara vendas no caixa vs comandas fechadas
-   * Detecta divergências onde dinheiro deveria estar no caixa mas não está
+   * AUDITORIA V2: Compara vendas financeiras (caixa) vs pedidos operacionais (criados)
+   * Detecta divergências onde dinheiro entrou no caixa vs pedidos criados no período
    * Disponível apenas para ADMIN e GERENTE
    */
   @Get('auditoria/vendas-dashboard')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({
-    summary: 'Auditoria de vendas: Caixa vs Dashboard',
-    description: 'Compara vendas registradas no caixa (movimentações) com comandas/pedidos fechados. Detecta divergências críticas onde vendas aparecem no dashboard/relatórios mas não no caixa.',
+    summary: 'Auditoria V2: Caixa Financeiro vs Pedidos Operacionais',
+    description: 'Compara vendas registradas no caixa (movimentações tipo=VENDA) com pedidos criados. Usa MovimentacaoCaixa.data como evento financeiro confiável. Detecta pedidos pagos no período mas criados fora, e vice-versa.',
   })
   @ApiQuery({
     name: 'periodo',
     required: false,
-    enum: ['hoje', 'mes', 'personalizado'],
+    enum: ['hoje', 'ontem', '7d', '15d', '30d', '90d', 'mes_atual', 'mes_anterior', 'ano_atual', 'personalizado'],
     description: 'Período da auditoria',
   })
   @ApiQuery({ name: 'dataInicio', required: false, description: 'Data inicial (YYYY-MM-DD) - obrigatório se período=personalizado' })
   @ApiQuery({ name: 'dataFim', required: false, description: 'Data final (YYYY-MM-DD) - obrigatório se período=personalizado' })
-  @ApiResponse({ status: 200, description: 'Auditoria concluída com dados de divergência' })
+  @ApiQuery({ name: 'horaInicio', required: false, description: 'Hora inicial (HH:mm) para filtrar movimentações' })
+  @ApiQuery({ name: 'horaFim', required: false, description: 'Hora final (HH:mm) para filtrar movimentações' })
+  @ApiResponse({ status: 200, description: 'Auditoria V2 concluída com dados de divergência financeira vs operacional' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
   @ApiResponse({ status: 403, description: 'Acesso negado - apenas ADMIN e GERENTE' })
   async auditoriaVendasDashboard(
-    @Query('periodo') periodo?: 'hoje' | 'mes' | 'personalizado',
+    @Query('periodo') periodo?: 'hoje' | 'ontem' | '7d' | '15d' | '30d' | '90d' | 'mes_atual' | 'mes_anterior' | 'ano_atual' | 'personalizado',
     @Query('dataInicio') dataInicio?: string,
     @Query('dataFim') dataFim?: string,
+    @Query('horaInicio') horaInicio?: string,
+    @Query('horaFim') horaFim?: string,
     @CurrentUser() user?: { tenantId: string },
   ) {
     return await this.caixaService.auditoriaVendasDashboard({
       periodo,
       dataInicio: dataInicio ? new Date(dataInicio) : undefined,
       dataFim: dataFim ? new Date(dataFim) : undefined,
+      horaInicio,
+      horaFim,
       tenantId: user?.tenantId,
     });
+  }
+
+  /**
+   * GET /caixa/analytics/resumo
+   * Relatório financeiro completo baseado em movimentações de caixa (VENDA)
+   * Fonte de verdade para "Vendas Recebidas" - dinheiro que entrou no caixa
+   */
+  @Get('analytics/resumo')
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @ApiOperation({
+    summary: 'Relatório Financeiro - Vendas Recebidas',
+    description: 'Gera relatório financeiro completo baseado em movimentações de caixa do tipo VENDA. Esta é a fonte de verdade para "Vendas Recebidas" (dinheiro que entrou no caixa), diferente de pedidos lançados.',
+  })
+  @ApiResponse({ status: 200, description: 'Relatório financeiro gerado com sucesso' })
+  @ApiResponse({ status: 401, description: 'Não autenticado' })
+  @ApiResponse({ status: 403, description: 'Acesso negado - apenas ADMIN e GERENTE' })
+  async getAnalyticsResumo(
+    @Query() filtros: FiltroAnalyticsFinanceiroDto,
+    @CurrentUser() user?: { tenantId: string },
+  ) {
+    return await this.caixaService.getRelatorioFinanceiroCompleto(
+      user?.tenantId || '',
+      {
+        periodo: filtros.periodo,
+        dataInicio: filtros.dataInicio ? new Date(filtros.dataInicio) : undefined,
+        dataFim: filtros.dataFim ? new Date(filtros.dataFim) : undefined,
+        horaInicio: filtros.horaInicio,
+        horaFim: filtros.horaFim,
+        formaPagamento: filtros.formaPagamento,
+        formasPagamento: filtros.formasPagamento,
+        caixaId: filtros.caixaId,
+        aberturaCaixaId: filtros.aberturaCaixaId,
+        funcionarioId: filtros.funcionarioId,
+        garcomId: filtros.garcomId,
+        mesaId: filtros.mesaId,
+        ambienteId: filtros.ambienteId,
+        produtoId: filtros.produtoId,
+        categoriaId: filtros.categoriaId,
+        comandaId: filtros.comandaId,
+        pedidoId: filtros.pedidoId,
+        turnoId: filtros.turnoId,
+        valorMinimo: filtros.valorMinimo ? parseFloat(filtros.valorMinimo) : undefined,
+        valorMaximo: filtros.valorMaximo ? parseFloat(filtros.valorMaximo) : undefined,
+        agruparPor: filtros.agruparPor,
+        compararComPeriodoAnterior: filtros.compararComPeriodoAnterior === 'true',
+        limit: filtros.limit ? parseInt(filtros.limit, 10) : undefined,
+      },
+    );
   }
 }

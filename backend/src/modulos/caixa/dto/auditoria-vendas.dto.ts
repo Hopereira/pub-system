@@ -1,9 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEnum, IsOptional, IsDateString } from 'class-validator';
+import { IsEnum, IsOptional, IsDateString, IsString } from 'class-validator';
 
 export enum PeriodoAuditoria {
   HOJE = 'hoje',
-  MES = 'mes',
+  ONTEM = 'ontem',
+  SETE_DIAS = '7d',
+  QUINZE_DIAS = '15d',
+  TRINTA_DIAS = '30d',
+  NOVENTA_DIAS = '90d',
+  MES_ATUAL = 'mes_atual',
+  MES_ANTERIOR = 'mes_anterior',
+  ANO_ATUAL = 'ano_atual',
   PERSONALIZADO = 'personalizado',
 }
 
@@ -16,7 +23,7 @@ export class AuditoriaVendasQueryDto {
   })
   @IsEnum(PeriodoAuditoria)
   @IsOptional()
-  periodo?: PeriodoAuditoria = PeriodoAuditoria.HOJE;
+  periodo?: string = PeriodoAuditoria.HOJE;
 
   @ApiProperty({
     description: 'Data inicial (YYYY-MM-DD) - obrigatório se período=personalizado',
@@ -33,47 +40,93 @@ export class AuditoriaVendasQueryDto {
   @IsDateString()
   @IsOptional()
   dataFim?: string;
+
+  @ApiProperty({
+    description: 'Hora inicial (HH:mm) para filtrar movimentações',
+    required: false,
+  })
+  @IsString()
+  @IsOptional()
+  horaInicio?: string;
+
+  @ApiProperty({
+    description: 'Hora final (HH:mm) para filtrar movimentações',
+    required: false,
+  })
+  @IsString()
+  @IsOptional()
+  horaFim?: string;
 }
 
 export interface AuditoriaVendasResponseDto {
   periodo: {
-    tipo: string;
     inicio: string;
     fim: string;
+    timezone: string;
   };
   caixa: {
     totalVendas: number;
     quantidadeMovimentacoesVenda: number;
-    aberturasCaixaIds: string[];
+    movimentacoesSemComandaId: number;
   };
-  pedidos: {
-    totalPedidosFechados: number;
-    quantidadePedidosFechados: number;
-    comandasFechadasIds: string[];
+  operacional: {
+    totalPedidosCriados: number;
+    quantidadePedidosCriados: number;
+    quantidadeComandasAbertasNoPeriodo: number;
+    quantidadeComandasFechadasAtualmente: number;
   };
-  divergencia: {
-    valor: number;
+  produtos: {
+    totalProdutosVendidosFinanceiro: number;
+    quantidadeProdutosVendidosFinanceiro: number;
+  };
+  divergencias: {
     temDivergencia: boolean;
-    percentualDiferenca: number;
+    valorDiferencaCaixaVsPedidosCriados: number;
+    vendasNoCaixaSemComanda: Array<{
+      movimentacaoId: string;
+      data: Date;
+      hora: string;
+      valor: number;
+      formaPagamento: string;
+    }>;
+    pedidosCriadosForaDoPeriodoMasPagosNoPeriodo: Array<{
+      pedidoId: string;
+      comandaId: string;
+      pedidoCriadoEm: string;
+      vendaRegistradaEm: string | null;
+      valorPedido: number;
+      valorCaixa: number;
+    }>;
+    pedidosCriadosNoPeriodoMasNaoPagos: Array<{
+      pedidoId: string;
+      comandaId: string;
+      pedidoCriadoEm: string;
+      statusPedido: string;
+      statusComanda: string;
+      valorPedido: number;
+    }>;
+    comandasComVendaNoCaixa: Array<{
+      comandaId: string;
+      status: string;
+      dataAbertura: Date;
+      valorTotal: number;
+      movimentacaoId: string;
+    }>;
+    comandasSemDataFechamentoPersistida: Array<{
+      comandaId: string;
+      status: string;
+      dataAbertura: Date;
+      observacao: string;
+    }>;
   };
-  possiveisProblemas: string[];
-  comandasComPedidoSemVendaNoCaixa: Array<{
-    comandaId: string;
-    valor: number;
-    formaPagamento: string;
-    dataFechamento: string;
-    funcionarioId: string;
-  }>;
-  vendasNoCaixaSemPedidoRelacionado: Array<{
-    movimentacaoId: string;
-    valor: number;
-    formaPagamento: string;
-    dataMovimentacao: string;
-    comandaId?: string;
+  diagnostico: Array<{
+    codigo: string;
+    severidade: string;
+    mensagem: string;
   }>;
   metadata: {
     tenantId: string;
     geradoEm: string;
-    versaoAuditoria: string;
+    versao: string;
   };
 }

@@ -7,6 +7,7 @@ import { MovimentacaoCaixaRepository } from './repositories/movimentacao-caixa.r
 import { TurnoRepository } from '../turno/turno.repository';
 import { PedidosGateway } from '../pedido/pedidos.gateway';
 import { ComandaRepository } from '../comanda/comanda.repository';
+import { DataSource } from 'typeorm';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 
 describe('CaixaService', () => {
@@ -55,6 +56,17 @@ describe('CaixaService', () => {
     findOne: jest.fn(),
   };
 
+  const mockDataSource = {
+    getRepository: jest.fn().mockReturnValue({
+      createQueryBuilder: jest.fn().mockReturnValue({
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([]),
+      }),
+    }),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -86,6 +98,10 @@ describe('CaixaService', () => {
         {
           provide: ComandaRepository,
           useValue: mockComandaRepository,
+        },
+        {
+          provide: DataSource,
+          useValue: mockDataSource,
         },
       ],
     }).compile();
@@ -515,7 +531,7 @@ describe('CaixaService', () => {
       jest.clearAllMocks();
     });
 
-    it('deve retornar estrutura correta de auditoria', async () => {
+    it('deve retornar estrutura correta de auditoria V2', async () => {
       mockMovimentacaoCaixaRepository.find.mockResolvedValue([]);
       mockComandaRepository.find.mockResolvedValue([]);
 
@@ -524,11 +540,16 @@ describe('CaixaService', () => {
         tenantId: mockTenantId,
       });
 
+      expect(result).toHaveProperty('periodo');
       expect(result).toHaveProperty('caixa');
-      expect(result).toHaveProperty('pedidos');
-      expect(result).toHaveProperty('divergencia');
-      expect(result).toHaveProperty('possiveisProblemas');
+      expect(result).toHaveProperty('operacional');
+      expect(result).toHaveProperty('produtos');
+      expect(result).toHaveProperty('divergencias');
+      expect(result).toHaveProperty('diagnostico');
+      expect(result).toHaveProperty('metadata');
       expect(result.metadata.tenantId).toBe(mockTenantId);
+      expect(result.metadata.versao).toBe('2.0.0');
+      expect(result.periodo).toHaveProperty('timezone');
     });
 
     it('deve lançar erro se tenantId não for fornecido', async () => {

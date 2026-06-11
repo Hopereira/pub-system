@@ -15,12 +15,17 @@ import {
   ShoppingBag,
   AlertCircle,
   CheckCircle2,
+  TrendingUp,
+  CreditCard,
+  Receipt,
 } from "lucide-react";
 import { getRelatorioGeral } from "@/services/analyticsService";
+import { caixaService } from "@/services/caixaService";
 import { getComandasAbertas } from "@/services/comandaService";
 import { getMesas } from "@/services/mesaService";
 import { getPedidos } from "@/services/pedidoService";
 import { getEstatisticasDoDia } from "@/services/avaliacaoService";
+import { RelatorioFinanceiroCompleto } from "@/types/analytics-financeiro";
 import { Comanda, ComandaStatus } from "@/types/comanda";
 import { Mesa } from "@/types/mesa";
 import { Pedido } from "@/types/pedido";
@@ -78,7 +83,11 @@ export default function DashboardPage() {
     totalAvaliacoes: 0,
   });
 
+  const [dadosFinanceiros, setDadosFinanceiros] = useState<RelatorioFinanceiroCompleto | null>(null);
+  const [carregandoFinanceiro, setCarregandoFinanceiro] = useState(false);
+
   const [produtosMaisVendidos, setProdutosMaisVendidos] = useState<Array<{label: string, value: number, color: string}>>([]);
+  const [produtosFinanceiros, setProdutosFinanceiros] = useState<Array<{label: string, value: number, color: string}>>([]);
 
   // Carrega dados reais da API
   useEffect(() => {
@@ -92,8 +101,17 @@ export default function DashboardPage() {
         const hoje = new Date();
         hoje.setHours(0, 0, 0, 0);
         
+        // Carrega dados financeiros (V2 - MovimentacaoCaixa)
+        setCarregandoFinanceiro(true);
+        const financeiroPromise = hasFeature(Feature.ANALYTICS)
+          ? caixaService.getRelatorioFinanceiro({ periodo: 'hoje', limit: 5 }).catch((err) => {
+              logger.warn('Erro ao carregar dados financeiros', { module: 'Dashboard', error: err });
+              return null;
+            })
+          : Promise.resolve(null);
+        
         const relatorioFallback = { resumo: { valorTotal: 0, tempoMedioPreparo: 0 }, produtosMaisVendidos: [] };
-        const [relatorio, comandas, mesas, pedidos, estatisticasSatisfacao] = await Promise.all([
+        const [relatorio, comandas, mesas, pedidos, estatisticasSatisfacao, financeiro] = await Promise.all([
           hasFeature(Feature.ANALYTICS)
             ? getRelatorioGeral({ dataInicio: hoje, dataFim: new Date(), limite: 5 }).catch(() => relatorioFallback)
             : Promise.resolve(relatorioFallback),
@@ -117,7 +135,9 @@ export default function DashboardPage() {
                 tempoMedioEstadia: 0,
                 valorMedioGasto: 0,
               }),
+          financeiroPromise,
         ]);
+        setCarregandoFinanceiro(false);
 
         // Conta mesas ocupadas (com comanda aberta)
         const mesasOcupadas = mesas.filter((m: Mesa) => 
@@ -143,7 +163,7 @@ export default function DashboardPage() {
           totalAvaliacoes: estatisticasSatisfacao.totalAvaliacoes,
         }));
 
-        // Atualiza produtos mais vendidos
+        // Atualiza produtos mais vendidos (operacional)
         if (relatorio.produtosMaisVendidos.length > 0) {
           const cores = ['bg-emerald-500', 'bg-blue-500', 'bg-amber-500', 'bg-orange-500', 'bg-purple-500'];
           setProdutosMaisVendidos(
@@ -153,6 +173,23 @@ export default function DashboardPage() {
               color: cores[i] || 'bg-gray-500',
             }))
           );
+        }
+
+        // Atualiza dados financeiros (V2)
+        if (financeiro) {
+          setDadosFinanceiros(financeiro);
+          
+          // Produtos mais vendidos financeiramente
+          if (financeiro.produtosMaisVendidos?.length > 0) {
+            const cores = ['bg-emerald-500', 'bg-blue-500', 'bg-amber-500', 'bg-orange-500', 'bg-purple-500'];
+            setProdutosFinanceiros(
+              financeiro.produtosMaisVendidos.slice(0, 5).map((p, i) => ({
+                label: p.nome,
+                value: p.quantidadeVendida,
+                color: cores[i] || 'bg-gray-500',
+              }))
+            );
+          }
         }
 
         logger.log('✅ Dados do dashboard carregados', { module: 'Dashboard' });
@@ -333,6 +370,116 @@ export default function DashboardPage() {
         </BentoGridItem>
       </BentoGrid>
       </div>
+
+      {/* Seção Financeira V2 - Vendas Recebidas vs Pedidos Lançados */}
+      {hasFeature(Feature.ANALYTICS) && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-semibold flex items-center gap-2">
+              <DollarSign className="h-5 w-5 text-emerald-500" />
+              Vendas e Faturamento
+            </h2>
+            <a 
+              href="/dashboard/relatorios" 
+              className="text-sm text-primary hover:underline"
+            >
+              Ver relatórios completos →
+            </a>
+          </div>
+          
+          <BentoGrid>
+            {/* Vendas Recebidas (Financeiro) */}
+            <BentoGridItem>
+              <MetricCard
+                title="Vendas Recebidas Hoje"
+                value={carregandoFinanceiro 
+                  ? "Carregando..." 
+                  : `R$ ${dadosFinanceiros?.financeiro.totalVendas.toFixed(2) ?? '0.00'}`
+                }
+                subtitle={`${dadosFinanceiros?.financeiro.quantidadeVendas ?? 0} vendas no caixa`}
+                icon={CreditCard}
+                status="success"
+              />
+            </BentoGridItem>
+
+            {/* Ticket Médio */}
+            <BentoGridItem>
+              <MetricCard
+                title="Ticket Médio"
+                value={carregandoFinanceiro
+                  ? "Carregando..."
+                  : `R$ ${dadosFinanceiros?.financeiro.ticketMedio.toFixed(2) ?? '0.00'}`
+                }
+                subtitle={dadosFinanceiros?.financeiro.ultimaVendaEm 
+                  ? `Última: ${new Date(dadosFinanceiros.financeiro.ultimaVendaEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+                  : 'Nenhuma venda hoje'
+                }
+                icon={TrendingUp}
+                status="neutral"
+              />
+            </BentoGridItem>
+
+            {/* Forma de Pagamento Predominante */}
+            <BentoGridItem>
+              {dadosFinanceiros?.porFormaPagamento && dadosFinanceiros.porFormaPagamento.length > 0 ? (
+                <MetricCard
+                  title="Forma de Pagamento Top"
+                  value={dadosFinanceiros.porFormaPagamento[0].formaPagamento}
+                  subtitle={`R$ ${dadosFinanceiros.porFormaPagamento[0].total.toFixed(2)} (${dadosFinanceiros.porFormaPagamento[0].quantidade}x)`}
+                  icon={Receipt}
+                  status="neutral"
+                />
+              ) : (
+                <MetricCard
+                  title="Forma de Pagamento Top"
+                  value="-"
+                  subtitle="Nenhuma venda registrada"
+                  icon={Receipt}
+                  status="neutral"
+                />
+              )}
+            </BentoGridItem>
+
+            {/* Comparativo com período anterior */}
+            {dadosFinanceiros?.comparativo && (
+              <BentoGridItem>
+                <MetricCard
+                  title="Comparativo com Ontem"
+                  value={`${dadosFinanceiros.comparativo.variacaoPercentual >= 0 ? '+' : ''}${dadosFinanceiros.comparativo.variacaoPercentual.toFixed(1)}%`}
+                  subtitle={`Ontem: R$ ${dadosFinanceiros.comparativo.periodoAnteriorTotal.toFixed(2)}`}
+                  icon={TrendingUp}
+                  status={dadosFinanceiros.comparativo.variacaoPercentual >= 0 ? 'success' : 'warning'}
+                  trend={{
+                    value: dadosFinanceiros.comparativo.variacaoPercentual,
+                    label: 'vs. ontem',
+                  }}
+                />
+              </BentoGridItem>
+            )}
+
+            {/* Produtos Mais Vendidos Financeiramente - 2 colunas */}
+            <BentoGridItem span={{ tablet: 2, desktop: 2 }}>
+              {produtosFinanceiros.length > 0 ? (
+                <ChartCard
+                  title="Produtos Vendidos (Financeiro)"
+                  description="Baseado em vendas recebidas no caixa"
+                >
+                  <MiniBarChart data={produtosFinanceiros} />
+                </ChartCard>
+              ) : (
+                <ChartCard
+                  title="Produtos Vendidos (Financeiro)"
+                  description="Nenhuma venda registrada hoje"
+                >
+                  <div className="flex items-center justify-center h-32 text-muted-foreground">
+                    Nenhum produto vendido ainda
+                  </div>
+                </ChartCard>
+              )}
+            </BentoGridItem>
+          </BentoGrid>
+        </div>
+      )}
 
       {/* Ações Rápidas */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">

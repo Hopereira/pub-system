@@ -8,6 +8,13 @@ import {
   ResumoCaixa,
   FormaPagamento,
 } from '@/types/caixa';
+import {
+  RelatorioFinanceiroCompleto,
+  FiltroRelatorioFinanceiro,
+  AuditoriaVendasDashboard,
+  FiltroAuditoria,
+} from '@/types/analytics-financeiro';
+import { logger } from '@/lib/logger';
 
 export const caixaService = {
   /**
@@ -230,6 +237,111 @@ export const caixaService = {
       return response.data;
     } catch (error: unknown) {
       console.error('Erro ao buscar relatório de vendas por caixa:', error);
+      throw error;
+    }
+  },
+
+  /**
+   * Relatório financeiro completo (V2)
+   * Fonte: MovimentacaoCaixa tipo=VENDA
+   */
+  async getRelatorioFinanceiro(filtro?: FiltroRelatorioFinanceiro): Promise<RelatorioFinanceiroCompleto> {
+    try {
+      logger.log('💰 Buscando relatório financeiro', {
+        module: 'CaixaService',
+        data: filtro,
+      });
+
+      const params = new URLSearchParams();
+      
+      if (filtro?.periodo) params.append('periodo', filtro.periodo);
+      if (filtro?.dataInicio) params.append('dataInicio', filtro.dataInicio);
+      if (filtro?.dataFim) params.append('dataFim', filtro.dataFim);
+      if (filtro?.horaInicio) params.append('horaInicio', filtro.horaInicio);
+      if (filtro?.horaFim) params.append('horaFim', filtro.horaFim);
+      if (filtro?.formaPagamento) params.append('formaPagamento', filtro.formaPagamento);
+      if (filtro?.formasPagamento?.length) {
+        filtro.formasPagamento.forEach(fp => params.append('formasPagamento', fp));
+      }
+      if (filtro?.caixaId) params.append('caixaId', filtro.caixaId);
+      if (filtro?.aberturaCaixaId) params.append('aberturaCaixaId', filtro.aberturaCaixaId);
+      if (filtro?.funcionarioId) params.append('funcionarioId', filtro.funcionarioId);
+      if (filtro?.garcomId) params.append('garcomId', filtro.garcomId);
+      if (filtro?.mesaId) params.append('mesaId', filtro.mesaId);
+      if (filtro?.ambienteId) params.append('ambienteId', filtro.ambienteId);
+      if (filtro?.produtoId) params.append('produtoId', filtro.produtoId);
+      if (filtro?.categoriaId) params.append('categoriaId', filtro.categoriaId);
+      if (filtro?.comandaId) params.append('comandaId', filtro.comandaId);
+      if (filtro?.pedidoId) params.append('pedidoId', filtro.pedidoId);
+      if (filtro?.turnoId) params.append('turnoId', filtro.turnoId);
+      if (filtro?.valorMinimo !== undefined) params.append('valorMinimo', filtro.valorMinimo.toString());
+      if (filtro?.valorMaximo !== undefined) params.append('valorMaximo', filtro.valorMaximo.toString());
+      if (filtro?.agruparPor) params.append('agruparPor', filtro.agruparPor);
+      if (filtro?.compararComPeriodoAnterior) params.append('compararComPeriodoAnterior', 'true');
+      if (filtro?.limit) params.append('limit', filtro.limit.toString());
+
+      const response = await api.get<RelatorioFinanceiroCompleto>(
+        `/caixa/analytics/resumo?${params.toString()}`
+      );
+
+      logger.log('✅ Relatório financeiro carregado', {
+        module: 'CaixaService',
+        data: {
+          totalVendas: response.data.financeiro.totalVendas,
+          quantidade: response.data.financeiro.quantidadeVendas,
+          versao: response.data.metadata.versao,
+        },
+      });
+
+      return response.data;
+    } catch (error) {
+      logger.error('❌ Erro ao buscar relatório financeiro', {
+        module: 'CaixaService',
+        error: error as Error,
+      });
+      throw error;
+    }
+  },
+
+  /**
+   * Auditoria de vendas dashboard (V2)
+   * Compara vendas financeiras (caixa) vs pedidos operacionais
+   */
+  async getAuditoriaVendasDashboard(filtro?: FiltroAuditoria): Promise<AuditoriaVendasDashboard> {
+    try {
+      logger.log('🔍 Buscando auditoria de vendas', {
+        module: 'CaixaService',
+        data: filtro,
+      });
+
+      const params = new URLSearchParams();
+      
+      if (filtro?.periodo) params.append('periodo', filtro.periodo);
+      if (filtro?.dataInicio) params.append('dataInicio', filtro.dataInicio);
+      if (filtro?.dataFim) params.append('dataFim', filtro.dataFim);
+      if (filtro?.horaInicio) params.append('horaInicio', filtro.horaInicio);
+      if (filtro?.horaFim) params.append('horaFim', filtro.horaFim);
+
+      const response = await api.get<AuditoriaVendasDashboard>(
+        `/caixa/auditoria/vendas-dashboard?${params.toString()}`
+      );
+
+      logger.log('✅ Auditoria carregada', {
+        module: 'CaixaService',
+        data: {
+          totalCaixa: response.data.caixa.totalVendas,
+          totalOperacional: response.data.operacional.totalPedidosCriados,
+          divergencias: response.data.divergencias.temDivergencia,
+          versao: response.data.metadata.versao,
+        },
+      });
+
+      return response.data;
+    } catch (error) {
+      logger.error('❌ Erro ao buscar auditoria de vendas', {
+        module: 'CaixaService',
+        error: error as Error,
+      });
       throw error;
     }
   },
