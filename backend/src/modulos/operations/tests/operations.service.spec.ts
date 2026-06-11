@@ -45,6 +45,7 @@ describe('OperationsService', () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -118,8 +119,11 @@ describe('OperationsService', () => {
     it('retorna status ok quando todos os serviços funcionam', async () => {
       mockDataSource.query.mockResolvedValue([{ '?column?': 1 }]);
       mockCacheManager.get.mockResolvedValue('ok');
+      jest.spyOn(service as any, 'getDiskUsagePercent').mockResolvedValue(10);
+
       const result = await service.getInfraStatus();
-      expect(['ok', 'unknown']).toContain(result.status);
+
+      expect(result.status).toBe('ok');
       expect(result.database).toBeDefined();
       expect(result.redis).toBeDefined();
       expect(result.bullmq).toBeDefined();
