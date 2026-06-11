@@ -19,7 +19,6 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * - idx_movimentacao_caixa_funcionario: Otimiza filtros por funcionário
  * - idx_movimentacao_caixa_abertura: Otimiza filtros por abertura de caixa
  * - idx_comandas_tenant_data_abertura: Otimiza filtros de comandas por tenant e data
- * - idx_comandas_mesa_ambiente: Otimiza filtros por mesa e ambiente
  */
 export class AddFinancialAnalyticsIndexes1751200000000 implements MigrationInterface {
   name = 'AddFinancialAnalyticsIndexes1751200000000';
@@ -76,17 +75,10 @@ export class AddFinancialAnalyticsIndexes1751200000000 implements MigrationInter
       ON comandas (tenant_id, "dataAbertura")
     `);
 
-    // Índice opcional: comandas por mesa e ambiente
-    // CORREÇÃO: Entity usa camelCase 'mesaId' e 'ambienteId'
-    await queryRunner.query(`
-      CREATE INDEX IF NOT EXISTS "idx_comandas_mesa_ambiente"
-      ON comandas ("mesaId", "ambienteId")
-    `);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     // Remover índices na ordem inversa
-    await queryRunner.query(`DROP INDEX IF EXISTS "idx_comandas_mesa_ambiente"`);
     await queryRunner.query(`DROP INDEX IF EXISTS "idx_comandas_tenant_data_abertura"`);
     await queryRunner.query(`DROP INDEX IF EXISTS "idx_movimentacao_caixa_abertura"`);
     await queryRunner.query(`DROP INDEX IF EXISTS "idx_movimentacao_caixa_funcionario"`);
