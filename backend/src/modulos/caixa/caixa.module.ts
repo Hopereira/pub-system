@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CaixaController } from './caixa.controller';
 import { CaixaService } from './caixa.service';
@@ -7,6 +7,8 @@ import { FechamentoCaixa } from './entities/fechamento-caixa.entity';
 import { Sangria } from './entities/sangria.entity';
 import { MovimentacaoCaixa } from './entities/movimentacao-caixa.entity';
 import { TurnoFuncionario } from '../turno/entities/turno-funcionario.entity';
+import { Comanda } from '../comanda/entities/comanda.entity';
+import { ComandaRepository } from '../comanda/comanda.repository';
 import { PedidoModule } from '../pedido/pedido.module';
 import { TurnoModule } from '../turno/turno.module';
 import { AuthModule } from '../../auth/auth.module';
@@ -25,8 +27,9 @@ import {
       Sangria,
       MovimentacaoCaixa,
       TurnoFuncionario,
+      Comanda,
     ]),
-    PedidoModule,
+    forwardRef(() => PedidoModule),
     TurnoModule,
     AuthModule,
   ],
@@ -37,6 +40,7 @@ import {
     FechamentoCaixaRepository,
     SangriaRepository,
     MovimentacaoCaixaRepository,
+    ComandaRepository,
   ],
   exports: [CaixaService],
 })
