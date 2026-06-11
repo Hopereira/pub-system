@@ -70,9 +70,10 @@ export class AddFinancialAnalyticsIndexes1751200000000 implements MigrationInter
     `);
 
     // Índice opcional: comandas por tenant e data de abertura
+    // CORREÇÃO: Coluna real é camelCase "dataAbertura", não "data_abertura"
     await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS "idx_comandas_tenant_data_abertura"
-      ON comandas (tenant_id, data_abertura)
+      ON comandas (tenant_id, "dataAbertura")
     `);
 
     // Índice opcional: comandas por mesa e ambiente
