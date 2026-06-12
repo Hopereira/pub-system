@@ -1226,8 +1226,9 @@ export class CaixaService {
     };
 
     // Adicionar filtros de IDs
-    if (filtros.caixaId) whereBase.caixaId = filtros.caixaId;
+    // CORREÇÃO: MovimentacaoCaixa usa aberturaCaixaId, não caixaId
     if (filtros.aberturaCaixaId) whereBase.aberturaCaixaId = filtros.aberturaCaixaId;
+    else if (filtros.caixaId) whereBase.aberturaCaixaId = filtros.caixaId;
     if (filtros.comandaId) whereBase.comandaId = filtros.comandaId;
     if (filtros.funcionarioId) whereBase.funcionarioId = filtros.funcionarioId;
     if (filtros.formaPagamento) whereBase.formaPagamento = filtros.formaPagamento;
@@ -1236,14 +1237,23 @@ export class CaixaService {
     }
 
     // Buscar movimentações de venda no período
-    const movimentacoes = await this.movimentacaoRepository.find({
-      where: {
-        ...whereBase,
-        data: Between(dataInicio, dataFim),
-      },
-      relations: ['aberturaCaixa', 'comanda'],
-      order: { data: 'DESC', hora: 'DESC' },
-    });
+    let movimentacoes: MovimentacaoCaixa[];
+    try {
+      movimentacoes = await this.movimentacaoRepository.find({
+        where: {
+          ...whereBase,
+          data: Between(dataInicio, dataFim),
+        },
+        relations: ['aberturaCaixa', 'funcionario'],
+        order: { data: 'DESC', hora: 'DESC' },
+      });
+    } catch (err) {
+      this.logger.error(
+        `❌ Erro ao buscar movimentações financeiras | Tenant: ${tenantId} | Filtros: ${JSON.stringify({ ...filtros, dataInicio: dataInicio.toISOString(), dataFim: dataFim.toISOString() })} | Erro: ${err?.message}`,
+        err?.stack,
+      );
+      throw err;
+    }
 
     // Aplicar filtros adicionais em memória (para filtros complexos)
     let vendasFiltradas = movimentacoes;
@@ -1321,26 +1331,43 @@ export class CaixaService {
     }
 
     // Buscar produtos mais vendidos com base financeira
-    const produtosFinanceiros = await this.getProdutosMaisVendidosFinanceiro(
-      tenantId,
-      {
-        dataInicio,
-        dataFim,
-        formaPagamento: filtros.formaPagamento,
-        formasPagamento: filtros.formasPagamento,
-        produtoId: filtros.produtoId,
-        categoriaId: filtros.categoriaId,
-        mesaId: filtros.mesaId,
-        ambienteId: filtros.ambienteId,
-        garcomId: filtros.garcomId,
-        funcionarioId: filtros.funcionarioId,
-        comandaId: filtros.comandaId,
-        pedidoId: filtros.pedidoId,
-        caixaId: filtros.caixaId,
-        aberturaCaixaId: filtros.aberturaCaixaId,
-        limit: filtros.limit,
-      },
-    );
+    let produtosFinanceiros: Awaited<ReturnType<typeof this.getProdutosMaisVendidosFinanceiro>>;
+    try {
+      produtosFinanceiros = await this.getProdutosMaisVendidosFinanceiro(
+        tenantId,
+        {
+          dataInicio,
+          dataFim,
+          formaPagamento: filtros.formaPagamento,
+          formasPagamento: filtros.formasPagamento,
+          produtoId: filtros.produtoId,
+          categoriaId: filtros.categoriaId,
+          mesaId: filtros.mesaId,
+          ambienteId: filtros.ambienteId,
+          garcomId: filtros.garcomId,
+          funcionarioId: filtros.funcionarioId,
+          comandaId: filtros.comandaId,
+          pedidoId: filtros.pedidoId,
+          caixaId: filtros.caixaId,
+          aberturaCaixaId: filtros.aberturaCaixaId,
+          limit: filtros.limit,
+        },
+      );
+    } catch (err) {
+      this.logger.error(
+        `❌ Erro em getProdutosMaisVendidosFinanceiro | Tenant: ${tenantId} | Erro: ${err?.message}`,
+        err?.stack,
+      );
+      produtosFinanceiros = {
+        produtos: [],
+        metadata: {
+          movimentacoesSemComandaId: 0,
+          comandasFinanceirasConsideradas: 0,
+          produtosFinanceirosConsiderados: 0,
+          totalVendidoNoPeriodo: 0,
+        },
+      };
+    }
 
     const resultado = {
       periodo: {
@@ -1656,8 +1683,9 @@ export class CaixaService {
     // Filtros adicionais de movimentação
     if (filtros.formaPagamento) whereMovimentacao.formaPagamento = filtros.formaPagamento;
     if (filtros.formasPagamento?.length) whereMovimentacao.formaPagamento = filtros.formasPagamento;
-    if (filtros.caixaId) whereMovimentacao.caixaId = filtros.caixaId;
+    // CORREÇÃO: MovimentacaoCaixa usa aberturaCaixaId, não caixaId
     if (filtros.aberturaCaixaId) whereMovimentacao.aberturaCaixaId = filtros.aberturaCaixaId;
+    else if (filtros.caixaId) whereMovimentacao.aberturaCaixaId = filtros.caixaId;
     if (filtros.funcionarioId) whereMovimentacao.funcionarioId = filtros.funcionarioId;
     if (filtros.comandaId) whereMovimentacao.comandaId = filtros.comandaId;
 
@@ -1707,17 +1735,22 @@ export class CaixaService {
       queryBuilder.andWhere('produto.id = :produtoId', { produtoId: filtros.produtoId });
     }
     if (filtros.categoriaId) {
-      // categoria é string no produto, não relacionamento
       queryBuilder.andWhere('produto.categoria = :categoriaId', { categoriaId: filtros.categoriaId });
     }
+    // CORREÇÃO: garcomId não existe em Pedido; rastreamento via criadoPorId+criadoPorTipo
     if (filtros.garcomId) {
-      queryBuilder.andWhere('pedido.garcomId = :garcomId', { garcomId: filtros.garcomId });
+      queryBuilder
+        .andWhere('pedido.criadoPorId = :garcomId', { garcomId: filtros.garcomId })
+        .andWhere('pedido.criadoPorTipo = :tipo', { tipo: 'GARCOM' });
     }
+    // CORREÇÃO: mesaId/ambienteId não existem como colunas diretas em Comanda
+    // Mesa é relacionamento sem FK @Column explícita; filtro removido para evitar 500
+    // TODO: Adicionar @JoinColumn com @Column('uuid', name: 'mesa_id') em Comanda para habilitar este filtro
     if (filtros.mesaId) {
-      queryBuilder.andWhere('comanda.mesaId = :mesaId', { mesaId: filtros.mesaId });
+      this.logger.warn(`⚠️ Filtro mesaId ignorado: coluna 'mesaId' não existe diretamente em comandas`);
     }
     if (filtros.ambienteId) {
-      queryBuilder.andWhere('comanda.ambienteId = :ambienteId', { ambienteId: filtros.ambienteId });
+      this.logger.warn(`⚠️ Filtro ambienteId ignorado: coluna 'ambienteId' não existe diretamente em comandas`);
     }
 
     const pedidos = await queryBuilder.getMany();

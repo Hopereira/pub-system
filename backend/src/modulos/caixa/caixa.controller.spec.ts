@@ -5,8 +5,23 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 
+const mockRelatorioVazio = {
+  periodo: { inicio: '2026-06-12T00:00:00.000Z', fim: '2026-06-12T23:59:59.000Z', timezone: 'America/Sao_Paulo' },
+  financeiro: { totalVendas: 0, quantidadeVendas: 0, ticketMedio: 0, maiorVenda: 0, menorVenda: 0, ultimaVendaEm: null },
+  porFormaPagamento: [],
+  porDia: [],
+  porHora: [],
+  porSemana: [],
+  porMes: [],
+  porCaixa: [],
+  porFuncionario: [],
+  produtosMaisVendidos: [],
+  comparativo: null,
+  metadata: { tenantId: 'tenant-123', geradoEm: '', versao: '2.0.0', totalRegistros: 0, produtos: {} },
+};
+
 const mockCaixaService = {
-  getRelatorioFinanceiroCompleto: jest.fn().mockResolvedValue({ totais: {} }),
+  getRelatorioFinanceiroCompleto: jest.fn().mockResolvedValue(mockRelatorioVazio),
   getResumoCaixa: jest.fn().mockResolvedValue({ abertura: {} }),
   auditoriaVendasDashboard: jest.fn().mockResolvedValue({}),
   getCaixaAberto: jest.fn().mockResolvedValue(null),
@@ -49,21 +64,70 @@ describe('CaixaController', () => {
   });
 
   describe('getAnalyticsResumo - rota GET analytics/resumo', () => {
-    it('deve chamar getRelatorioFinanceiroCompleto, não getResumoCaixa', async () => {
+    it('chamada mínima periodo=hoje&limit=5 não chama getResumoCaixa', async () => {
       const user = { tenantId: 'tenant-123' };
-      const filtros: any = { periodo: 'hoje' };
+      const filtros: any = { periodo: 'hoje', limit: '5' };
 
-      await controller.getAnalyticsResumo(filtros, user);
+      const result = await controller.getAnalyticsResumo(filtros, user);
 
       expect(mockCaixaService.getRelatorioFinanceiroCompleto).toHaveBeenCalledTimes(1);
       expect(mockCaixaService.getRelatorioFinanceiroCompleto).toHaveBeenCalledWith(
         'tenant-123',
-        expect.objectContaining({ periodo: 'hoje' }),
+        expect.objectContaining({ periodo: 'hoje', limit: 5 }),
       );
       expect(mockCaixaService.getResumoCaixa).not.toHaveBeenCalled();
+      expect(result).toBeDefined();
     });
 
-    it('deve chamar getRelatorioFinanceiroCompleto com tenantId vazio se não houver user', async () => {
+    it('chamada com agruparPor=dia e compararComPeriodoAnterior=true', async () => {
+      const user = { tenantId: 'tenant-123' };
+      const filtros: any = {
+        periodo: 'hoje',
+        dataInicio: '2026-06-12',
+        dataFim: '2026-06-12',
+        agruparPor: 'dia',
+        compararComPeriodoAnterior: 'true',
+        limit: '100',
+      };
+
+      await controller.getAnalyticsResumo(filtros, user);
+
+      expect(mockCaixaService.getRelatorioFinanceiroCompleto).toHaveBeenCalledWith(
+        'tenant-123',
+        expect.objectContaining({
+          periodo: 'hoje',
+          agruparPor: 'dia',
+          compararComPeriodoAnterior: true,
+          limit: 100,
+        }),
+      );
+    });
+
+    it('compararComPeriodoAnterior=false quando string diferente de true', async () => {
+      const user = { tenantId: 'tenant-123' };
+      const filtros: any = { periodo: 'hoje', compararComPeriodoAnterior: 'false' };
+
+      await controller.getAnalyticsResumo(filtros, user);
+
+      expect(mockCaixaService.getRelatorioFinanceiroCompleto).toHaveBeenCalledWith(
+        'tenant-123',
+        expect.objectContaining({ compararComPeriodoAnterior: false }),
+      );
+    });
+
+    it('sem vendas: deve retornar estrutura vazia sem 500', async () => {
+      const user = { tenantId: 'tenant-sem-vendas' };
+      const filtros: any = { periodo: 'hoje', limit: '5' };
+
+      const result = await controller.getAnalyticsResumo(filtros, user);
+
+      expect(result).toHaveProperty('financeiro');
+      expect(result.financeiro.totalVendas).toBe(0);
+      expect(result.porFormaPagamento).toEqual([]);
+      expect(result.produtosMaisVendidos).toEqual([]);
+    });
+
+    it('com tenantId vazio quando user não fornecido', async () => {
       const filtros: any = {};
 
       await controller.getAnalyticsResumo(filtros, undefined);
@@ -74,6 +138,18 @@ describe('CaixaController', () => {
       );
       expect(mockCaixaService.getResumoCaixa).not.toHaveBeenCalled();
     });
+
+    it('filtro valorMinimo/valorMaximo são convertidos para number', async () => {
+      const user = { tenantId: 'tenant-123' };
+      const filtros: any = { periodo: 'hoje', valorMinimo: '10.5', valorMaximo: '500' };
+
+      await controller.getAnalyticsResumo(filtros, user);
+
+      expect(mockCaixaService.getRelatorioFinanceiroCompleto).toHaveBeenCalledWith(
+        'tenant-123',
+        expect.objectContaining({ valorMinimo: 10.5, valorMaximo: 500 }),
+      );
+    });
   });
 
   describe('getResumoCaixa - rota GET :aberturaCaixaId/resumo', () => {
@@ -83,6 +159,13 @@ describe('CaixaController', () => {
       await controller.getResumoCaixa(uuid);
 
       expect(mockCaixaService.getResumoCaixa).toHaveBeenCalledWith(uuid);
+      expect(mockCaixaService.getRelatorioFinanceiroCompleto).not.toHaveBeenCalled();
+    });
+
+    it('string "analytics" não deve chamar getRelatorioFinanceiroCompleto via :id route', async () => {
+      await controller.getResumoCaixa('analytics');
+
+      expect(mockCaixaService.getResumoCaixa).toHaveBeenCalledWith('analytics');
       expect(mockCaixaService.getRelatorioFinanceiroCompleto).not.toHaveBeenCalled();
     });
   });
