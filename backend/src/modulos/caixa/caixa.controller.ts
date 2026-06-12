@@ -106,6 +106,7 @@ export class CaixaController {
   /**
    * GET /caixa/aberto
    * Busca caixa aberto do funcionário específico ou por turno
+   * NOTA: rota estática - deve ficar antes de :aberturaCaixaId
    */
   @Get('aberto')
   @Roles(Cargo.ADMIN, Cargo.CAIXA, Cargo.GARCOM, Cargo.COZINHEIRO, Cargo.COZINHA, Cargo.BARTENDER)
@@ -141,6 +142,7 @@ export class CaixaController {
   /**
    * GET /caixa/aberto/todos
    * Busca todos os caixas abertos (apenas para admin/gestor)
+   * NOTA: rota estática - deve ficar antes de :aberturaCaixaId
    */
   @Get('aberto/todos')
   @ApiOperation({ summary: 'Listar todos os caixas abertos', description: 'Lista todos os caixas abertos (apenas admin/gestor)' })
@@ -151,49 +153,9 @@ export class CaixaController {
   }
 
   /**
-   * GET /caixa/:aberturaCaixaId/resumo
-   * Busca resumo completo do caixa
-   */
-  @Get(':aberturaCaixaId/resumo')
-  @ApiOperation({ summary: 'Resumo do caixa', description: 'Busca resumo completo do caixa com movimentações e sangrias' })
-  @ApiResponse({ status: 200, description: 'Resumo do caixa' })
-  @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
-  @ApiResponse({ status: 401, description: 'Não autenticado' })
-  async getResumoCaixa(@Param('aberturaCaixaId') aberturaCaixaId: string) {
-    return await this.caixaService.getResumoCaixa(aberturaCaixaId);
-  }
-
-  /**
-   * GET /caixa/:aberturaCaixaId/movimentacoes
-   * Busca movimentações do caixa
-   */
-  @Get(':aberturaCaixaId/movimentacoes')
-  @ApiOperation({ summary: 'Movimentações do caixa', description: 'Lista todas as movimentações de um caixa' })
-  @ApiResponse({ status: 200, description: 'Lista de movimentações' })
-  @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
-  @ApiResponse({ status: 401, description: 'Não autenticado' })
-  async getMovimentacoes(@Param('aberturaCaixaId') aberturaCaixaId: string) {
-    const resumo = await this.caixaService.getResumoCaixa(aberturaCaixaId);
-    return resumo.movimentacoes;
-  }
-
-  /**
-   * GET /caixa/:aberturaCaixaId/sangrias
-   * Busca sangrias do caixa
-   */
-  @Get(':aberturaCaixaId/sangrias')
-  @ApiOperation({ summary: 'Sangrias do caixa', description: 'Lista todas as sangrias de um caixa' })
-  @ApiResponse({ status: 200, description: 'Lista de sangrias' })
-  @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
-  @ApiResponse({ status: 401, description: 'Não autenticado' })
-  async getSangrias(@Param('aberturaCaixaId') aberturaCaixaId: string) {
-    const resumo = await this.caixaService.getResumoCaixa(aberturaCaixaId);
-    return resumo.sangrias;
-  }
-
-  /**
    * GET /caixa/historico
    * Busca histórico de fechamentos
+   * NOTA: rota estática - deve ficar antes de :aberturaCaixaId
    */
   @Get('historico')
   @ApiOperation({ summary: 'Histórico de fechamentos', description: 'Busca histórico de fechamentos de caixa com filtros' })
@@ -218,6 +180,7 @@ export class CaixaController {
    * GET /caixa/relatorio/vendas-por-caixa
    * Relatório consolidado de vendas por caixa (funcionário)
    * ADMIN vê todos os caixas, CAIXA vê apenas o próprio
+   * NOTA: rota estática - deve ficar antes de :aberturaCaixaId
    */
   @Get('relatorio/vendas-por-caixa')
   @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA)
@@ -258,6 +221,7 @@ export class CaixaController {
    */
   @Get('auditoria/vendas-dashboard')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  // NOTA: rota estática - declarada antes de :aberturaCaixaId
   @ApiOperation({
     summary: 'Auditoria V2: Caixa Financeiro vs Pedidos Operacionais',
     description: 'Compara vendas registradas no caixa (movimentações tipo=VENDA) com pedidos criados. Usa MovimentacaoCaixa.data como evento financeiro confiável. Detecta pedidos pagos no período mas criados fora, e vice-versa.',
@@ -297,6 +261,7 @@ export class CaixaController {
    * GET /caixa/analytics/resumo
    * Relatório financeiro completo baseado em movimentações de caixa (VENDA)
    * Fonte de verdade para "Vendas Recebidas" - dinheiro que entrou no caixa
+   * NOTA: rota estática - declarada antes de :aberturaCaixaId para evitar conflito de rotas
    */
   @Get('analytics/resumo')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
@@ -339,5 +304,49 @@ export class CaixaController {
         limit: filtros.limit ? parseInt(filtros.limit, 10) : undefined,
       },
     );
+  }
+
+  /**
+   * GET /caixa/:aberturaCaixaId/resumo
+   * Busca resumo completo do caixa
+   * NOTA: rota dinâmica - declarada APÓS todas as rotas estáticas
+   */
+  @Get(':aberturaCaixaId/resumo')
+  @ApiOperation({ summary: 'Resumo do caixa', description: 'Busca resumo completo do caixa com movimentações e sangrias' })
+  @ApiResponse({ status: 200, description: 'Resumo do caixa' })
+  @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
+  @ApiResponse({ status: 401, description: 'Não autenticado' })
+  async getResumoCaixa(@Param('aberturaCaixaId') aberturaCaixaId: string) {
+    return await this.caixaService.getResumoCaixa(aberturaCaixaId);
+  }
+
+  /**
+   * GET /caixa/:aberturaCaixaId/movimentacoes
+   * Busca movimentações do caixa
+   * NOTA: rota dinâmica - declarada APÓS todas as rotas estáticas
+   */
+  @Get(':aberturaCaixaId/movimentacoes')
+  @ApiOperation({ summary: 'Movimentações do caixa', description: 'Lista todas as movimentações de um caixa' })
+  @ApiResponse({ status: 200, description: 'Lista de movimentações' })
+  @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
+  @ApiResponse({ status: 401, description: 'Não autenticado' })
+  async getMovimentacoes(@Param('aberturaCaixaId') aberturaCaixaId: string) {
+    const resumo = await this.caixaService.getResumoCaixa(aberturaCaixaId);
+    return resumo.movimentacoes;
+  }
+
+  /**
+   * GET /caixa/:aberturaCaixaId/sangrias
+   * Busca sangrias do caixa
+   * NOTA: rota dinâmica - declarada APÓS todas as rotas estáticas
+   */
+  @Get(':aberturaCaixaId/sangrias')
+  @ApiOperation({ summary: 'Sangrias do caixa', description: 'Lista todas as sangrias de um caixa' })
+  @ApiResponse({ status: 200, description: 'Lista de sangrias' })
+  @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
+  @ApiResponse({ status: 401, description: 'Não autenticado' })
+  async getSangrias(@Param('aberturaCaixaId') aberturaCaixaId: string) {
+    const resumo = await this.caixaService.getResumoCaixa(aberturaCaixaId);
+    return resumo.sangrias;
   }
 }
