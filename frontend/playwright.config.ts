@@ -66,9 +66,17 @@ export default defineConfig({
   ],
 
   webServer: {
-    command: 'next dev --port 3001',
+    // Usar next start em CI (mais próximo de produção), next dev localmente
+    command: process.env.CI
+      ? 'next start --port 3001'
+      : 'next dev --port 3001',
     url: 'http://localhost:3001',
-    reuseExistingServer: true,
+    reuseExistingServer: !process.env.CI,
     timeout: 180 * 1000,
+    // Em CI, aguardar explicitamente a rota raiz responder
+    ...(process.env.CI && {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    }),
   },
 });

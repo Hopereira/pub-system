@@ -227,7 +227,7 @@ jobs:
   e2e-public-smoke:
     name: E2E Public Smoke (sem credenciais)
     runs-on: ubuntu-latest
-    needs: [frontend]
+    # Build próprio no job é mais confiável que reusar artefatos
     defaults:
       run:
         working-directory: frontend
@@ -253,6 +253,17 @@ jobs:
       - name: Install Playwright browsers (chromium only)
         run: npx playwright install chromium --with-deps
 
+      - name: Build frontend
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+
+      - name: Health check - Verificar build antes dos testes
+        run: |
+          echo "🔍 Verificando build..."
+          ls -la .next/ 2>/dev/null || (echo "❌ Build não encontrado"; exit 1)
+          echo "✅ Build presente"
+
       - name: Run public smoke tests (sem credenciais)
         run: npm run test:e2e:public-smoke
 
@@ -263,6 +274,22 @@ jobs:
           name: playwright-public-smoke-report
           path: frontend/playwright-report/
           retention-days: 7
+
+      - name: Diagnóstico em caso de falha
+        if: failure()
+        run: |
+          echo "=== DIAGNÓSTICO DE FALHA E2E ==="
+          echo "📋 Processos Node em execução:"
+          ps aux | grep -E 'node|next' || true
+          echo ""
+          echo "📋 Portas em uso:"
+          netstat -tlnp 2>/dev/null | grep 3001 || ss -tlnp | grep 3001 || true
+          echo ""
+          echo "🌐 Teste rápido de conectividade:"
+          curl -v http://localhost:3001 2>&1 | head -20 || true
+          echo ""
+          echo "📁 Conteúdo do build:"
+          ls -la .next/ 2>/dev/null || echo "Diretório .next não existe"
 
   # ============================================
   # JOB 3: Security Audit
