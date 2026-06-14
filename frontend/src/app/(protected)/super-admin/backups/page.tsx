@@ -10,6 +10,8 @@ import superAdminBackupService, {
   BACKUP_STATUS_CONFIG, INTEGRITY_STATUS_CONFIG, RESTORE_TEST_STATUS_CONFIG, IntegrityStatus,
 } from '@/services/superAdminBackupService';
 import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X, Plus, Terminal, Info, Play, Loader2, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { runBackupValidationFlow } from '@/services/backupValidationFlow';
 
 function formatBytes(b: number | null): string {
   if (!b) return '0 B';
@@ -127,8 +129,15 @@ export default function BackupsPage() {
 
   const handleValidate = async (rec: BackupRecord) => {
     setValidateLoading(rec.id); setLastValidation(null); setError(null);
-    try { const r = await superAdminBackupService.validateBackupRecord(rec.id); setLastValidation(r); await loadRecords(); }
-    catch { setError(`Erro ao validar: ${rec.fileName}`); } finally { setValidateLoading(null); }
+    const result = await runBackupValidationFlow({
+      backupId: rec.id,
+      validate: superAdminBackupService.validateBackupRecord,
+      refresh: () => Promise.all([loadRecords(), loadStatus(), loadEvents()]),
+      notify: toast,
+    });
+    if (result) setLastValidation(result);
+    else setError('Não foi possível executar a validação.');
+    setValidateLoading(null);
   };
 
   const handleSearch = (e: React.FormEvent) => { e.preventDefault(); setRecordsPage(1); loadRecords(); };
@@ -392,20 +401,21 @@ export default function BackupsPage() {
             </div>
             <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
               <table className="w-full text-sm">
-                <thead className="bg-gray-50"><tr>{['Arquivo','Status','Tamanho','Modificado','Integridade','Acoes'].map(h=>(<th key={h} className="text-left px-4 py-3 text-gray-500 font-medium">{h}</th>))}</tr></thead>
+                <thead className="bg-gray-50"><tr>{['Arquivo','Status','Motivo','Tamanho','Modificado','Integridade','Acoes'].map(h=>(<th key={h} className="text-left px-4 py-3 text-gray-500 font-medium">{h}</th>))}</tr></thead>
                 <tbody className="divide-y divide-gray-100">
-                  {records.length===0?(<tr><td colSpan={6} className="text-center py-8 text-gray-400">Nenhum registro</td></tr>):records.map(rec=>(
+                  {records.length===0?(<tr><td colSpan={7} className="text-center py-8 text-gray-400">Nenhum registro</td></tr>):records.map(rec=>(
                     <React.Fragment key={rec.id}>
                       <tr className="hover:bg-gray-50 cursor-pointer" onClick={()=>setSelectedRecord(selectedRecord?.id===rec.id?null:rec)}>
                         <td className="px-4 py-3"><div className="flex items-center gap-2"><FileText className="w-4 h-4 text-gray-400" /><span className="font-mono text-xs truncate max-w-xs" title={rec.fileName}>{rec.fileName}</span></div></td>
                         <td className="px-4 py-3"><StatusBadge status={rec.status} /></td>
+                        <td className="px-4 py-3 text-xs text-gray-600 max-w-[220px] truncate" title={rec.statusReason??''}>{rec.statusReason??'-'}</td>
                         <td className="px-4 py-3 text-gray-600">{formatBytes(rec.fileSizeBytes)}</td>
                         <td className="px-4 py-3 text-gray-600"><div>{formatDate(rec.lastModifiedAt)}</div><div className="text-xs text-gray-400">{formatAge(rec.ageHours)}</div></td>
                         <td className="px-4 py-3"><IntegrityBadge status={rec.integrityStatus} /></td>
-                        <td className="px-4 py-3"><div className="flex gap-1"><button onClick={e=>{e.stopPropagation();handleValidate(rec);}} disabled={validateLoading===rec.id||!rec.existsPhysically} className="flex items-center gap-1 px-2 py-1 bg-blue-50 text-blue-700 rounded text-xs hover:bg-blue-100 disabled:opacity-60"><Shield className="w-3 h-3" />{validateLoading===rec.id?'...':'Validar'}</button>{rec.canDelete&&<button onClick={e=>{e.stopPropagation();setDeleteTarget(rec);}} className="flex items-center gap-1 px-2 py-1 bg-red-50 text-red-700 rounded text-xs hover:bg-red-100"><Trash2 className="w-3 h-3" />Excluir</button>}</div></td>
+                        <td className="px-4 py-3"><div className="flex gap-1"><button onClick={e=>{e.stopPropagation();handleValidate(rec);}} disabled={validateLoading===rec.id||!rec.existsPhysically} className="flex items-center gap-1 px-2 py-1 bg-blue-50 text-blue-700 rounded text-xs hover:bg-blue-100 disabled:opacity-60"><Shield className="w-3 h-3" />{validateLoading===rec.id?'...':rec.lastValidationAt?'Revalidar':'Validar'}</button>{rec.canDelete&&<button onClick={e=>{e.stopPropagation();setDeleteTarget(rec);}} className="flex items-center gap-1 px-2 py-1 bg-red-50 text-red-700 rounded text-xs hover:bg-red-100"><Trash2 className="w-3 h-3" />Excluir</button>}</div></td>
                       </tr>
                       {selectedRecord?.id===rec.id&&(
-                        <tr className="bg-blue-50/50"><td colSpan={6} className="px-4 py-3 text-xs text-gray-600">
+                        <tr className="bg-blue-50/50"><td colSpan={7} className="px-4 py-3 text-xs text-gray-600">
                           <div className="font-medium mb-1">Detalhes</div>
                           <div className="grid grid-cols-3 gap-2">
                             <div>Tipo: {rec.origin}</div><div>Ext: {rec.extension||'-'}</div><div>Arquivo fisico: {rec.existsPhysically?'Sim':'Nao'}</div>
@@ -429,7 +439,7 @@ export default function BackupsPage() {
           <div className="space-y-4">
             <select value={etf} onChange={e=>{setEtf(e.target.value);setEventsPage(1);}} className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white">
               <option value="">Todos os tipos</option>
-              {['backup_detected','backup_missing','backup_old','backup_empty','backup_unreadable','backup_integrity_checked','manual_validation','scan_completed','scan_error'].map(t=>(<option key={t} value={t}>{t}</option>))}
+              {['backup_validated','backup_invalid','checksum_mismatch','invalid_gzip','file_too_small','backup_detected','backup_missing','backup_old','backup_empty','backup_unreadable','manual_validation','scan_completed','scan_error'].map(t=>(<option key={t} value={t}>{t}</option>))}
             </select>
             <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
               <table className="w-full text-sm">
@@ -438,7 +448,7 @@ export default function BackupsPage() {
                   {events.length===0?(<tr><td colSpan={4} className="text-center py-8 text-gray-400">Nenhum evento</td></tr>):events.map(evt=>(
                     <tr key={evt.id} className="hover:bg-gray-50">
                       <td className="px-4 py-3"><code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded">{evt.eventType}</code></td>
-                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded text-xs font-medium ${evt.status==='ok'?'bg-green-100 text-green-700':evt.status==='warning'?'bg-yellow-100 text-yellow-700':evt.status==='critical'?'bg-red-100 text-red-700':'bg-gray-100 text-gray-600'}`}>{evt.status}</span></td>
+                      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded text-xs font-medium ${evt.status==='ok'?'bg-green-100 text-green-700':evt.status==='warning'?'bg-yellow-100 text-yellow-700':evt.status==='critical'||evt.status==='invalid'?'bg-red-100 text-red-700':'bg-gray-100 text-gray-600'}`}>{evt.status}</span></td>
                       <td className="px-4 py-3 text-gray-600 max-w-xs truncate" title={evt.message??''}>{evt.message??'-'}</td>
                       <td className="px-4 py-3 text-gray-500"><div className="flex items-center gap-1"><Clock className="w-3 h-3" />{formatDate(evt.createdAt)}</div></td>
                     </tr>

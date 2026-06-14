@@ -1,6 +1,6 @@
 import {
   Body, Controller, Delete, Get, Post, Param, Query, Req, UseGuards, Optional,
-  ForbiddenException, BadRequestException, NotFoundException, HttpException, ConflictException,
+  ForbiddenException, BadRequestException, NotFoundException, HttpException, ConflictException, HttpCode, HttpStatus,
 } from '@nestjs/common';
 import { BackupMonitorService } from './backup-monitor.service';
 import { BackupRestoreTestService } from './backup-restore-test.service';
@@ -242,6 +242,7 @@ export class BackupMonitorController {
 
   // POST /super-admin/backups/records/:id/validate
   @Post('super-admin/backups/records/:id/validate')
+  @HttpCode(HttpStatus.CREATED)
   async validateRecord(@CurrentUser() user: any, @Param('id') id: string) {
     this.checkSuperAdmin(user);
 

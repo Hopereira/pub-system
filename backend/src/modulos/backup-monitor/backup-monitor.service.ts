@@ -79,6 +79,18 @@ export interface CleanupPreview {
   backupMaisRecentePreservado: boolean;
 }
 
+export interface BackupValidationResult {
+  id: string;
+  fileName: string;
+  status: BackupStatus;
+  integrityStatus: 'valid' | 'invalid' | 'unknown';
+  statusReason: string | null;
+  validationMessage: string;
+  checksumSha256: string | null;
+  validatedAt: string;
+  details: string[];
+}
+
 @Injectable()
 export class BackupMonitorService {
   private readonly logger = new Logger(BackupMonitorService.name);
@@ -549,13 +561,7 @@ export class BackupMonitorService {
 
   // ─── validateBackupFile ───────────────────────────────────────────────────
 
-  async validateBackupFile(fileName: string): Promise<{
-    integrityStatus: IntegrityStatus;
-    checksumSha256: string | null;
-    isEmpty: boolean;
-    isReadable: boolean;
-    details: string[];
-  }> {
+  async validateBackupFile(fileName: string): Promise<BackupValidationResult> {
     const details: string[] = [];
 
     // Security: block path traversal
@@ -568,38 +574,31 @@ export class BackupMonitorService {
       throw new Error(`Extensão não permitida. Permitidos: ${ALLOWED_EXTENSIONS.join(', ')}`);
     }
 
+    const record = await this.recordRepo.findOne({ where: { fileName: safeName } });
+    if (!record) throw new NotFoundException(`Registro de backup não encontrado: ${safeName}`);
+
     if (!fs.existsSync(this.backupDir)) {
-      return { integrityStatus: 'unreadable', checksumSha256: null, isEmpty: false, isReadable: false, details: ['Diretório de backup não existe'] };
+      return this.persistValidationResult(record, 'unreadable', null, 'Diretório oficial de backup não existe', details, 'backup_invalid');
     }
 
     let filePath: string;
     try {
       filePath = this.resolveSafeExistingFile(safeName);
     } catch {
-      return { integrityStatus: 'unreadable', checksumSha256: null, isEmpty: false, isReadable: false, details: ['Arquivo não encontrado'] };
+      return this.persistValidationResult(record, 'unreadable', null, 'Arquivo físico não encontrado', details, 'backup_invalid');
     }
 
     let stat: fs.Stats;
     try {
       stat = fs.statSync(filePath);
     } catch {
-      return { integrityStatus: 'unreadable', checksumSha256: null, isEmpty: false, isReadable: false, details: ['Não foi possível obter metadados do arquivo'] };
+      return this.persistValidationResult(record, 'unreadable', null, 'Não foi possível obter metadados do arquivo', details, 'backup_invalid');
     }
 
-    if (stat.size === 0) {
-      details.push('Arquivo está vazio (0 bytes)');
-      const record = await this.recordRepo.findOne({ where: { fileName: safeName } });
-      if (record) {
-        await this.recordRepo.save({ ...record, integrityStatus: 'empty' as IntegrityStatus, isEmpty: true });
-        await this.recordValidationEvent({
-          backupRecordId: record.id,
-          eventType: 'backup_empty',
-          status: 'critical',
-          message: `Validação: arquivo vazio — ${safeName}`,
-          details: { fileName: safeName, fileSizeBytes: stat.size },
-        });
-      }
-      return { integrityStatus: 'empty', checksumSha256: null, isEmpty: true, isReadable: true, details };
+    if (stat.size < this.minSizeBytes) {
+      const reason = `Arquivo menor que o mínimo configurado (${stat.size}/${this.minSizeBytes} bytes)`;
+      details.push(reason);
+      return this.persistValidationResult(record, stat.size === 0 ? 'empty' : 'invalid', null, reason, details, 'file_too_small');
     }
 
     // Readability check
@@ -609,7 +608,7 @@ export class BackupMonitorService {
       details.push('Arquivo é legível');
     } catch {
       details.push('Arquivo não é legível (permissão negada)');
-      return { integrityStatus: 'unreadable', checksumSha256: null, isEmpty: false, isReadable: false, details };
+      return this.persistValidationResult(record, 'unreadable', null, 'Arquivo não é legível', details, 'backup_invalid');
     }
 
     // Compute SHA-256 (read full file)
@@ -635,29 +634,26 @@ export class BackupMonitorService {
       details.push('.dump: verificação básica (sem parse de conteúdo)');
     }
 
-    // Persist result
-    const record = await this.recordRepo.findOne({ where: { fileName: safeName } });
-    if (record) {
-      await this.recordRepo.save({
-        ...record,
-        integrityStatus,
+    if (record.checksumSha256 && checksumSha256 && record.checksumSha256 !== checksumSha256) {
+      return this.persistValidationResult(
+        record,
+        'invalid',
         checksumSha256,
-        isReadable: true,
-        isEmpty: false,
-        lastValidationAt: new Date(),
-        status: integrityStatus === 'invalid' ? 'invalid' : this.computeFileStatus(false, true, record.isRecent),
-        statusReason: integrityStatus === 'invalid' ? 'Validação de integridade falhou' : null,
-      });
-      await this.recordValidationEvent({
-        backupRecordId: record.id,
-        eventType: 'backup_integrity_checked',
-        status: integrityStatus === 'valid' ? 'ok' : integrityStatus === 'not_checked' ? 'unknown' : 'warning',
-        message: `Validação de integridade: ${integrityStatus} — ${safeName}`,
-        details: { fileName: safeName, integrityStatus, checksumSha256, detailsLog: details },
-      });
+        'Checksum atual diverge do checksum registrado',
+        details,
+        'checksum_mismatch',
+        false,
+      );
     }
 
-    return { integrityStatus, checksumSha256, isEmpty: false, isReadable: true, details };
+    const invalidGzip = integrityStatus === 'invalid' && this.getExtension(safeName) === '.sql.gz';
+    const reason = integrityStatus === 'valid'
+      ? null
+      : integrityStatus === 'invalid'
+        ? invalidGzip ? 'Arquivo gzip inválido ou corrompido' : 'Validação de integridade falhou'
+        : 'Não foi possível confirmar a integridade do conteúdo';
+    const eventType = integrityStatus === 'valid' ? 'backup_validated' : invalidGzip ? 'invalid_gzip' : integrityStatus === 'invalid' ? 'backup_invalid' : 'backup_validated';
+    return this.persistValidationResult(record, integrityStatus, checksumSha256, reason, details, eventType);
   }
 
   // ─── listBackupRecords ────────────────────────────────────────────────────
@@ -848,6 +844,68 @@ export class BackupMonitorService {
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
+
+  private async persistValidationResult(
+    record: BackupRecord,
+    integrityStatus: IntegrityStatus,
+    checksumSha256: string | null,
+    statusReason: string | null,
+    details: string[],
+    eventType: string,
+    persistChecksum = true,
+  ): Promise<BackupValidationResult> {
+    const validatedAt = new Date();
+    const normalizedIntegrity: BackupValidationResult['integrityStatus'] =
+      integrityStatus === 'valid' ? 'valid' : integrityStatus === 'not_checked' || integrityStatus === 'unknown' ? 'unknown' : 'invalid';
+    const status: BackupStatus = normalizedIntegrity === 'invalid'
+      ? 'invalid'
+      : normalizedIntegrity === 'unknown'
+        ? 'warning'
+        : this.computeFileStatus(false, true, record.isRecent);
+    const validationMessage = normalizedIntegrity === 'valid'
+      ? 'Backup validado com sucesso.'
+      : normalizedIntegrity === 'invalid'
+        ? `Validação executada, mas o backup está inválido: ${statusReason ?? 'integridade inválida'}`
+        : `Validação executada, mas o resultado é inconclusivo: ${statusReason ?? 'integridade não confirmada'}`;
+
+    await this.recordRepo.save({
+      ...record,
+      integrityStatus,
+      checksumSha256: persistChecksum ? checksumSha256 : record.checksumSha256,
+      isReadable: integrityStatus !== 'unreadable',
+      isEmpty: integrityStatus === 'empty',
+      lastValidationAt: validatedAt,
+      status,
+      statusReason,
+    });
+    await this.recordValidationEvent({
+      backupRecordId: record.id,
+      eventType,
+      status: normalizedIntegrity === 'valid' ? 'ok' : normalizedIntegrity,
+      message: validationMessage,
+      details: {
+        fileName: record.fileName,
+        integrityStatus: normalizedIntegrity,
+        technicalIntegrityStatus: integrityStatus,
+        checksumSha256,
+        statusReason,
+        detailsLog: details,
+        validatedAt: validatedAt.toISOString(),
+      },
+    });
+
+    return {
+      id: record.id,
+      fileName: record.fileName,
+      status,
+      integrityStatus: normalizedIntegrity,
+      statusReason,
+      validationMessage,
+      checksumSha256,
+      validatedAt: validatedAt.toISOString(),
+      details,
+    };
+  }
 
   private resolveSafeExistingFile(fileName: string): string {
     if (!this.backupDir) throw new BadRequestException('BACKUP_DIR não configurado');
@@ -1121,7 +1179,7 @@ export class BackupMonitorService {
     const preserveValidationFailure = Boolean(
       existing
       && data.statusReason === undefined
-      && (existing.integrityStatus === 'invalid' || existing.statusReason?.includes('Checksum')),
+      && (existing.status === 'invalid' || existing.integrityStatus === 'invalid' || existing.statusReason?.includes('Checksum')),
     );
     record.status = preserveValidationFailure ? existing!.status : data.status;
     if (data.statusReason !== undefined) record.statusReason = data.statusReason;

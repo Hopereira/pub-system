@@ -355,8 +355,9 @@ describe('BackupMonitorService', () => {
     recordRepo.findOne.mockResolvedValue({ id: 'rec-1', fileName: 'empty.sql', integrityStatus: 'unknown' });
 
     const result = await service.validateBackupFile('empty.sql');
-    expect(result.integrityStatus).toBe('empty');
-    expect(result.isEmpty).toBe(true);
+    expect(result.integrityStatus).toBe('invalid');
+    expect(result.statusReason).toContain('menor que o mínimo');
+    expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'file_too_small' }));
   });
 
   it('validateBackupFile: returns unreadable when file cannot be opened', async () => {
@@ -366,8 +367,69 @@ describe('BackupMonitorService', () => {
     recordRepo.findOne.mockResolvedValue({ id: 'rec-1', fileName: 'locked.sql' });
 
     const result = await service.validateBackupFile('locked.sql');
-    expect(result.integrityStatus).toBe('unreadable');
-    expect(result.isReadable).toBe(false);
+    expect(result.integrityStatus).toBe('invalid');
+    expect(result.statusReason).toBe('Arquivo não é legível');
+  });
+
+  it('validateBackupFile: returns a clear invalid result and creates invalid_gzip event', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.statSync.mockReturnValue({ size: 4096, mtime: new Date() } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    const record = { id: 'rec-gzip', fileName: 'corrupted.sql.gz', integrityStatus: 'unknown', checksumSha256: null, isRecent: true };
+    recordRepo.findOne.mockResolvedValue(record as any);
+    jest.spyOn(service as any, 'computeSha256').mockResolvedValue('checksum-new');
+    jest.spyOn(service as any, 'validateGzipFile').mockResolvedValue('invalid');
+
+    const result = await service.validateBackupFile('corrupted.sql.gz');
+
+    expect(result).toEqual(expect.objectContaining({
+      id: 'rec-gzip',
+      fileName: 'corrupted.sql.gz',
+      status: 'invalid',
+      integrityStatus: 'invalid',
+      statusReason: 'Arquivo gzip inválido ou corrompido',
+      checksumSha256: 'checksum-new',
+    }));
+    expect(result.validationMessage).toContain('backup está inválido');
+    expect(result.validatedAt).toBeTruthy();
+    expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: 'invalid_gzip',
+      status: 'invalid',
+    }));
+  });
+
+  it('validateBackupFile: returns valid result and creates backup_validated event', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.statSync.mockReturnValue({ size: 4096, mtime: new Date() } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue({ id: 'rec-valid', fileName: 'valid.sql', integrityStatus: 'unknown', checksumSha256: null, isRecent: true } as any);
+    jest.spyOn(service as any, 'computeSha256').mockResolvedValue('checksum-valid');
+    jest.spyOn(service as any, 'validateSqlFile').mockResolvedValue('valid');
+
+    const result = await service.validateBackupFile('valid.sql');
+
+    expect(result.integrityStatus).toBe('valid');
+    expect(result.validationMessage).toBe('Backup validado com sucesso.');
+    expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'backup_validated', status: 'ok' }));
+  });
+
+  it('validateBackupFile: reports checksum mismatch without replacing the trusted checksum', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.statSync.mockReturnValue({ size: 4096, mtime: new Date() } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue({ id: 'rec-changed', fileName: 'changed.sql', integrityStatus: 'valid', checksumSha256: 'trusted', isRecent: true } as any);
+    jest.spyOn(service as any, 'computeSha256').mockResolvedValue('changed');
+    jest.spyOn(service as any, 'validateSqlFile').mockResolvedValue('valid');
+
+    const result = await service.validateBackupFile('changed.sql');
+
+    expect(result.integrityStatus).toBe('invalid');
+    expect(result.statusReason).toContain('Checksum atual diverge');
+    expect(recordRepo.save).toHaveBeenCalledWith(expect.objectContaining({ checksumSha256: 'trusted', status: 'invalid' }));
+    expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'checksum_mismatch' }));
   });
 
   // ─── computeFileStatus ────────────────────────────────────────────────────

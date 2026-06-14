@@ -1,5 +1,6 @@
 import api from '../api';
 import superAdminBackupService, { CleanupPolicy } from '../superAdminBackupService';
+import { runBackupValidationFlow } from '../backupValidationFlow';
 
 jest.mock('../api', () => ({
   __esModule: true,
@@ -55,5 +56,49 @@ describe('superAdminBackupService', () => {
       confirmText: 'EXECUTAR LIMPEZA DE BACKUPS',
       confirmCriticalText: 'INCLUIR BACKUPS CRITICOS',
     });
+  });
+
+  it('validação válida mostra sucesso e atualiza records/status/events', async () => {
+    const refresh = jest.fn().mockResolvedValue(undefined);
+    const notify = { success: jest.fn(), warning: jest.fn(), error: jest.fn() };
+    const validate = jest.fn().mockResolvedValue({
+      id: 'backup-1', fileName: 'valid.sql', status: 'ok', integrityStatus: 'valid',
+      statusReason: null, validationMessage: 'Backup validado com sucesso.',
+      checksumSha256: 'abc', validatedAt: new Date().toISOString(), details: [],
+    });
+
+    await runBackupValidationFlow({ backupId: 'backup-1', validate, refresh, notify });
+
+    expect(notify.success).toHaveBeenCalledWith('Backup validado com sucesso.');
+    expect(notify.warning).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('validação inválida informa que a execução terminou, mas o backup está inválido', async () => {
+    const refresh = jest.fn().mockResolvedValue(undefined);
+    const notify = { success: jest.fn(), warning: jest.fn(), error: jest.fn() };
+    const validate = jest.fn().mockResolvedValue({
+      id: 'backup-2', fileName: 'invalid.sql.gz', status: 'invalid', integrityStatus: 'invalid',
+      statusReason: 'Arquivo gzip inválido ou corrompido', validationMessage: 'inválido',
+      checksumSha256: 'def', validatedAt: new Date().toISOString(), details: [],
+    });
+
+    await runBackupValidationFlow({ backupId: 'backup-2', validate, refresh, notify });
+
+    expect(notify.warning).toHaveBeenCalledWith('Validação executada, mas backup inválido: Arquivo gzip inválido ou corrompido');
+    expect(notify.success).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('falha HTTP mostra erro de execução e não executa refresh', async () => {
+    const refresh = jest.fn().mockResolvedValue(undefined);
+    const notify = { success: jest.fn(), warning: jest.fn(), error: jest.fn() };
+    const validate = jest.fn().mockRejectedValue(new Error('500'));
+
+    const result = await runBackupValidationFlow({ backupId: 'backup-3', validate, refresh, notify });
+
+    expect(result).toBeNull();
+    expect(notify.error).toHaveBeenCalledWith('Não foi possível executar a validação.');
+    expect(refresh).not.toHaveBeenCalled();
   });
 });

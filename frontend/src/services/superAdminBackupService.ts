@@ -137,10 +137,14 @@ export interface CreateBackupResult {
 }
 
 export interface ValidationResult {
-  integrityStatus: IntegrityStatus;
+  id: string;
+  fileName: string;
+  status: BackupStatus;
+  integrityStatus: 'valid' | 'invalid' | 'unknown';
+  statusReason: string | null;
+  validationMessage: string;
   checksumSha256: string | null;
-  isEmpty: boolean;
-  isReadable: boolean;
+  validatedAt: string;
   details: string[];
 }
 
