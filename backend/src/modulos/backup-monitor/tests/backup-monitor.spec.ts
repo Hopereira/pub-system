@@ -46,6 +46,12 @@ describe('BackupMonitorService', () => {
     eventRepo.save.mockImplementation(async (e: any) => ({ id: 'evt-1', ...e }));
     eventRepo.create.mockImplementation((e: any) => e);
     recordRepo.create.mockImplementation((e: any) => e);
+    recordRepo.find.mockResolvedValue([]);
+    mockFs.realpathSync.mockImplementation(((value: fs.PathLike) => String(value)) as any);
+    mockFs.lstatSync.mockReturnValue({
+      isSymbolicLink: () => false,
+      isFile: () => true,
+    } as any);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -58,7 +64,7 @@ describe('BackupMonitorService', () => {
 
     service = module.get<BackupMonitorService>(BackupMonitorService);
     // Override backupDir for predictable tests
-    (service as any).backupDir = '/fake/backups';
+    (service as any).backupDir = path.resolve('C:\\fake\\backups');
     (service as any).maxAgeHours = 24;
   });
 
@@ -402,5 +408,60 @@ describe('BackupMonitorService', () => {
 
   it('isAllowedExtension: rejects .zip', () => {
     expect(service.isAllowedExtension('backup.zip')).toBe(false);
+  });
+
+  it('deleteBackup blocks a symlink even when the record points to an allowed filename', async () => {
+    const record = {
+      id: 'old', fileName: 'old.sql', existsPhysically: true, isProtected: false,
+      restoreTestStatus: 'not_tested', status: 'ok', integrityStatus: 'valid',
+      lastModifiedAt: new Date(Date.now() - 48 * 3600_000),
+    };
+    recordRepo.findOne.mockResolvedValue(record as any);
+    recordRepo.find.mockResolvedValue([
+      { ...record, id: 'latest', fileName: 'latest.sql', lastModifiedAt: new Date() } as any,
+      record as any,
+    ]);
+    mockFs.lstatSync.mockReturnValue({ isSymbolicLink: () => true, isFile: () => true } as any);
+
+    await expect(service.deleteBackup('old')).rejects.toThrow('Links simbólicos não são permitidos');
+    expect(mockFs.unlinkSync).not.toHaveBeenCalled();
+  });
+
+  it('deleteBackup preserves the latest valid backup', async () => {
+    const record = {
+      id: 'latest', fileName: 'latest.sql', existsPhysically: true, isProtected: false,
+      restoreTestStatus: 'not_tested', status: 'ok', integrityStatus: 'valid',
+      lastModifiedAt: new Date(),
+    };
+    recordRepo.findOne.mockResolvedValue(record as any);
+    recordRepo.find.mockResolvedValue([record as any]);
+
+    await expect(service.deleteBackup('latest')).rejects.toThrow('backup válido mais recente');
+    expect(mockFs.unlinkSync).not.toHaveBeenCalled();
+  });
+
+  it('previewCleanup preserves keepLast and selects only an old eligible backup', async () => {
+    const records = [
+      { id: 'latest', fileName: 'latest.sql', existsPhysically: true, isProtected: false, restoreTestStatus: 'not_tested', status: 'ok', integrityStatus: 'valid', lastModifiedAt: new Date(), fileSizeBytes: 100 },
+      { id: 'old', fileName: 'old.sql', existsPhysically: true, isProtected: false, restoreTestStatus: 'not_tested', status: 'ok', integrityStatus: 'valid', lastModifiedAt: new Date(Date.now() - 40 * 24 * 3600_000), fileSizeBytes: 200 },
+    ];
+    recordRepo.find.mockResolvedValue(records as any);
+
+    const result = await service.previewCleanup({ olderThanDays: 30, keepLast: 1, includeWarning: false, includeCritical: false, maxDeletes: 20 });
+    expect(result.candidatos.map((item) => item.id)).toEqual(['old']);
+    expect(result.backupMaisRecentePreservado).toBe(true);
+    expect(result.espacoLiberavelBytes).toBe(200);
+  });
+
+  it('deleteBackup removes an eligible old backup and records the deletion event', async () => {
+    const latest = { id: 'latest', fileName: 'latest.sql', existsPhysically: true, isProtected: false, restoreTestStatus: 'not_tested', status: 'ok', integrityStatus: 'valid', lastModifiedAt: new Date() };
+    const old = { id: 'old', fileName: 'old.sql', existsPhysically: true, isProtected: false, restoreTestStatus: 'not_tested', status: 'ok', integrityStatus: 'valid', lastModifiedAt: new Date(Date.now() - 48 * 3600_000), fileSizeBytes: 123, checksumSha256: 'abc' };
+    recordRepo.findOne.mockResolvedValue(old as any);
+    recordRepo.find.mockResolvedValue([latest, old] as any);
+
+    const result = await service.deleteBackup('old');
+    expect(result.fileName).toBe('old.sql');
+    expect(mockFs.unlinkSync).toHaveBeenCalledTimes(1);
+    expect(eventRepo.save).toHaveBeenCalled();
   });
 });

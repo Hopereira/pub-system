@@ -12,7 +12,7 @@
 - Frontend: Next.js 16.2.6 (App Router; Turbopack no build), React 19.1.0, Tailwind CSS 4, shadcn/ui
 - Infra: Docker, Nginx, Vercel, Oracle VM, Cloudflare, GitHub Actions CI/CD
 - 1148 testes passando, 67 suites, em produção
-- 39 migrations oficiais em `backend/src/database/migrations/`; não renomear a exceção histórica `1751200000000`
+- 40 migrations oficiais em `backend/src/database/migrations/`; não renomear a exceção histórica `1751200000000`
 - Fases 13–14 concluídas: upload produto até 5MB, erro 413 reportado ao Super Admin, timezone `America/Sao_Paulo` aplicado em telas Super Admin, WebSocket público de comanda via token HMAC (`PUBLIC_COMANDA_TOKEN_SECRET`)
 
 ---

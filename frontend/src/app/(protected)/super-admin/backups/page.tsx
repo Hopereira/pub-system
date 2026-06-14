@@ -6,9 +6,10 @@ import { useRouter } from 'next/navigation';
 import superAdminBackupService, {
   BackupCurrentStatus, BackupRecord, BackupValidationEvent, BackupStatus,
   ScanResult, ValidationResult, CreateBackupResult, RestoreTestResult,
+  CleanupPolicy, CleanupPreview,
   BACKUP_STATUS_CONFIG, INTEGRITY_STATUS_CONFIG, RESTORE_TEST_STATUS_CONFIG, IntegrityStatus,
 } from '@/services/superAdminBackupService';
-import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X, Plus, Terminal, Info, Play, Loader2 } from 'lucide-react';
+import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X, Plus, Terminal, Info, Play, Loader2, Trash2 } from 'lucide-react';
 
 function formatBytes(b: number | null): string {
   if (!b) return '0 B';
@@ -66,6 +67,15 @@ export default function BackupsPage() {
   const [createResult, setCreateResult] = useState<CreateBackupResult|null>(null);
   const [restoreTestResult, setRestoreTestResult] = useState<RestoreTestResult|null>(null);
   const [restoreTestLoading, setRestoreTestLoading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<BackupRecord|null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [cleanupPolicy, setCleanupPolicy] = useState<CleanupPolicy>({ olderThanDays: 30, keepLast: 7, includeWarning: false, includeCritical: false, maxDeletes: 20 });
+  const [cleanupPreview, setCleanupPreview] = useState<CleanupPreview|null>(null);
+  const [cleanupReason, setCleanupReason] = useState('');
+  const [cleanupConfirm, setCleanupConfirm] = useState('');
+  const [actionLoading, setActionLoading] = useState(false);
 
   useEffect(() => { if (!user||user.cargo!=='SUPER_ADMIN') router.push('/dashboard'); }, [user, router]);
 
@@ -133,11 +143,64 @@ export default function BackupsPage() {
       setError(e?.response?.data?.message ?? 'Erro ao criar backup');
     } finally { setCreateLoading(false); }
   };
+  const handleDelete = async () => {
+    if (!deleteTarget || deleteConfirm !== 'EXCLUIR BACKUP') return;
+    setActionLoading(true); setError(null);
+    try {
+      await superAdminBackupService.deleteBackup(deleteTarget.id, deleteReason);
+      setDeleteTarget(null); setDeleteReason(''); setDeleteConfirm('');
+      await Promise.all([loadStatus(), loadRecords(), loadEvents()]);
+    } catch (e: any) { setError(e?.response?.data?.message ?? 'Exclusao bloqueada'); }
+    finally { setActionLoading(false); }
+  };
+  const handleCleanupPreview = async () => {
+    setActionLoading(true); setError(null);
+    try { setCleanupPreview(await superAdminBackupService.previewCleanup(cleanupPolicy)); }
+    catch (e: any) { setError(e?.response?.data?.message ?? 'Erro ao gerar preview'); }
+    finally { setActionLoading(false); }
+  };
+  const handleCleanupExecute = async () => {
+    if (cleanupConfirm !== 'EXECUTAR LIMPEZA DE BACKUPS') return;
+    setActionLoading(true); setError(null);
+    try {
+      await superAdminBackupService.executeCleanup(cleanupPolicy, cleanupReason, cleanupPolicy.includeCritical ? 'INCLUIR BACKUPS CRITICOS' : undefined);
+      setCleanupPreview(null); setCleanupOpen(false); setCleanupReason(''); setCleanupConfirm('');
+      await Promise.all([loadStatus(), loadRecords(), loadEvents()]);
+    } catch (e: any) { setError(e?.response?.data?.message ?? 'Erro ao executar limpeza'); }
+    finally { setActionLoading(false); }
+  };
   if (!user||user.cargo!=='SUPER_ADMIN') return null;
   const rp = Math.ceil(recordsTotal/20); const ep = Math.ceil(eventsTotal/20);
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
+      {deleteTarget&&(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-xl shadow-xl p-6 max-w-lg w-full mx-4 space-y-4">
+            <div><h2 className="font-semibold text-red-700">Excluir backup</h2><p className="text-sm text-gray-600 break-all">{deleteTarget.fileName}</p></div>
+            <p className="text-sm bg-red-50 border border-red-200 rounded p-3">Exclusao de backup e irreversivel. O ultimo backup valido, backups protegidos e restore em andamento sao bloqueados pelo servidor.</p>
+            <textarea value={deleteReason} onChange={e=>setDeleteReason(e.target.value)} placeholder="Motivo obrigatorio (minimo 10 caracteres)" className="w-full border rounded-lg p-2 text-sm" />
+            <input value={deleteConfirm} onChange={e=>setDeleteConfirm(e.target.value)} placeholder="Digite EXCLUIR BACKUP" className="w-full border rounded-lg p-2 text-sm" />
+            <div className="flex justify-end gap-2"><button onClick={()=>setDeleteTarget(null)} className="px-4 py-2 border rounded-lg text-sm">Cancelar</button><button onClick={handleDelete} disabled={actionLoading||deleteReason.length<10||deleteConfirm!=='EXCLUIR BACKUP'} className="px-4 py-2 bg-red-600 text-white rounded-lg text-sm disabled:opacity-50">Excluir</button></div>
+          </div>
+        </div>
+      )}
+      {cleanupOpen&&(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-xl shadow-xl p-6 max-w-2xl w-full mx-4 space-y-4 max-h-[90vh] overflow-auto">
+            <div><h2 className="font-semibold">Retencao segura de backups</h2><p className="text-xs text-gray-500">O preview nao remove arquivos. A execucao recalcula os candidatos no servidor.</p></div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-sm">Mais antigos que (dias)<input type="number" value={cleanupPolicy.olderThanDays} onChange={e=>setCleanupPolicy({...cleanupPolicy,olderThanDays:Number(e.target.value)})} className="block w-full border rounded p-2 mt-1" /></label>
+              <label className="text-sm">Manter ultimos<input type="number" value={cleanupPolicy.keepLast} onChange={e=>setCleanupPolicy({...cleanupPolicy,keepLast:Number(e.target.value)})} className="block w-full border rounded p-2 mt-1" /></label>
+              <label className="text-sm"><input type="checkbox" checked={cleanupPolicy.includeWarning} onChange={e=>setCleanupPolicy({...cleanupPolicy,includeWarning:e.target.checked})} className="mr-2" />Incluir warning</label>
+              <label className="text-sm text-red-700"><input type="checkbox" checked={cleanupPolicy.includeCritical} onChange={e=>setCleanupPolicy({...cleanupPolicy,includeCritical:e.target.checked})} className="mr-2" />Incluir critical/invalid</label>
+            </div>
+            <button onClick={handleCleanupPreview} disabled={actionLoading} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm">Gerar preview</button>
+            {cleanupPreview&&<div className="border rounded-lg p-3 text-sm space-y-2"><p><strong>{cleanupPreview.quantidade}</strong> candidato(s), {formatBytes(cleanupPreview.espacoLiberavelBytes)} liberaveis. Ultimo valido preservado: {cleanupPreview.backupMaisRecentePreservado?'sim':'nao'}.</p><ul className="max-h-32 overflow-auto text-xs">{cleanupPreview.candidatos.map(c=><li key={c.id}>{c.fileName} - {formatBytes(c.fileSizeBytes)}</li>)}</ul><textarea value={cleanupReason} onChange={e=>setCleanupReason(e.target.value)} placeholder="Motivo obrigatorio" className="w-full border rounded p-2" /><input value={cleanupConfirm} onChange={e=>setCleanupConfirm(e.target.value)} placeholder="Digite EXECUTAR LIMPEZA DE BACKUPS" className="w-full border rounded p-2" /></div>}
+            <div className="flex justify-end gap-2"><button onClick={()=>setCleanupOpen(false)} className="px-4 py-2 border rounded-lg text-sm">Fechar</button>{cleanupPreview&&<button onClick={handleCleanupExecute} disabled={actionLoading||cleanupPreview.quantidade===0||cleanupReason.length<10||cleanupConfirm!=='EXECUTAR LIMPEZA DE BACKUPS'} className="px-4 py-2 bg-red-600 text-white rounded-lg text-sm disabled:opacity-50">Executar limpeza</button>}</div>
+          </div>
+        </div>
+      )}
       {createModal&&(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="bg-white rounded-xl shadow-xl p-6 max-w-md w-full mx-4">
@@ -171,11 +234,12 @@ export default function BackupsPage() {
             <RefreshCw className={`w-4 h-4 ${scanLoading?'animate-spin':''}`} />
             {scanLoading?'Escaneando...':'Escanear Diretorio'}
           </button>
+          <button onClick={()=>{setCleanupOpen(true);setCleanupPreview(null);}} className="flex items-center gap-2 px-4 py-2 border border-red-300 text-red-700 rounded-lg hover:bg-red-50 text-sm"><Trash2 className="w-4 h-4" />Retencao</button>
         </div>
       </div>
       {error&&(<div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"><XCircle className="w-4 h-4" />{error}<button onClick={()=>setError(null)} className="ml-auto"><X className="w-4 h-4" /></button></div>)}
       {createResult&&(<div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm flex items-start gap-2"><CheckCircle className="w-4 h-4 text-green-600 flex-shrink-0 mt-0.5" /><div><p className="font-medium text-green-800">Backup criado com sucesso!</p><p className="text-green-700 font-mono text-xs break-all">{createResult.fileName}</p><p className="text-green-600 text-xs">{(createResult.fileSizeBytes/1024).toFixed(1)} KB · {createResult.durationMs}ms</p></div><button onClick={()=>setCreateResult(null)} className="ml-auto"><X className="w-4 h-4 text-green-500" /></button></div>)}
-      {scanResult&&(<div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm"><p className="font-medium text-blue-800">Scan: {BACKUP_STATUS_CONFIG[scanResult.status]?.label}</p><p className="text-blue-700">{scanResult.scanned} escaneados, {scanResult.created} novos</p></div>)}
+      {scanResult&&(<div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm"><p className="font-medium text-blue-800">Scan: {BACKUP_STATUS_CONFIG[scanResult.status]?.label}</p><p className="text-blue-700">{scanResult.scanned} escaneados, {scanResult.created} novos, {scanResult.missing} ausentes</p></div>)}
       {/* Card: Teste de Restauração */}
       <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
@@ -323,7 +387,7 @@ export default function BackupsPage() {
                 <button type="submit" className="px-3 py-2 bg-gray-100 rounded-lg text-sm hover:bg-gray-200">Buscar</button>
               </form>
               <select value={rsf} onChange={e=>{setRsf(e.target.value as BackupStatus|'');setRecordsPage(1);}} className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white">
-                <option value="">Todos</option><option value="ok">OK</option><option value="warning">Atencao</option><option value="critical">Critico</option><option value="unavailable">Indisponivel</option>
+                <option value="">Todos</option><option value="ok">OK</option><option value="warning">Atencao</option><option value="critical">Critico</option><option value="invalid">Invalido</option><option value="missing">Ausente</option><option value="deleted">Excluido</option><option value="protected">Protegido</option>
               </select>
             </div>
             <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
@@ -338,15 +402,17 @@ export default function BackupsPage() {
                         <td className="px-4 py-3 text-gray-600">{formatBytes(rec.fileSizeBytes)}</td>
                         <td className="px-4 py-3 text-gray-600"><div>{formatDate(rec.lastModifiedAt)}</div><div className="text-xs text-gray-400">{formatAge(rec.ageHours)}</div></td>
                         <td className="px-4 py-3"><IntegrityBadge status={rec.integrityStatus} /></td>
-                        <td className="px-4 py-3"><button onClick={e=>{e.stopPropagation();handleValidate(rec);}} disabled={validateLoading===rec.id} className="flex items-center gap-1 px-2 py-1 bg-blue-50 text-blue-700 rounded text-xs hover:bg-blue-100 disabled:opacity-60"><Shield className="w-3 h-3" />{validateLoading===rec.id?'...':'Validar'}</button></td>
+                        <td className="px-4 py-3"><div className="flex gap-1"><button onClick={e=>{e.stopPropagation();handleValidate(rec);}} disabled={validateLoading===rec.id||!rec.existsPhysically} className="flex items-center gap-1 px-2 py-1 bg-blue-50 text-blue-700 rounded text-xs hover:bg-blue-100 disabled:opacity-60"><Shield className="w-3 h-3" />{validateLoading===rec.id?'...':'Validar'}</button>{rec.canDelete&&<button onClick={e=>{e.stopPropagation();setDeleteTarget(rec);}} className="flex items-center gap-1 px-2 py-1 bg-red-50 text-red-700 rounded text-xs hover:bg-red-100"><Trash2 className="w-3 h-3" />Excluir</button>}</div></td>
                       </tr>
                       {selectedRecord?.id===rec.id&&(
                         <tr className="bg-blue-50/50"><td colSpan={6} className="px-4 py-3 text-xs text-gray-600">
                           <div className="font-medium mb-1">Detalhes</div>
                           <div className="grid grid-cols-3 gap-2">
-                            <div>Tipo: {rec.backupType}</div><div>Ext: {rec.extension||'-'}</div><div>Legivel: {rec.isReadable?'Sim':'Nao'}</div>
-                            <div>Vazio: {rec.isEmpty?'Sim':'Nao'}</div><div>Recente: {rec.isRecent?'Sim':'Nao'}</div><div>Restore: {restoreLabel(rec.restoreTestStatus)}</div>
+                            <div>Tipo: {rec.origin}</div><div>Ext: {rec.extension||'-'}</div><div>Arquivo fisico: {rec.existsPhysically?'Sim':'Nao'}</div>
+                            <div>Protegido: {rec.isProtected?'Sim':'Nao'}</div><div>Pode excluir: {rec.canDelete?'Sim':'Nao'}</div><div>Restore: {restoreLabel(rec.restoreTestStatus)}</div>
                           </div>
+                          {rec.statusReason&&<div className="mt-1 text-yellow-800">Motivo do status: {rec.statusReason}</div>}
+                          {rec.cannotDeleteReason&&<div className="mt-1 text-red-700">Exclusao bloqueada: {rec.cannotDeleteReason}</div>}
                           {rec.checksumSha256&&<div className="mt-1">SHA-256:<span className="font-mono ml-1 text-xs break-all">{rec.checksumSha256}</span></div>}
                           {lastValidation&&validateLoading===null&&(<div className="mt-2 pt-2 border-t border-blue-100"><div className="font-medium mb-1">Ultima Validacao</div><ul>{lastValidation.details.map((d,i)=><li key={i}>- {d}</li>)}</ul></div>)}
                         </td></tr>

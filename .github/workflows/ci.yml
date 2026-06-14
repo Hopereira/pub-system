@@ -94,6 +94,9 @@ jobs:
       - name: Migration consistency check
         run: npm run migration:check
 
+      - name: Backup script syntax check
+        run: bash -n ../scripts/backup.sh
+
       - name: Preparar banco limpo
         run: |
           PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'

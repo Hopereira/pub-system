@@ -2,7 +2,8 @@ import api from './api';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type BackupStatus = 'ok' | 'warning' | 'critical' | 'unavailable' | 'unknown';
+export type BackupStatus = 'ok' | 'warning' | 'critical' | 'invalid' | 'missing' | 'deleted' | 'protected' | 'unavailable' | 'unknown';
+export type BackupOrigin = 'automatic' | 'manual' | 'imported';
 export type IntegrityStatus = 'unknown' | 'not_checked' | 'valid' | 'invalid' | 'empty' | 'unreadable';
 export type RestoreTestStatus = 'not_configured' | 'not_tested' | 'passed' | 'failed' | 'running' | 'disabled' | 'skipped';
 
@@ -40,24 +41,28 @@ export interface BackupCurrentStatus {
 export interface BackupRecord {
   id: string;
   fileName: string;
-  filePath: string | null;
+  relativePath: string;
   fileSizeBytes: number | null;
   extension: string | null;
   backupType: string;
+  origin: BackupOrigin;
   status: BackupStatus;
+  statusReason: string | null;
   detectedAt: string;
   lastModifiedAt: string | null;
   ageHours: number | null;
   checksumSha256: string | null;
-  isEmpty: boolean;
-  isRecent: boolean;
-  isReadable: boolean;
+  existsPhysically: boolean;
+  isProtected: boolean;
+  protectedReason: string | null;
   integrityStatus: IntegrityStatus;
   restoreTestStatus: RestoreTestStatus;
   lastRestoreTestAt: string | null;
-  metadata: Record<string, unknown> | null;
-  createdAt: string;
-  updatedAt: string;
+  lastValidationAt: string | null;
+  deletedAt: string | null;
+  canDelete: boolean;
+  cannotDeleteReason: string | null;
+  events?: BackupValidationEvent[];
 }
 
 export interface BackupValidationEvent {
@@ -96,8 +101,33 @@ export interface ScanResult {
   scanned: number;
   created: number;
   updated: number;
+  missing: number;
   skipped: number;
   status: BackupStatus;
+}
+
+export interface CleanupPolicy {
+  olderThanDays: number;
+  keepLast: number;
+  includeWarning: boolean;
+  includeCritical: boolean;
+  maxDeletes?: number;
+}
+
+export interface CleanupPreview {
+  candidatos: BackupRecord[];
+  quantidade: number;
+  espacoLiberavelBytes: number;
+  bloqueados: Array<{ id: string; fileName: string; reason: string }>;
+  protegidos: Array<{ id: string; fileName: string; reason: string }>;
+  backupMaisRecentePreservado: boolean;
+}
+
+export interface CleanupResult {
+  deleted: Array<{ id: string; fileName: string; fileSizeBytes: number }>;
+  failed: Array<{ id: string; fileName: string; reason: string }>;
+  skipped: Array<{ id: string; fileName: string; reason: string }>;
+  espacoLiberadoBytes: number;
 }
 
 export interface CreateBackupResult {
@@ -131,6 +161,10 @@ export const BACKUP_STATUS_CONFIG: Record<BackupStatus, { label: string; classNa
   ok:          { label: 'OK',          className: 'text-green-700 bg-green-100 dark:bg-green-900/30 dark:text-green-300' },
   warning:     { label: 'Atenção',     className: 'text-yellow-700 bg-yellow-100 dark:bg-yellow-900/30 dark:text-yellow-300' },
   critical:    { label: 'Crítico',     className: 'text-red-700 bg-red-100 dark:bg-red-900/30 dark:text-red-300' },
+  invalid:     { label: 'Inválido',     className: 'text-red-700 bg-red-100 dark:bg-red-900/30 dark:text-red-300' },
+  missing:     { label: 'Ausente',      className: 'text-red-700 bg-red-100 dark:bg-red-900/30 dark:text-red-300' },
+  deleted:     { label: 'Excluído',     className: 'text-gray-500 bg-gray-100 dark:bg-gray-700 dark:text-gray-400' },
+  protected:   { label: 'Protegido',    className: 'text-blue-700 bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300' },
   unavailable: { label: 'Indisponível',className: 'text-gray-700 bg-gray-100 dark:bg-gray-700 dark:text-gray-300' },
   unknown:     { label: 'Desconhecido',className: 'text-gray-500 bg-gray-100 dark:bg-gray-700 dark:text-gray-400' },
 };
@@ -185,6 +219,28 @@ const superAdminBackupService = {
 
   async scanBackups(): Promise<ScanResult> {
     const { data } = await api.post('/super-admin/backups/scan');
+    return data;
+  },
+
+  async deleteBackup(id: string, reason: string): Promise<{ id: string; fileName: string; fileSizeBytes: number }> {
+    const { data } = await api.delete(`/super-admin/backups/${id}`, {
+      data: { reason, confirmText: 'EXCLUIR BACKUP' },
+    });
+    return data;
+  },
+
+  async previewCleanup(policy: CleanupPolicy): Promise<CleanupPreview> {
+    const { data } = await api.post('/super-admin/backups/cleanup/preview', policy);
+    return data;
+  },
+
+  async executeCleanup(policy: CleanupPolicy, reason: string, includeCriticalConfirmation?: string): Promise<CleanupResult> {
+    const { data } = await api.post('/super-admin/backups/cleanup/execute', {
+      ...policy,
+      reason,
+      confirmText: 'EXECUTAR LIMPEZA DE BACKUPS',
+      confirmCriticalText: includeCriticalConfirmation,
+    });
     return data;
   },
 

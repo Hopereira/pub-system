@@ -6,11 +6,13 @@ import { BackupMonitorService } from './backup-monitor.service';
 import { BackupRestoreTestService } from './backup-restore-test.service';
 import { BackupMonitorController } from './backup-monitor.controller';
 import { IncidentsModule } from '../incidents/incidents.module';
+import { SupportModule } from '../support/support.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([BackupRecord, BackupValidationEvent]),
     forwardRef(() => IncidentsModule),
+    forwardRef(() => SupportModule),
   ],
   controllers: [BackupMonitorController],
   providers: [BackupMonitorService, BackupRestoreTestService],

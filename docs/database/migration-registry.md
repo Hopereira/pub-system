@@ -2,7 +2,7 @@
 
 **Data:** 2026-05-09 (atualizado 2026-06-14)
 **Fase:** 3 - Auditoria e Consolidação + Atualização pós-sprints ZD4  
-**Status:** ✅ Mapeamento completo — 39 migrations oficiais
+**Status:** ✅ Mapeamento completo — 40 migrations oficiais
 
 ---
 
@@ -98,8 +98,9 @@ migrations: [
 | 37 | `1751150000000-AddExternalWebhooksAuditActions.ts` | 1751150000000 | audit_logs enum (webhook events) | ✅ Oficial | Baixo |
 | 38 | `1751200000000-AlterIncidentSourceIdToVarchar.ts` | 1751200000000 | incidents (source_id varchar(255)) | ✅ Oficial | Baixo |
 | 39 | `1751200000000-AddFinancialAnalyticsIndexes.ts` | 1751200000000 | índices para analytics financeiro | ✅ Oficial — exceção histórica congelada | Baixo |
+| 40 | `1751300000000-EnhanceBackupLifecycleAndAudit.ts` | 1751300000000 | backup_records e audit_logs enum | ✅ Oficial — pendente de deploy | Baixo |
 
-**Total:** 39 migrations oficiais ativas (verificado em 2026-06-14).
+**Total:** 40 migrations oficiais ativas no repositório (verificado em 2026-06-14).
 
 ### Exceção histórica congelada — timestamp `1751200000000`
 
@@ -302,14 +303,14 @@ Hashes calculados para verificação de integridade:
 
 | Pasta | Arquivos | Status | Aplicadas no Banco |
 |-------|----------|--------|--------------------|
-| `database/migrations/` | **39** | ✅ OFICIAL | **estado de produção requer consulta somente leitura** |
+| `database/migrations/` | **40** | ✅ OFICIAL | **39 confirmadas em produção; nova migration pendente de deploy** |
 | `src/migrations/` | 6 | 🔒 Congelada | 0/6 |
 | `migrations_backup/` | 25 (+2 em resolved-duplicates/) | 🔒 Congelada | 0/25 |
 | `migrations_old/` | 8 | 🔒 Congelada | 0/8 |
 
 **Duplicatas:** 1 exceção histórica congelada (`1751200000000`)
 **Build:** ✅ exit 0  
-**Sincronização banco ↔ repo:** ✅ 39/39 confirmadas por consulta somente leitura em produção em 2026-06-14.
+**Sincronização banco ↔ repo:** ⚠️ 39 migrations confirmadas em produção; `1751300000000-EnhanceBackupLifecycleAndAudit.ts` é nova e só deve ser aplicada pelo deploy Blue-Green oficial.
 
 ---
 

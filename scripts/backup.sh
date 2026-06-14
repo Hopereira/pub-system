@@ -4,13 +4,8 @@
 # Uso: ./scripts/backup.sh [--daily] [--weekly]
 # Executar na Oracle VM: cd ~/pub-system && ./scripts/backup.sh
 #
-# Env vars (do .env ou exportadas):
-#   DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_DATABASE
-#
-# Retencao padrao:
-#   --daily   : 7 dias
-#   --weekly  : 30 dias
-#   (default) : 72 horas (pre-deploy)
+# O arquivo final só aparece depois de dump, gzip e validação concluídos.
+# Retenção é executada exclusivamente pelo painel Super Admin, com preview.
 # =============================================================================
 
 set -euo pipefail
@@ -32,31 +27,37 @@ log_error() { echo -e "${RED}[$(date '+%H:%M:%S')]${NC} $1"; }
 
 # Parse argumentos
 BACKUP_TYPE="deploy"
-MAX_AGE_HOURS=72
+MIN_SIZE_BYTES="${BACKUP_MIN_SIZE_BYTES:-1024}"
 
 for arg in "$@"; do
     case $arg in
         --daily)
             BACKUP_TYPE="daily"
-            MAX_AGE_HOURS=168  # 7 dias
             ;;
         --weekly)
             BACKUP_TYPE="weekly"
-            MAX_AGE_HOURS=720  # 30 dias
             ;;
         --help|-h)
             echo "Uso: $0 [--daily] [--weekly]"
             echo ""
             echo "Opcoes:"
-            echo "  (sem flag)  Backup pre-deploy (retencao 72h)"
-            echo "  --daily     Backup diario (retencao 7 dias)"
-            echo "  --weekly    Backup semanal (retencao 30 dias)"
+            echo "  (sem flag)  Backup pre-deploy"
+            echo "  --daily     Backup diario"
+            echo "  --weekly    Backup semanal"
             exit 0
             ;;
     esac
 done
 
 FILENAME="pub_system_${BACKUP_TYPE}_${TIMESTAMP}.sql.gz"
+FINAL_PATH="${BACKUP_DIR}/${FILENAME}"
+TEMP_PATH="${FINAL_PATH}.tmp"
+CHECKSUM_TEMP="${TEMP_PATH}.sha256"
+
+cleanup_temp() {
+    rm -f "$TEMP_PATH" "$CHECKSUM_TEMP"
+}
+trap cleanup_temp EXIT
 
 # Carregar .env se existir
 if [ -f "${PROJECT_DIR}/.env" ]; then
@@ -77,69 +78,47 @@ echo "  BACKUP — Pub System"
 echo "=========================================="
 echo ""
 log_info "Tipo: $BACKUP_TYPE"
-log_info "Banco: ${DB_DATABASE}@${DB_HOST}:${DB_PORT}"
-log_info "Retencao: ${MAX_AGE_HOURS}h"
+log_info "Destino oficial: ${BACKUP_DIR}"
 
 # Criar diretorio
 mkdir -p "$BACKUP_DIR"
 
-# Tentar backup via Docker primeiro
-PG_CONTAINER=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E "pub-postgres|pub_system_db" | head -1 || true)
-
-if [ -n "$PG_CONTAINER" ]; then
-    log_info "Usando container Docker: $PG_CONTAINER"
-
-    docker exec "$PG_CONTAINER" pg_dump \
-        -U "$DB_USER" \
-        -d "$DB_DATABASE" \
-        --no-owner \
-        --no-privileges \
-        --format=plain \
-        | gzip > "${BACKUP_DIR}/${FILENAME}"
-
-elif command -v pg_dump &> /dev/null; then
-    log_info "Usando pg_dump local"
-
-    PGPASSWORD="${DB_PASSWORD:-}" pg_dump \
-        -h "$DB_HOST" \
-        -p "$DB_PORT" \
-        -U "$DB_USER" \
-        -d "$DB_DATABASE" \
-        --no-owner \
-        --no-privileges \
-        --format=plain \
-        | gzip > "${BACKUP_DIR}/${FILENAME}"
-else
-    log_error "Nenhum metodo de backup disponivel"
-    log_error "Necessario: container PostgreSQL rodando OU pg_dump instalado"
+if ! docker inspect pub-postgres >/dev/null 2>&1; then
+    log_error "Container oficial pub-postgres nao encontrado"
     exit 1
 fi
 
-# Verificar resultado
-if [ ! -f "${BACKUP_DIR}/${FILENAME}" ] || [ ! -s "${BACKUP_DIR}/${FILENAME}" ]; then
-    log_error "Backup falhou — arquivo vazio ou nao criado"
-    rm -f "${BACKUP_DIR}/${FILENAME}"
+log_info "Executando pg_dump no container pub-postgres"
+if ! docker exec pub-postgres sh -lc \
+    'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges --format=plain' \
+    | gzip > "$TEMP_PATH"; then
+    log_error "Backup falhou durante pg_dump/gzip"
+    rm -f "$TEMP_PATH"
     exit 1
 fi
 
-SIZE=$(du -h "${BACKUP_DIR}/${FILENAME}" | cut -f1)
-log_info "Backup criado: ${FILENAME} (${SIZE})"
-
-# Validar backup (verificar se o gzip e valido)
-if ! gzip -t "${BACKUP_DIR}/${FILENAME}" 2>/dev/null; then
-    log_error "Backup corrompido — arquivo gzip invalido"
-    rm -f "${BACKUP_DIR}/${FILENAME}"
+SIZE_BYTES=$(wc -c < "$TEMP_PATH")
+if [ "$SIZE_BYTES" -lt "$MIN_SIZE_BYTES" ]; then
+    log_error "Backup menor que o minimo configurado (${MIN_SIZE_BYTES} bytes)"
+    rm -f "$TEMP_PATH"
     exit 1
 fi
-log_info "Integridade verificada (gzip OK)"
 
-# Limpar backups antigos do mesmo tipo
-if [ "$MAX_AGE_HOURS" -gt 0 ]; then
-    DELETED=$(find "$BACKUP_DIR" -name "pub_system_${BACKUP_TYPE}_*.sql.gz" -mmin +$((MAX_AGE_HOURS * 60)) -delete -print 2>/dev/null | wc -l)
-    if [ "$DELETED" -gt 0 ]; then
-        log_info "${DELETED} backup(s) antigo(s) removido(s) (>${MAX_AGE_HOURS}h)"
-    fi
+if ! gzip -t "$TEMP_PATH" 2>/dev/null; then
+    log_error "Backup corrompido: gzip invalido"
+    rm -f "$TEMP_PATH"
+    exit 1
 fi
+
+if ! sha256sum "$TEMP_PATH" | awk '{print $1}' > "$CHECKSUM_TEMP"; then
+    log_error "Falha ao gerar checksum SHA-256"
+    exit 1
+fi
+
+mv "$TEMP_PATH" "$FINAL_PATH"
+mv "$CHECKSUM_TEMP" "${FINAL_PATH}.sha256"
+SIZE=$(du -h "$FINAL_PATH" | cut -f1)
+log_info "Backup criado e validado: ${FILENAME} (${SIZE}, ${SIZE_BYTES} bytes)"
 
 # Listar backups atuais
 echo ""
@@ -156,7 +135,7 @@ echo -e "${GREEN}=========================================="
 echo "  BACKUP CONCLUIDO COM SUCESSO"
 echo "==========================================${NC}"
 echo ""
-echo "Arquivo: ${BACKUP_DIR}/${FILENAME}"
+echo "Arquivo: ${FINAL_PATH}"
 echo "Tamanho: ${SIZE}"
 echo ""
 echo "Para restaurar:"

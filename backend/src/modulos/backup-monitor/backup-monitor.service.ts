@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import * as fs from 'fs';
@@ -6,9 +6,10 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import * as zlib from 'zlib';
 import { execFile } from 'child_process';
-import { BackupRecord, BackupStatus, IntegrityStatus } from './entities/backup-record.entity';
+import { BackupOrigin, BackupRecord, BackupStatus, IntegrityStatus } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
 import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backups-query.dto';
+import { CleanupPolicyDto } from './dto/backup-actions.dto';
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
 
 export const ALLOWED_EXTENSIONS = ['.sql', '.sql.gz', '.dump'] as const;
@@ -42,11 +43,48 @@ export interface BackupCurrentStatus {
   warnings: string[];
 }
 
+export interface BackupRecordView {
+  id: string;
+  fileName: string;
+  relativePath: string;
+  fileSizeBytes: number | null;
+  extension: string | null;
+  backupType: string;
+  origin: BackupOrigin;
+  status: BackupStatus;
+  statusReason: string | null;
+  detectedAt: Date;
+  lastModifiedAt: Date | null;
+  ageHours: number | null;
+  checksumSha256: string | null;
+  existsPhysically: boolean;
+  isProtected: boolean;
+  protectedReason: string | null;
+  integrityStatus: IntegrityStatus;
+  restoreTestStatus: string;
+  lastRestoreTestAt: Date | null;
+  lastValidationAt: Date | null;
+  deletedAt: Date | null;
+  canDelete: boolean;
+  cannotDeleteReason: string | null;
+  events?: BackupValidationEvent[];
+}
+
+export interface CleanupPreview {
+  candidatos: BackupRecordView[];
+  quantidade: number;
+  espacoLiberavelBytes: number;
+  bloqueados: Array<{ id: string; fileName: string; reason: string }>;
+  protegidos: Array<{ id: string; fileName: string; reason: string }>;
+  backupMaisRecentePreservado: boolean;
+}
+
 @Injectable()
 export class BackupMonitorService {
   private readonly logger = new Logger(BackupMonitorService.name);
   readonly backupDir: string;
   readonly maxAgeHours: number;
+  readonly minSizeBytes: number;
 
   constructor(
     @InjectRepository(BackupRecord)
@@ -57,6 +95,7 @@ export class BackupMonitorService {
   ) {
     this.backupDir = process.env.BACKUP_DIR || '';
     this.maxAgeHours = parseInt(process.env.BACKUP_MAX_AGE_HOURS || '24', 10);
+    this.minSizeBytes = parseInt(process.env.BACKUP_MIN_SIZE_BYTES || '1024', 10);
   }
 
   // ─── getCurrentStatus ─────────────────────────────────────────────────────
@@ -81,12 +120,12 @@ export class BackupMonitorService {
       await this.recordValidationEvent({
         eventType: 'backup_missing',
         status: 'unavailable',
-        message: `Diretório de backup não existe: ${this.backupDir}`,
+        message: 'Diretório oficial de backup não existe',
       });
       return {
         status: 'unavailable',
         checkedAt,
-        backupDir: this.backupDir,
+        backupDir: 'configured',
         maxAgeHours: this.maxAgeHours,
         lastBackup: null,
         summary: { totalFiles: 0, validFiles: 0, oldFiles: 0, emptyFiles: 0, unreadableFiles: 0 },
@@ -101,7 +140,7 @@ export class BackupMonitorService {
       return {
         status: 'unavailable',
         checkedAt,
-        backupDir: this.backupDir,
+        backupDir: 'configured',
         maxAgeHours: this.maxAgeHours,
         lastBackup: null,
         summary: { totalFiles: 0, validFiles: 0, oldFiles: 0, emptyFiles: 0, unreadableFiles: 0 },
@@ -118,7 +157,7 @@ export class BackupMonitorService {
       return {
         status: 'critical',
         checkedAt,
-        backupDir: this.backupDir,
+        backupDir: 'configured',
         maxAgeHours: this.maxAgeHours,
         lastBackup: null,
         summary: { totalFiles: 0, validFiles: 0, oldFiles: 0, emptyFiles: 0, unreadableFiles: 0 },
@@ -196,7 +235,7 @@ export class BackupMonitorService {
     return {
       status,
       checkedAt,
-      backupDir: this.backupDir,
+      backupDir: 'configured',
       maxAgeHours: this.maxAgeHours,
       lastBackup: latestRecord
         ? {
@@ -223,21 +262,23 @@ export class BackupMonitorService {
     scanned: number;
     created: number;
     updated: number;
+    missing: number;
     skipped: number;
     status: BackupStatus;
   }> {
     let scanned = 0;
     let created = 0;
     let updated = 0;
+    let missing = 0;
     let skipped = 0;
 
-    if (!fs.existsSync(this.backupDir)) {
+    if (!this.backupDir || !fs.existsSync(this.backupDir)) {
       await this.recordValidationEvent({
         eventType: 'scan_error',
         status: 'unavailable',
-        message: `Scan falhou: diretório não existe (${this.backupDir})`,
+        message: 'Scan falhou: diretório oficial não existe',
       });
-      return { scanned: 0, created: 0, updated: 0, skipped: 0, status: 'unavailable' };
+      return { scanned: 0, created: 0, updated: 0, missing: 0, skipped: 0, status: 'unavailable' };
     }
 
     let files: string[] = [];
@@ -249,7 +290,30 @@ export class BackupMonitorService {
         status: 'critical',
         message: `Erro ao ler diretório: ${(e as Error).message}`,
       });
-      return { scanned: 0, created: 0, updated: 0, skipped: 0, status: 'critical' };
+      return { scanned: 0, created: 0, updated: 0, missing: 0, skipped: 0, status: 'critical' };
+    }
+
+    const physicalNames = new Set(files);
+    const records = await this.recordRepo.find();
+    for (const record of records) {
+      if (record.status !== 'deleted' && !physicalNames.has(record.fileName)) {
+        missing++;
+        await this.recordRepo.save({
+          ...record,
+          filePath: null,
+          existsPhysically: false,
+          status: 'missing',
+          statusReason: 'Arquivo registrado não existe no diretório oficial',
+          isReadable: false,
+        });
+        await this.recordValidationEvent({
+          backupRecordId: record.id,
+          eventType: 'backup_missing',
+          status: 'critical',
+          message: `Arquivo registrado não encontrado: ${record.fileName}`,
+          details: { fileName: record.fileName },
+        });
+      }
     }
 
     for (const fileName of files) {
@@ -258,7 +322,8 @@ export class BackupMonitorService {
 
       let stat: fs.Stats;
       try {
-        stat = fs.statSync(filePath);
+        const safePath = this.resolveSafeExistingFile(fileName);
+        stat = fs.statSync(safePath);
       } catch {
         skipped++;
         continue;
@@ -267,12 +332,19 @@ export class BackupMonitorService {
       const existing = await this.recordRepo.findOne({ where: { fileName } });
       const ageHours = (Date.now() - stat.mtime.getTime()) / 3600_000;
       const isEmpty = stat.size === 0;
+      const isTooSmall = stat.size < this.minSizeBytes;
       const isRecent = ageHours <= this.maxAgeHours;
       const isReadable = this.canReadFile(filePath);
       const ext = this.getExtension(fileName);
-      const fileStatus = this.computeFileStatus(isEmpty, isReadable, isRecent);
+      let fileStatus = this.computeFileStatus(isEmpty || isTooSmall, isReadable, isRecent);
+      let checksumSha256: string | null = null;
+      try {
+        checksumSha256 = await this.computeSha256(filePath);
+      } catch { /* validation records the readable state */ }
+      const checksumChanged = Boolean(existing?.checksumSha256 && checksumSha256 && existing.checksumSha256 !== checksumSha256);
+      if (checksumChanged) fileStatus = 'critical';
 
-      await this.upsertRecord({
+      const savedRecord = await this.upsertRecord({
         fileName,
         filePath,
         fileSizeBytes: stat.size,
@@ -283,11 +355,25 @@ export class BackupMonitorService {
         isRecent,
         isReadable,
         status: fileStatus,
+        checksumSha256,
+        statusReason: checksumChanged
+          ? 'Checksum divergiu do valor registrado anteriormente'
+          : isTooSmall
+            ? `Arquivo menor que o mínimo configurado (${this.minSizeBytes} bytes)`
+            : null,
       });
 
       if (existing) {
         updated++;
-        if (isEmpty) {
+        if (checksumChanged) {
+          await this.recordValidationEvent({
+            backupRecordId: existing.id,
+            eventType: 'backup_checksum_changed',
+            status: 'critical',
+            message: `Checksum alterado: ${fileName}`,
+            details: { fileName, previousChecksum: existing.checksumSha256, checksumSha256 },
+          });
+        } else if (isEmpty || isTooSmall) {
           await this.recordValidationEvent({
             backupRecordId: existing.id,
             eventType: 'backup_empty',
@@ -314,9 +400,8 @@ export class BackupMonitorService {
         }
       } else {
         created++;
-        const saved = await this.recordRepo.findOne({ where: { fileName } });
         await this.recordValidationEvent({
-          backupRecordId: saved?.id ?? null,
+          backupRecordId: savedRecord.id,
           eventType: 'backup_detected',
           status: fileStatus === 'ok' ? 'ok' : fileStatus,
           message: `Novo backup detectado: ${fileName}`,
@@ -327,13 +412,13 @@ export class BackupMonitorService {
 
     await this.recordValidationEvent({
       eventType: 'scan_completed',
-      status: files.length === 0 ? 'critical' : 'ok',
-      message: `Scan concluído: ${scanned} arquivo(s) processado(s)`,
-      details: { scanned, created, updated, skipped },
+      status: files.length === 0 || missing > 0 ? 'critical' : 'ok',
+      message: `Scan concluído: ${scanned} arquivo(s) processado(s), ${missing} ausente(s)`,
+      details: { scanned, created, updated, missing, skipped },
     });
 
     const currentStatus = await this.getCurrentStatus();
-    return { scanned, created, updated, skipped, status: currentStatus.status };
+    return { scanned, created, updated, missing, skipped, status: missing > 0 ? 'critical' : currentStatus.status };
   }
 
   // ─── createBackup ─────────────────────────────────────────────────────────
@@ -362,7 +447,7 @@ export class BackupMonitorService {
       await this.recordValidationEvent({
         eventType: 'backup_permission_error',
         status: 'critical',
-        message: `BACKUP_DIR sem permissão de escrita: ${this.backupDir}`,
+        message: 'BACKUP_DIR sem permissão de escrita',
       });
       throw new BadRequestException({
         message: 'Backup directory is not writable. Configure BACKUP_DIR with a writable persistent volume.',
@@ -384,6 +469,7 @@ export class BackupMonitorService {
     const ts       = new Date().toISOString().replace(/[:.]/g, '-');
     const fileName = `backup_${database}_${ts}.sql.gz`;
     const filePath = path.join(this.backupDir, fileName);
+    const tempPath = `${filePath}.tmp`;
 
     const startMs = Date.now();
 
@@ -399,7 +485,7 @@ export class BackupMonitorService {
         );
 
         const gzip   = zlib.createGzip({ level: 6 });
-        const output = fs.createWriteStream(filePath);
+        const output = fs.createWriteStream(tempPath);
 
         pgDump.stdout!.pipe(gzip).pipe(output);
 
@@ -411,7 +497,7 @@ export class BackupMonitorService {
         });
       });
     } catch (err) {
-      this.safeUnlink(filePath);
+      this.safeUnlink(tempPath);
       const errMsg = err instanceof Error ? err.message : String(err);
       await this.recordValidationEvent({
         eventType: 'backup_failed',
@@ -428,11 +514,11 @@ export class BackupMonitorService {
     // Validate final file size — do not register as success if empty
     let fileSizeBytes = 0;
     try {
-      fileSizeBytes = fs.statSync(filePath).size;
+      fileSizeBytes = fs.statSync(tempPath).size;
     } catch { /* ignore */ }
 
     if (fileSizeBytes === 0) {
-      this.safeUnlink(filePath);
+      this.safeUnlink(tempPath);
       await this.recordValidationEvent({
         eventType: 'backup_failed',
         status: 'critical',
@@ -445,6 +531,7 @@ export class BackupMonitorService {
       });
     }
 
+    fs.renameSync(tempPath, filePath);
     const durationMs = Date.now() - startMs;
 
     await this.recordValidationEvent({
@@ -485,9 +572,10 @@ export class BackupMonitorService {
       return { integrityStatus: 'unreadable', checksumSha256: null, isEmpty: false, isReadable: false, details: ['Diretório de backup não existe'] };
     }
 
-    const filePath = path.join(this.backupDir, safeName);
-
-    if (!fs.existsSync(filePath)) {
+    let filePath: string;
+    try {
+      filePath = this.resolveSafeExistingFile(safeName);
+    } catch {
       return { integrityStatus: 'unreadable', checksumSha256: null, isEmpty: false, isReadable: false, details: ['Arquivo não encontrado'] };
     }
 
@@ -556,6 +644,9 @@ export class BackupMonitorService {
         checksumSha256,
         isReadable: true,
         isEmpty: false,
+        lastValidationAt: new Date(),
+        status: integrityStatus === 'invalid' ? 'invalid' : this.computeFileStatus(false, true, record.isRecent),
+        statusReason: integrityStatus === 'invalid' ? 'Validação de integridade falhou' : null,
       });
       await this.recordValidationEvent({
         backupRecordId: record.id,
@@ -572,7 +663,7 @@ export class BackupMonitorService {
   // ─── listBackupRecords ────────────────────────────────────────────────────
 
   async listBackupRecords(query: ListBackupsQueryDto): Promise<{
-    items: BackupRecord[];
+    items: BackupRecordView[];
     total: number;
     page: number;
     limit: number;
@@ -590,7 +681,9 @@ export class BackupMonitorService {
     if (query.integrityStatus) qb.andWhere('r.integrity_status = :is', { is: query.integrityStatus });
     if (query.search) qb.andWhere('r.file_name ILIKE :s', { s: `%${query.search}%` });
 
-    const [items, total] = await qb.getManyAndCount();
+    const [records, total] = await qb.getManyAndCount();
+    const latestValidId = await this.getLatestValidBackupId();
+    const items = records.map((record) => this.toView(record, latestValidId));
     return { items, total, page, limit };
   }
 
@@ -604,6 +697,111 @@ export class BackupMonitorService {
     });
     if (!record) throw new Error(`Backup record ${id} não encontrado`);
     return record;
+  }
+
+  async getBackupRecordView(id: string): Promise<BackupRecordView> {
+    const record = await this.getBackupRecord(id);
+    return this.toView(record, await this.getLatestValidBackupId(), record.events);
+  }
+
+  async previewCleanup(policy: CleanupPolicyDto): Promise<CleanupPreview> {
+    const records = await this.recordRepo.find({ order: { lastModifiedAt: 'DESC' } });
+    const latestValidId = await this.getLatestValidBackupId(records);
+    const cutoff = Date.now() - policy.olderThanDays * 24 * 3600_000;
+    const validToKeep = records
+      .filter((record) => this.isValidBackup(record))
+      .slice(0, policy.keepLast)
+      .map((record) => record.id);
+    const keepIds = new Set(validToKeep);
+    if (latestValidId) keepIds.add(latestValidId);
+
+    const candidatos: BackupRecordView[] = [];
+    const bloqueados: CleanupPreview['bloqueados'] = [];
+    const protegidos: CleanupPreview['protegidos'] = [];
+
+    for (const record of records) {
+      if (!record.existsPhysically || record.status === 'deleted' || record.status === 'missing') continue;
+      const reason = this.getCannotDeleteReason(record, latestValidId);
+      if (record.isProtected) {
+        protegidos.push({ id: record.id, fileName: record.fileName, reason: reason ?? 'Backup protegido' });
+        continue;
+      }
+      if (reason || keepIds.has(record.id)) {
+        bloqueados.push({ id: record.id, fileName: record.fileName, reason: reason ?? `Preservado pela política keepLast=${policy.keepLast}` });
+        continue;
+      }
+      if (!record.lastModifiedAt || record.lastModifiedAt.getTime() >= cutoff) continue;
+      const statusAllowed = record.status === 'ok'
+        || (policy.includeWarning && record.status === 'warning')
+        || (policy.includeCritical && ['critical', 'invalid'].includes(record.status));
+      if (!statusAllowed) continue;
+      if (candidatos.length >= (policy.maxDeletes ?? 20)) {
+        bloqueados.push({ id: record.id, fileName: record.fileName, reason: `Limite máximo de ${policy.maxDeletes ?? 20} exclusões` });
+        continue;
+      }
+      candidatos.push(this.toView(record, latestValidId));
+    }
+
+    return {
+      candidatos,
+      quantidade: candidatos.length,
+      espacoLiberavelBytes: candidatos.reduce((sum, record) => sum + Number(record.fileSizeBytes ?? 0), 0),
+      bloqueados,
+      protegidos,
+      backupMaisRecentePreservado: latestValidId ? !candidatos.some((record) => record.id === latestValidId) : true,
+    };
+  }
+
+  async deleteBackup(id: string): Promise<{ id: string; fileName: string; fileSizeBytes: number; checksumSha256: string | null }> {
+    const record = await this.getBackupRecord(id);
+    const latestValidId = await this.getLatestValidBackupId();
+    const reason = this.getCannotDeleteReason(record, latestValidId);
+    if (reason) throw new ConflictException(reason);
+
+    const safePath = this.resolveSafeExistingFile(record.fileName);
+    const size = Number(record.fileSizeBytes ?? 0);
+    fs.unlinkSync(safePath);
+    await this.recordRepo.save({
+      ...record,
+      filePath: null,
+      existsPhysically: false,
+      status: 'deleted',
+      statusReason: 'Excluído por ação autorizada do Super Admin',
+      deletedAt: new Date(),
+    });
+    await this.recordValidationEvent({
+      backupRecordId: record.id,
+      eventType: 'backup_deleted',
+      status: 'deleted',
+      message: `Backup excluído: ${record.fileName}`,
+      details: { fileName: record.fileName, fileSizeBytes: size, checksumSha256: record.checksumSha256 },
+    });
+    return { id: record.id, fileName: record.fileName, fileSizeBytes: size, checksumSha256: record.checksumSha256 };
+  }
+
+  async executeCleanup(policy: CleanupPolicyDto): Promise<{
+    deleted: Array<{ id: string; fileName: string; fileSizeBytes: number }>;
+    failed: Array<{ id: string; fileName: string; reason: string }>;
+    skipped: Array<{ id: string; fileName: string; reason: string }>;
+    espacoLiberadoBytes: number;
+  }> {
+    const preview = await this.previewCleanup(policy);
+    const deleted: Array<{ id: string; fileName: string; fileSizeBytes: number }> = [];
+    const failed: Array<{ id: string; fileName: string; reason: string }> = [];
+    for (const candidate of preview.candidatos) {
+      try {
+        const result = await this.deleteBackup(candidate.id);
+        deleted.push({ id: result.id, fileName: result.fileName, fileSizeBytes: result.fileSizeBytes });
+      } catch (error) {
+        failed.push({ id: candidate.id, fileName: candidate.fileName, reason: (error as Error).message });
+      }
+    }
+    return {
+      deleted,
+      failed,
+      skipped: preview.bloqueados,
+      espacoLiberadoBytes: deleted.reduce((sum, item) => sum + item.fileSizeBytes, 0),
+    };
   }
 
   // ─── listValidationEvents ─────────────────────────────────────────────────
@@ -650,6 +848,87 @@ export class BackupMonitorService {
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
+
+  private resolveSafeExistingFile(fileName: string): string {
+    if (!this.backupDir) throw new BadRequestException('BACKUP_DIR não configurado');
+    const safeName = path.basename(fileName);
+    if (safeName !== fileName || fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
+      throw new BadRequestException('Nome de arquivo inválido: path traversal bloqueado');
+    }
+    if (!this.isAllowedExtension(safeName)) throw new BadRequestException('Extensão de backup não permitida');
+
+    const canonicalDir = fs.realpathSync(this.backupDir);
+    const candidate = path.join(canonicalDir, safeName);
+    const stat = fs.lstatSync(candidate);
+    if (stat.isSymbolicLink()) throw new BadRequestException('Links simbólicos não são permitidos');
+    if (!stat.isFile()) throw new BadRequestException('Caminho não representa um arquivo regular');
+    const canonicalFile = fs.realpathSync(candidate);
+    const prefix = canonicalDir.endsWith(path.sep) ? canonicalDir : `${canonicalDir}${path.sep}`;
+    if (!canonicalFile.startsWith(prefix)) throw new BadRequestException('Arquivo fora do diretório oficial');
+    return canonicalFile;
+  }
+
+  private inferOrigin(fileName: string): BackupOrigin {
+    if (/^(pub_system_daily_|pubsystem_backup_)/i.test(fileName)) return 'automatic';
+    if (/^backup_/i.test(fileName)) return 'manual';
+    return 'imported';
+  }
+
+  private isValidBackup(record: BackupRecord): boolean {
+    return record.existsPhysically
+      && record.status !== 'deleted'
+      && record.status !== 'missing'
+      && record.status !== 'invalid'
+      && record.integrityStatus !== 'invalid'
+      && record.integrityStatus !== 'empty'
+      && record.integrityStatus !== 'unreadable';
+  }
+
+  private async getLatestValidBackupId(records?: BackupRecord[]): Promise<string | null> {
+    const source = records ?? await this.recordRepo.find({ order: { lastModifiedAt: 'DESC' } });
+    const latest = source
+      .filter((record) => this.isValidBackup(record))
+      .sort((a, b) => (b.lastModifiedAt?.getTime() ?? 0) - (a.lastModifiedAt?.getTime() ?? 0))[0];
+    return latest?.id ?? null;
+  }
+
+  private getCannotDeleteReason(record: BackupRecord, latestValidId: string | null): string | null {
+    if (record.status === 'deleted' || !record.existsPhysically) return 'Arquivo não existe fisicamente';
+    if (record.isProtected) return record.protectedReason || 'Backup protegido';
+    if (record.restoreTestStatus === 'running') return 'Restore test em andamento';
+    if (record.id === latestValidId) return 'O backup válido mais recente deve ser preservado';
+    return null;
+  }
+
+  private toView(record: BackupRecord, latestValidId: string | null, events?: BackupValidationEvent[]): BackupRecordView {
+    const cannotDeleteReason = this.getCannotDeleteReason(record, latestValidId);
+    return {
+      id: record.id,
+      fileName: record.fileName,
+      relativePath: record.relativePath || record.fileName,
+      fileSizeBytes: record.fileSizeBytes,
+      extension: record.extension,
+      backupType: record.backupType,
+      origin: record.origin || this.inferOrigin(record.fileName),
+      status: record.status,
+      statusReason: record.statusReason,
+      detectedAt: record.detectedAt,
+      lastModifiedAt: record.lastModifiedAt,
+      ageHours: record.ageHours === null ? null : Number(record.ageHours),
+      checksumSha256: record.checksumSha256,
+      existsPhysically: record.existsPhysically,
+      isProtected: record.isProtected,
+      protectedReason: record.protectedReason,
+      integrityStatus: record.integrityStatus,
+      restoreTestStatus: record.restoreTestStatus,
+      lastRestoreTestAt: record.lastRestoreTestAt,
+      lastValidationAt: record.lastValidationAt,
+      deletedAt: record.deletedAt,
+      canDelete: !cannotDeleteReason,
+      cannotDeleteReason,
+      ...(events ? { events } : {}),
+    };
+  }
 
   private async assertPgDumpAvailable(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
@@ -815,6 +1094,8 @@ export class BackupMonitorService {
     isRecent: boolean;
     isReadable: boolean;
     status: BackupStatus;
+    checksumSha256?: string | null;
+    statusReason?: string | null;
   }): Promise<BackupRecord> {
     const existing = await this.recordRepo.findOne({ where: { fileName: data.fileName } });
 
@@ -826,6 +1107,7 @@ export class BackupMonitorService {
     });
 
     record.filePath = data.filePath;
+    record.relativePath = data.fileName;
     record.fileSizeBytes = data.fileSizeBytes;
     record.extension = data.extension;
     record.lastModifiedAt = data.lastModifiedAt;
@@ -833,7 +1115,17 @@ export class BackupMonitorService {
     record.isEmpty = data.isEmpty;
     record.isRecent = data.isRecent;
     record.isReadable = data.isReadable;
-    record.status = data.status;
+    record.existsPhysically = true;
+    record.deletedAt = null;
+    record.origin = this.inferOrigin(data.fileName);
+    const preserveValidationFailure = Boolean(
+      existing
+      && data.statusReason === undefined
+      && (existing.integrityStatus === 'invalid' || existing.statusReason?.includes('Checksum')),
+    );
+    record.status = preserveValidationFailure ? existing!.status : data.status;
+    if (data.statusReason !== undefined) record.statusReason = data.statusReason;
+    if (data.checksumSha256) record.checksumSha256 = data.checksumSha256;
 
     return this.recordRepo.save(record);
   }

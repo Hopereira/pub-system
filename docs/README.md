@@ -1,6 +1,6 @@
 # Documentação Pub System
 
-**Última atualização:** 2026-05-24  
+**Última atualização:** 2026-06-14
 **Sistema:** SaaS multi-tenant — bares, pubs e restaurantes  
 **Ambiente produção:** Oracle VM + Docker + PostgreSQL 17 + Vercel
 
@@ -50,7 +50,7 @@
 
 | Documento | Descrição |
 |-----------|-----------|
-| [`database/migration-registry.md`](database/migration-registry.md) | **39 migrations oficiais** em `backend/src/database/migrations/` |
+| [`database/migration-registry.md`](database/migration-registry.md) | **40 migrations oficiais** em `backend/src/database/migrations/` |
 | [`database/migration-freeze-policy.md`](database/migration-freeze-policy.md) | Política de congelamento de migrations |
 | [`database/schema.md`](database/schema.md) | Schema completo com todas as tabelas |
 | [`database/production-db-checklist.md`](database/production-db-checklist.md) | Checklist pré/pós-deploy |
@@ -78,6 +78,7 @@
 | Documento | Descrição |
 |-----------|-----------|
 | [`super-admin/`](super-admin/) | Painel Super Admin: auditoria, backup, incidentes, suporte, pagamentos |
+| [`audits/super-admin-saas-operational-control-audit-2026-06-14.md`](audits/super-admin-saas-operational-control-audit-2026-06-14.md) | Auditoria factual do controle operacional SaaS, código versus produção |
 | [`incidents.md`](incidents.md) | Documentação do módulo de incidentes |
 
 ### Funcionalidades Específicas Recentes

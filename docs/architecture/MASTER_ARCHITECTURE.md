@@ -155,7 +155,7 @@ WebSocket público de comanda:
 
 ### 3.6 Migrations
 
-**Localização oficial:** `backend/src/database/migrations/` (39 migrations; existe uma exceção histórica congelada de timestamp duplicado, documentada no registry)
+**Localização oficial:** `backend/src/database/migrations/` (40 migrations; existe uma exceção histórica congelada de timestamp duplicado, documentada no registry)
 **Comando:** `npm run typeorm:migration:run`  
 **DataSource:** `backend/src/database/data-source.ts`
 

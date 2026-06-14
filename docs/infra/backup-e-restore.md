@@ -1,151 +1,72 @@
 # Backup e Restore
 
-> **Caminho correto (produção):**
-> - Host VM: `~/pub-system/backups`
-> - Container backend: `/backups`
-> - Env: `BACKUP_DIR=/backups`
-> - Volume: `-v ~/pub-system/backups:/backups`
+## Diretório oficial
 
-## Requisito: pg_dump no container backend
+| Contexto | Caminho |
+|---|---|
+| Host VM | `~/pub-system/backups` |
+| Container backend | `/backups` |
+| Variável backend | `BACKUP_DIR=/backups` |
+| Volume de deploy | `~/pub-system/backups:/backups` |
 
-O backup global do Super Admin (`POST /super-admin/backups/create`) executa `pg_dump` **dentro do container `pub-backend`**.
-Para isso, o pacote `postgresql-client` deve estar instalado na imagem Docker:
+Não grave backups em `/home/ubuntu/backups`: esse diretório não é montado no backend e não é monitorado pelo Super Admin.
 
-```dockerfile
-# Dockerfile.micro / Dockerfile.prod — Stage 2 (production)
-RUN apk add --no-cache wget postgresql-client
+## Backup automático
+
+O script versionado oficial é `scripts/backup.sh`. Ele:
+
+- executa `pg_dump` no container `pub-postgres`, usando as variáveis internas do container;
+- grava primeiro em `.tmp`;
+- valida tamanho mínimo e gzip;
+- move atomicamente para o nome final;
+- gera o arquivo `.sha256`;
+- não imprime secrets;
+- não executa retenção ou exclusão.
+
+O CI executa `bash -n scripts/backup.sh` em runner Ubuntu antes de liberar o deploy Blue-Green.
+
+Cron esperado, a ser aplicado pelo processo operacional aprovado, nunca durante desenvolvimento:
+
+```cron
+0 3 * * * /home/ubuntu/pub-system/scripts/backup.sh --daily >> /home/ubuntu/pub-system/logs/backup.log 2>&1
 ```
 
-Verificar após deploy:
-
-```bash
-docker exec -it pub-backend sh -lc "pg_dump --version"
-# Esperado: pg_dump (PostgreSQL) 17.x
-
-docker exec -it pub-backend sh -lc "test -w /backups && echo BACKUPS_WRITABLE"
-# Esperado: BACKUPS_WRITABLE
-
-docker exec -it pub-backend sh -lc "ls -lh /backups"
-```
-
-## Backup Manual (via terminal)
-
-Exporta o banco completo em formato custom (`-F c`) para restauracao posterior.
-
-```bash
-mkdir -p ~/pub-system/backups
-
-docker exec pub-postgres pg_dump \
-  -U $POSTGRES_USER \
-  -d $POSTGRES_DB \
-  -F c \
-  -f /tmp/pubsystem.dump
-
-docker cp pub-postgres:/tmp/pubsystem.dump \
-  ~/pub-system/backups/pubsystem-$(date +%Y%m%d-%H%M).dump
-
-docker exec pub-postgres rm /tmp/pubsystem.dump
-```
-
-## Backup Automatico (Cron)
-
-Editar o crontab do usuario `ubuntu`:
-
-```bash
-crontab -e
-```
-
-Adicionar linha para backup diario as 03h:
-
-```
-0 3 * * * /usr/bin/docker exec pub-postgres pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -F c > /home/ubuntu/pub-system/backups/pubsystem-$(date +\%Y\%m\%d).dump 2>> /home/ubuntu/pub-system/backups/backup.log
-```
-
-Verificar se o cron esta ativo:
+Verificação somente leitura:
 
 ```bash
 crontab -l
 ls -lh ~/pub-system/backups/
 ```
 
-## Restore
+## Backup manual pelo painel
 
-Copiar o arquivo `.dump` para a VM e executar:
+`POST /super-admin/backups/create` usa o módulo existente e grava no mesmo volume oficial. A imagem backend precisa conter `postgresql-client`.
 
-```bash
-docker exec -i pub-postgres pg_restore \
-  -U $POSTGRES_USER \
-  -d $POSTGRES_DB \
-  --clean \
-  --if-exists \
-  < ~/pub-system/backups/pubsystem-20260301.dump
-```
+## Scan, validação e retenção
 
-Flags:
-- `--clean`: remove objetos existentes antes de restaurar
-- `--if-exists`: evita erros caso o objeto nao exista
+Use o painel `/super-admin/backups`:
 
-## Restore em Banco Limpo
+1. Execute **Escanear Diretório** para reconciliar arquivos físicos e registros.
+2. Valide o arquivo desejado para registrar checksum e integridade.
+3. Em **Retenção**, gere o preview.
+4. Revise candidatos, bloqueados, protegidos e espaço liberável.
+5. Execute somente após confirmação do preview.
 
-Se o banco precisar ser recriado do zero:
+Não use `find -delete`, `rm -rf` ou cron de retenção. O backend preserva o último backup válido, bloqueia protegidos, restore em andamento, symlinks e caminhos fora do diretório canônico.
 
-```bash
-# Dropar e recriar banco
-docker exec pub-postgres dropdb -U $POSTGRES_USER $POSTGRES_DB
-docker exec pub-postgres createdb -U $POSTGRES_USER $POSTGRES_DB
+## Restore test
 
-# Restaurar
-docker exec -i pub-postgres pg_restore \
-  -U $POSTGRES_USER \
-  -d $POSTGRES_DB \
-  < ~/pub-system/backups/pubsystem-20260301.dump
-```
+O restore test deve ser executado pelo botão do painel, que usa a implementação isolada existente e registra eventos/auditoria. Restore direto no banco de produção não faz parte deste runbook.
 
-## Estrategia de Retencao
+## Rollout
 
-| Tipo | Frequencia | Retencao |
-|------|------------|----------|
-| Diario | Cron 03h | 7 dias |
-| Semanal | Manual | 30 dias |
-| Pre-deploy | Antes de cada deploy | 3 versoes |
-
-Script para limpar backups antigos (adicionar ao cron):
-
-```bash
-# Remover backups com mais de 7 dias
-find ~/pub-system/backups -name "pubsystem-*.dump" -mtime +7 -delete
-
-# Remover arquivos vazios criados por falhas anteriores (verificar antes de deletar)
-find ~/pub-system/backups -type f -size 0 -name "*.sql.gz" -print
-# Se confirmado que são arquivos de falha:
-find ~/pub-system/backups -type f -size 0 -name "*.sql.gz" -delete
-```
-
-## Verificacao de Integridade
-
-Testar restore em ambiente separado mensalmente:
-
-```bash
-# Criar container temporario para teste
-docker run --rm -d \
-  --name pg-test \
-  -e POSTGRES_USER=testuser \
-  -e POSTGRES_PASSWORD=changeme \
-  -e POSTGRES_DB=pubsystem_test \
-  postgres:17-alpine
-
-# Aguardar inicializacao
-sleep 5
-
-# Restaurar backup
-docker exec -i pg-test pg_restore \
-  -U testuser \
-  -d pubsystem_test \
-  < ~/pub-system/backups/pubsystem-latest.dump
-
-# Verificar tabelas
-docker exec pg-test psql -U testuser -d pubsystem_test -c '\dt'
-
-# Remover container de teste
-docker stop pg-test
-```
+1. CI completo verde.
+2. Merge.
+3. Deploy Blue-Green oficial.
+4. Validar `/health`.
+5. Confirmar o volume `~/pub-system/backups:/backups`.
+6. Abrir `/super-admin/backups` e executar scan.
+7. Confirmar que o backup diário aparece como automático.
+8. Validar o backup e executar preview de retenção sem excluir.
+9. Conferir auditoria, incidentes e notificações.
+10. Executar restore test quando o ambiente isolado estiver configurado.

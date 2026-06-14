@@ -469,7 +469,7 @@ migrations (38 aplicadas)
 | Faltam **7 indices compostos** | tenant_id + data/status para relatorios |
 
 Documentacao completa: `docs/database/schema.md` (atualizar — schema.md pode estar desatualizado).
-Registro de migrations: `docs/database/migration-registry.md` (39 migrations — atualizado 2026-06-14).
+Registro de migrations: `docs/database/migration-registry.md` (40 migrations — atualizado 2026-06-14).
 
 ### 6.4 TypeORM Config
 

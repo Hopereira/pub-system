@@ -4,8 +4,14 @@ import {
 } from 'typeorm';
 import { BackupValidationEvent } from './backup-validation-event.entity';
 
-export const BACKUP_STATUSES = ['ok', 'warning', 'critical', 'unavailable', 'unknown'] as const;
+export const BACKUP_STATUSES = [
+  'ok', 'warning', 'critical', 'invalid', 'missing', 'deleted', 'protected',
+  'unavailable', 'unknown',
+] as const;
 export type BackupStatus = (typeof BACKUP_STATUSES)[number];
+
+export const BACKUP_ORIGINS = ['automatic', 'manual', 'imported'] as const;
+export type BackupOrigin = (typeof BACKUP_ORIGINS)[number];
 
 export const INTEGRITY_STATUSES = ['unknown', 'not_checked', 'valid', 'invalid', 'empty', 'unreadable'] as const;
 export type IntegrityStatus = (typeof INTEGRITY_STATUSES)[number];
@@ -27,6 +33,9 @@ export class BackupRecord {
   @Column({ name: 'file_path', type: 'text', nullable: true })
   filePath: string | null;
 
+  @Column({ name: 'relative_path', type: 'varchar', length: 512, nullable: true })
+  relativePath: string | null;
+
   @Column({ name: 'file_size_bytes', type: 'bigint', nullable: true })
   fileSizeBytes: number | null;
 
@@ -35,6 +44,9 @@ export class BackupRecord {
 
   @Column({ name: 'backup_type', type: 'varchar', length: 64, default: 'database' })
   backupType: string;
+
+  @Column({ name: 'origin', type: 'varchar', length: 32, default: 'imported' })
+  origin: BackupOrigin;
 
   @Column({ name: 'status', type: 'varchar', length: 64, default: 'unknown' })
   status: BackupStatus;
@@ -60,6 +72,18 @@ export class BackupRecord {
   @Column({ name: 'is_readable', type: 'boolean', default: false })
   isReadable: boolean;
 
+  @Column({ name: 'exists_physically', type: 'boolean', default: true })
+  existsPhysically: boolean;
+
+  @Column({ name: 'is_protected', type: 'boolean', default: false })
+  isProtected: boolean;
+
+  @Column({ name: 'protected_reason', type: 'varchar', length: 500, nullable: true })
+  protectedReason: string | null;
+
+  @Column({ name: 'status_reason', type: 'varchar', length: 1000, nullable: true })
+  statusReason: string | null;
+
   @Column({ name: 'integrity_status', type: 'varchar', length: 64, default: 'unknown' })
   integrityStatus: IntegrityStatus;
 
@@ -68,6 +92,12 @@ export class BackupRecord {
 
   @Column({ name: 'last_restore_test_at', type: 'timestamp', nullable: true })
   lastRestoreTestAt: Date | null;
+
+  @Column({ name: 'last_validation_at', type: 'timestamp', nullable: true })
+  lastValidationAt: Date | null;
+
+  @Column({ name: 'deleted_at', type: 'timestamp', nullable: true })
+  deletedAt: Date | null;
 
   @Column({ name: 'metadata', type: 'jsonb', nullable: true })
   metadata: Record<string, unknown> | null;
