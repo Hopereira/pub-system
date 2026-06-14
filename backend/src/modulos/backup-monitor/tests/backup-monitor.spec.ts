@@ -526,4 +526,73 @@ describe('BackupMonitorService', () => {
     expect(mockFs.unlinkSync).toHaveBeenCalledTimes(1);
     expect(eventRepo.save).toHaveBeenCalled();
   });
+
+  // ─── CORREÇÃO: Validação Gzip e Checksum ─────────────────────────────────
+
+  it('validateTempBackupFile rejects file with invalid gzip magic bytes', async () => {
+    // Arquivo com conteúdo SQL puro mas extensão .gz (magic bytes inválidos)
+    const invalidGzip = Buffer.from('CREATE TABLE test (id serial);');
+    mockFs.openSync.mockReturnValue(1);
+    mockFs.readSync.mockImplementation((fd: number, buf: Buffer) => {
+      invalidGzip.copy(buf, 0, 0, Math.min(invalidGzip.length, 10));
+      return 10;
+    });
+    mockFs.closeSync.mockReturnValue(undefined);
+
+    const result = await (service as any).validateTempBackupFile('/fake/backup.sql.gz.tmp');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('Arquivo tem extensão .gz, mas o conteúdo não está compactado em gzip');
+  });
+
+  it('validateTempBackupFile accepts file with valid gzip magic bytes', async () => {
+    // Gzip magic bytes: 0x1f 0x8b
+    const validGzipHeader = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03]);
+    mockFs.openSync.mockReturnValue(1);
+    mockFs.readSync.mockImplementation((fd: number, buf: Buffer) => {
+      validGzipHeader.copy(buf);
+      return 10;
+    });
+    mockFs.closeSync.mockReturnValue(undefined);
+
+    // Mock do testGunzipComplete para passar
+    jest.spyOn(service as any, 'testGunzipComplete').mockResolvedValue(undefined);
+
+    const result = await (service as any).validateTempBackupFile('/fake/backup.sql.gz.tmp');
+    expect(result.valid).toBe(true);
+    expect(result.details).toContain('Magic bytes gzip válidos (1f 8b)');
+  });
+
+  it('computeSha256 generates SHA256 checksum of file', async () => {
+    const testData = Buffer.from('test data for checksum');
+    mockFs.createReadStream.mockReturnValue({
+      on: jest.fn().mockImplementation(function(event: string, handler: any) {
+        if (event === 'data') handler(testData);
+        if (event === 'end') handler();
+        return this;
+      }),
+    } as any);
+
+    const checksum = await (service as any).computeSha256('/fake/file.sql.gz');
+    expect(checksum).toMatch(/^[a-f0-9]{64}$/); // SHA256 hex string
+  });
+
+  it('updateBackupRecordWithChecksum updates record with checksum and marks as valid', async () => {
+    const mockRecord = {
+      id: 'rec-123',
+      fileName: 'backup_test.sql.gz',
+      checksumSha256: null,
+      integrityStatus: 'unknown',
+      lastValidationAt: null,
+    };
+    recordRepo.findOne.mockResolvedValue(mockRecord as any);
+
+    await (service as any).updateBackupRecordWithChecksum('backup_test.sql.gz', 'abc123'.repeat(8));
+
+    expect(recordRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        checksumSha256: 'abc123'.repeat(8),
+        integrityStatus: 'valid',
+      }),
+    );
+  });
 });

@@ -266,7 +266,11 @@ export class BackupRestoreTestService {
     if (!backupDir || !fs.existsSync(backupDir)) return null;
 
     const records = await this.recordRepo.find({
-      where: { isEmpty: false, isReadable: true },
+      where: {
+        isEmpty: false,
+        isReadable: true,
+        integrityStatus: 'valid', // CORREÇÃO: Só usar backups com integridade válida
+      },
       order: { lastModifiedAt: 'DESC' },
       take: 1,
     });

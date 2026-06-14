@@ -435,7 +435,7 @@ export class BackupMonitorService {
 
   // ─── createBackup ─────────────────────────────────────────────────────────
 
-  async createBackup(): Promise<{ fileName: string; fileSizeBytes: number; durationMs: number }> {
+  async createBackup(): Promise<{ fileName: string; fileSizeBytes: number; durationMs: number; checksumSha256: string }> {
     if (!this.backupDir) {
       throw new BadRequestException({
         message: 'Backup directory is not configured. Set BACKUP_DIR environment variable pointing to a writable persistent volume.',
@@ -543,20 +543,81 @@ export class BackupMonitorService {
       });
     }
 
+    // CORREÇÃO: Validar que é gzip válido ANTES de mover para arquivo final
+    const validation = await this.validateTempBackupFile(tempPath);
+    if (!validation.valid) {
+      this.safeUnlink(tempPath);
+      await this.recordValidationEvent({
+        eventType: 'backup_failed',
+        status: 'critical',
+        message: `Backup gerou arquivo gzip inválido: ${validation.reason}`,
+        details: { fileName, reason: validation.reason, details: validation.details },
+      });
+      throw new BadRequestException({
+        message: `Backup falhou: ${validation.reason}`,
+        code: 'BACKUP_INVALID_GZIP',
+        details: validation.details,
+      });
+    }
+
+    // CORREÇÃO: Gerar checksum SHA256 após validação
+    let checksumSha256: string;
+    try {
+      checksumSha256 = await this.computeSha256(tempPath);
+    } catch (e) {
+      this.safeUnlink(tempPath);
+      const errMsg = e instanceof Error ? e.message : 'Erro ao gerar checksum';
+      await this.recordValidationEvent({
+        eventType: 'backup_failed',
+        status: 'critical',
+        message: `Falha ao gerar checksum: ${errMsg}`,
+        details: { fileName, error: errMsg },
+      });
+      throw new BadRequestException({
+        message: `Backup falhou ao gerar checksum: ${errMsg}`,
+        code: 'BACKUP_CHECKSUM_FAILED',
+      });
+    }
+
+    // Mover arquivo temporário para final apenas após todas as validações
     fs.renameSync(tempPath, filePath);
     const durationMs = Date.now() - startMs;
+
+    // Salvar checksum em arquivo auxiliar
+    try {
+      fs.writeFileSync(`${filePath}.sha256`, `${checksumSha256}  ${fileName}\n`);
+    } catch (e) {
+      this.logger.warn(`Não foi possível salvar arquivo de checksum: ${e}`);
+    }
 
     await this.recordValidationEvent({
       eventType: 'backup_created',
       status: 'ok',
-      message: `Backup criado manualmente: ${fileName} (${(fileSizeBytes / 1024).toFixed(1)} KB em ${durationMs}ms)`,
-      details: { fileName, fileSizeBytes, durationMs },
+      message: `Backup criado manualmente: ${fileName} (${(fileSizeBytes / 1024).toFixed(1)} KB em ${durationMs}ms, checksum: ${checksumSha256.slice(0, 16)}...)`,
+      details: { fileName, fileSizeBytes, durationMs, checksumSha256 },
     });
+
+    // Atualizar registro com checksum e marcar como válido
+    await this.updateBackupRecordWithChecksum(fileName, checksumSha256);
 
     await this.scanBackupDirectory();
 
-    this.logger.log(`Backup criado: ${fileName} (${fileSizeBytes} bytes, ${durationMs}ms)`);
-    return { fileName, fileSizeBytes, durationMs };
+    this.logger.log(`Backup criado: ${fileName} (${fileSizeBytes} bytes, ${durationMs}ms, checksum: ${checksumSha256.slice(0, 16)}...)`);
+    return { fileName, fileSizeBytes, durationMs, checksumSha256 };
+  }
+
+  private async updateBackupRecordWithChecksum(fileName: string, checksum: string): Promise<void> {
+    try {
+      const record = await this.recordRepo.findOne({ where: { fileName } });
+      if (record) {
+        record.checksumSha256 = checksum;
+        record.integrityStatus = 'valid';
+        record.lastValidationAt = new Date();
+        await this.recordRepo.save(record);
+      }
+    } catch (e) {
+      this.logger.warn(`Não foi possível atualizar registro com checksum: ${e}`);
+    }
   }
 
   // ─── validateBackupFile ───────────────────────────────────────────────────
@@ -1115,6 +1176,69 @@ export class BackupMonitorService {
           resolve('unreadable');
         }
       });
+      stream.pipe(gunzip);
+    });
+  }
+
+  // ─── validateTempBackupFile ─────────────────────────────────────────────
+  // Validação completa para arquivo temporário antes de torná-lo oficial
+
+  private async validateTempBackupFile(tempPath: string): Promise<{
+    valid: boolean;
+    reason?: string;
+    details: string[];
+  }> {
+    const details: string[] = [];
+
+    // 1. Verificar magic bytes gzip
+    const buf = Buffer.alloc(10);
+    try {
+      const fd = fs.openSync(tempPath, 'r');
+      fs.readSync(fd, buf, 0, 10, 0);
+      fs.closeSync(fd);
+    } catch (e) {
+      return { valid: false, reason: 'Não foi possível ler cabeçalho do arquivo', details: ['Falha na leitura do arquivo temporário'] };
+    }
+
+    // Gzip magic bytes: 0x1f 0x8b
+    if (buf[0] !== 0x1f || buf[1] !== 0x8b) {
+      details.push(`Magic bytes inválidos: ${buf[0].toString(16)} ${buf[1].toString(16)} (esperado: 1f 8b)`);
+      return {
+        valid: false,
+        reason: 'Arquivo tem extensão .gz, mas o conteúdo não está compactado em gzip. Recrie o backup pelo fluxo corrigido.',
+        details,
+      };
+    }
+    details.push('Magic bytes gzip válidos (1f 8b)');
+
+    // 2. Testar descompressão completa (gunzip -t equivalente)
+    try {
+      await this.testGunzipComplete(tempPath);
+      details.push('Teste de descompressão gzip passou');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Erro desconhecido';
+      details.push(`Falha no teste de descompressão: ${msg}`);
+      return {
+        valid: false,
+        reason: `Arquivo gzip inválido ou corrompido: ${msg}`,
+        details,
+      };
+    }
+
+    return { valid: true, details };
+  }
+
+  private async testGunzipComplete(filePath: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const stream = fs.createReadStream(filePath);
+      const gunzip = zlib.createGunzip({ finishFlush: zlib.constants.Z_FINISH });
+
+      gunzip.on('error', (err) => reject(new Error(`Corrompido: ${err.message}`)));
+      gunzip.on('end', () => resolve());
+      stream.on('error', (err) => reject(new Error(`Erro de leitura: ${err.message}`)));
+
+      // Consumir todo o stream sem salvar
+      gunzip.on('data', () => {});
       stream.pipe(gunzip);
     });
   }
