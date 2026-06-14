@@ -28,6 +28,16 @@ const BACKEND_ROOT = path.join(__dirname, '..', 'src');
 const FREEZE_DATE = new Date('2026-05-09T00:00:00.000Z');
 const FREEZE_TIMESTAMP = FREEZE_DATE.getTime();
 
+// Excecao historica congelada: ambas as migrations podem ja ter sido aplicadas
+// em producao. Renomear classe/timestamp faria o TypeORM trata-las como novas.
+// Nenhuma nova duplicata deve ser adicionada a esta lista.
+const ALLOWED_DUPLICATE_TIMESTAMPS: Record<string, string[]> = {
+  '1751200000000': [
+    '1751200000000-AddFinancialAnalyticsIndexes.ts',
+    '1751200000000-AlterIncidentSourceIdToVarchar.ts',
+  ],
+};
+
 const MIGRATION_FOLDERS = [
   { path: path.join(BACKEND_ROOT, 'migrations'), name: 'src/migrations', official: false, frozen: true },
   { path: path.join(BACKEND_ROOT, 'database', 'migrations'), name: 'database/migrations', official: true, frozen: false },
@@ -55,6 +65,14 @@ interface ConsistencyReport {
   duplicateTimestamps: string[];
   missingInOfficial: MigrationFile[];
   duplicates: Array<{
+    timestamp: string;
+    files: MigrationFile[];
+  }>;
+  allowedDuplicates: Array<{
+    timestamp: string;
+    files: MigrationFile[];
+  }>;
+  blockingDuplicates: Array<{
     timestamp: string;
     files: MigrationFile[];
   }>;
@@ -150,6 +168,16 @@ function findMissingInOfficial(allMigrations: MigrationFile[], officialMigration
 function generateReport(allMigrations: MigrationFile[]): ConsistencyReport {
   const officialMigrations = allMigrations.filter(m => m.folder === 'database/migrations');
   const duplicates = findDuplicates(allMigrations);
+  const allowedDuplicates = duplicates.filter(({ timestamp, files }) => {
+    const allowedFiles = ALLOWED_DUPLICATE_TIMESTAMPS[timestamp];
+    if (!allowedFiles) return false;
+
+    const actualFiles = files.map((file) => file.filename).sort();
+    return actualFiles.length === allowedFiles.length
+      && actualFiles.every((file, index) => file === [...allowedFiles].sort()[index]);
+  });
+  const allowedDuplicateTimestamps = new Set(allowedDuplicates.map(({ timestamp }) => timestamp));
+  const blockingDuplicates = duplicates.filter(({ timestamp }) => !allowedDuplicateTimestamps.has(timestamp));
   const missingInOfficial = findMissingInOfficial(allMigrations, officialMigrations);
   
   const uniqueTimestamps = new Set(allMigrations.map(m => m.timestamp)).size;
@@ -176,7 +204,7 @@ function generateReport(allMigrations: MigrationFile[]): ConsistencyReport {
 
   // Determinar se há issues críticas
   const hasCriticalIssues = 
-    duplicates.length > 0 || 
+    blockingDuplicates.length > 0 ||
     newInFrozenFolders.length > 0;
 
   return {
@@ -185,6 +213,8 @@ function generateReport(allMigrations: MigrationFile[]): ConsistencyReport {
     duplicateTimestamps,
     missingInOfficial,
     duplicates,
+    allowedDuplicates,
+    blockingDuplicates,
     folders,
     frozenFolderViolations,
     newInFrozenFolders,
@@ -214,12 +244,14 @@ function displayReport(report: ConsistencyReport) {
   console.log(`  Total de arquivos: ${report.totalFiles}`);
   console.log(`  Timestamps únicos: ${report.uniqueTimestamps}`);
   console.log(`  Duplicatas: ${report.duplicateTimestamps.length}`);
+  console.log(`  Duplicatas congeladas permitidas: ${report.allowedDuplicates.length}`);
+  console.log(`  Duplicatas bloqueantes: ${report.blockingDuplicates.length}`);
   
   // Alerta de issues críticas
   if (report.hasCriticalIssues) {
     console.log('\n🔴 ALERTAS CRÍTICOS DETECTADOS!');
-    if (report.duplicates.length > 0) {
-      console.log(`   - ${report.duplicates.length} timestamp(s) duplicado(s)`);
+    if (report.blockingDuplicates.length > 0) {
+      console.log(`   - ${report.blockingDuplicates.length} timestamp(s) duplicado(s) nao permitido(s)`);
     }
     if (report.newInFrozenFolders.length > 0) {
       console.log(`   - ${report.newInFrozenFolders.length} migration(s) NOVA(S) em pasta(s) congelada(s)!`);
@@ -260,7 +292,10 @@ function displayReport(report: ConsistencyReport) {
       if (hashes.size === 1) {
         console.log(`  📝 Conteúdo idêntico (hash: ${dup.files[0].hash})`);
       } else {
-        console.log(`  🔴 CONTEÚDO DIFERENTE! Investigar imediatamente.`);
+        const allowed = report.allowedDuplicates.some(({ timestamp }) => timestamp === dup.timestamp);
+        console.log(allowed
+          ? `  🟡 EXCECAO CONGELADA DE PRODUCAO: conteudos diferentes, nao renomear.`
+          : `  🔴 CONTEÚDO DIFERENTE! Investigar imediatamente.`);
       }
     }
   }
@@ -311,7 +346,7 @@ function displayReport(report: ConsistencyReport) {
   
   printHeader('RECOMENDAÇÕES');
   
-  if (report.duplicates.length > 0) {
+  if (report.blockingDuplicates.length > 0) {
     console.log('\n1. 🔴 PRIORIDADE ALTA - Resolver duplicatas:');
     console.log('   - Comparar conteúdo dos arquivos');
     console.log('   - Manter apenas o da pasta oficial se idênticos');
@@ -440,17 +475,16 @@ async function main() {
     console.log('💡 Dica: Execute com --prod para comparar com o banco (requer confirmação)\n');
   }
   
-  // Exit code baseado em problemas (nesta fase apenas reportamos, não bloqueamos build)
-  // Fase 3A: Reportar alertas, não falhar build
+  // Bloqueia novas inconsistencias. A excecao historica explicitamente allowlisted
+  // permanece apenas como warning para nao alterar migrations potencialmente aplicadas.
   if (report.hasCriticalIssues) {
-    console.log('⚠️  Issues críticos detectados mas build NÃO será interrompido (Fase 3A).');
+    console.log('❌ Issues criticos bloqueantes detectados.');
     console.log('   Corrija os problemas reportados acima antes de prosseguir.\n');
+    process.exit(1);
   } else {
-    console.log('✅ Nenhum problema crítico detectado.\n');
+    console.log('✅ Nenhum problema critico bloqueante detectado.\n');
   }
-  
-  // Sempre exit 0 nesta fase (não bloquear build)
-  // Futuro: process.exit(report.hasCriticalIssues ? 1 : 0);
+
   process.exit(0);
 }
 

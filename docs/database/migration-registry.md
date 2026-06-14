@@ -1,8 +1,8 @@
 # Registro de Migrations - Pub System
 
-**Data:** 2026-05-09 (atualizado 2026-06-05)  
+**Data:** 2026-05-09 (atualizado 2026-06-14)
 **Fase:** 3 - Auditoria e Consolidação + Atualização pós-sprints ZD4  
-**Status:** ✅ Mapeamento completo — 38 migrations oficiais
+**Status:** ✅ Mapeamento completo — 39 migrations oficiais
 
 ---
 
@@ -97,8 +97,19 @@ migrations: [
 | 36 | `1751100000000-AddImpactFieldsToIncidents.ts` | 1751100000000 | incidents (impact_scope, acknowledged_at, +6 campos) | ✅ Oficial | Baixo |
 | 37 | `1751150000000-AddExternalWebhooksAuditActions.ts` | 1751150000000 | audit_logs enum (webhook events) | ✅ Oficial | Baixo |
 | 38 | `1751200000000-AlterIncidentSourceIdToVarchar.ts` | 1751200000000 | incidents (source_id varchar(255)) | ✅ Oficial | Baixo |
+| 39 | `1751200000000-AddFinancialAnalyticsIndexes.ts` | 1751200000000 | índices para analytics financeiro | ✅ Oficial — exceção histórica congelada | Baixo |
 
-**Total:** 38 migrations oficiais ativas (verificado em 2026-06-05 via `ls backend/src/database/migrations/*.ts`)
+**Total:** 39 migrations oficiais ativas (verificado em 2026-06-14).
+
+### Exceção histórica congelada — timestamp `1751200000000`
+
+As migrations `AlterIncidentSourceIdToVarchar` e `AddFinancialAnalyticsIndexes` compartilham
+o mesmo timestamp. Como o sistema já está em produção e ambas podem estar registradas na
+tabela `migrations`, seus nomes, classes e timestamps não devem ser alterados.
+
+O comando `npm run migration:check` reconhece exclusivamente esse par como exceção histórica
+permitida e bloqueia qualquer nova duplicata. A confirmação de quais nomes estão aplicados no
+banco deve ser feita por consulta somente leitura à tabela `migrations` antes de qualquer ação futura.
 
 ---
 
@@ -291,14 +302,14 @@ Hashes calculados para verificação de integridade:
 
 | Pasta | Arquivos | Status | Aplicadas no Banco |
 |-------|----------|--------|--------------------|
-| `database/migrations/` | **38** | ✅ OFICIAL | **38/38** |
+| `database/migrations/` | **39** | ✅ OFICIAL | **estado de produção requer consulta somente leitura** |
 | `src/migrations/` | 6 | 🔒 Congelada | 0/6 |
 | `migrations_backup/` | 25 (+2 em resolved-duplicates/) | 🔒 Congelada | 0/25 |
 | `migrations_old/` | 8 | 🔒 Congelada | 0/8 |
 
-**Duplicatas:** 0  
+**Duplicatas:** 1 exceção histórica congelada (`1751200000000`)
 **Build:** ✅ exit 0  
-**Sincronização banco ↔ repo:** ✅ 100% (38 migrations em 2026-06-05)
+**Sincronização banco ↔ repo:** ✅ 39/39 confirmadas por consulta somente leitura em produção em 2026-06-14.
 
 ---
 
@@ -315,4 +326,5 @@ Hashes calculados para verificação de integridade:
 | 2026-05-15 | Atualização: +9 migrations oficiais (sprints suporte/incidentes/backup/audit/SLA) | IA |
 | 2026-05-24 | Registry sincronizado com o código real após Fases 7–14. Total oficial: 30 migrations (+8 novas: TenantLifecycle, BackupRestoreTest, HardDeleteAudit, SupportAttachments, TenantSupportNotifications, CommercialLeads, PublicFieldsIncidents, ActionRouteNotifications) | IA |
 | 2026-06-05 | Atualização pós-ZD4: +8 migrations novas (31-38). Total oficial: 38 (PaymentConfigs, PlansTable, FuncionarioStatusTracking, OperationalEventsAudit, RunbookFieldsIncidents, ImpactFieldsIncidents, ExternalWebhooksAudit, IncidentSourceIdVarchar) | IA |
-
+| 2026-06-14 | Registrada a migration de índices financeiros como nº 39 e congelada a exceção histórica do timestamp `1751200000000`; novas duplicatas passam a ser bloqueadas pelo check local | Codex |
+| 2026-06-14 | Consulta somente leitura em produção confirmou 39 registros e apenas a duplicata histórica esperada: `AddFinancialAnalyticsIndexes1751200000000` + `AlterIncidentSourceIdToVarchar1751200000000` | Codex |

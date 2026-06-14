@@ -1,7 +1,7 @@
 # Infraestrutura — Pub System
 
 **Versao:** 1.1
-**Atualizado:** 2026-04-16
+**Atualizado:** 2026-06-14
 **Fonte da verdade:** Este documento substitui DEPLOY_HIBRIDO.md, GUIA_RAPIDO_SERVIDORES.md
 **Auditoria:** `docs/audits/infrastructure-audit.md`
 
@@ -19,7 +19,7 @@ O Pub System usa uma arquitetura hibrida 100% gratuita:
 | **DNS/SSL** | Cloudflare (Free) | Modo Flexivel | Gratuito |
 | **Proxy** | Oracle VM (host) | Nginx | Gratuito |
 | **Dominio** | Registro.br | pubsystem.com.br | ~R$40/ano |
-| **Cache (prod)** | In-memory | NestJS cache-manager | — |
+| **Cache/filas (prod)** | Docker na Oracle VM | Redis 7 (`pub-redis`), fora do `docker-compose.micro.yml`; cache possui fallback em memória | — |
 | **Cache (dev)** | Docker | Redis 7 Alpine | — |
 
 **Custo total: ~R$3,33/mes** (apenas dominio)
@@ -538,7 +538,7 @@ Para lista completa, ver `docs/current/ENV_VARS.md`.
 | 2 | CI/CD deploy quebrado | CRITICO | `docs/audits/infrastructure-audit.md` §3.2 |
 | 3 | NestJS version mismatch | CRITICO | `docs/audits/infrastructure-audit.md` §3.3 |
 | 4 | 6 docker-compose duplicados | CRITICO | `docs/audits/infrastructure-audit.md` §3.4 |
-| 5 | Sem Redis em producao | CRITICO | `docs/audits/infrastructure-audit.md` §3.5 |
+| 5 | Redis de produção não declarado no compose oficial | ALTO | `pub-redis` foi validado operacionalmente em 2026-05-24, mas precisa continuar sendo verificado na VM |
 | 6 | typeorm em devDependencies | ALTO | `docs/audits/infrastructure-audit.md` §7.2 |
 | 7 | 29 arquivos soltos na raiz | ALTO | `docs/audits/infrastructure-audit.md` §4.7 |
 

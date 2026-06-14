@@ -203,7 +203,7 @@ test.describe('@critical Operações Básicas', () => {
     // Procurar botão de novo pedido ou similar
     const novoPedidoBtn = page
       .getByRole('button')
-      .filter({ hasText: /novo pedido|novo atendimento|adicionar|+ pedido/i })
+      .filter({ hasText: /novo pedido|novo atendimento|adicionar|\+ pedido/i })
       .first();
 
     // Se encontrar botão, clicar

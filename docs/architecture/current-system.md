@@ -31,7 +31,7 @@ Pub System e um SaaS multi-tenant para gestao de bares, pubs e restaurantes. Per
 | Banco | PostgreSQL 17 (Docker container) |
 | Tempo real | Socket.IO 4.7.4 |
 | Cache (dev) | Redis 7 Alpine |
-| Cache (prod) | In-memory (sem Redis) |
+| Cache/filas (prod) | Redis 7 em container operacional `pub-redis`, com fallback de cache em memória |
 | Upload | Google Cloud Storage 7.19.0 |
 | Auth | Passport.js + JWT + bcrypt |
 | Logging | Winston 3.19.0 |
@@ -118,7 +118,7 @@ Docker Compose (docker-compose.yml)
 | **Banco** | PostgreSQL 17 Docker | Volume persistente postgres_data |
 | **Proxy** | Nginx no host Ubuntu | :80 → proxy_pass :3001 (ativo) |
 | **DNS/SSL** | Cloudflare Free | Modo Flexivel (SSL termina no CF) |
-| **Cache prod** | In-memory | Sem Redis em producao |
+| **Cache/filas prod** | Redis 7 (`pub-redis`) | Container operacional documentado, mas não declarado em `docker-compose.micro.yml`; validar na VM |
 | **Cache dev** | Redis 7 Alpine | docker-compose.yml inclui Redis |
 
 ### 3.2 Oracle VM
@@ -469,7 +469,7 @@ migrations (38 aplicadas)
 | Faltam **7 indices compostos** | tenant_id + data/status para relatorios |
 
 Documentacao completa: `docs/database/schema.md` (atualizar — schema.md pode estar desatualizado).
-Registro de migrations: `docs/database/migration-registry.md` (38 migrations — atualizado 2026-06-05).
+Registro de migrations: `docs/database/migration-registry.md` (39 migrations — atualizado 2026-06-14).
 
 ### 6.4 TypeORM Config
 
@@ -803,7 +803,7 @@ Cypress libs instaladas no Dockerfile dev mas projeto usa Playwright (+500MB des
 | 5 | Zero FKs de tenant_id → tenants | Banco de dados |
 | 6 | Migration NOT NULL nao executada | migrations_backup/ |
 | 7 | Schedulers processam dados cross-tenant | quase-pronto.scheduler.ts, medalha.scheduler.ts |
-| 8 | Sem Redis em producao | docker-compose.micro.yml |
+| 8 | ~~Sem Redis em producao~~ | ✅ `pub-redis` validado em 2026-05-24; permanece fora do compose oficial |
 
 ### P1 — Altos
 

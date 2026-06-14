@@ -91,6 +91,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Migration consistency check
+        run: npm run migration:check
+
       - name: Preparar banco limpo
         run: |
           PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
