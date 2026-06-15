@@ -1140,32 +1140,45 @@ export class BackupMonitorService {
 
       details.push('Cabeçalho gzip válido (magic bytes OK)');
 
-      // Read first 512 bytes decompressed to check SQL markers
-      const stream = fs.createReadStream(filePath, { start: 0, end: 65535 });
-      const gunzip = zlib.createGunzip();
+      // CORREÇÃO: Ler o arquivo INTEIRO (não truncar em 64 KB).
+      // Arquivos .gz precisam ser descomprimidos até o final para validar o
+      // footer CRC32/ISIZE. Leitura parcial gera falso "corrompido" em backups
+      // maiores que 64 KB. Coletamos apenas uma amostra pequena do SQL para
+      // detectar marcadores, mas sem interromper o stream.
+      const SAMPLE_LIMIT = 4096;
+      const stream = fs.createReadStream(filePath);
+      const gunzip = zlib.createGunzip({ finishFlush: zlib.constants.Z_FINISH });
       let sample = '';
       let resolved = false;
 
       gunzip.on('data', (chunk: Buffer) => {
-        if (sample.length < 2048) sample += chunk.toString('utf8', 0, Math.min(chunk.length, 2048));
+        if (sample.length < SAMPLE_LIMIT) {
+          sample += chunk.toString('utf8', 0, Math.min(chunk.length, SAMPLE_LIMIT - sample.length));
+        }
+        // Não interromper o stream: gunzip precisa consumir o arquivo inteiro
+        // até 'end' para confirmar a integridade do footer gzip.
       });
       gunzip.on('end', () => {
         if (!resolved) {
           resolved = true;
+          // Gzip íntegro: chegou ao 'end' sem erro de descompressão.
           const hasMarker = SQL_MARKERS.some((m) => sample.includes(m));
           if (hasMarker) {
-            details.push('Conteúdo SQL detectado no arquivo comprimido');
+            details.push('Gzip íntegro e conteúdo SQL detectado');
             resolve('valid');
           } else {
-            details.push('Não foi possível confirmar conteúdo SQL no arquivo comprimido');
+            // Gzip passou na descompressão completa (não é corrompido), mas a
+            // amostra inicial não contém marcador SQL. Não marcamos como
+            // 'invalid' (o footer CRC validou), apenas inconclusivo.
+            details.push('Gzip íntegro (descompressão completa OK), sem marcador SQL na amostra inicial');
             resolve('not_checked');
           }
         }
       });
-      gunzip.on('error', () => {
+      gunzip.on('error', (err: Error) => {
         if (!resolved) {
           resolved = true;
-          details.push('Erro ao descomprimir amostra do arquivo gzip');
+          details.push(`Erro ao descomprimir arquivo gzip: ${err.message}`);
           resolve('invalid');
         }
       });
