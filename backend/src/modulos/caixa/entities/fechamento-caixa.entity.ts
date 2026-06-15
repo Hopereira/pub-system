@@ -30,10 +30,10 @@ export class FechamentoCaixa extends TenantAwareEntity {
   @JoinColumn({ name: 'abertura_caixa_id' })
   aberturaCaixa: AberturaCaixa;
 
-  @Column({ name: 'turno_funcionario_id' })
-  turnoFuncionarioId: string;
+  @Column({ name: 'turno_funcionario_id', nullable: true })
+  turnoFuncionarioId: string | null;
 
-  @ManyToOne(() => TurnoFuncionario, { onDelete: 'CASCADE' })
+  @ManyToOne(() => TurnoFuncionario, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'turno_funcionario_id' })
   turnoFuncionario: TurnoFuncionario;
 

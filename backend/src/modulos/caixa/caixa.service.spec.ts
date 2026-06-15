@@ -252,6 +252,47 @@ describe('CaixaService', () => {
       );
     });
 
+    it('deve fechar caixa de ADMIN/GERENTE sem turno (turnoFuncionarioId null)', async () => {
+      const dto = {
+        aberturaCaixaId: '123e4567-e89b-12d3-a456-426614174000',
+        valorInformadoDinheiro: 266,
+        valorInformadoPix: 0,
+        valorInformadoDebito: 0,
+        valorInformadoCredito: 0,
+        valorInformadoValeRefeicao: 0,
+        valorInformadoValeAlimentacao: 0,
+      };
+
+      // Abertura criada por ADMIN sem turno → turnoFuncionarioId null
+      const mockAbertura = {
+        id: dto.aberturaCaixaId,
+        turnoFuncionarioId: null,
+        funcionarioId: 'func-admin',
+        status: 'ABERTO',
+      };
+
+      mockAberturaCaixaRepository.findOne.mockResolvedValue(mockAbertura);
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([
+        { formaPagamento: 'DINHEIRO', valor: 266 },
+      ]);
+      mockSangriaRepository.find.mockResolvedValue([]);
+
+      // O fechamento deve ser criado com turnoFuncionarioId null sem erro
+      mockFechamentoCaixaRepository.create.mockImplementation((data: any) => data);
+      mockFechamentoCaixaRepository.save.mockImplementation(async (e: any) => ({ id: 'fechamento-id', ...e }));
+      mockAberturaCaixaRepository.save.mockResolvedValue({ ...mockAbertura, status: 'FECHADO' });
+
+      const result = await service.fecharCaixa(dto);
+
+      expect(result).toBeDefined();
+      expect(mockFechamentoCaixaRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ turnoFuncionarioId: null }),
+      );
+      expect(mockAberturaCaixaRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'FECHADO' }),
+      );
+    });
+
     it('deve lançar erro se caixa não encontrado', async () => {
       const dto = {
         aberturaCaixaId: 'invalid-id',
