@@ -150,9 +150,11 @@ export default function DashboardPage() {
         ).length;
 
         // Atualiza métricas com dados reais
+        // vendasDia: prefere fonte financeira (MovimentacaoCaixa) sobre operacional (Pedido)
+        const vendasRecebidasHoje = financeiro?.financeiro?.totalVendas ?? relatorio.resumo.valorTotal;
         setMetricas(prev => ({
           ...prev,
-          vendasDia: relatorio.resumo.valorTotal,
+          vendasDia: hasFeature(Feature.ANALYTICS) ? vendasRecebidasHoje : relatorio.resumo.valorTotal,
           tempoMedioPreparo: relatorio.resumo.tempoMedioPreparo,
           mesasOcupadas,
           totalMesas: mesas.length,
@@ -280,7 +282,7 @@ export default function DashboardPage() {
           <MetricCard
             title="Vendas do Dia"
             value={`R$ ${metricas.vendasDia.toFixed(2)}`}
-            subtitle="Atualizado em tempo real"
+            subtitle={hasFeature(Feature.ANALYTICS) ? "Receitas recebidas no caixa" : "Atualizado em tempo real"}
             icon={DollarSign}
             status="success"
             trend={{
@@ -356,9 +358,9 @@ export default function DashboardPage() {
           {hasFeature(Feature.ANALYTICS) ? (
             <ChartCard
               title="Produtos Mais Vendidos"
-              description="Top 5 do dia"
+              description={produtosFinanceiros.length > 0 ? "Baseado em vendas recebidas no caixa" : "Top 5 do dia"}
             >
-              <MiniBarChart data={produtosMaisVendidos} />
+              <MiniBarChart data={produtosFinanceiros.length > 0 ? produtosFinanceiros : produtosMaisVendidos} />
             </ChartCard>
           ) : (
             <LockedChartCard
