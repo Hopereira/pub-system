@@ -982,7 +982,7 @@ export class CaixaService {
             comandaId: comanda.id,
             pedidoCriadoEm: pedidoData.toISOString(),
             vendaRegistradaEm: movimentacao?.data
-              ? new Date(`${movimentacao.data.toISOString().split('T')[0]}T${movimentacao.hora}`).toISOString()
+              ? this.combineDateAndTimeToIso(movimentacao.data, movimentacao.hora)
               : null,
             valorPedido: pedidoTotal,
             valorCaixa: movimentacao ? Number(movimentacao.valor) : 0,
@@ -1233,7 +1233,7 @@ export class CaixaService {
     if (filtros.funcionarioId) whereBase.funcionarioId = filtros.funcionarioId;
     if (filtros.formaPagamento) whereBase.formaPagamento = filtros.formaPagamento;
     if (filtros.formasPagamento?.length) {
-      whereBase.formaPagamento = filtros.formasPagamento;
+      whereBase.formaPagamento = In(filtros.formasPagamento);
     }
 
     // Buscar movimentações de venda no período
@@ -1381,8 +1381,8 @@ export class CaixaService {
         ticketMedio,
         maiorVenda,
         menorVenda,
-        ultimaVendaEm: ultimaVenda?.data 
-          ? new Date(`${ultimaVenda.data.toISOString().split('T')[0]}T${ultimaVenda.hora}`).toISOString()
+        ultimaVendaEm: ultimaVenda?.data
+          ? this.combineDateAndTimeToIso(ultimaVenda.data, ultimaVenda.hora)
           : null,
       },
       porFormaPagamento,
@@ -1437,7 +1437,7 @@ export class CaixaService {
     const grupos = new Map<string, { data: string; quantidade: number; total: number }>();
 
     vendas.forEach(venda => {
-      const dataStr = venda.data.toISOString().split('T')[0]; // YYYY-MM-DD
+      const dataStr = this.toDateOnlyString(venda.data) ?? ''; // YYYY-MM-DD
       if (!grupos.has(dataStr)) {
         grupos.set(dataStr, { data: dataStr, quantidade: 0, total: 0 });
       }
@@ -1502,7 +1502,7 @@ export class CaixaService {
     const grupos = new Map<string, { semana: string; ano: number; semanaDoAno: number; quantidade: number; total: number }>();
 
     vendas.forEach(venda => {
-      const data = new Date(venda.data);
+      const data = new Date(this.toDateOnlyString(venda.data) ?? '');
       const ano = data.getFullYear();
       // Calcular semana do ano (simplificada)
       const inicioAno = new Date(ano, 0, 1);
@@ -1529,7 +1529,7 @@ export class CaixaService {
     const grupos = new Map<string, { mes: string; ano: number; mesNumero: number; quantidade: number; total: number }>();
 
     vendas.forEach(venda => {
-      const data = new Date(venda.data);
+      const data = new Date(this.toDateOnlyString(venda.data) ?? '');
       const ano = data.getFullYear();
       const mes = data.getMonth() + 1;
       const key = `${ano}-${mes.toString().padStart(2, '0')}`;
@@ -1682,7 +1682,7 @@ export class CaixaService {
 
     // Filtros adicionais de movimentação
     if (filtros.formaPagamento) whereMovimentacao.formaPagamento = filtros.formaPagamento;
-    if (filtros.formasPagamento?.length) whereMovimentacao.formaPagamento = filtros.formasPagamento;
+    if (filtros.formasPagamento?.length) whereMovimentacao.formaPagamento = In(filtros.formasPagamento);
     // CORREÇÃO: MovimentacaoCaixa usa aberturaCaixaId, não caixaId
     if (filtros.aberturaCaixaId) whereMovimentacao.aberturaCaixaId = filtros.aberturaCaixaId;
     else if (filtros.caixaId) whereMovimentacao.aberturaCaixaId = filtros.caixaId;
@@ -1855,6 +1855,34 @@ export class CaixaService {
         totalVendidoNoPeriodo: totalGeralVendido,
       },
     };
+  }
+
+  /**
+   * Normaliza um valor Date|string para string 'YYYY-MM-DD'.
+   * Necessário pois a coluna 'date' do PostgreSQL é retornada como string pelo driver,
+   * mas o TypeScript declara o tipo como Date — chamadas a .toISOString() falhariam.
+   */
+  private toDateOnlyString(value: Date | string | null | undefined): string | null {
+    if (!value) return null;
+    if (typeof value === 'string') {
+      return value.substring(0, 10); // 'YYYY-MM-DD' já é o formato retornado pelo driver
+    }
+    // É um objeto Date real
+    const iso = value.toISOString();
+    return iso.substring(0, 10);
+  }
+
+  /**
+   * Combina um campo 'date' (Date|string) com uma hora 'HH:mm:ss' para ISO string completo.
+   * Necessário pois movimentacao.data pode ser string retornada pelo driver PostgreSQL.
+   */
+  private combineDateAndTimeToIso(
+    data: Date | string | null | undefined,
+    hora?: string | null,
+  ): string | null {
+    const dateStr = this.toDateOnlyString(data);
+    if (!dateStr) return null;
+    return new Date(`${dateStr}T${hora ?? '00:00:00'}`).toISOString();
   }
 
   private getTenantId(): string | null {

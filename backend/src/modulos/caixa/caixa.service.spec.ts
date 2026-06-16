@@ -565,6 +565,186 @@ describe('CaixaService', () => {
     });
   });
 
+  // ============================================================
+  // TESTES REGRESSÃO: normalização data string vs Date (T7)
+  // Garante que MovimentacaoCaixa.data retornado como string
+  // pelo driver PostgreSQL não causa TypeError em .toISOString()
+  // ============================================================
+  describe('getRelatorioFinanceiroCompleto — regressão data string/Date', () => {
+    const mockTenantId = 'tenant-uuid-reg';
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+
+    it('deve processar vendas com data como string (retorno PostgreSQL date)', async () => {
+      const vendaComDataString = {
+        id: 'mov-1',
+        tenantId: mockTenantId,
+        tipo: 'VENDA',
+        valor: 50,
+        formaPagamento: 'PIX',
+        data: '2026-03-18' as any, // string, como retornado pelo driver
+        hora: '10:30:00',
+        comandaId: null,
+        funcionarioId: 'func-1',
+        aberturaCaixaId: 'ab-1',
+        funcionario: null,
+        aberturaCaixa: null,
+      };
+
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([vendaComDataString]);
+
+      const result = await service.getRelatorioFinanceiroCompleto(mockTenantId, {
+        periodo: 'personalizado',
+        dataInicio: new Date('2026-03-18'),
+        dataFim: new Date('2026-06-16'),
+      });
+
+      expect(result).toBeDefined();
+      expect(result.financeiro.totalVendas).toBe(50);
+      expect(result.financeiro.quantidadeVendas).toBe(1);
+      // porDia não deve lançar TypeError
+      expect(result.porDia).toBeInstanceOf(Array);
+      expect(result.porDia[0].data).toBe('2026-03-18');
+    });
+
+    it('deve processar vendas com data como objeto Date real', async () => {
+      const vendaComDateObj = {
+        id: 'mov-2',
+        tenantId: mockTenantId,
+        tipo: 'VENDA',
+        valor: 120,
+        formaPagamento: 'DINHEIRO',
+        data: new Date('2026-06-01') as any, // Date real
+        hora: '14:00:00',
+        comandaId: null,
+        funcionarioId: 'func-1',
+        aberturaCaixaId: 'ab-1',
+        funcionario: null,
+        aberturaCaixa: null,
+      };
+
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([vendaComDateObj]);
+
+      const result = await service.getRelatorioFinanceiroCompleto(mockTenantId, {
+        periodo: 'personalizado',
+        dataInicio: new Date('2026-06-01'),
+        dataFim: new Date('2026-06-01'),
+      });
+
+      expect(result.financeiro.totalVendas).toBe(120);
+      expect(result.porDia[0].data).toBe('2026-06-01');
+    });
+
+    it('deve calcular ultimaVendaEm sem lançar erro quando data é string', async () => {
+      const venda = {
+        id: 'mov-3',
+        tenantId: mockTenantId,
+        tipo: 'VENDA',
+        valor: 75,
+        formaPagamento: 'CREDITO',
+        data: '2026-05-20' as any, // string
+        hora: '20:45:00',
+        comandaId: null,
+        funcionarioId: 'func-1',
+        aberturaCaixaId: 'ab-1',
+        funcionario: null,
+        aberturaCaixa: null,
+      };
+
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([venda]);
+
+      const result = await service.getRelatorioFinanceiroCompleto(mockTenantId, {
+        periodo: 'personalizado',
+        dataInicio: new Date('2026-05-01'),
+        dataFim: new Date('2026-05-31'),
+      });
+
+      expect(result.financeiro.ultimaVendaEm).toBeTruthy();
+      expect(typeof result.financeiro.ultimaVendaEm).toBe('string');
+      // Deve ser um ISO string válido
+      expect(() => new Date(result.financeiro.ultimaVendaEm!)).not.toThrow();
+    });
+
+    it('deve retornar ultimaVendaEm null quando não há vendas', async () => {
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([]);
+
+      const result = await service.getRelatorioFinanceiroCompleto(mockTenantId, {
+        periodo: 'hoje',
+      });
+
+      expect(result.financeiro.ultimaVendaEm).toBeNull();
+    });
+
+    it('deve suportar periodo=90d com compararComPeriodoAnterior=true', async () => {
+      const vendas = Array.from({ length: 5 }, (_, i) => ({
+        id: `mov-90d-${i}`,
+        tenantId: mockTenantId,
+        tipo: 'VENDA',
+        valor: 100 + i * 10,
+        formaPagamento: 'PIX',
+        data: `2026-04-${(i + 1).toString().padStart(2, '0')}` as any, // strings
+        hora: '12:00:00',
+        comandaId: null,
+        funcionarioId: 'func-1',
+        aberturaCaixaId: 'ab-1',
+        funcionario: null,
+        aberturaCaixa: null,
+      }));
+
+      // find é chamado 3x: período atual + período anterior + calcularTotalFinanceiro
+      mockMovimentacaoCaixaRepository.find
+        .mockResolvedValueOnce(vendas)      // busca principal
+        .mockResolvedValueOnce(vendas)      // período anterior (calcularComparativoFinanceiro)
+        .mockResolvedValueOnce(vendas);     // calcularTotalFinanceiro
+
+      const result = await service.getRelatorioFinanceiroCompleto(mockTenantId, {
+        periodo: '90d',
+        agruparPor: 'dia',
+        compararComPeriodoAnterior: true,
+        limit: 100,
+      });
+
+      expect(result).toBeDefined();
+      expect(result.comparativo).not.toBeNull();
+      expect(result.comparativo).toHaveProperty('periodoAnteriorTotal');
+      expect(result.comparativo).toHaveProperty('variacaoPercentual');
+      // porDia não deve lançar TypeError com data como string
+      expect(result.porDia).toBeInstanceOf(Array);
+    });
+
+    it('deve filtrar por formasPagamento usando In() sem lançar erro de query', async () => {
+      const venda = {
+        id: 'mov-fp',
+        tenantId: mockTenantId,
+        tipo: 'VENDA',
+        valor: 200,
+        formaPagamento: 'DEBITO',
+        data: '2026-06-10' as any,
+        hora: '09:00:00',
+        comandaId: null,
+        funcionarioId: 'func-1',
+        aberturaCaixaId: 'ab-1',
+        funcionario: null,
+        aberturaCaixa: null,
+      };
+
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([venda]);
+
+      const result = await service.getRelatorioFinanceiroCompleto(mockTenantId, {
+        periodo: 'personalizado',
+        dataInicio: new Date('2026-06-01'),
+        dataFim: new Date('2026-06-30'),
+        formasPagamento: ['DEBITO', 'CREDITO'],
+      });
+
+      expect(result.financeiro.totalVendas).toBe(200);
+      // Verifica que o find foi chamado (o whereBase.formaPagamento usa In())
+      expect(mockMovimentacaoCaixaRepository.find).toHaveBeenCalled();
+    });
+  });
+
   describe('auditoriaVendasDashboard - CRITICAL', () => {
     const mockTenantId = 'tenant-uuid-123';
 
