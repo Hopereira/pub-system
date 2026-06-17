@@ -49,20 +49,9 @@ const makeIncident = (overrides: Partial<Incident> = {}): Incident =>
     ...overrides,
   } as any);
 
-const makeEvent = (overrides: Partial<IncidentEvent> = {}): IncidentEvent =>
-  Object.assign(new IncidentEvent(), {
-    id: 'ev-1',
-    incidentId: 'inc-1',
-    type: 'incident_opened',
-    message: 'Incidente criado',
-    actorType: 'super_admin',
-    actorEmail: 'super@system.com',
-    metadata: null,
-    createdAt: new Date(),
-    ...overrides,
-  });
-
-const makeAffected = (overrides: Partial<IncidentAffectedTenant> = {}): IncidentAffectedTenant =>
+const makeAffected = (
+  overrides: Partial<IncidentAffectedTenant> = {},
+): IncidentAffectedTenant =>
   Object.assign(new IncidentAffectedTenant(), {
     id: 'aff-1',
     incidentId: 'inc-1',
@@ -106,10 +95,14 @@ const makeAffectedRepo = () => ({
 });
 
 const mockRunbooks = {
-  resolveSlugForAutoIncident: jest.fn().mockReturnValue({ runbookSlug: null, recommendedAction: null }),
+  resolveSlugForAutoIncident: jest
+    .fn()
+    .mockReturnValue({ runbookSlug: null, recommendedAction: null }),
 };
 
-const makeClientErrorReport = (overrides: Partial<ClientErrorReport> = {}): ClientErrorReport =>
+const makeClientErrorReport = (
+  overrides: Partial<ClientErrorReport> = {},
+): ClientErrorReport =>
   Object.assign(new ClientErrorReport(), {
     id: 'cerr-1',
     tenantId: 'tenant-a',
@@ -144,8 +137,14 @@ const makeService = async (
       IncidentsService,
       { provide: getRepositoryToken(Incident), useValue: incidentRepo },
       { provide: getRepositoryToken(IncidentEvent), useValue: eventRepo },
-      { provide: getRepositoryToken(IncidentAffectedTenant), useValue: affectedRepo },
-      { provide: getRepositoryToken(ClientErrorReport), useValue: clientErrorRepo ?? makeClientErrorRepo() },
+      {
+        provide: getRepositoryToken(IncidentAffectedTenant),
+        useValue: affectedRepo,
+      },
+      {
+        provide: getRepositoryToken(ClientErrorReport),
+        useValue: clientErrorRepo ?? makeClientErrorRepo(),
+      },
       { provide: DataSource, useValue: mockDataSource },
       { provide: AuditService, useValue: mockAudit },
       { provide: TenantTimelineService, useValue: mockTimeline },
@@ -176,7 +175,9 @@ describe('IncidentsService', () => {
   describe('findAll', () => {
     it('returns paginated results', async () => {
       const incidents = [makeIncident()];
-      incidentRepo.createQueryBuilder().getManyAndCount.mockResolvedValue([incidents, 1]);
+      incidentRepo
+        .createQueryBuilder()
+        .getManyAndCount.mockResolvedValue([incidents, 1]);
       const result = await service.findAll({ page: 1, limit: 10 });
       expect(result.items).toHaveLength(1);
       expect(result.total).toBe(1);
@@ -184,20 +185,26 @@ describe('IncidentsService', () => {
     });
 
     it('caps limit at 100', async () => {
-      incidentRepo.createQueryBuilder().getManyAndCount.mockResolvedValue([[], 0]);
+      incidentRepo
+        .createQueryBuilder()
+        .getManyAndCount.mockResolvedValue([[], 0]);
       const result = await service.findAll({ page: 1, limit: 999 });
       expect(result.limit).toBe(100);
     });
 
     it('uses offset/limit (not skip/take) for pagination', async () => {
-      incidentRepo.createQueryBuilder().getManyAndCount.mockResolvedValue([[], 0]);
+      incidentRepo
+        .createQueryBuilder()
+        .getManyAndCount.mockResolvedValue([[], 0]);
       await service.findAll({ page: 2, limit: 20 });
       expect(incidentRepo.createQueryBuilder().offset).toHaveBeenCalledWith(20);
       expect(incidentRepo.createQueryBuilder().limit).toHaveBeenCalledWith(20);
     });
 
     it('filters by status', async () => {
-      incidentRepo.createQueryBuilder().getManyAndCount.mockResolvedValue([[], 0]);
+      incidentRepo
+        .createQueryBuilder()
+        .getManyAndCount.mockResolvedValue([[], 0]);
       await service.findAll({ status: 'open' });
       expect(incidentRepo.createQueryBuilder().andWhere).toHaveBeenCalledWith(
         'i.status = :status',
@@ -206,7 +213,9 @@ describe('IncidentsService', () => {
     });
 
     it('filters by severity', async () => {
-      incidentRepo.createQueryBuilder().getManyAndCount.mockResolvedValue([[], 0]);
+      incidentRepo
+        .createQueryBuilder()
+        .getManyAndCount.mockResolvedValue([[], 0]);
       await service.findAll({ severity: 'critical' });
       expect(incidentRepo.createQueryBuilder().andWhere).toHaveBeenCalledWith(
         'i.severity = :severity',
@@ -215,7 +224,9 @@ describe('IncidentsService', () => {
     });
 
     it('filters by service', async () => {
-      incidentRepo.createQueryBuilder().getManyAndCount.mockResolvedValue([[], 0]);
+      incidentRepo
+        .createQueryBuilder()
+        .getManyAndCount.mockResolvedValue([[], 0]);
       await service.findAll({ service: 'database' });
       expect(incidentRepo.createQueryBuilder().andWhere).toHaveBeenCalledWith(
         'i.service = :service',
@@ -235,7 +246,9 @@ describe('IncidentsService', () => {
 
     it('throws NotFoundException when not found', async () => {
       incidentRepo.findOne.mockResolvedValue(null);
-      await expect(service.findById('missing')).rejects.toThrow(NotFoundException);
+      await expect(service.findById('missing')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
@@ -244,7 +257,10 @@ describe('IncidentsService', () => {
     it('creates incident and opening event', async () => {
       const saved = makeIncident();
       incidentRepo.save.mockResolvedValue(saved);
-      const result = await service.create({ title: 'API degradada', service: 'api', severity: 'high' }, actor);
+      const result = await service.create(
+        { title: 'API degradada', service: 'api', severity: 'high' },
+        actor,
+      );
       expect(incidentRepo.save).toHaveBeenCalled();
       expect(eventRepo.save).toHaveBeenCalled();
       expect(result.title).toBe('API degradada');
@@ -254,7 +270,10 @@ describe('IncidentsService', () => {
       const saved = makeIncident();
       incidentRepo.save.mockResolvedValue(saved);
       await service.create(
-        { title: 'Test', metadata: { password: 'secret123', info: 'ok' } as any },
+        {
+          title: 'Test',
+          metadata: { password: 'secret123', info: 'ok' } as any,
+        },
         actor,
       );
       const createCall = incidentRepo.create.mock.calls[0][0];
@@ -278,7 +297,10 @@ describe('IncidentsService', () => {
   // ── Close ──────────────────────────────────────────────────────────────────
   describe('close', () => {
     it('sets closedAt and status closed when resolved', async () => {
-      const incident = makeIncident({ status: 'resolved', resolvedAt: new Date() });
+      const incident = makeIncident({
+        status: 'resolved',
+        resolvedAt: new Date(),
+      });
       incidentRepo.findOne.mockResolvedValue(incident);
       incidentRepo.save.mockImplementation((i: any) => Promise.resolve(i));
       const result = await service.close('inc-1', 'Confirmed', actor);
@@ -289,7 +311,9 @@ describe('IncidentsService', () => {
     it('throws if incident is still open', async () => {
       const incident = makeIncident({ status: 'open' });
       incidentRepo.findOne.mockResolvedValue(incident);
-      await expect(service.close('inc-1', '', actor)).rejects.toThrow(BadRequestException);
+      await expect(service.close('inc-1', '', actor)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('allows close of cancelled incident', async () => {
@@ -301,12 +325,137 @@ describe('IncidentsService', () => {
     });
   });
 
+  describe('bulk actions', () => {
+    it('acknowledges only incidents without previous acknowledgement and writes aggregate audit', async () => {
+      const open = makeIncident({
+        id: '11111111-1111-4111-8111-111111111111',
+        acknowledgedAt: null,
+        acknowledgedBy: null,
+      });
+      const alreadyAcked = makeIncident({
+        id: '22222222-2222-4222-8222-222222222222',
+        acknowledgedAt: new Date(),
+        acknowledgedBy: 'other@system.com',
+      });
+      incidentRepo.find.mockResolvedValue([open, alreadyAcked]);
+      incidentRepo.save.mockImplementation((items: any) =>
+        Promise.resolve(items),
+      );
+
+      const result = await service.bulkAcknowledge(
+        [open.id, alreadyAcked.id],
+        'Triagem operacional',
+        actor,
+      );
+
+      expect(result.affected).toBe(1);
+      expect(result.skipped).toBe(1);
+      expect(incidentRepo.save).toHaveBeenCalledWith([
+        expect.objectContaining({ id: open.id }),
+      ]);
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'INCIDENT_ACKNOWLEDGED',
+          entityName: 'IncidentBulk',
+          newData: expect.objectContaining({
+            quantity: 1,
+            ids: [open.id, alreadyAcked.id],
+          }),
+        }),
+      );
+    });
+
+    it('bulkResolve requires acknowledged active incidents', async () => {
+      const incident = makeIncident({
+        id: '11111111-1111-4111-8111-111111111111',
+        status: 'open',
+        acknowledgedAt: null,
+      });
+      incidentRepo.find.mockResolvedValue([incident]);
+
+      await expect(
+        service.bulkResolve([incident.id], 'Corrigido', actor),
+      ).rejects.toThrow(BadRequestException);
+      expect(incidentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('bulkResolve resolves acknowledged active incidents', async () => {
+      const incident = makeIncident({
+        id: '11111111-1111-4111-8111-111111111111',
+        status: 'investigating',
+        acknowledgedAt: new Date(),
+        acknowledgedBy: actor.email,
+      });
+      incidentRepo.find.mockResolvedValue([incident]);
+      incidentRepo.save.mockImplementation((items: any) =>
+        Promise.resolve(items),
+      );
+
+      const result = await service.bulkResolve(
+        [incident.id],
+        'Corrigido',
+        actor,
+      );
+
+      expect(result.affected).toBe(1);
+      expect(incident.status).toBe('resolved');
+      expect(incident.resolvedAt).toBeDefined();
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'INCIDENT_RESOLVED',
+          entityName: 'IncidentBulk',
+        }),
+      );
+    });
+
+    it('bulkClose only closes resolved incidents', async () => {
+      const incident = makeIncident({
+        id: '11111111-1111-4111-8111-111111111111',
+        status: 'open',
+      });
+      incidentRepo.find.mockResolvedValue([incident]);
+
+      await expect(
+        service.bulkClose([incident.id], 'Encerrado', actor),
+      ).rejects.toThrow(BadRequestException);
+      expect(incidentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('bulkClose closes resolved incidents', async () => {
+      const incident = makeIncident({
+        id: '11111111-1111-4111-8111-111111111111',
+        status: 'resolved',
+        resolvedAt: new Date(),
+      });
+      incidentRepo.find.mockResolvedValue([incident]);
+      incidentRepo.save.mockImplementation((items: any) =>
+        Promise.resolve(items),
+      );
+
+      const result = await service.bulkClose([incident.id], 'Encerrado', actor);
+
+      expect(result.affected).toBe(1);
+      expect(incident.status).toBe('closed');
+      expect(incident.closedAt).toBeDefined();
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'INCIDENT_CLOSED',
+          entityName: 'IncidentBulk',
+        }),
+      );
+    });
+  });
+
   // ── Add Event ──────────────────────────────────────────────────────────────
   describe('addEvent', () => {
     it('adds event to incident', async () => {
       const incident = makeIncident();
       incidentRepo.findOne.mockResolvedValue(incident);
-      const event = await service.addEvent('inc-1', { type: 'update', message: 'Update provided' }, actor);
+      const event = await service.addEvent(
+        'inc-1',
+        { type: 'update', message: 'Update provided' },
+        actor,
+      );
       expect(eventRepo.save).toHaveBeenCalled();
       expect(event.type).toBe('update');
     });
@@ -318,7 +467,14 @@ describe('IncidentsService', () => {
       const incident = makeIncident();
       incidentRepo.findOne.mockResolvedValue(incident);
       affectedRepo.findOne.mockResolvedValue(null);
-      const affected = await service.addAffectedTenant('inc-1', 'tenant-a', 'degraded', 'Tenant A', 'tenant-a', actor);
+      const affected = await service.addAffectedTenant(
+        'inc-1',
+        'tenant-a',
+        'degraded',
+        'Tenant A',
+        'tenant-a',
+        actor,
+      );
       expect(affectedRepo.save).toHaveBeenCalled();
       expect(affected.tenantId).toBe('tenant-a');
     });
@@ -328,7 +484,14 @@ describe('IncidentsService', () => {
       const existing = makeAffected();
       incidentRepo.findOne.mockResolvedValue(incident);
       affectedRepo.findOne.mockResolvedValue(existing);
-      const result = await service.addAffectedTenant('inc-1', 'tenant-a', undefined, undefined, undefined, actor);
+      const result = await service.addAffectedTenant(
+        'inc-1',
+        'tenant-a',
+        undefined,
+        undefined,
+        undefined,
+        actor,
+      );
       expect(affectedRepo.save).not.toHaveBeenCalled();
       expect(result.id).toBe('aff-1');
     });
@@ -344,7 +507,9 @@ describe('IncidentsService', () => {
 
     it('throws if tenant not in incident', async () => {
       affectedRepo.findOne.mockResolvedValue(null);
-      await expect(service.removeAffectedTenant('inc-1', 'tenant-x', actor)).rejects.toThrow(NotFoundException);
+      await expect(
+        service.removeAffectedTenant('inc-1', 'tenant-x', actor),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -353,17 +518,24 @@ describe('IncidentsService', () => {
     it('returns ok status when all good', async () => {
       incidentRepo.count.mockResolvedValue(0);
       mockDataSource.query.mockResolvedValue([{ cnt: '0' }]);
-      const health = await service.getPlatformHealth({ status: 'ok', message: 'Backup ok' });
+      const health = await service.getPlatformHealth({
+        status: 'ok',
+        message: 'Backup ok',
+      });
       expect(health.overallStatus).toBe('ok');
       expect(health.openIncidents).toBe(0);
-      expect(health.services.find((s) => s.service === 'backup')?.status).toBe('ok');
+      expect(health.services.find((s) => s.service === 'backup')?.status).toBe(
+        'ok',
+      );
     });
 
     it('returns unknown backup status when not provided', async () => {
       incidentRepo.count.mockResolvedValue(0);
       mockDataSource.query.mockResolvedValue([{ cnt: '0' }]);
       const health = await service.getPlatformHealth(undefined);
-      expect(health.services.find((s) => s.service === 'backup')?.status).toBe('unknown');
+      expect(health.services.find((s) => s.service === 'backup')?.status).toBe(
+        'unknown',
+      );
     });
 
     it('returns degraded when DB query fails', async () => {
@@ -372,7 +544,9 @@ describe('IncidentsService', () => {
         .mockResolvedValue([{ cnt: '0' }]);
       incidentRepo.count.mockResolvedValue(0);
       const health = await service.getPlatformHealth(undefined);
-      expect(health.services.find((s) => s.service === 'database')?.status).toBe('down');
+      expect(
+        health.services.find((s) => s.service === 'database')?.status,
+      ).toBe('down');
     });
   });
 
@@ -393,7 +567,9 @@ describe('IncidentsService', () => {
 
     it('updates existing incident instead of creating duplicate', async () => {
       const existingIncident = makeIncident({ id: 'inc-existing' });
-      incidentRepo.createQueryBuilder().getOne.mockResolvedValue(existingIncident);
+      incidentRepo
+        .createQueryBuilder()
+        .getOne.mockResolvedValue(existingIncident);
       await service.autoCreateOrUpdate({
         title: 'Critical error again',
         service: 'frontend',
@@ -406,9 +582,16 @@ describe('IncidentsService', () => {
     });
 
     it('does not throw if auto-create fails', async () => {
-      incidentRepo.createQueryBuilder().getOne.mockRejectedValue(new Error('DB error'));
+      incidentRepo
+        .createQueryBuilder()
+        .getOne.mockRejectedValue(new Error('DB error'));
       await expect(
-        service.autoCreateOrUpdate({ title: 'X', service: 'api', source: 'test', severity: 'high' }),
+        service.autoCreateOrUpdate({
+          title: 'X',
+          service: 'api',
+          source: 'test',
+          severity: 'high',
+        }),
       ).resolves.toBeUndefined();
     });
 
@@ -430,7 +613,8 @@ describe('IncidentsService', () => {
       expect(incidentRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           runbookSlug: 'p1-deploy-failed',
-          recommendedAction: 'Verificar deploy e executar rollback se necessário',
+          recommendedAction:
+            'Verificar deploy e executar rollback se necessário',
         }),
       );
     });
@@ -461,65 +645,112 @@ describe('IncidentsService', () => {
     it('publishes an incident with required public fields', async () => {
       const incident = makeIncident({ isPublic: false });
       incidentRepo.findOne.mockResolvedValue(incident);
-      const saved = makeIncident({ isPublic: true, publicTitle: 'Instabilidade na API', publicMessage: 'Estamos investigando.' });
+      const saved = makeIncident({
+        isPublic: true,
+        publicTitle: 'Instabilidade na API',
+        publicMessage: 'Estamos investigando.',
+      });
       incidentRepo.save.mockResolvedValue(saved);
 
       const result = await service.publishIncident(
         'inc-1',
-        { isPublic: true, publicTitle: 'Instabilidade na API', publicMessage: 'Estamos investigando.', publicStatus: 'investigating' },
+        {
+          isPublic: true,
+          publicTitle: 'Instabilidade na API',
+          publicMessage: 'Estamos investigando.',
+          publicStatus: 'investigating',
+        },
         actor,
       );
 
       expect(incidentRepo.save).toHaveBeenCalled();
       expect(result.isPublic).toBe(true);
-      expect(mockAudit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'INCIDENT_PUBLISHED' }));
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'INCIDENT_PUBLISHED' }),
+      );
     });
 
     it('unpublishes an incident', async () => {
-      const incident = makeIncident({ isPublic: true, publicTitle: 'Instabilidade na API', publicMessage: 'Estamos investigando.' });
+      const incident = makeIncident({
+        isPublic: true,
+        publicTitle: 'Instabilidade na API',
+        publicMessage: 'Estamos investigando.',
+      });
       incidentRepo.findOne.mockResolvedValue(incident);
       const saved = makeIncident({ isPublic: false });
       incidentRepo.save.mockResolvedValue(saved);
 
-      const result = await service.publishIncident('inc-1', { isPublic: false }, actor);
+      const result = await service.publishIncident(
+        'inc-1',
+        { isPublic: false },
+        actor,
+      );
 
       expect(result.isPublic).toBe(false);
-      expect(mockAudit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'INCIDENT_UNPUBLISHED' }));
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'INCIDENT_UNPUBLISHED' }),
+      );
     });
 
     it('updates public message when already published', async () => {
-      const incident = makeIncident({ isPublic: true, publicTitle: 'Título', publicMessage: 'Mensagem antiga' });
+      const incident = makeIncident({
+        isPublic: true,
+        publicTitle: 'Título',
+        publicMessage: 'Mensagem antiga',
+      });
       incidentRepo.findOne.mockResolvedValue(incident);
-      const saved = makeIncident({ isPublic: true, publicTitle: 'Título', publicMessage: 'Mensagem nova' });
+      const saved = makeIncident({
+        isPublic: true,
+        publicTitle: 'Título',
+        publicMessage: 'Mensagem nova',
+      });
       incidentRepo.save.mockResolvedValue(saved);
 
       await service.publishIncident(
         'inc-1',
-        { isPublic: true, publicTitle: 'Título', publicMessage: 'Mensagem nova' },
+        {
+          isPublic: true,
+          publicTitle: 'Título',
+          publicMessage: 'Mensagem nova',
+        },
         actor,
       );
 
-      expect(mockAudit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'INCIDENT_PUBLIC_UPDATED' }));
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'INCIDENT_PUBLIC_UPDATED' }),
+      );
     });
 
     it('throws BadRequestException when publishing without publicTitle', async () => {
       incidentRepo.findOne.mockResolvedValue(makeIncident());
       await expect(
-        service.publishIncident('inc-1', { isPublic: true, publicMessage: 'Mensagem' }, actor),
+        service.publishIncident(
+          'inc-1',
+          { isPublic: true, publicMessage: 'Mensagem' },
+          actor,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('throws BadRequestException when publishing without publicMessage', async () => {
       incidentRepo.findOne.mockResolvedValue(makeIncident());
       await expect(
-        service.publishIncident('inc-1', { isPublic: true, publicTitle: 'Título' }, actor),
+        service.publishIncident(
+          'inc-1',
+          { isPublic: true, publicTitle: 'Título' },
+          actor,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('throws NotFoundException if incident does not exist', async () => {
       incidentRepo.findOne.mockResolvedValue(null);
       await expect(
-        service.publishIncident('missing-id', { isPublic: true, publicTitle: 'T', publicMessage: 'M' }, actor),
+        service.publishIncident(
+          'missing-id',
+          { isPublic: true, publicTitle: 'T', publicMessage: 'M' },
+          actor,
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -535,7 +766,11 @@ describe('IncidentsService', () => {
     });
 
     it('returns major_outage when critical public incident active', async () => {
-      const criticalIncident = makeIncident({ isPublic: true, severity: 'critical', status: 'open' });
+      const criticalIncident = makeIncident({
+        isPublic: true,
+        severity: 'critical',
+        status: 'open',
+      });
       incidentRepo.find
         .mockResolvedValueOnce([criticalIncident])
         .mockResolvedValueOnce([]);
@@ -544,7 +779,11 @@ describe('IncidentsService', () => {
     });
 
     it('returns partial_outage when high public incident active', async () => {
-      const highIncident = makeIncident({ isPublic: true, severity: 'high', status: 'open' });
+      const highIncident = makeIncident({
+        isPublic: true,
+        severity: 'high',
+        status: 'open',
+      });
       incidentRepo.find
         .mockResolvedValueOnce([highIncident])
         .mockResolvedValueOnce([]);
@@ -553,7 +792,11 @@ describe('IncidentsService', () => {
     });
 
     it('returns degraded when medium public incident active', async () => {
-      const mediumIncident = makeIncident({ isPublic: true, severity: 'medium', status: 'open' });
+      const mediumIncident = makeIncident({
+        isPublic: true,
+        severity: 'medium',
+        status: 'open',
+      });
       incidentRepo.find
         .mockResolvedValueOnce([mediumIncident])
         .mockResolvedValueOnce([]);
@@ -582,10 +825,12 @@ describe('IncidentsService', () => {
     });
 
     it('shows private incident only when isPublic=true', async () => {
-      const privateIncident = makeIncident({ isPublic: false, severity: 'critical', status: 'open' });
-      incidentRepo.find
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([]);
+      const privateIncident = makeIncident({
+        isPublic: false,
+        severity: 'critical',
+        status: 'open',
+      });
+      incidentRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
       const result = await service.getPublicStatus();
       expect(result.overallStatus).toBe('operational');
       expect(result.activeIncidents).toHaveLength(0);
@@ -623,7 +868,12 @@ describe('IncidentsService', () => {
     });
 
     it('marks affected component as degraded when service has active incident', async () => {
-      const apiIncident = makeIncident({ isPublic: true, severity: 'medium', status: 'open', service: 'api' });
+      const apiIncident = makeIncident({
+        isPublic: true,
+        severity: 'medium',
+        status: 'open',
+        service: 'api',
+      });
       incidentRepo.find
         .mockResolvedValueOnce([apiIncident])
         .mockResolvedValueOnce([]);
@@ -647,60 +897,97 @@ describe('IncidentsService', () => {
     });
 
     it('returns GLOBAL for login source', async () => {
-      expect(service.resolveImpactScope({ source: '/auth/login' })).toBe('GLOBAL');
+      expect(service.resolveImpactScope({ source: '/auth/login' })).toBe(
+        'GLOBAL',
+      );
     });
 
     it('returns DEPLOY_RELATED for rollback_executed', async () => {
-      expect(service.resolveImpactScope({ source: 'rollback_executed' })).toBe('DEPLOY_RELATED');
+      expect(service.resolveImpactScope({ source: 'rollback_executed' })).toBe(
+        'DEPLOY_RELATED',
+      );
     });
 
     it('returns DEPLOY_RELATED for deploy_failed', async () => {
-      expect(service.resolveImpactScope({ source: 'deploy_failed' })).toBe('DEPLOY_RELATED');
+      expect(service.resolveImpactScope({ source: 'deploy_failed' })).toBe(
+        'DEPLOY_RELATED',
+      );
     });
 
     it('returns INFRASTRUCTURE for /health/ready', async () => {
-      expect(service.resolveImpactScope({ source: '/health/ready' })).toBe('INFRASTRUCTURE');
+      expect(service.resolveImpactScope({ source: '/health/ready' })).toBe(
+        'INFRASTRUCTURE',
+      );
     });
 
     it('returns INFRASTRUCTURE for redis', async () => {
-      expect(service.resolveImpactScope({ source: 'redis_down' })).toBe('INFRASTRUCTURE');
+      expect(service.resolveImpactScope({ source: 'redis_down' })).toBe(
+        'INFRASTRUCTURE',
+      );
     });
 
     it('returns BACKUP_ONLY for service=backup', async () => {
-      expect(service.resolveImpactScope({ service: 'backup' })).toBe('BACKUP_ONLY');
+      expect(service.resolveImpactScope({ service: 'backup' })).toBe(
+        'BACKUP_ONLY',
+      );
     });
 
     it('returns PAYMENT_ONLY for service=payment', async () => {
-      expect(service.resolveImpactScope({ service: 'payment' })).toBe('PAYMENT_ONLY');
+      expect(service.resolveImpactScope({ service: 'payment' })).toBe(
+        'PAYMENT_ONLY',
+      );
     });
 
     it('returns WEBSOCKET_ONLY for service=websocket', async () => {
-      expect(service.resolveImpactScope({ service: 'websocket' })).toBe('WEBSOCKET_ONLY');
+      expect(service.resolveImpactScope({ service: 'websocket' })).toBe(
+        'WEBSOCKET_ONLY',
+      );
     });
 
     it('returns FRONTEND_ONLY for service=frontend', async () => {
-      expect(service.resolveImpactScope({ service: 'frontend' })).toBe('FRONTEND_ONLY');
+      expect(service.resolveImpactScope({ service: 'frontend' })).toBe(
+        'FRONTEND_ONLY',
+      );
     });
 
     it('returns SINGLE_ROUTE for /pedidos route', async () => {
-      expect(service.resolveImpactScope({ source: '/pedidos/123' })).toBe('SINGLE_ROUTE');
+      expect(service.resolveImpactScope({ source: '/pedidos/123' })).toBe(
+        'SINGLE_ROUTE',
+      );
     });
 
     it('returns SINGLE_TENANT for service=tenant', async () => {
-      expect(service.resolveImpactScope({ service: 'tenant' })).toBe('SINGLE_TENANT');
+      expect(service.resolveImpactScope({ service: 'tenant' })).toBe(
+        'SINGLE_TENANT',
+      );
     });
 
     it('returns UNKNOWN for unrecognized input', async () => {
-      expect(service.resolveImpactScope({ source: 'xyz_unknown', service: 'unknown' })).toBe('UNKNOWN');
+      expect(
+        service.resolveImpactScope({
+          source: 'xyz_unknown',
+          service: 'unknown',
+        }),
+      ).toBe('UNKNOWN');
     });
   });
 
   // ── acknowledgeIncident (ZD4.5) ─────────────────────────────────────────────
   describe('acknowledgeIncident', () => {
     it('sets acknowledgedAt and acknowledgedBy and creates event + audit', async () => {
-      const incident = makeIncident({ acknowledgedAt: null, acknowledgedBy: null });
-      incidentRepo.findOne.mockResolvedValue({ ...incident, events: [], affectedTenants: [] });
-      const saved = makeIncident({ acknowledgedAt: new Date(), acknowledgedBy: actor.email });
+      const incident = makeIncident({
+        acknowledgedAt: null,
+        acknowledgedBy: null,
+      });
+      incidentRepo.findOne.mockResolvedValue({
+        ...incident,
+        events: [],
+        affectedTenants: [],
+      });
+      const saved = makeIncident({
+        acknowledgedAt: new Date(),
+        acknowledgedBy: actor.email,
+      });
       incidentRepo.save.mockResolvedValue(saved);
 
       const result = await service.acknowledgeIncident('inc-1', actor);
@@ -714,8 +1001,15 @@ describe('IncidentsService', () => {
     });
 
     it('returns alreadyAcknowledged=true if already acked', async () => {
-      const incident = makeIncident({ acknowledgedAt: new Date(), acknowledgedBy: 'other@system.com' });
-      incidentRepo.findOne.mockResolvedValue({ ...incident, events: [], affectedTenants: [] });
+      const incident = makeIncident({
+        acknowledgedAt: new Date(),
+        acknowledgedBy: 'other@system.com',
+      });
+      incidentRepo.findOne.mockResolvedValue({
+        ...incident,
+        events: [],
+        affectedTenants: [],
+      });
 
       const result = await service.acknowledgeIncident('inc-1', actor);
 
@@ -725,7 +1019,9 @@ describe('IncidentsService', () => {
 
     it('throws NotFoundException if incident does not exist', async () => {
       incidentRepo.findOne.mockResolvedValue(null);
-      await expect(service.acknowledgeIncident('missing', actor)).rejects.toThrow(NotFoundException);
+      await expect(
+        service.acknowledgeIncident('missing', actor),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -735,31 +1031,54 @@ describe('IncidentsService', () => {
 
     beforeEach(async () => {
       clientErrorRepo = makeClientErrorRepo();
-      service = await makeService(incidentRepo, eventRepo, affectedRepo, clientErrorRepo);
+      service = await makeService(
+        incidentRepo,
+        eventRepo,
+        affectedRepo,
+        clientErrorRepo,
+      );
     });
 
     it('creates new incident from critical error and returns created=true', async () => {
-      const err = makeClientErrorReport({ severity: 'critical', route: '/dashboard', tenantId: null });
+      const err = makeClientErrorReport({
+        severity: 'critical',
+        route: '/dashboard',
+        tenantId: null,
+      });
       clientErrorRepo.findOne.mockResolvedValue(err);
       incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
-      const saved = makeIncident({ service: 'frontend', source: 'client_errors', sourceId: err.id, impactScope: 'FRONTEND_ONLY' } as any);
+      const saved = makeIncident({
+        service: 'frontend',
+        source: 'client_errors',
+        sourceId: err.id,
+        impactScope: 'FRONTEND_ONLY',
+      } as any);
       incidentRepo.save.mockResolvedValue(saved);
 
       const result = await service.createFromClientError('cerr-1', actor);
 
       expect(result.created).toBe(true);
       expect(incidentRepo.create).toHaveBeenCalledWith(
-        expect.objectContaining({ service: 'frontend', source: 'client_errors', sourceId: err.id }),
+        expect.objectContaining({
+          service: 'frontend',
+          source: 'client_errors',
+          sourceId: err.id,
+        }),
       );
       expect(mockAudit.log).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'CLIENT_ERROR_CONVERTED_TO_INCIDENT' }),
+        expect.objectContaining({
+          action: 'CLIENT_ERROR_CONVERTED_TO_INCIDENT',
+        }),
       );
     });
 
     it('returns created=false if open incident already exists for this error', async () => {
       const err = makeClientErrorReport({ tenantId: null });
       clientErrorRepo.findOne.mockResolvedValue(err);
-      const existing = makeIncident({ source: 'client_errors', sourceId: err.id });
+      const existing = makeIncident({
+        source: 'client_errors',
+        sourceId: err.id,
+      });
       incidentRepo.createQueryBuilder().getOne.mockResolvedValue(existing);
 
       const result = await service.createFromClientError('cerr-1', actor);
@@ -770,11 +1089,18 @@ describe('IncidentsService', () => {
 
     it('throws NotFoundException if clientError does not exist', async () => {
       clientErrorRepo.findOne.mockResolvedValue(null);
-      await expect(service.createFromClientError('missing', actor)).rejects.toThrow(NotFoundException);
+      await expect(
+        service.createFromClientError('missing', actor),
+      ).rejects.toThrow(NotFoundException);
     });
 
     it('assigns impactScope=FRONTEND_ONLY for frontend errors', async () => {
-      const err = makeClientErrorReport({ severity: 'error', route: '/some-route', source: 'window.onerror', tenantId: null });
+      const err = makeClientErrorReport({
+        severity: 'error',
+        route: '/some-route',
+        source: 'window.onerror',
+        tenantId: null,
+      });
       clientErrorRepo.findOne.mockResolvedValue(err);
       incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
       incidentRepo.save.mockResolvedValue(makeIncident());
@@ -791,7 +1117,10 @@ describe('IncidentsService', () => {
         runbookSlug: 'p1-frontend-react-errors',
         recommendedAction: 'Verificar erros no Sentry',
       });
-      const err = makeClientErrorReport({ severity: 'critical', tenantId: null });
+      const err = makeClientErrorReport({
+        severity: 'critical',
+        tenantId: null,
+      });
       clientErrorRepo.findOne.mockResolvedValue(err);
       incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
       incidentRepo.save.mockResolvedValue(makeIncident());

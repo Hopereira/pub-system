@@ -52,6 +52,14 @@ export interface IncidentItem {
   assignedToId: string | null;
   assignedToEmail: string | null;
   metadata: Record<string, unknown> | null;
+  isPublic: boolean;
+  publicTitle: string | null;
+  publicMessage: string | null;
+  publicStatus: string | null;
+  publicStartedAt: string | null;
+  publicResolvedAt: string | null;
+  publishedAt: string | null;
+  publishedByEmail: string | null;
   runbookSlug: string | null;
   recommendedAction: string | null;
   impactScope: ImpactScope | null;
@@ -94,6 +102,16 @@ export interface IncidentFilters {
 export interface AcknowledgeResult {
   incident: IncidentItem;
   alreadyAcknowledged: boolean;
+  message: string;
+}
+
+export interface BulkIncidentActionResult {
+  success: boolean;
+  action: 'ack' | 'resolve' | 'close';
+  requested: number;
+  affected: number;
+  skipped: number;
+  ids: string[];
   message: string;
 }
 
@@ -269,6 +287,21 @@ const superAdminIncidentService = {
 
   closeIncident: async (id: string, reason?: string): Promise<IncidentItem> => {
     const res = await api.post(`/super-admin/incidents/${id}/close`, { reason });
+    return res.data;
+  },
+
+  bulkAcknowledge: async (ids: string[], reason?: string): Promise<BulkIncidentActionResult> => {
+    const res = await api.post('/super-admin/incidents/bulk/ack', { ids, reason });
+    return res.data;
+  },
+
+  bulkResolve: async (ids: string[], reason?: string): Promise<BulkIncidentActionResult> => {
+    const res = await api.post('/super-admin/incidents/bulk/resolve', { ids, reason });
+    return res.data;
+  },
+
+  bulkClose: async (ids: string[], reason?: string): Promise<BulkIncidentActionResult> => {
+    const res = await api.post('/super-admin/incidents/bulk/close', { ids, reason });
     return res.data;
   },
 

@@ -17,6 +17,7 @@ import { UpdateIncidentDto } from './dto/update-incident.dto';
 import { CreateIncidentEventDto } from './dto/create-incident-event.dto';
 import { ListIncidentsQueryDto } from './dto/list-incidents-query.dto';
 import { PublishIncidentDto } from './dto/publish-incident.dto';
+import { BulkIncidentActionDto } from './dto/bulk-incident-action.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
@@ -60,7 +61,8 @@ export class IncidentsController {
   ) {}
 
   private checkSuperAdmin(user: any): void {
-    if (user?.cargo !== 'SUPER_ADMIN') throw new ForbiddenException('Acesso restrito ao Super Admin');
+    if (user?.cargo !== 'SUPER_ADMIN')
+      throw new ForbiddenException('Acesso restrito ao Super Admin');
   }
 
   // ─── Platform Health ──────────────────────────────────────────────────────
@@ -68,12 +70,24 @@ export class IncidentsController {
   @Get('super-admin/platform-health')
   async getPlatformHealth(@CurrentUser() user: any) {
     this.checkSuperAdmin(user);
-    let backupStatus: { status: string; message: string; lastBackupAt?: string; ageHours?: number; warnings?: string[]; restoreTestStatus?: string } | undefined;
+    let backupStatus:
+      | {
+          status: string;
+          message: string;
+          lastBackupAt?: string;
+          ageHours?: number;
+          warnings?: string[];
+          restoreTestStatus?: string;
+        }
+      | undefined;
     try {
       const bs = await this.backupMonitorService.getCurrentStatus();
       backupStatus = {
         status: bs.status,
-        message: bs.warnings.length > 0 ? bs.warnings[0] : `Backup status: ${bs.status}`,
+        message:
+          bs.warnings.length > 0
+            ? bs.warnings[0]
+            : `Backup status: ${bs.status}`,
         lastBackupAt: bs.lastBackup?.lastModifiedAt ?? undefined,
         ageHours: bs.lastBackup?.ageHours ?? undefined,
         warnings: bs.warnings,
@@ -96,7 +110,10 @@ export class IncidentsController {
   // ─── Get one ──────────────────────────────────────────────────────────────
 
   @Get('super-admin/incidents/:id')
-  async getOne(@CurrentUser() user: any, @Param('id', ParseUUIDPipe) id: string) {
+  async getOne(
+    @CurrentUser() user: any,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
     this.checkSuperAdmin(user);
     return this.incidentsService.findById(id);
   }
@@ -106,7 +123,48 @@ export class IncidentsController {
   @Post('super-admin/incidents')
   async create(@CurrentUser() user: any, @Body() dto: CreateIncidentDto) {
     this.checkSuperAdmin(user);
-    return this.incidentsService.create(dto, { id: user?.sub ?? user?.id, email: user?.email });
+    return this.incidentsService.create(dto, {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
+  }
+
+  // ─── Bulk Actions ────────────────────────────────────────────────────────
+
+  @Post('super-admin/incidents/bulk/ack')
+  async bulkAcknowledge(
+    @CurrentUser() user: any,
+    @Body() dto: BulkIncidentActionDto,
+  ) {
+    this.checkSuperAdmin(user);
+    return this.incidentsService.bulkAcknowledge(dto.ids, dto.reason ?? '', {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
+  }
+
+  @Post('super-admin/incidents/bulk/resolve')
+  async bulkResolve(
+    @CurrentUser() user: any,
+    @Body() dto: BulkIncidentActionDto,
+  ) {
+    this.checkSuperAdmin(user);
+    return this.incidentsService.bulkResolve(dto.ids, dto.reason ?? '', {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
+  }
+
+  @Post('super-admin/incidents/bulk/close')
+  async bulkClose(
+    @CurrentUser() user: any,
+    @Body() dto: BulkIncidentActionDto,
+  ) {
+    this.checkSuperAdmin(user);
+    return this.incidentsService.bulkClose(dto.ids, dto.reason ?? '', {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
   }
 
   // ─── Update ───────────────────────────────────────────────────────────────
@@ -118,7 +176,10 @@ export class IncidentsController {
     @Body() dto: UpdateIncidentDto,
   ) {
     this.checkSuperAdmin(user);
-    return this.incidentsService.update(id, dto, { id: user?.sub ?? user?.id, email: user?.email });
+    return this.incidentsService.update(id, dto, {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
   }
 
   // ─── Add Event ────────────────────────────────────────────────────────────
@@ -130,7 +191,10 @@ export class IncidentsController {
     @Body() dto: CreateIncidentEventDto,
   ) {
     this.checkSuperAdmin(user);
-    return this.incidentsService.addEvent(id, dto, { id: user?.sub ?? user?.id, email: user?.email });
+    return this.incidentsService.addEvent(id, dto, {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
   }
 
   // ─── Resolve ──────────────────────────────────────────────────────────────
@@ -142,7 +206,10 @@ export class IncidentsController {
     @Body() body: ReasonDto,
   ) {
     this.checkSuperAdmin(user);
-    return this.incidentsService.resolve(id, body.reason ?? '', { id: user?.sub ?? user?.id, email: user?.email });
+    return this.incidentsService.resolve(id, body.reason ?? '', {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
   }
 
   // ─── Close ────────────────────────────────────────────────────────────────
@@ -154,7 +221,10 @@ export class IncidentsController {
     @Body() body: ReasonDto,
   ) {
     this.checkSuperAdmin(user);
-    return this.incidentsService.close(id, body.reason ?? '', { id: user?.sub ?? user?.id, email: user?.email });
+    return this.incidentsService.close(id, body.reason ?? '', {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
   }
 
   // ─── Publish / Unpublish ──────────────────────────────────────────────────
@@ -198,7 +268,10 @@ export class IncidentsController {
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
   ) {
     this.checkSuperAdmin(user);
-    await this.incidentsService.removeAffectedTenant(id, tenantId, { id: user?.sub ?? user?.id, email: user?.email });
+    await this.incidentsService.removeAffectedTenant(id, tenantId, {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
     return { success: true };
   }
 
@@ -210,7 +283,10 @@ export class IncidentsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     this.checkSuperAdmin(user);
-    const result = await this.incidentsService.acknowledgeIncident(id, { id: user?.sub ?? user?.id, email: user?.email });
+    const result = await this.incidentsService.acknowledgeIncident(id, {
+      id: user?.sub ?? user?.id,
+      email: user?.email,
+    });
     return {
       incident: result.incident,
       alreadyAcknowledged: result.alreadyAcknowledged,
@@ -228,7 +304,10 @@ export class IncidentsController {
     @Param('clientErrorId', ParseUUIDPipe) clientErrorId: string,
   ) {
     this.checkSuperAdmin(user);
-    const result = await this.incidentsService.createFromClientError(clientErrorId, { id: user?.sub ?? user?.id, email: user?.email });
+    const result = await this.incidentsService.createFromClientError(
+      clientErrorId,
+      { id: user?.sub ?? user?.id, email: user?.email },
+    );
     return {
       incident: result.incident,
       created: result.created,
