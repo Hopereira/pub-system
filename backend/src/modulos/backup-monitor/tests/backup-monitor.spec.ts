@@ -68,7 +68,10 @@ describe('BackupMonitorService', () => {
     (service as any).maxAgeHours = 24;
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
 
   // ─── getCurrentStatus ────────────────────────────────────────────────────
 
@@ -98,7 +101,7 @@ describe('BackupMonitorService', () => {
     expect(result.warnings).toContain('Nenhum backup encontrado');
   });
 
-  it('returns ok for a recent non-empty readable .sql file', async () => {
+  it('returns ok for a recent non-empty readable .sql file with restore test passed', async () => {
     mockFs.existsSync.mockReturnValue(true);
     mockFs.readdirSync.mockReturnValue(['backup_20261201_120000.sql'] as any);
     const recentMtime = new Date(Date.now() - 2 * 3600_000);
@@ -106,7 +109,14 @@ describe('BackupMonitorService', () => {
     mockFs.statSync.mockReturnValue(statResult as any);
     mockFs.openSync.mockReturnValue(3 as any);
     mockFs.closeSync.mockReturnValue(undefined);
-    recordRepo.findOne.mockResolvedValue(null);
+    recordRepo.findOne.mockResolvedValue({
+      id: 'rec-ok',
+      fileName: 'backup_20261201_120000.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'passed',
+      lastModifiedAt: recentMtime,
+    });
 
     const result = await service.getCurrentStatus();
     expect(result.status).toBe('ok');
@@ -115,7 +125,7 @@ describe('BackupMonitorService', () => {
     expect(result.lastBackup?.isRecent).toBe(true);
   });
 
-  it('returns warning when backup is older than maxAgeHours', async () => {
+  it('returns critical when backup is older than maxAgeHours', async () => {
     mockFs.existsSync.mockReturnValue(true);
     mockFs.readdirSync.mockReturnValue(['old_backup.sql'] as any);
     const oldMtime = new Date(Date.now() - 30 * 3600_000);
@@ -132,11 +142,11 @@ describe('BackupMonitorService', () => {
       isEmpty: false,
       isRecent: false,
       isReadable: true,
-      restoreTestStatus: 'not_configured',
+      restoreTestStatus: 'passed',
     }));
 
     const result = await service.getCurrentStatus();
-    expect(result.status).toBe('warning');
+    expect(result.status).toBe('critical');
     expect(result.warnings.length).toBeGreaterThan(0);
   });
 
@@ -202,6 +212,138 @@ describe('BackupMonitorService', () => {
     const result = await service.scanBackupDirectory();
     expect(result.status).toBe('unavailable');
     expect(result.scanned).toBe(0);
+  });
+
+  it('scanBackupDirectory returns warning for missing historical records when latest backup is valid and restore passed', async () => {
+    const now = new Date();
+    const oldRecord = {
+      id: 'old-rec',
+      fileName: 'old.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'passed',
+      lastModifiedAt: new Date(now.getTime() - 72 * 3600_000),
+      checksumSha256: 'old-hash',
+    };
+    const latestRecord = {
+      id: 'latest-rec',
+      fileName: 'latest.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'passed',
+      lastModifiedAt: now,
+      checksumSha256: 'latest-hash',
+    };
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['latest.sql'] as any);
+    mockFs.statSync.mockReturnValue({ size: 2048, mtime: now } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.find.mockResolvedValue([oldRecord, latestRecord] as any);
+    recordRepo.findOne.mockImplementation(async ({ where }: any) =>
+      where.fileName === 'latest.sql' ? latestRecord : null,
+    );
+    jest.spyOn(service as any, 'computeSha256').mockResolvedValue('latest-hash');
+
+    const result = await service.scanBackupDirectory();
+
+    expect(result.status).toBe('warning');
+    expect(result.reason).toBe('inventory_inconsistent');
+    expect(result.currentHealthStatus).toBe('ok');
+    expect(result.latestBackupFileName).toBe('latest.sql');
+    expect(result.latestBackupStatus).toBe('ok');
+    expect(result.restoreTestStatus).toBe('passed');
+    expect(result.missingRecords).toEqual([
+      { id: 'old-rec', fileName: 'old.sql', previousStatus: 'ok' },
+    ]);
+    expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: 'backup_missing',
+      status: 'critical',
+    }));
+    expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: 'scan_completed',
+      status: 'warning',
+    }));
+  });
+
+  it('scanBackupDirectory returns critical when latest backup is invalid', async () => {
+    const now = new Date();
+    const latestRecord = {
+      id: 'latest-rec',
+      fileName: 'latest.sql',
+      status: 'invalid',
+      integrityStatus: 'invalid',
+      restoreTestStatus: 'passed',
+      statusReason: 'Validação de integridade falhou',
+      lastModifiedAt: now,
+      checksumSha256: 'latest-hash',
+    };
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['latest.sql'] as any);
+    mockFs.statSync.mockReturnValue({ size: 2048, mtime: now } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.find.mockResolvedValue([latestRecord] as any);
+    recordRepo.findOne.mockResolvedValue(latestRecord as any);
+    jest.spyOn(service as any, 'computeSha256').mockResolvedValue('latest-hash');
+
+    const result = await service.scanBackupDirectory();
+
+    expect(result.status).toBe('critical');
+    expect(result.reason).toBe('latest_backup_invalid');
+    expect(result.latestBackupStatus).toBe('invalid');
+  });
+
+  it('scanBackupDirectory returns critical when there is no recent backup', async () => {
+    const oldMtime = new Date(Date.now() - 30 * 3600_000);
+    const oldRecord = {
+      id: 'old-rec',
+      fileName: 'old.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'passed',
+      lastModifiedAt: oldMtime,
+      checksumSha256: 'old-hash',
+    };
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['old.sql'] as any);
+    mockFs.statSync.mockReturnValue({ size: 2048, mtime: oldMtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.find.mockResolvedValue([oldRecord] as any);
+    recordRepo.findOne.mockResolvedValue(oldRecord as any);
+    jest.spyOn(service as any, 'computeSha256').mockResolvedValue('old-hash');
+
+    const result = await service.scanBackupDirectory();
+
+    expect(result.status).toBe('critical');
+    expect(result.reason).toBe('no_recent_backup');
+  });
+
+  it('scanBackupDirectory returns critical when restore test failed', async () => {
+    const now = new Date();
+    const latestRecord = {
+      id: 'latest-rec',
+      fileName: 'latest.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'failed',
+      lastModifiedAt: now,
+      checksumSha256: 'latest-hash',
+    };
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['latest.sql'] as any);
+    mockFs.statSync.mockReturnValue({ size: 2048, mtime: now } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.find.mockResolvedValue([latestRecord] as any);
+    recordRepo.findOne.mockResolvedValue(latestRecord as any);
+    jest.spyOn(service as any, 'computeSha256').mockResolvedValue('latest-hash');
+
+    const result = await service.scanBackupDirectory();
+
+    expect(result.status).toBe('critical');
+    expect(result.reason).toBe('restore_test_failed');
   });
 
   // ─── createBackup ─────────────────────────────────────────────────────────
@@ -350,7 +492,6 @@ describe('BackupMonitorService', () => {
 
   it('validateBackupFile: returns empty integrity for 0-byte file', async () => {
     mockFs.existsSync.mockReturnValue(true);
-    const filePath = path.join('/fake/backups', 'empty.sql');
     mockFs.statSync.mockReturnValue({ size: 0, mtime: new Date() } as any);
     recordRepo.findOne.mockResolvedValue({ id: 'rec-1', fileName: 'empty.sql', integrityStatus: 'unknown' });
 

@@ -108,14 +108,31 @@ export class BackupMonitorController {
         ipAddress: request.ip,
         requestId: request.headers?.['x-request-id'],
       });
-      if (result.status === 'critical' || result.status === 'unavailable') {
+      if (result.reason === 'inventory_inconsistent') {
+        this.incidentsService?.autoCreateOrUpdate({
+          title: 'Inventário de backups inconsistente',
+          service: 'backup',
+          source: 'backup_inventory',
+          severity: 'medium',
+          description: 'Foram encontrados registros históricos sem arquivo físico correspondente. A capacidade atual de restauração não foi afetada.',
+          metadata: { ...result },
+        }).catch(() => {});
+        await this.alertService?.alert({
+          type: SuperAdminAlertType.BACKUP_FAILED,
+          severity: 'warning',
+          title: 'Inventário de backups inconsistente',
+          message: `${result.missing} registro(s) histórico(s) não possuem arquivo físico correspondente. A restauração atual não foi afetada.`,
+          source: 'backup_inventory',
+          sourceId: 'manual-scan',
+        });
+      } else if (result.status === 'critical' || result.status === 'unavailable') {
         this.incidentsService?.autoCreateOrUpdate({
           title: 'Backup monitor detectou estado crítico',
           service: 'backup',
           source: 'backup_scan',
           severity: 'critical',
           description: `Scan de backups terminou com status ${result.status}`,
-          metadata: result,
+          metadata: { ...result },
         }).catch(() => {});
         await this.alertService?.alert({
           type: SuperAdminAlertType.BACKUP_FAILED,

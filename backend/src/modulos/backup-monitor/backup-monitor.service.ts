@@ -43,6 +43,25 @@ export interface BackupCurrentStatus {
   warnings: string[];
 }
 
+export interface BackupScanResult {
+  scanned: number;
+  created: number;
+  updated: number;
+  missing: number;
+  skipped: number;
+  status: BackupStatus;
+  reason: string;
+  currentHealthStatus: BackupStatus;
+  missingRecords: Array<{
+    id: string;
+    fileName: string;
+    previousStatus: BackupStatus;
+  }>;
+  latestBackupFileName: string | null;
+  latestBackupStatus: BackupStatus | null;
+  restoreTestStatus: string | null;
+}
+
 export interface BackupRecordView {
   id: string;
   fileName: string;
@@ -237,10 +256,17 @@ export class BackupMonitorService {
     } else if (!latestRecord.isReadable) {
       status = 'critical';
       warnings.push('Arquivo de backup mais recente não é legível');
+    } else if (latestRecord.status === 'invalid' || latestRecord.integrityStatus === 'invalid' || latestRecord.integrityStatus === 'empty' || latestRecord.integrityStatus === 'unreadable') {
+      status = 'critical';
+      warnings.push(latestRecord.statusReason ?? 'Backup mais recente está inválido');
     } else if (!latestRecord.isRecent) {
-      status = 'warning';
+      status = 'critical';
       warnings.push(`Backup mais recente tem ${latestRecord.ageHours?.toFixed(1)}h (máximo: ${this.maxAgeHours}h)`);
+    } else if (latestRecord.restoreTestStatus === 'failed') {
+      status = 'critical';
+      warnings.push('Restore test falhou para o backup mais recente');
     } else if (latestRecord.restoreTestStatus === 'not_configured') {
+      status = 'warning';
       warnings.push('Restore test não está configurado');
     }
 
@@ -270,14 +296,7 @@ export class BackupMonitorService {
 
   // ─── scanBackupDirectory ──────────────────────────────────────────────────
 
-  async scanBackupDirectory(): Promise<{
-    scanned: number;
-    created: number;
-    updated: number;
-    missing: number;
-    skipped: number;
-    status: BackupStatus;
-  }> {
+  async scanBackupDirectory(): Promise<BackupScanResult> {
     let scanned = 0;
     let created = 0;
     let updated = 0;
@@ -290,7 +309,7 @@ export class BackupMonitorService {
         status: 'unavailable',
         message: 'Scan falhou: diretório oficial não existe',
       });
-      return { scanned: 0, created: 0, updated: 0, missing: 0, skipped: 0, status: 'unavailable' };
+      return this.buildScanResult(0, 0, 0, 0, 0, 'unavailable', 'backup_directory_unavailable', null, []);
     }
 
     let files: string[] = [];
@@ -302,14 +321,20 @@ export class BackupMonitorService {
         status: 'critical',
         message: `Erro ao ler diretório: ${(e as Error).message}`,
       });
-      return { scanned: 0, created: 0, updated: 0, missing: 0, skipped: 0, status: 'critical' };
+      return this.buildScanResult(0, 0, 0, 0, 0, 'critical', 'scan_directory_read_error', null, []);
     }
 
     const physicalNames = new Set(files);
     const records = await this.recordRepo.find();
+    const missingRecords: BackupScanResult['missingRecords'] = [];
     for (const record of records) {
       if (record.status !== 'deleted' && !physicalNames.has(record.fileName)) {
         missing++;
+        missingRecords.push({
+          id: record.id,
+          fileName: record.fileName,
+          previousStatus: record.status,
+        });
         await this.recordRepo.save({
           ...record,
           filePath: null,
@@ -424,13 +449,27 @@ export class BackupMonitorService {
 
     await this.recordValidationEvent({
       eventType: 'scan_completed',
-      status: files.length === 0 || missing > 0 ? 'critical' : 'ok',
+      status: files.length === 0 ? 'critical' : missing > 0 ? 'warning' : 'ok',
       message: `Scan concluído: ${scanned} arquivo(s) processado(s), ${missing} ausente(s)`,
       details: { scanned, created, updated, missing, skipped },
     });
 
     const currentStatus = await this.getCurrentStatus();
-    return { scanned, created, updated, missing, skipped, status: missing > 0 ? 'critical' : currentStatus.status };
+    const hasRealHealthRisk = currentStatus.status === 'critical' || currentStatus.status === 'unavailable';
+    const status: BackupStatus = hasRealHealthRisk
+      ? currentStatus.status
+      : missing > 0
+        ? 'warning'
+        : currentStatus.status;
+    const reason = hasRealHealthRisk
+      ? this.resolveHealthRiskReason(currentStatus)
+      : missing > 0
+        ? 'inventory_inconsistent'
+        : currentStatus.status === 'warning'
+          ? 'health_warning'
+          : 'ok';
+
+    return this.buildScanResult(scanned, created, updated, missing, skipped, status, reason, currentStatus, missingRecords);
   }
 
   // ─── createBackup ─────────────────────────────────────────────────────────
@@ -905,6 +944,62 @@ export class BackupMonitorService {
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
+
+  private buildScanResult(
+    scanned: number,
+    created: number,
+    updated: number,
+    missing: number,
+    skipped: number,
+    status: BackupStatus,
+    reason: string,
+    currentStatus: BackupCurrentStatus | null,
+    missingRecords: BackupScanResult['missingRecords'],
+  ): BackupScanResult {
+    return {
+      scanned,
+      created,
+      updated,
+      missing,
+      skipped,
+      status,
+      reason,
+      currentHealthStatus: currentStatus?.status ?? status,
+      missingRecords,
+      latestBackupFileName: currentStatus?.lastBackup?.fileName ?? null,
+      latestBackupStatus: currentStatus?.lastBackup
+        ? this.resolveLatestBackupStatus(currentStatus)
+        : null,
+      restoreTestStatus: currentStatus?.lastBackup?.restoreTestStatus ?? null,
+    };
+  }
+
+  private resolveLatestBackupStatus(currentStatus: BackupCurrentStatus): BackupStatus {
+    const latest = currentStatus.lastBackup;
+    if (!latest) return currentStatus.status;
+    if (latest.integrityStatus === 'invalid' || latest.integrityStatus === 'empty' || latest.integrityStatus === 'unreadable') {
+      return 'invalid';
+    }
+    if (latest.isEmpty || !latest.isReadable) return 'critical';
+    if (!latest.isRecent) return 'critical';
+    if (latest.restoreTestStatus === 'failed') return 'critical';
+    if (latest.restoreTestStatus === 'not_configured') return 'warning';
+    return 'ok';
+  }
+
+  private resolveHealthRiskReason(currentStatus: BackupCurrentStatus): string {
+    if (currentStatus.status === 'unavailable') return 'backup_directory_unavailable';
+    const latest = currentStatus.lastBackup;
+    if (!latest) return 'no_backup_available';
+    if (latest.isEmpty) return 'latest_backup_empty';
+    if (!latest.isReadable) return 'latest_backup_unreadable';
+    if (latest.integrityStatus === 'invalid' || latest.integrityStatus === 'empty' || latest.integrityStatus === 'unreadable') {
+      return 'latest_backup_invalid';
+    }
+    if (!latest.isRecent) return 'no_recent_backup';
+    if (latest.restoreTestStatus === 'failed') return 'restore_test_failed';
+    return 'backup_health_critical';
+  }
 
   private async persistValidationResult(
     record: BackupRecord,
