@@ -20,20 +20,117 @@ export class RunbooksService {
     const s = (source ?? '').toLowerCase();
     const svc = (service ?? '').toLowerCase();
 
-    if (s.includes('rollback_failed')) return getRunbook('p0-rollback-failed');
-    if (s.includes('rollback_executed') || s.includes('rollback')) return getRunbook('p0-rollback-executed');
-    if (s.includes('deploy_failed') || s.includes('smoke_failed')) return getRunbook('p1-deploy-failed');
-    if (s.includes('kill_switch')) return getRunbook('p1-kill-switch-changed');
-    if (svc === 'backup' || s.includes('backup')) return getRunbook('p1-backup-degraded');
-    if (svc === 'payment' || s.includes('payment')) return getRunbook('p1-payment-webhook-failing');
-    if (s.includes('redis') || s.includes('bullmq')) return getRunbook('p1-redis-down');
-    if (s.includes('disk') || s.includes('disco')) return getRunbook('p1-disk-high');
-    if (svc === 'frontend' || s.includes('frontend')) return getRunbook('p1-frontend-react-errors');
-    if (svc === 'websocket' || s.includes('websocket') || s.includes('socket')) return getRunbook('p1-websocket-down');
-    if (svc === 'tenant' || s.includes('tenant')) return getRunbook('p1-tenant-only');
-    if (s.includes('/auth/login') || s.includes('auth_login') || s.includes('login')) return getRunbook('p0-login-down');
-    if (s.includes('/pedidos') || s.includes('/comandas') || s.includes('orders')) return getRunbook('p0-orders-down');
-    if (svc === 'api' || s.includes('api') || s.includes('health')) return getRunbook('p0-global-api-down');
+    // ═══════════════════════════════════════════════════════════════════
+    // ORDEM CRÍTICA: regras ESPECÍFICAS devem vir ANTES de fallbacks genéricos
+    // ═══════════════════════════════════════════════════════════════════
+
+    // ─── Rollback (específicos) ─────────────────────────────────────────
+    if (s === 'rollback_failed' || s.includes('rollback_global_failed')) {
+      return getRunbook('p0-rollback-failed');
+    }
+    if (s === 'rollback_executed' || s === 'rollback_global' || s === 'rollback') {
+      return getRunbook('p0-rollback-executed');
+    }
+
+    // ─── Deploy (específicos) ─────────────────────────────────────────────
+    if (s === 'deploy_failed' || s === 'deploy_pipeline' || s === 'github-actions' || s === 'deploy_fail') {
+      return getRunbook('p1-deploy-failed');
+    }
+
+    // ─── Kill Switch / Emergency Flags (específico) ───────────────────────
+    if (s === 'kill_switch' || s === 'emergency_flags' || s === 'kill_switch_changed') {
+      return getRunbook('p1-kill-switch-changed');
+    }
+
+    // ─── Backup (ordem específica antes do fallback 'backup') ────────────
+    // backup_inventory: registros históricos sem arquivo físico (não é emergência)
+    if (s === 'backup_inventory' || s === 'backup_inventory_inconsistent') {
+      return getRunbook('p2-backup-inventory-inconsistent');
+    }
+    // backup_restore_test: falha específica de restore
+    if (s === 'backup_restore_test' || s === 'restore_test_failed' || s === 'restore_test_error') {
+      return getRunbook('p1-backup-degraded');
+    }
+    // backup_scan e backup_monitor: monitoramento de saúde
+    if (s === 'backup_scan' || s === 'backup_monitor' || s === 'backup_critical' || s === 'backup_degraded') {
+      return getRunbook('p1-backup-degraded');
+    }
+
+    // ─── Smoke / Synthetic Check (específicos por tipo) ───────────────────
+    // Smoke check de login → problema de autenticação
+    if ((s === 'smoke_check' || s === 'synthetic_monitor') && (s.includes('login') || s.includes('auth'))) {
+      return getRunbook('p0-login-down');
+    }
+    // Smoke check de pedidos → problema operacional
+    if ((s === 'smoke_check' || s === 'synthetic_monitor') && (s.includes('pedido') || s.includes('order') || s.includes('comanda'))) {
+      return getRunbook('p0-orders-down');
+    }
+    // Smoke check genérico de API/health → API global
+    if (s === 'smoke_check' || s === 'smoke_failed' || s === 'synthetic_check' || s === 'synthetic_monitor') {
+      return getRunbook('p0-global-api-down');
+    }
+
+    // ─── Redis / BullMQ ───────────────────────────────────────────────────
+    if (s === 'redis' || s === 'bullmq' || s === 'redis_down' || s.includes('bull')) {
+      return getRunbook('p1-redis-down');
+    }
+
+    // ─── Disco / Disk ─────────────────────────────────────────────────────
+    if (s === 'disk' || s === 'disk_high' || s === 'disco' || s === 'storage_full') {
+      return getRunbook('p1-disk-high');
+    }
+
+    // ─── Payment / Webhook ────────────────────────────────────────────────
+    if (svc === 'payment' || s === 'payment_webhook' || s === 'webhook_failing') {
+      return getRunbook('p1-payment-webhook-failing');
+    }
+
+    // ─── Frontend / Client Errors ─────────────────────────────────────────
+    if (svc === 'frontend' || s === 'client_errors' || s === 'frontend_react' || s === 'react_errors') {
+      return getRunbook('p1-frontend-react-errors');
+    }
+
+    // ─── WebSocket ────────────────────────────────────────────────────────
+    if (svc === 'websocket' || s === 'websocket_down' || s === 'socket_io') {
+      return getRunbook('p1-websocket-down');
+    }
+
+    // ─── Tenant específico ────────────────────────────────────────────────
+    if (svc === 'tenant' || s === 'tenant_only' || s === 'tenant_isolated') {
+      return getRunbook('p1-tenant-only');
+    }
+
+    // ─── FALLBACKS GENÉRICOS (últimos, com includes mais abrangentes) ──────
+
+    // Fallback rollback (qualquer coisa com 'rollback' no nome)
+    if (s.includes('rollback')) {
+      return getRunbook('p0-rollback-executed');
+    }
+
+    // Fallback deploy
+    if (s.includes('deploy')) {
+      return getRunbook('p1-deploy-failed');
+    }
+
+    // Fallback backup (qualquer outra coisa de backup não capturada acima)
+    if (svc === 'backup' || s.includes('backup')) {
+      return getRunbook('p1-backup-degraded');
+    }
+
+    // Fallback login/auth
+    if (s.includes('login') || s.includes('auth')) {
+      return getRunbook('p0-login-down');
+    }
+
+    // Fallback pedidos/orders
+    if (s.includes('pedido') || s.includes('comanda') || s.includes('order')) {
+      return getRunbook('p0-orders-down');
+    }
+
+    // Fallback API genérico (último recurso)
+    if (svc === 'api' || s.includes('api') || s.includes('health')) {
+      return getRunbook('p0-global-api-down');
+    }
 
     return undefined;
   }

@@ -70,9 +70,9 @@ describe('RunbooksService', () => {
       expect(rb?.slug).toBe('p0-rollback-failed');
     });
 
-    it('smoke_failed → p1-deploy-failed', () => {
+    it('smoke_failed → p0-global-api-down (contextual: falha de health/smoke)', () => {
       const rb = service.recommend({ source: 'smoke_failed' });
-      expect(rb?.slug).toBe('p1-deploy-failed');
+      expect(rb?.slug).toBe('p0-global-api-down');
     });
 
     it('service=backup → p1-backup-degraded', () => {
@@ -123,6 +123,89 @@ describe('RunbooksService', () => {
     it('service=tenant → p1-tenant-only', () => {
       const rb = service.recommend({ service: 'tenant' });
       expect(rb?.slug).toBe('p1-tenant-only');
+    });
+
+    // ─── Testes ZD5.2: mapeamentos específicos ────────────────────────────
+
+    it('backup_inventory → p2-backup-inventory-inconsistent (específico antes do fallback)', () => {
+      const rb = service.recommend({ source: 'backup_inventory' });
+      expect(rb?.slug).toBe('p2-backup-inventory-inconsistent');
+      expect(rb?.severity).toBe('P2');
+    });
+
+    it('backup_inventory_inconsistent → p2-backup-inventory-inconsistent', () => {
+      const rb = service.recommend({ source: 'backup_inventory_inconsistent' });
+      expect(rb?.slug).toBe('p2-backup-inventory-inconsistent');
+    });
+
+    it('backup_scan → p1-backup-degraded (não p2)', () => {
+      const rb = service.recommend({ source: 'backup_scan' });
+      expect(rb?.slug).toBe('p1-backup-degraded');
+    });
+
+    it('backup_restore_test → p1-backup-degraded (falha de restore)', () => {
+      const rb = service.recommend({ source: 'backup_restore_test' });
+      expect(rb?.slug).toBe('p1-backup-degraded');
+    });
+
+    it('restore_test_failed → p1-backup-degraded', () => {
+      const rb = service.recommend({ source: 'restore_test_failed' });
+      expect(rb?.slug).toBe('p1-backup-degraded');
+    });
+
+    it('deploy_pipeline → p1-deploy-failed (específico)', () => {
+      const rb = service.recommend({ source: 'deploy_pipeline' });
+      expect(rb?.slug).toBe('p1-deploy-failed');
+    });
+
+    it('github-actions → p1-deploy-failed (específico)', () => {
+      const rb = service.recommend({ source: 'github-actions' });
+      expect(rb?.slug).toBe('p1-deploy-failed');
+    });
+
+    it('deploy_fail → p1-deploy-failed', () => {
+      const rb = service.recommend({ source: 'deploy_fail' });
+      expect(rb?.slug).toBe('p1-deploy-failed');
+    });
+
+    it('rollback_global → p0-rollback-executed (específico)', () => {
+      const rb = service.recommend({ source: 'rollback_global' });
+      expect(rb?.slug).toBe('p0-rollback-executed');
+    });
+
+    it('rollback_global_failed → p0-rollback-failed (específico)', () => {
+      const rb = service.recommend({ source: 'rollback_global_failed' });
+      expect(rb?.slug).toBe('p0-rollback-failed');
+    });
+
+    it('emergency_flags → p1-kill-switch-changed (específico)', () => {
+      const rb = service.recommend({ source: 'emergency_flags' });
+      expect(rb?.slug).toBe('p1-kill-switch-changed');
+    });
+
+    it('smoke_check genérico → p0-global-api-down (fallback)', () => {
+      const rb = service.recommend({ source: 'smoke_check' });
+      expect(rb?.slug).toBe('p0-global-api-down');
+    });
+
+    it('smoke_failed → p0-global-api-down', () => {
+      const rb = service.recommend({ source: 'smoke_failed' });
+      expect(rb?.slug).toBe('p0-global-api-down');
+    });
+
+    it('synthetic_monitor → p0-global-api-down (quando não há especialização)', () => {
+      const rb = service.recommend({ source: 'synthetic_monitor' });
+      expect(rb?.slug).toBe('p0-global-api-down');
+    });
+
+    it('client_errors + service=frontend → p1-frontend-react-errors', () => {
+      const rb = service.recommend({ source: 'client_errors', service: 'frontend' });
+      expect(rb?.slug).toBe('p1-frontend-react-errors');
+    });
+
+    it('source desconhecido → undefined (não quebra)', () => {
+      const rb = service.recommend({ source: 'source_desconhecido_xyz' });
+      expect(rb).toBeUndefined();
     });
 
     it('source e service vazios → undefined', () => {

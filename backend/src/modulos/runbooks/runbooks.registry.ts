@@ -384,6 +384,69 @@ export const RUNBOOKS: RunbookDefinition[] = [
   },
 
   {
+    slug: 'p2-backup-inventory-inconsistent',
+    title: 'Inventário de Backups Inconsistente',
+    severity: 'P2',
+    category: 'BACKUP',
+    symptoms: [
+      'Registros históricos de backup sem arquivo físico correspondente',
+      'Scan de backup reportando inconsistência de inventário',
+      'Backup mais recente é válido, recente e com restore test aprovado',
+      'Apenas dados antigos ausentes — não há risco de perda de dados atual',
+    ],
+    firstChecks: [
+      'Verificar último backup válido: ls -lht ~/pub-system/backups/ | head -3',
+      'Verificar se o restore test passou: verificar status no painel /super-admin/backups',
+      'Verificar quantidade de registros ausentes no metadata do incidente',
+      'Conferir se os arquivos antigos foram removidos por retenção (retenção padrão: 7-30 dias)',
+      'Verificar se houve exclusão manual de arquivos (analisar logs)',
+      'Confirmar se há backup recente válido antes de qualquer ação',
+    ],
+    recommendedActions: [
+      'Se último backup for válido e restore test passou: tratar como inconsistência histórica',
+      'Reconciliar inventário usando fluxo existente, se houver',
+      'Validar registros antigos antes de excluir qualquer coisa',
+      'Se os arquivos foram removidos por retenção: garantir que os registros estejam marcados como removidos/deleted',
+      'NÃO criar backup manual apenas por causa de inventário inconsistente',
+      'NÃO publicar na status page pública se não houver impacto real aos clientes',
+      'NÃO tratar como emergência de backup se a capacidade de restauração não estiver comprometida',
+    ],
+    safeCommands: [
+      {
+        label: 'Listar backups físicos',
+        command: 'ssh ubuntu@VM "ls -lht ~/pub-system/backups/ | head -20"',
+        dangerLevel: 'safe-readonly',
+        requiresConfirmation: false,
+      },
+      {
+        label: 'Conferir espaço em disco',
+        command: 'ssh ubuntu@VM "df -h / && du -sh ~/pub-system/backups/"',
+        dangerLevel: 'safe-readonly',
+        requiresConfirmation: false,
+      },
+      {
+        label: 'Conferir logs de backup',
+        command: 'ssh ubuntu@VM "tail -100 ~/pub-system/deploy/backup.log 2>/dev/null | grep -E (scan|inventory|missing)"',
+        dangerLevel: 'safe-readonly',
+        requiresConfirmation: false,
+      },
+      {
+        label: 'Conferir registros ausentes (somente leitura)',
+        command: 'Acesse /super-admin/backups → aba "Inventário" para visualização',
+        dangerLevel: 'safe-readonly',
+        requiresConfirmation: false,
+      },
+    ],
+    escalation: [
+      'Se não houver backup recente válido: escalar como P1/P0 imediatamente',
+      'Se restore test falhar: tratar como p1-backup-degraded',
+      'Se último backup válido estiver ausente: investigar como possível perda de dados',
+      'Se houver evidência de exclusão manual não autorizada: escalar para segurança',
+      'Se a inconsistência afetar TODOS os backups disponíveis: tratar como risco crítico',
+    ],
+  },
+
+  {
     slug: 'p1-backup-degraded',
     title: 'Backup Atrasado, Falhou ou Restore Test Falhou',
     severity: 'P1',
