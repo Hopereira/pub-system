@@ -358,6 +358,55 @@ describe('FuncionarioService', () => {
         service.update(mockFuncionario.id, { email: 'existente@email.com' }),
       ).rejects.toThrow(ConflictException);
     });
+
+    // ─── Sprint 1.1: anti-elevação SUPER_ADMIN ────────────────────────────
+
+    it('Caso 1: ADMIN tenta promover funcionário para SUPER_ADMIN → ForbiddenException', async () => {
+      await expect(
+        service.update(mockFuncionario.id, { cargo: Cargo.SUPER_ADMIN } as any),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockFuncionarioRepository.preload).not.toHaveBeenCalled();
+    });
+
+    it('Caso 2: update com string literal "SUPER_ADMIN" → ForbiddenException', async () => {
+      await expect(
+        service.update(mockFuncionario.id, { cargo: 'SUPER_ADMIN' } as any),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockFuncionarioRepository.preload).not.toHaveBeenCalled();
+    });
+
+    it('Caso 3: ADMIN → GERENTE deve funcionar sem erro', async () => {
+      const adminParaGerente = { ...mockAdmin, cargo: Cargo.GERENTE };
+      mockFuncionarioRepository.preload.mockResolvedValue(adminParaGerente);
+      mockFuncionarioRepository.save.mockResolvedValue(adminParaGerente);
+
+      const result = await service.update(mockAdmin.id, { cargo: Cargo.GERENTE });
+
+      expect(result.cargo).toBe(Cargo.GERENTE);
+      expect(mockFuncionarioRepository.preload).toHaveBeenCalled();
+    });
+
+    it('Caso 4: GERENTE → CAIXA deve funcionar sem erro', async () => {
+      const mockGerente = { ...mockFuncionario, cargo: Cargo.GERENTE };
+      const gerenteParaCaixa = { ...mockGerente, cargo: Cargo.CAIXA };
+      mockFuncionarioRepository.preload.mockResolvedValue(gerenteParaCaixa);
+      mockFuncionarioRepository.save.mockResolvedValue(gerenteParaCaixa);
+
+      const result = await service.update(mockGerente.id, { cargo: Cargo.CAIXA });
+
+      expect(result.cargo).toBe(Cargo.CAIXA);
+    });
+
+    it('Caso 5: BARTENDER → COZINHEIRO deve funcionar sem erro', async () => {
+      const mockBartender = { ...mockFuncionario, cargo: Cargo.BARTENDER };
+      const bartenderParaCozinheiro = { ...mockBartender, cargo: Cargo.COZINHEIRO };
+      mockFuncionarioRepository.preload.mockResolvedValue(bartenderParaCozinheiro);
+      mockFuncionarioRepository.save.mockResolvedValue(bartenderParaCozinheiro);
+
+      const result = await service.update(mockBartender.id, { cargo: Cargo.COZINHEIRO });
+
+      expect(result.cargo).toBe(Cargo.COZINHEIRO);
+    });
   });
 
   // ============================================

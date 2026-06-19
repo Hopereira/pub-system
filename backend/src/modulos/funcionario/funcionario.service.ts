@@ -193,6 +193,10 @@ export class FuncionarioService implements OnModuleInit {
     id: string,
     updateFuncionarioDto: UpdateFuncionarioDto,
   ): Promise<Funcionario> {
+    if ((updateFuncionarioDto as any).cargo === Cargo.SUPER_ADMIN) {
+      throw new ForbiddenException('Não é permitido promover funcionário para SUPER_ADMIN.');
+    }
+
     // Se a senha foi enviada, faz o hash antes de salvar
     if (updateFuncionarioDto.senha) {
       updateFuncionarioDto.senha = await bcrypt.hash(

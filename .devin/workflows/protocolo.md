@@ -4,6 +4,44 @@ description: protocolo
 leia
 # PROTOCOLO PRÉ-DESENVOLVIMENTO — pub-system
 
+## REGRA OPERACIONAL OBRIGATÓRIA
+
+Toda tarefa deve seguir esta ordem, sem pular etapas:
+
+1. **Primeiro audita**
+   - Consulte documentação e código real.
+   - Levante evidências do estado atual.
+   - Identifique conflito entre regra, documentação e implementação.
+
+2. **Depois decide**
+   - Defina o comportamento correto antes de escrever código.
+   - Decida se a fonte de verdade será documentação, código, regra de produto ou confirmação do usuário.
+   - Se a decisão tiver risco ou ambiguidade, pare e pergunte.
+
+3. **Depois mede impacto**
+   - Mapeie backend, frontend, banco, infra, auth, permissões, tenant isolation, plano/features e deploy.
+   - Classifique riscos P0/P1/P2 usando este protocolo.
+   - Liste regressões prováveis e validações necessárias.
+
+4. **Depois altera**
+   - Implemente apenas o necessário.
+   - Preserve padrões existentes.
+   - Evite refatoração lateral e mudanças sem relação direta.
+
+5. **Depois valida regressão**
+   - Execute lint, build, testes ou validações manuais conforme o risco.
+   - Valide fluxos adjacentes e permissões afetadas.
+   - Registre o que foi validado e o que não foi possível validar.
+
+6. **Depois deploy**
+   - Deploy só depois de validação.
+   - Siga as regras de infraestrutura, CI/CD, Docker, banco e rollback.
+   - Confirme saúde pós-deploy e documente evidências.
+
+Se qualquer etapa não puder ser executada, a limitação deve ser declarada antes de prosseguir.
+
+---
+
 ✅ CHECKLIST OBRIGATÓRIO (ANTES DE ESCREVER QUALQUER LINHA DE CÓDIGO)
 
 Toda vez que uma IA (ou você) receber uma tarefa de criação, refatoração ou fix de código no pub-system, DEVE executar este checklist na ordem:

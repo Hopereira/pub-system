@@ -6,6 +6,44 @@ description: Regra de Ouro — consultar docs antes de qualquer ação no pub-sy
 
 ---
 
+## ORDEM OBRIGATÓRIA DE QUALQUER MUDANÇA
+
+Antes de qualquer alteração em código, configuração, banco, documentação operacional ou infraestrutura, siga sempre esta ordem:
+
+1. **Primeiro audita**
+   - Leia documentação relevante.
+   - Compare documentação com código real.
+   - Levante evidências antes de concluir.
+
+2. **Depois decide**
+   - Defina o comportamento desejado.
+   - Registre divergências entre regra, código e produto.
+   - Se houver ambiguidade com risco, pergunte antes de alterar.
+
+3. **Depois mede impacto**
+   - Identifique módulos, rotas, telas, banco, tenants, plano/features, auth e deploy afetados.
+   - Classifique risco P0/P1/P2 quando aplicável.
+   - Planeje rollback ou contenção para mudanças sensíveis.
+
+4. **Depois altera**
+   - Faça mudança cirúrgica, reversível e coerente com o padrão existente.
+   - Não misture refatoração não solicitada.
+   - Não sobrescreva alterações de terceiros.
+
+5. **Depois valida regressão**
+   - Rode testes, build, lint ou validação manual compatível com o risco.
+   - Verifique fluxos relacionados, não apenas o caminho feliz.
+   - Documente qualquer teste não executado e o motivo.
+
+6. **Depois deploy**
+   - Só faça deploy após validação e checklist operacional.
+   - Respeite as regras de CI/CD, VM Oracle, Docker, banco e rollback.
+   - Confirme o estado final e registre evidências.
+
+Essa ordem prevalece sobre qualquer impulso de "corrigir direto". Se uma etapa não puder ser cumprida, registre explicitamente a limitação antes de avançar.
+
+---
+
 ## REGRA FUNDAMENTAL — EXECUTE SEMPRE ANTES DE QUALQUER AÇÃO
 
 ### PASSO 1 — LEIA OS DOCUMENTOS
