@@ -215,7 +215,7 @@ export default function LandingPage() {
     {
       icon: QrCode,
       title: 'QR Code Inteligente',
-      description: 'Gere QR Codes para mesas, comandas, páginas de boas-vindas e entrada de eventos.',
+      description: 'Gere QR Codes para comandas, páginas de boas-vindas e entrada de eventos.',
       category: 'administracao',
     },
     {

@@ -1,5 +1,13 @@
 # Auditoria de Personas e Casos de Uso - Pub System
 
+> ⚠️ **Documento histórico de auditoria (Sprint 1.3, 2026-06-19).**  
+> As divergências identificadas aqui foram **resolvidas** nas Sprints 1.4 e 1.5:  
+> - GERENTE removido de criar/editar produto e mesa (Sprint 1.5).  
+> - TabBar mobile corrigida para não mostrar link administrativo ao GERENTE (Sprint 1.4).  
+> - Documentação oficial atualizada na Sprint 1.6.  
+> Este arquivo é mantido por valor histórico. **Não usar como referência de permissões atuais.**  
+> Fonte de verdade atual: `docs/current/PERMISSOES.md`, `docs/personas/personas-e-casos-de-uso.md`.
+
 **Data:** 2026-06-19  
 **Arquivo auditado:** `docs/personas/personas-e-casos-de-uso.md`  
 **Objetivo:** analisar se as personas documentadas representam o que o sistema realmente tem hoje e o que deveriam representar funcionalmente.  

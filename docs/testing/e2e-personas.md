@@ -211,6 +211,9 @@ Estratégia recomendada:
 | Arquivo | Problema | Status |
 |---------|---------|--------|
 | `docs/auth/employee-session-8h-policy.md` | Descrevia logout após 8h (comportamento antigo) | ✅ **Corrigida nesta fase** |
+| `docs/current/PERMISSOES.md` | GERENTE listado como podendo criar/editar produto e mesa | ✅ **Corrigida Sprint 1.5/1.6 (2026-06-19)** |
+| `docs/current/ARQUITETURA.md` | GERENTE descrito como “não usado em nenhum @Roles()” | ✅ **Corrigida Sprint 1.6 (2026-06-19)** |
+| `docs/personas/personas-e-casos-de-uso.md` | Caso de uso GERENTE incluía criar/editar produto e mesa | ✅ **Corrigida Sprint 1.5/1.6 (2026-06-19)** |
 | `docs/archive/2026-05-docs-cleanup/roteiro-testes-personas-manual-2026-04-02.md` | Roteiro manual arquivado — referencia produção e credenciais `$TEST_*`. Arquivado em 2026-05-24. A estrutura E2E automatizada é a fonte de verdade. | ✅ Arquivado |
 
 ---

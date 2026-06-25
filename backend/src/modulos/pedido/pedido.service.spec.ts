@@ -55,6 +55,12 @@ describe('PedidoService', () => {
       findOne: jest.fn(),
       save: jest.fn(),
       create: jest.fn(),
+      createQueryBuilder: jest.fn().mockReturnValue({
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({ affected: 1 }),
+      }),
     },
   };
 
@@ -338,10 +344,10 @@ describe('PedidoService', () => {
   describe('createPedidoGarcom', () => {
     const garcomDto = {
       clienteId: mockComanda.cliente.id,
-      garcomId: '123e4567-e89b-12d3-a456-426614174004',
       mesaId: mockComanda.mesa.id,
       itens: [{ produtoId: mockProduto.id, quantidade: 1, observacao: '' }],
     };
+    const executorId = mockFuncionario.id;
 
     it('deve criar pedido pelo garçom com tenantId via BaseTenantRepository', async () => {
       const comandaComTenant = { ...mockComanda, tenantId: 'tenant-uuid' };
@@ -356,10 +362,16 @@ describe('PedidoService', () => {
       mockPedidoRepository.save.mockResolvedValue(pedidoComTenant);
       mockPedidoRepository.findOne.mockResolvedValue(pedidoComTenant);
 
-      const result = await service.createPedidoGarcom(garcomDto);
+      const result = await service.createPedidoGarcom(garcomDto, executorId);
 
       expect(result).toBeDefined();
       expect(result.tenantId).toBe('tenant-uuid');
+      expect(mockPedidoRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          criadoPorId: executorId,
+          criadoPorTipo: 'GARCOM',
+        }),
+      );
       expect(mockComandaRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ cliente: expect.anything() }),
       );
@@ -376,7 +388,7 @@ describe('PedidoService', () => {
       mockPedidoRepository.save.mockResolvedValue(pedidoComTenant);
       mockPedidoRepository.findOne.mockResolvedValue(pedidoComTenant);
 
-      await service.createPedidoGarcom(garcomDto);
+      await service.createPedidoGarcom(garcomDto, executorId);
 
       expect(mockComandaRepository.create).not.toHaveBeenCalled();
     });
@@ -385,7 +397,7 @@ describe('PedidoService', () => {
       mockComandaRepository.findOne.mockResolvedValueOnce(mockComanda);
 
       await expect(
-        service.createPedidoGarcom({ ...garcomDto, itens: [] }),
+        service.createPedidoGarcom({ ...garcomDto, itens: [] }, executorId),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -395,7 +407,7 @@ describe('PedidoService', () => {
       mockComandaRepository.save.mockResolvedValue(mockComanda);
       mockProdutoRepository.findOne.mockResolvedValue(null);
 
-      await expect(service.createPedidoGarcom(garcomDto)).rejects.toThrow(
+      await expect(service.createPedidoGarcom(garcomDto, executorId)).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -523,7 +535,8 @@ describe('PedidoService', () => {
   // TESTES: retirarItem()
   // ============================================
   describe('retirarItem', () => {
-    const retirarItemDto = { garcomId: mockFuncionario.id };
+    const retirarItemDto = {};
+    const executorId = mockFuncionario.id;
 
     it('deve marcar item como RETIRADO com sucesso', async () => {
       const itemPronto = {
@@ -543,7 +556,7 @@ describe('PedidoService', () => {
       mockRetiradaItemRepository.create.mockReturnValue({});
       mockRetiradaItemRepository.save.mockResolvedValue({});
 
-      const result = await service.retirarItem(mockItemPedido.id, retirarItemDto);
+      const result = await service.retirarItem(mockItemPedido.id, executorId, retirarItemDto);
 
       expect(result.status).toBe(PedidoStatus.RETIRADO);
       expect(result.retiradoEm).toBeDefined();
@@ -559,7 +572,7 @@ describe('PedidoService', () => {
       mockItemPedidoRepository.findOne.mockResolvedValue(itemEmPreparo);
 
       await expect(
-        service.retirarItem(mockItemPedido.id, retirarItemDto),
+        service.retirarItem(mockItemPedido.id, executorId, retirarItemDto),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -569,7 +582,7 @@ describe('PedidoService', () => {
       mockFuncionarioRepository.findOne.mockResolvedValue(null);
 
       await expect(
-        service.retirarItem(mockItemPedido.id, retirarItemDto),
+        service.retirarItem(mockItemPedido.id, executorId, retirarItemDto),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -580,7 +593,7 @@ describe('PedidoService', () => {
       mockTurnoRepository.findOne.mockResolvedValue(null);
 
       await expect(
-        service.retirarItem(mockItemPedido.id, retirarItemDto),
+        service.retirarItem(mockItemPedido.id, executorId, retirarItemDto),
       ).rejects.toThrow(BadRequestException);
     });
   });
@@ -589,7 +602,8 @@ describe('PedidoService', () => {
   // TESTES: marcarComoEntregue()
   // ============================================
   describe('marcarComoEntregue', () => {
-    const marcarEntregueDto = { garcomId: mockFuncionario.id };
+    const marcarEntregueDto = {};
+    const executorId = mockFuncionario.id;
 
     it('deve marcar item como ENTREGUE com sucesso', async () => {
       const itemRetirado = {
@@ -609,6 +623,7 @@ describe('PedidoService', () => {
 
       const result = await service.marcarComoEntregue(
         mockItemPedido.id,
+        executorId,
         marcarEntregueDto,
       );
 
@@ -624,7 +639,7 @@ describe('PedidoService', () => {
       mockItemPedidoRepository.findOne.mockResolvedValue(itemPronto);
 
       await expect(
-        service.marcarComoEntregue(mockItemPedido.id, marcarEntregueDto),
+        service.marcarComoEntregue(mockItemPedido.id, executorId, marcarEntregueDto),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -635,7 +650,7 @@ describe('PedidoService', () => {
       mockTurnoRepository.findOne.mockResolvedValue(null);
 
       await expect(
-        service.marcarComoEntregue(mockItemPedido.id, marcarEntregueDto),
+        service.marcarComoEntregue(mockItemPedido.id, executorId, marcarEntregueDto),
       ).rejects.toThrow(BadRequestException);
     });
   });
@@ -645,11 +660,16 @@ describe('PedidoService', () => {
   // ============================================
   describe('deixarNoAmbiente', () => {
     const deixarNoAmbienteDto = { motivo: 'Cliente não encontrado' };
+    const executorId = mockFuncionario.id;
 
     it('deve marcar item como DEIXADO_NO_AMBIENTE', async () => {
-      const itemPronto = {
+      const itemRetirado = {
         ...mockItemPedido,
-        status: PedidoStatus.PRONTO,
+        status: PedidoStatus.RETIRADO,
+        retiradoPorGarcomId: mockFuncionario.id,
+        retiradoEm: new Date(),
+        ambienteRetirada: { id: 'ambiente-1', nome: 'Bar' },
+        ambienteRetiradaId: 'ambiente-1',
         pedido: {
           ...mockPedido,
           comanda: {
@@ -663,14 +683,17 @@ describe('PedidoService', () => {
 
       const mockAmbiente = { id: 'ambiente-1', nome: 'Bar' };
 
-      mockItemPedidoRepository.findOne.mockResolvedValue(itemPronto);
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemRetirado);
       mockAmbienteRepository.findOne.mockResolvedValue(mockAmbiente);
+      mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
       mockItemPedidoRepository.save.mockImplementation((item) =>
         Promise.resolve(item),
       );
 
       const result = await service.deixarNoAmbiente(
         mockItemPedido.id,
+        executorId,
         deixarNoAmbienteDto,
       );
 
@@ -678,15 +701,15 @@ describe('PedidoService', () => {
       expect(result.ambienteRetiradaId).toBe(mockAmbiente.id);
     });
 
-    it('deve lançar BadRequestException se item não estiver PRONTO', async () => {
-      const itemEmPreparo = {
+    it('deve lançar BadRequestException se item não estiver RETIRADO', async () => {
+      const itemPronto = {
         ...mockItemPedido,
-        status: PedidoStatus.EM_PREPARO,
+        status: PedidoStatus.PRONTO,
       };
-      mockItemPedidoRepository.findOne.mockResolvedValue(itemEmPreparo);
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemPronto);
 
       await expect(
-        service.deixarNoAmbiente(mockItemPedido.id, deixarNoAmbienteDto),
+        service.deixarNoAmbiente(mockItemPedido.id, executorId, deixarNoAmbienteDto),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -694,7 +717,7 @@ describe('PedidoService', () => {
       mockItemPedidoRepository.findOne.mockResolvedValue(null);
 
       await expect(
-        service.deixarNoAmbiente('invalid-id', deixarNoAmbienteDto),
+        service.deixarNoAmbiente('invalid-id', executorId, deixarNoAmbienteDto),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -793,8 +816,7 @@ describe('PedidoService', () => {
       mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
       mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
 
-      const dto = { garcomId: mockFuncionario.id };
-      await service.retirarItem(mockItemPedido.id, dto);
+      await service.retirarItem(mockItemPedido.id, mockFuncionario.id, {});
 
       expect(mockRetiradaItemRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ itemPedidoId: mockItemPedido.id }),

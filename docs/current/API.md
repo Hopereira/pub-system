@@ -8,7 +8,7 @@
 > **🔴 Fonte real da API: controllers em `backend/src/**/*.controller.ts` e Swagger UI em `/api` (dev).  
 > Este arquivo é apenas referência resumida — não usar como fonte completa.**
 
-**Última atualização:** 2026-02-11  
+**Última atualização:** 2026-06-19  
 **Fonte da verdade:** Todos os `*.controller.ts` em `backend/src/`  
 **Status:** Ativo  
 **Swagger UI:** `http://localhost:3000/api` (apenas em dev)
@@ -194,11 +194,11 @@
 | GET | `/mesas/publicas/livres` | 🔓 | — | Mesas livres (cliente) |
 | POST | `/mesas` | 🔒 | ADMIN | Criar |
 | GET | `/mesas` | 🔒 | — | Listar todas |
-| GET | `/mesas/ambiente/:ambienteId` | 🔒 | ADMIN/GARCOM | Por ambiente |
+| GET | `/mesas/ambiente/:ambienteId` | 🔒 | ADMIN/GERENTE/GARCOM | Por ambiente |
 | GET | `/mesas/:id` | 🔒 | — | Por ID |
 | PATCH | `/mesas/:id` | 🔒 | ADMIN | Atualizar |
 | DELETE | `/mesas/:id` | 🔒 | ADMIN | Remover |
-| GET | `/mesas/mapa/visualizar` | 🔒 | ADMIN/GARCOM/CAIXA | Mapa visual |
+| GET | `/mesas/mapa/visualizar` | 🔒 | ADMIN/GERENTE/GARCOM/CAIXA | Mapa visual |
 | PUT | `/mesas/:id/posicao` | 🔒 | ADMIN | Atualizar posição |
 | PUT | `/mesas/posicoes/batch` | 🔒 | ADMIN | Batch posições |
 
@@ -385,13 +385,13 @@
 
 | Método | Rota | Auth | Roles | Descrição |
 |--------|------|------|-------|-----------|
-| GET | `/analytics/pedidos/relatorio-geral` | 🔒 | ADMIN | Relatório geral |
-| GET | `/analytics/pedidos/tempos` | 🔒 | ADMIN | Tempos de pedidos |
-| GET | `/analytics/garcons/performance` | 🔒 | ADMIN | Performance garçons |
-| GET | `/analytics/ambientes/performance` | 🔒 | ADMIN | Performance ambientes |
-| GET | `/analytics/produtos/mais-vendidos` | 🔒 | ADMIN | Mais vendidos |
-| GET | `/analytics/garcons/ranking` | 🔒 | ADMIN/GARCOM | Ranking |
-| GET | `/analytics/garcons/:id/estatisticas` | 🔒 | ADMIN/GARCOM | Estatísticas garçom |
+| GET | `/analytics/pedidos/relatorio-geral` | 🔒 | ADMIN/GERENTE | Relatório geral |
+| GET | `/analytics/pedidos/tempos` | 🔒 | ADMIN/GERENTE | Tempos de pedidos |
+| GET | `/analytics/garcons/performance` | 🔒 | ADMIN/GERENTE | Performance garçons |
+| GET | `/analytics/ambientes/performance` | 🔒 | ADMIN/GERENTE | Performance ambientes |
+| GET | `/analytics/produtos/mais-vendidos` | 🔒 | ADMIN/GERENTE | Mais vendidos |
+| GET | `/analytics/garcons/ranking` | 🔒 | ADMIN/GERENTE/GARCOM | Ranking |
+| GET | `/analytics/garcons/:id/estatisticas` | 🔒 | ADMIN/GERENTE/GARCOM | Estatísticas garçom |
 
 ---
 

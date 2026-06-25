@@ -62,7 +62,7 @@ export const adminModulesTourSteps: HelpStep[] = [
     selector: 'module-mesas',
     title: 'Gerir Mesas',
     description:
-      'Cadastre mesas, gere QR Codes para autoatendimento, defina capacidade e organize a numeração do seu salão.',
+      'Cadastre mesas, defina capacidade e organize a numeração do seu salão. As comandas são abertas pelo garçom ou pelo QR de comanda.',
     position: 'right',
     priority: 'MODULE_TOUR',
     roles: ['ADMIN'],

@@ -9,7 +9,6 @@ import {
   ShoppingBag, 
   Receipt, 
   User,
-  Users,
   Settings,
   BarChart2,
   Bell,
@@ -27,12 +26,21 @@ interface TabItem {
   roles?: string[];
 }
 
-// Tabs para ADMIN/GERENTE
+// Tabs para ADMIN
 const adminTabs: TabItem[] = [
   { label: 'Início', icon: Home, href: '/dashboard' },
   { label: 'Mesas', icon: UtensilsCrossed, href: '/dashboard/operacional/mesas' },
   { label: 'Pedidos', icon: ShoppingBag, href: '/dashboard/gestaopedidos' },
   { label: 'Gestão', icon: Settings, href: '/dashboard/admin/mesas' },
+  { label: 'Perfil', icon: User, href: '/dashboard/perfil' },
+];
+
+// Tabs para GERENTE — somente rotas operacionais/supervisão (sem /dashboard/admin/*)
+const gerenteTabs: TabItem[] = [
+  { label: 'Início', icon: Home, href: '/dashboard' },
+  { label: 'Mesas', icon: UtensilsCrossed, href: '/dashboard/operacional/mesas' },
+  { label: 'Pedidos', icon: ShoppingBag, href: '/dashboard/gestaopedidos' },
+  { label: 'Caixa', icon: Receipt, href: '/caixa' },
   { label: 'Perfil', icon: User, href: '/dashboard/perfil' },
 ];
 
@@ -85,8 +93,9 @@ export function TabBar() {
       case 'SUPER_ADMIN':
         return superAdminTabs;
       case 'ADMIN':
-      case 'GERENTE':
         return adminTabs;
+      case 'GERENTE':
+        return gerenteTabs;
       case 'GARCOM':
         return garcomTabs;
       case 'CAIXA':

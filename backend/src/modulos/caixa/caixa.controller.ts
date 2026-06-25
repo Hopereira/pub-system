@@ -109,7 +109,7 @@ export class CaixaController {
    * NOTA: rota estática - deve ficar antes de :aberturaCaixaId
    */
   @Get('aberto')
-  @Roles(Cargo.ADMIN, Cargo.CAIXA, Cargo.GARCOM, Cargo.COZINHEIRO, Cargo.COZINHA, Cargo.BARTENDER)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA, Cargo.GARCOM, Cargo.COZINHEIRO, Cargo.COZINHA, Cargo.BARTENDER)
   @ApiOperation({ summary: 'Buscar caixa aberto', description: 'Busca caixa aberto por turno ou funcionário' })
   @ApiQuery({ name: 'turnoId', required: false, description: 'ID do turno' })
   @ApiQuery({ name: 'funcionarioId', required: false, description: 'ID do funcionário' })

@@ -18,6 +18,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { Cargo } from 'src/modulos/funcionario/enums/cargo.enum';
 import {
   ApiBearerAuth,
@@ -107,8 +108,11 @@ export class PedidoController {
     status: 404,
     description: 'Cliente ou produto não encontrado.',
   })
-  createPedidoGarcom(@Body() dto: CreatePedidoGarcomDto) {
-    return this.pedidoService.createPedidoGarcom(dto);
+  createPedidoGarcom(
+    @Body() dto: CreatePedidoGarcomDto,
+    @CurrentUser() currentUser: { id: string; cargo: string; tenantId?: string },
+  ) {
+    return this.pedidoService.createPedidoGarcom(dto, currentUser.id);
   }
 
   @Patch('/item/:itemPedidoId/status')
@@ -277,8 +281,9 @@ export class PedidoController {
   retirarItem(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RetirarItemDto,
+    @CurrentUser() currentUser: { id: string; cargo: string; tenantId?: string },
   ) {
-    return this.pedidoService.retirarItem(id, dto);
+    return this.pedidoService.retirarItem(id, currentUser.id, dto);
   }
 
   @Patch('item/:id/deixar-no-ambiente')
@@ -307,8 +312,9 @@ export class PedidoController {
   deixarNoAmbiente(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: DeixarNoAmbienteDto,
+    @CurrentUser() currentUser: { id: string; cargo: string; tenantId?: string },
   ) {
-    return this.pedidoService.deixarNoAmbiente(id, dto);
+    return this.pedidoService.deixarNoAmbiente(id, currentUser.id, dto);
   }
 
   // ✅ NOVO: Marcar item como entregue
@@ -338,7 +344,8 @@ export class PedidoController {
   marcarComoEntregue(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: MarcarEntregueDto,
+    @CurrentUser() currentUser: { id: string; cargo: string; tenantId?: string },
   ) {
-    return this.pedidoService.marcarComoEntregue(id, dto);
+    return this.pedidoService.marcarComoEntregue(id, currentUser.id, dto);
   }
 }

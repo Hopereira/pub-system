@@ -182,7 +182,7 @@ const PedidosProntosPage = () => {
       });
       
       try {
-        await retirarItem(itemId, user.id);
+        await retirarItem(itemId);
       } catch (retirarError: any) {
         const mensagem = retirarError.response?.data?.message || '';
         // Se já foi retirado, segue para entrega
@@ -209,7 +209,7 @@ const PedidosProntosPage = () => {
       });
       
       try {
-        await marcarComoEntregue(itemId, user.id);
+        await marcarComoEntregue(itemId);
       } catch (entregarError: any) {
         const mensagem = entregarError.response?.data?.message || '';
         if (

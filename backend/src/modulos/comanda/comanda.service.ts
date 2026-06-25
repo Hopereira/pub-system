@@ -826,6 +826,11 @@ export class ComandaService {
           `Mesa com ID "${dto.mesaId}" não encontrada.`,
         );
       }
+      if (mesa.tenantId !== comanda.tenantId) {
+        throw new BadRequestException(
+          'A mesa informada não pertence ao mesmo tenant da comanda.',
+        );
+      }
       comanda.mesa = mesa;
       comanda.pontoEntrega = null;
       comanda.pontoEntregaId = null;
@@ -841,6 +846,11 @@ export class ComandaService {
       if (!ponto) {
         throw new NotFoundException(
           `Ponto de entrega com ID "${dto.pontoEntregaId}" não encontrado.`,
+        );
+      }
+      if (ponto.tenantId !== comanda.tenantId) {
+        throw new BadRequestException(
+          'O ponto de entrega informado não pertence ao mesmo tenant da comanda.',
         );
       }
       if (!ponto.ativo) {
@@ -907,6 +917,12 @@ export class ComandaService {
     if (!novoPonto) {
       throw new NotFoundException(
         `Ponto de entrega com ID "${dto.pontoEntregaId}" não encontrado.`,
+      );
+    }
+
+    if (novoPonto.tenantId !== comanda.tenantId) {
+      throw new BadRequestException(
+        'O ponto de entrega informado não pertence ao mesmo tenant da comanda.',
       );
     }
 

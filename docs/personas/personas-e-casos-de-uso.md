@@ -1,6 +1,7 @@
 # Personas e Casos de Uso - Pub System
 
 **Data:** 2026-06-19  
+**Última atualização:** 2026-06-19 (Sprint 1.5/1.6 — GERENTE não cria/edita produto nem mesa)  
 **Status:** Documento de referência funcional  
 **Fontes principais:** `docs/current/PERMISSOES.md`, `docs/testing/e2e-personas.md`, enum `Cargo` e rotas atuais do backend/frontend.
 
@@ -112,7 +113,7 @@ Observação: `COZINHA` existe como alias legado de `COZINHEIRO` e deve ser trat
 - Consultar dashboard operacional e métricas do dia.
 - Supervisionar pedidos em andamento e gargalos de preparo.
 - Listar comandas, mesas, produtos e clientes.
-- Criar ou editar produtos, mesas e clientes quando permitido pela matriz.
+- Criar ou editar clientes quando necessário.
 - Abrir e fechar caixa, fazer sangria e suprimento.
 - Consultar relatórios de vendas e analytics operacionais.
 - Acompanhar ranking de garçons e desempenho por ambiente.
@@ -124,6 +125,8 @@ Observação: `COZINHA` existe como alias legado de `COZINHEIRO` e deve ser trat
 - Não pode alterar cargos.
 - Não pode atribuir `ADMIN` ou `SUPER_ADMIN`.
 - Não deve acessar módulos de planos, pagamentos e gestão de plataforma.
+- **Não cria nem edita produtos** (`POST /produtos`, `PATCH /produtos/:id` → 403).
+- **Não cria nem edita mesas** (`POST /mesas`, `PATCH /mesas/:id` → 403).
 
 ---
 
@@ -362,7 +365,7 @@ Observação: `COZINHA` existe como alias legado de `COZINHEIRO` e deve ser trat
 | Caixa | Caixa, Admin, Gerente | Abrir/fechar caixa, fechar comanda, pagamentos, sangria, suprimento, relatórios |
 | Preparo | Cozinheiro, Bartender | Ver fila, iniciar preparo, marcar pronto, operar por ambiente |
 | Cliente público | Cliente via QR Code | Abrir/recuperar comanda, consultar status, mudar local, acompanhar consumo |
-| Suporte | Admin, Gerente, Super Admin | Tenant abre e acompanha ticket; Super Admin triage, responde, resolve e fecha |
+| Suporte | Todos os funcionários autenticados, Super Admin | Qualquer funcionário autenticado abre ticket do tenant; Super Admin triage, responde, resolve e fecha |
 | Privacidade/LGPD | Cliente titular de dados, Visitante, Admin, Super Admin | Ler políticas, solicitar direitos, tratar solicitações com validação |
 | Observabilidade/Operações | Super Admin | Status, incidentes, alertas, runbooks, eventos operacionais |
 

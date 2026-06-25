@@ -77,7 +77,7 @@ const sections = [
       {
         title: 'Mesas',
         content:
-          'Acesse Dashboard → Mesas. Cada mesa é vinculada a um ambiente de atendimento e tem um número identificador. O QR Code da mesa pode ser gerado e impresso para fixação nas mesas físicas.',
+          'Acesse Dashboard → Mesas. Cada mesa é vinculada a um ambiente de atendimento e tem um número identificador. O QR Code da comanda permite acompanhar pedidos e fazer novos pedidos. O QR Code fixo por mesa está previsto para uma fase posterior.',
       },
       {
         title: 'Ambientes',

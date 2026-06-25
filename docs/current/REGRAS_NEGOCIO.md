@@ -36,6 +36,8 @@
 - Pedido pelo cliente (público): `POST /pedidos/cliente` — sem autenticação
 - Pedido pelo garçom: `POST /pedidos/garcom` — requer JWT + role GARCOM/ADMIN
 
+> **Observação arquitetural (ADR-0001):** O histórico operacional completo do ciclo de vida de um `ItemPedido` **não** será representado por novos estados ou novos pares de colunas em `ItemPedido`. Quando houver necessidade real (timeline, replay, ranking histórico, medalhas sazonais, IA, auditoria LGPD), o histórico será armazenado em uma tabela `ItemPedidoHistorico` append-only, mantendo `ItemPedido` como a fonte de verdade do estado atual.
+
 ---
 
 ## 3. Mesa

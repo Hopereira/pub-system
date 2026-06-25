@@ -30,11 +30,6 @@ export class CreatePedidoGarcomDto {
   @IsNotEmpty()
   clienteId: string;
 
-  @ApiProperty({ description: 'ID do garçom que está fazendo o pedido' })
-  @IsUUID()
-  @IsNotEmpty()
-  garcomId: string;
-
   @ApiProperty({ description: 'ID da mesa (opcional)', required: false })
   @IsOptional()
   @IsUUID()

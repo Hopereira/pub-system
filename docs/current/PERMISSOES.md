@@ -1,7 +1,7 @@
 # Matriz de Permissões - Pub System
 
-**Versão:** 1.0  
-**Data:** 2026-02-11  
+**Versão:** 1.2  
+**Data:** 2026-06-19  
 **Status:** Documento oficial de referência
 
 ---
@@ -51,12 +51,12 @@ SUPER_ADMIN (Plataforma)
 | Deletar comanda | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **Mesas** |
 | Listar mesas | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Criar/editar mesa | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Criar/editar mesa | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Alterar status mesa | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Deletar mesa | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **Produtos** |
 | Listar produtos | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Criar/editar produto | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Criar/editar produto | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Deletar produto | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **Clientes** |
 | Listar clientes | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
@@ -181,12 +181,16 @@ SUPER_ADMIN (Plataforma)
 ### 6.1 Backend
 
 ```typescript
-// Decorator para rotas
+// Decorator para rotas administrativas (ADMIN only)
+@Roles(Cargo.ADMIN)
+
+// Decorator para rotas operacionais/supervisão
 @Roles(Cargo.ADMIN, Cargo.GERENTE)
 
 // Constantes auxiliares
 import { ROLES_GERENCIAIS } from './enums/cargo.enum';
 // ROLES_GERENCIAIS = [SUPER_ADMIN, ADMIN, GERENTE]
+// Nota: ROLES_GERENCIAIS não deve ser usado para endpoints admin-only (produto, mesa create/update)
 ```
 
 ### 6.2 Frontend
@@ -207,6 +211,8 @@ if (isGerencialRole(user)) {
 | Data | Versão | Alteração |
 |------|--------|-----------|
 | 2026-02-11 | 1.0 | Documento inicial com matriz completa |
+| 2026-06-19 | 1.1 | Sprint 1.1: bloqueio de promoção para SUPER_ADMIN via módulo funcionários |
+| 2026-06-19 | 1.2 | Sprint 1.5: GERENTE removido de `POST /produtos`, `PATCH /produtos/:id`, `POST /mesas`, `PATCH /mesas/:id` — alinhado com persona supervisor operacional |
 
 ---
 

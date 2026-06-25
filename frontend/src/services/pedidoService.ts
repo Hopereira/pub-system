@@ -218,7 +218,6 @@ export const deixarNoAmbiente = async (
  */
 export const criarPedidoGarcom = async (data: {
   clienteId: string;
-  garcomId: string;
   mesaId?: string;
   observacao?: string;
   itens: Array<{
@@ -230,7 +229,7 @@ export const criarPedidoGarcom = async (data: {
   try {
     logger.log('👨‍🍳 Garçom criando pedido', {
       module: 'PedidoService',
-      data: { clienteId: data.clienteId, garcomId: data.garcomId, qtdItens: data.itens.length }
+      data: { clienteId: data.clienteId, qtdItens: data.itens.length }
     });
     const response = await api.post<Pedido>('/pedidos/garcom', data);
     logger.log('✅ Pedido pelo garçom criado', {
@@ -253,16 +252,13 @@ export const criarPedidoGarcom = async (data: {
  */
 export const retirarItem = async (
   itemPedidoId: string,
-  garcomId: string,
 ): Promise<ItemPedidoAtualizado> => {
   try {
     logger.log('🎯 Marcando item como retirado', {
       module: 'PedidoService',
-      data: { itemPedidoId, garcomId }
+      data: { itemPedidoId }
     });
-    const response = await api.patch(`/pedidos/item/${itemPedidoId}/retirar`, {
-      garcomId
-    });
+    const response = await api.patch(`/pedidos/item/${itemPedidoId}/retirar`, {});
     logger.log('✅ Item marcado como retirado', {
       module: 'PedidoService',
       data: { itemPedidoId, tempoReacao: response.data.tempoReacaoMinutos }
@@ -284,16 +280,13 @@ export const retirarItem = async (
  */
 export const marcarComoEntregue = async (
   itemPedidoId: string,
-  garcomId: string,
 ): Promise<ItemPedidoAtualizado> => {
   try {
     logger.log('🚚 Marcando item como entregue', {
       module: 'PedidoService',
-      data: { itemPedidoId, garcomId }
+      data: { itemPedidoId }
     });
-    const response = await api.patch(`/pedidos/item/${itemPedidoId}/marcar-entregue`, {
-      garcomId
-    });
+    const response = await api.patch(`/pedidos/item/${itemPedidoId}/marcar-entregue`, {});
     logger.log('✅ Item marcado como entregue', {
       module: 'PedidoService',
       data: { itemPedidoId }

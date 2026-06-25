@@ -196,7 +196,7 @@ export default function MapaPedidos() {
     }
 
     try {
-      await retirarItem(itemId, user.id);
+      await retirarItem(itemId);
       toast.success('Item retirado com sucesso!');
       await loadPedidos();
     } catch (error) {
@@ -227,7 +227,7 @@ export default function MapaPedidos() {
     }
 
     try {
-      await marcarComoEntregue(itemId, user.id);
+      await marcarComoEntregue(itemId);
       toast.success('✅ Item marcado como entregue!');
       await loadPedidos();
     } catch (error) {

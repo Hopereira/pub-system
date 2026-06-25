@@ -237,7 +237,6 @@ export default function NovoPedidoPage() {
     try {
       await criarPedidoGarcom({
         clienteId: clienteSelecionado.id,
-        garcomId: user.id,
         mesaId: mesaSelecionada || undefined,
         observacao: observacaoPedido || undefined,
         itens: carrinho.map(item => ({

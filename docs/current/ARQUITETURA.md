@@ -1,6 +1,6 @@
 # Arquitetura do Pub System
 
-**Última atualização:** 2026-05-15  
+**Última atualização:** 2026-06-19  
 **Fonte da verdade:** `backend/src/app.module.ts`, `docker-compose.yml`, `frontend/src/app/`  
 **Status:** Ativo
 
@@ -175,7 +175,7 @@ O sistema é composto por 27 módulos NestJS organizados em `src/modulos/` e `sr
 |------|--------|-----------------|
 | `SUPER_ADMIN` | Plataforma | Gestão de tenants, planos, métricas globais |
 | `ADMIN` | Tenant | Acesso total ao estabelecimento |
-| `GERENTE` | Tenant | Definido no enum mas **não usado em nenhum @Roles()** |
+| `GERENTE` | Tenant | Supervisor operacional. Pedidos, comandas, caixa, analytics, mapa, turnos. **Não** cria/edita produtos ou mesas. |
 | `CAIXA` | Tenant | Terminal de caixa, comandas, busca |
 | `GARCOM` | Tenant | Pedidos, entregas, ranking |
 | `COZINHEIRO` | Tenant | Preparo de pedidos |

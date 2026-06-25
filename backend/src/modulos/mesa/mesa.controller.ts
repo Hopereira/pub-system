@@ -54,7 +54,7 @@ export class MesaController {
   }
 
   @Post()
-  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @Roles(Cargo.ADMIN)
   @ApiOperation({ summary: 'Cria uma nova mesa no sistema' })
   @ApiResponse({ status: 201, description: 'Mesa criada com sucesso.' })
   @ApiResponse({
@@ -103,7 +103,7 @@ export class MesaController {
   }
 
   @Patch(':id')
-  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @Roles(Cargo.ADMIN)
   @ApiOperation({ summary: 'Atualiza o número de uma mesa' })
   @ApiResponse({ status: 200, description: 'Mesa atualizada com sucesso.' })
   @ApiResponse({

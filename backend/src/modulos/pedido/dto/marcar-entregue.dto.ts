@@ -1,12 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsUUID, IsNotEmpty } from 'class-validator';
 
 export class MarcarEntregueDto {
   @ApiProperty({
-    description: 'ID do garçom que está entregando o item',
-    example: 'uuid-do-garcom',
+    description: 'Payload reservado para futuras extensões da entrega',
+    required: false,
   })
-  @IsUUID()
-  @IsNotEmpty({ message: 'O ID do garçom é obrigatório' })
-  garcomId: string;
+  observacao?: string;
 }

@@ -245,6 +245,63 @@ describe('GERENTE Permissions (e2e)', () => {
   });
 
   // ============================================
+  // TESTE 4b: Sprint 1.5 — GERENTE bloqueado em produto/mesa (403)
+  // ============================================
+  describe('4b. GERENTE bloqueado em create/update de produto e mesa', () => {
+    it('GERENTE deve receber 403 ao tentar POST /produtos', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/produtos')
+        .set('Authorization', `Bearer ${gerenteToken}`)
+        .send({ nome: 'Produto Indevido', preco: 10, ambienteId: 'any' });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('GERENTE deve receber 403 ao tentar PATCH /produtos/:id', async () => {
+      const res = await request(app.getHttpServer())
+        .patch('/produtos/00000000-0000-0000-0000-000000000001')
+        .set('Authorization', `Bearer ${gerenteToken}`)
+        .send({ nome: 'Produto Editado' });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('GERENTE deve receber 403 ao tentar POST /mesas', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/mesas')
+        .set('Authorization', `Bearer ${gerenteToken}`)
+        .send({ numero: 99, ambienteId: 'any' });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('GERENTE deve receber 403 ao tentar PATCH /mesas/:id', async () => {
+      const res = await request(app.getHttpServer())
+        .patch('/mesas/00000000-0000-0000-0000-000000000001')
+        .set('Authorization', `Bearer ${gerenteToken}`)
+        .send({ numero: 99 });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('GERENTE ainda deve acessar GET /produtos (200)', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/produtos')
+        .set('Authorization', `Bearer ${gerenteToken}`);
+
+      expect(res.status).toBe(200);
+    });
+
+    it('GERENTE ainda deve acessar GET /mesas (200)', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/mesas')
+        .set('Authorization', `Bearer ${gerenteToken}`);
+
+      expect(res.status).toBe(200);
+    });
+  });
+
+  // ============================================
   // TESTE 5: Verificação de roles corretas
   // ============================================
   describe('5. Verificação de roles', () => {

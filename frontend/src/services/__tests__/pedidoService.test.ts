@@ -185,7 +185,6 @@ describe('pedidoService', () => {
 
       const result = await criarPedidoGarcom({
         clienteId: 'cliente-1',
-        garcomId: 'garcom-1',
         itens: [{ produtoId: 'prod-1', quantidade: 1 }],
       });
 
@@ -198,11 +197,9 @@ describe('pedidoService', () => {
     it('deve marcar item como retirado', async () => {
       (api.patch as jest.Mock).mockResolvedValue({ data: mockItem });
 
-      const result = await retirarItem('item-1', 'garcom-1');
+      const result = await retirarItem('item-1');
 
-      expect(api.patch).toHaveBeenCalledWith('/pedidos/item/item-1/retirar', {
-        garcomId: 'garcom-1',
-      });
+      expect(api.patch).toHaveBeenCalledWith('/pedidos/item/item-1/retirar', {});
       expect(result).toEqual(mockItem);
     });
   });
@@ -211,11 +208,9 @@ describe('pedidoService', () => {
     it('deve marcar item como entregue', async () => {
       (api.patch as jest.Mock).mockResolvedValue({ data: mockItem });
 
-      const result = await marcarComoEntregue('item-1', 'garcom-1');
+      const result = await marcarComoEntregue('item-1');
 
-      expect(api.patch).toHaveBeenCalledWith('/pedidos/item/item-1/marcar-entregue', {
-        garcomId: 'garcom-1',
-      });
+      expect(api.patch).toHaveBeenCalledWith('/pedidos/item/item-1/marcar-entregue', {});
       expect(result).toEqual(mockItem);
     });
   });

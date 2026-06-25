@@ -1,4 +1,4 @@
-import {
+﻿import {
   BadRequestException,
   Injectable,
   Logger,
@@ -106,13 +106,18 @@ export class PedidoService {
     if (!comanda) {
       throw new NotFoundException(`Comanda com ID "${comandaId}" não encontrada.`);
     }
+    if (comanda.status !== ComandaStatus.ABERTA) {
+      throw new BadRequestException(
+        'Não é possível criar pedidos em uma comanda que não está aberta.',
+      );
+    }
     if (!itens || itens.length === 0) {
       throw new BadRequestException('Um pedido não pode ser criado sem itens.');
     }
 
     const produtoIds = itens.map(item => item.produtoId);
     const produtos = await this.produtoRepository.rawRepository.find({
-      where: { id: In(produtoIds) } as any,
+      where: { id: In(produtoIds), tenantId: comanda.tenantId } as any,
     });
     const produtoMap = new Map(produtos.map(p => [p.id, p]));
 
@@ -192,6 +197,11 @@ export class PedidoService {
       );
       throw new NotFoundException(
         `Comanda com ID "${comandaId}" não encontrada.`,
+      );
+    }
+    if (comanda.status !== ComandaStatus.ABERTA) {
+      throw new BadRequestException(
+        'Não é possível criar pedidos em uma comanda que não está aberta.',
       );
     }
     if (!itens || itens.length === 0) {
@@ -316,11 +326,14 @@ export class PedidoService {
   }
 
   // ✅ NOVO: Criar pedido pelo garçom (com criação automática de comanda)
-  async createPedidoGarcom(dto: CreatePedidoGarcomDto): Promise<Pedido> {
-    const { clienteId, garcomId, mesaId, itens, observacao } = dto;
+  async createPedidoGarcom(
+    dto: CreatePedidoGarcomDto,
+    executorId: string,
+  ): Promise<Pedido> {
+    const { clienteId, mesaId, itens } = dto;
 
     this.logger.log(
-      `👨‍🍳 Garçom criando pedido | Garçom: ${garcomId} | Cliente: ${clienteId} | ${itens.length} itens`,
+      `👨‍🍳 Garçom criando pedido | Garçom: ${executorId} | Cliente: ${clienteId} | ${itens.length} itens`,
     );
 
     // Busca ou cria comanda para o cliente
@@ -388,13 +401,15 @@ export class PedidoService {
       itens: itensPedido,
       total: total.toNumber(),
       status: PedidoStatus.FEITO,
+      criadoPorId: executorId,
+      criadoPorTipo: 'GARCOM',
     });
 
     const novoPedido = await this.pedidoRepository.save(pedido);
     const pedidoCompleto = await this.findOne(novoPedido.id);
 
     this.logger.log(
-      `✅ Pedido pelo garçom criado | ID: ${pedidoCompleto.id} | Garçom: ${garcomId} | Total: R$ ${total.toFixed(2)}`,
+      `✅ Pedido pelo garçom criado | ID: ${pedidoCompleto.id} | Garçom: ${executorId} | Total: R$ ${total.toFixed(2)}`,
     );
 
     // Invalidar cache após criar pedido
@@ -810,6 +825,7 @@ export class PedidoService {
    */
   async deixarNoAmbiente(
     itemPedidoId: string,
+    executorId: string,
     dto: DeixarNoAmbienteDto,
   ): Promise<ItemPedido> {
     // Primeiro tenta com filtro de tenant
@@ -818,11 +834,8 @@ export class PedidoService {
       relations: [
         'pedido',
         'pedido.comanda',
-        'pedido.comanda.pontoEntrega',
-        'pedido.comanda.pontoEntrega.ambientePreparo',
-        'pedido.comanda.mesa',
-        'pedido.comanda.mesa.ambiente',
         'produto',
+        'ambienteRetirada',
       ],
     });
 
@@ -833,14 +846,11 @@ export class PedidoService {
         relations: [
           'pedido',
           'pedido.comanda',
-          'pedido.comanda.pontoEntrega',
-          'pedido.comanda.pontoEntrega.ambientePreparo',
-          'pedido.comanda.mesa',
-          'pedido.comanda.mesa.ambiente',
           'produto',
+          'ambienteRetirada',
         ],
       });
-      
+
       // Corrige tenantId se necessário
       if (item && !item.tenantId) {
         const currentTenantId = this.getTenantId();
@@ -858,49 +868,106 @@ export class PedidoService {
       throw new NotFoundException('Item de pedido não encontrado');
     }
 
-    if (item.status !== PedidoStatus.PRONTO) {
+    // O garçom precisa ter retirado o item antes de declarar cliente não encontrado
+    if (item.status !== PedidoStatus.RETIRADO) {
       throw new BadRequestException(
-        'Apenas itens com status PRONTO podem ser deixados no ambiente',
+        'Para declarar cliente não encontrado, o item precisa estar com status RETIRADO. ' +
+          'Retire o item primeiro.',
       );
     }
 
-    const { comanda } = item.pedido;
-    let ambienteRetirada: Ambiente;
+    // Busca o garçom executor
+    const garcom = await this.funcionarioRepository.findOne({
+      where: { id: executorId },
+    });
 
-    // Busca ambiente de retirada baseado no tipo de comanda
-    if (comanda.pontoEntrega) {
-      ambienteRetirada = await this.ambienteRepository.findOne({
-        where: { id: comanda.pontoEntrega.ambientePreparoId },
-      });
-    } else if (comanda.mesa) {
-      // Mesa tem relação 'ambiente', não 'ambienteId'
-      ambienteRetirada = comanda.mesa.ambiente;
+    if (!garcom) {
+      throw new NotFoundException(
+        `Garçom com ID "${executorId}" não encontrado.`,
+      );
     }
 
+    // Valida turno ativo (mesmo padrão de retirarItem/marcarComoEntregue)
+    const turnoAtivo = await this.turnoRepository.findOne({
+      where: {
+        funcionarioId: executorId,
+        ativo: true,
+        checkOut: null as any,
+      },
+    });
+
+    if (!turnoAtivo) {
+      throw new BadRequestException(
+        `Garçom ${garcom.nome} não possui turno ativo. ` +
+          'Faça check-in antes de operar.',
+        { cause: 'FORBIDDEN', description: 'Sem turno ativo' },
+      );
+    }
+
+    // Valida posse: apenas o garçom que retirou pode declarar cliente não encontrado
+    if (item.retiradoPorGarcomId && item.retiradoPorGarcomId !== executorId) {
+      throw new BadRequestException(
+        'Apenas o garçom que retirou o item pode marcar cliente não encontrado.',
+        { cause: 'POSSE_VIOLADA' },
+      );
+    }
+
+    const ambienteRetirada = item.ambienteRetirada;
     if (!ambienteRetirada) {
       throw new NotFoundException('Ambiente de retirada não encontrado');
     }
 
-    // Atualiza item
+    const agora = new Date();
+    const tempoReacaoMinutos = item.retiradoEm
+      ? Math.round((agora.getTime() - new Date(item.retiradoEm).getTime()) / 60000)
+      : null;
+
+    // Atualiza item com autoria e timestamp
     item.status = PedidoStatus.DEIXADO_NO_AMBIENTE;
-    item.ambienteRetiradaId = ambienteRetirada.id;
-    item.ambienteRetirada = ambienteRetirada;
+    item.deixadoPorGarcomId = executorId;
+    item.deixadoNoAmbienteEm = agora;
 
     await this.itemPedidoRepository.save(item);
 
+    // Registra em retiradas_itens para histórico de auditoria completo
+    const retirada = this.retiradaItemRepository.create({
+      itemPedidoId: item.id,
+      garcomId: executorId,
+      ambienteId: ambienteRetirada.id,
+      retiradoEm: agora,
+      tempoReacaoMinutos,
+      observacao: `CLIENTE_NAO_ENCONTRADO: ${dto.motivo || 'Cliente não estava no local'}`,
+    });
+    await this.retiradaItemRepository.save(retirada);
+
     this.logger.log(
-      `📦 Item deixado no ambiente | Produto: ${item.produto?.nome || 'Item'} → ${ambienteRetirada.nome} | Motivo: ${dto.motivo || 'Cliente não encontrado'}`,
+      `📦 Item deixado no ambiente | Garçom: ${garcom.nome} | Produto: ${item.produto?.nome || 'Item'} | Motivo: ${dto.motivo || 'Cliente não encontrado'}`,
     );
 
-    // Notifica cliente via WebSocket
-    this.pedidosGateway.server
-      .to(`comanda_${comanda.id}`)
-      .emit('item_deixado_no_ambiente', {
+    // Notifica via WebSocket para rooms corretas
+    const tenantId = this.getTenantId() || item.tenantId;
+    if (tenantId) {
+      const comanda = item.pedido?.comanda;
+      const payload = {
         itemId: item.id,
         produtoNome: item.produto?.nome,
         ambiente: ambienteRetirada.nome,
         mensagem: `Seu pedido está pronto para retirada no ${ambienteRetirada.nome}`,
-      });
+        garcomId: executorId,
+        garcomNome: garcom.nome,
+      };
+      this.pedidosGateway.server
+        .to(`tenant_${tenantId}`)
+        .emit('item_deixado_no_ambiente', payload);
+      if (comanda) {
+        this.pedidosGateway.server
+          .to(`public_comanda_${tenantId}_${comanda.id}`)
+          .emit('item_deixado_no_ambiente', payload);
+        this.pedidosGateway.server
+          .to(`comanda_${tenantId}_${comanda.id}`)
+          .emit('item_deixado_no_ambiente', payload);
+      }
+    }
 
     return item;
   }
@@ -910,7 +977,8 @@ export class PedidoService {
    */
   async retirarItem(
     itemPedidoId: string,
-    dto: RetirarItemDto,
+    executorId: string,
+    _dto: RetirarItemDto,
   ): Promise<ItemPedido> {
     // Primeiro tenta com filtro de tenant
     let item = await this.itemPedidoRepository.findOne({
@@ -951,19 +1019,19 @@ export class PedidoService {
 
     // Busca o garçom
     const garcom = await this.funcionarioRepository.findOne({
-      where: { id: dto.garcomId },
+      where: { id: executorId },
     });
 
     if (!garcom) {
       throw new NotFoundException(
-        `Garçom com ID "${dto.garcomId}" não encontrado.`,
+        `Garçom com ID "${executorId}" não encontrado.`,
       );
     }
 
     // Valida se o garçom está em turno ativo
     const turnoAtivo = await this.turnoRepository.findOne({
       where: {
-        funcionarioId: dto.garcomId,
+        funcionarioId: executorId,
         ativo: true,
         checkOut: null as any, // TypeORM IsNull workaround
       },
@@ -989,23 +1057,51 @@ export class PedidoService {
     // ✅ SOLUÇÃO 1: Registra ambiente de preparo do produto como ambiente de retirada
     const ambientePreparo = item.produto?.ambiente;
     if (ambientePreparo) {
-      item.ambienteRetiradaId = ambientePreparo.id;
       item.ambienteRetirada = ambientePreparo;
     }
 
-    // Atualiza o item
+    // Atomic UPDATE — evita race condition: dois garçons retiram o mesmo item simultaneamente
+    const retirarSetValues: Record<string, any> = {
+      status: PedidoStatus.RETIRADO,
+      retiradoEm: agora,
+      retiradoPorGarcomId: executorId,
+      tempoReacaoMinutos,
+    };
+    if (ambientePreparo?.id) {
+      retirarSetValues.ambienteRetiradaId = ambientePreparo.id;
+    }
+
+    const retirarUpdate = await this.itemPedidoRepository.rawRepository
+      .createQueryBuilder()
+      .update(ItemPedido)
+      .set(retirarSetValues)
+      .where(
+        'id = :id AND status = :status AND retirado_por_garcom_id IS NULL',
+        { id: itemPedidoId, status: PedidoStatus.PRONTO },
+      )
+      .execute();
+
+    if (retirarUpdate.affected === 0) {
+      throw new BadRequestException(
+        'Item não está disponível para retirada. ' +
+          'Verifique se outro garçom já o retirou.',
+      );
+    }
+
+    // Sincroniza objeto em memória (já persistido pelo UPDATE atômico acima)
     item.status = PedidoStatus.RETIRADO;
     item.retiradoEm = agora;
-    item.retiradoPorGarcomId = dto.garcomId;
+    item.retiradoPorGarcomId = executorId;
     item.tempoReacaoMinutos = tempoReacaoMinutos;
-
-    await this.itemPedidoRepository.save(item);
+    if (ambientePreparo) {
+      item.ambienteRetiradaId = ambientePreparo.id;
+    }
 
     // ✅ SOLUÇÃO 3: Registra na tabela de histórico de retiradas
     if (ambientePreparo) {
       const retirada = this.retiradaItemRepository.create({
         itemPedidoId: item.id,
-        garcomId: dto.garcomId,
+        garcomId: executorId,
         ambienteId: ambientePreparo.id,
         retiradoEm: agora,
         tempoReacaoMinutos,
@@ -1079,7 +1175,7 @@ export class PedidoService {
           produtoNome: item.produto?.nome,
           ambienteId: ambientePreparo?.id,
           ambienteNome: ambientePreparo?.nome,
-          garcomId: dto.garcomId,
+          garcomId: executorId,
           garcomNome: garcom.nome,
           retiradoEm: agora,
           tempoReacaoMinutos,
@@ -1098,7 +1194,8 @@ export class PedidoService {
    */
   async marcarComoEntregue(
     itemPedidoId: string,
-    dto: MarcarEntregueDto,
+    executorId: string,
+    _dto: MarcarEntregueDto,
   ): Promise<ItemPedido> {
     // Primeiro tenta com filtro de tenant
     let item = await this.itemPedidoRepository.findOne({
@@ -1138,19 +1235,19 @@ export class PedidoService {
 
     // Busca o garçom
     const garcom = await this.funcionarioRepository.findOne({
-      where: { id: dto.garcomId },
+      where: { id: executorId },
     });
 
     if (!garcom) {
       throw new NotFoundException(
-        `Garçom com ID "${dto.garcomId}" não encontrado.`,
+        `Garçom com ID "${executorId}" não encontrado.`,
       );
     }
 
     // ✅ SOLUÇÃO 2: Valida se o garçom está em turno ativo
     const turnoAtivo = await this.turnoRepository.findOne({
       where: {
-        funcionarioId: dto.garcomId,
+        funcionarioId: executorId,
         ativo: true,
         checkOut: null as any, // TypeORM IsNull workaround
       },
@@ -1161,6 +1258,14 @@ export class PedidoService {
         `Garçom ${garcom.nome} não possui turno ativo. ` +
           'Faça check-in antes de entregar pedidos.',
         { cause: 'FORBIDDEN', description: 'Sem turno ativo' },
+      );
+    }
+
+    // Valida posse: apenas o garçom que retirou pode marcar como entregue
+    if (item.retiradoPorGarcomId && item.retiradoPorGarcomId !== executorId) {
+      throw new BadRequestException(
+        'Apenas o garçom que retirou o item pode marcar como entregue.',
+        { cause: 'POSSE_VIOLADA' },
       );
     }
 
@@ -1183,7 +1288,7 @@ export class PedidoService {
     // Atualiza o item
     item.status = PedidoStatus.ENTREGUE;
     item.entregueEm = agora;
-    item.garcomEntregaId = dto.garcomId;
+    item.garcomEntregaId = executorId;
     item.tempoEntregaMinutos = tempoEntregaMinutos; // Tempo total (PRONTO -> ENTREGUE)
     item.tempoEntregaFinalMinutos = tempoEntregaFinalMinutos; // Última milha (RETIRADO -> ENTREGUE)
 

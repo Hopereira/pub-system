@@ -16,9 +16,9 @@ export const mesasSteps: HelpStep[] = [
     id: 'mesas-new',
     route: '/dashboard/admin/mesas',
     selector: 'admin-mesas-new',
-    title: 'Criar mesa e QR Code',
+    title: 'Criar mesa',
     description:
-      'Crie uma nova mesa informando número e ambiente. O sistema gera automaticamente um QR Code para que clientes possam acompanhar a comanda.',
+      'Crie uma nova mesa informando número e ambiente. Cada mesa fica disponível no mapa para abertura de comanda pelo garçom.',
     position: 'bottom',
     priority: 'P0',
     roles: ['ADMIN'],

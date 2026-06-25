@@ -117,4 +117,16 @@ export class ItemPedido extends TenantAwareEntity {
   })
   tempoEntregaFinalMinutos: number;
 
+  // ✅ NOVO: Garçom que marcou DEIXADO_NO_AMBIENTE (cliente não encontrado)
+  @Column({ name: 'deixado_por_garcom_id', type: 'uuid', nullable: true })
+  deixadoPorGarcomId: string;
+
+  @ManyToOne(() => Funcionario, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'deixado_por_garcom_id' })
+  deixadoPorGarcom: Funcionario;
+
+  // ✅ NOVO: Timestamp quando item foi marcado como DEIXADO_NO_AMBIENTE
+  @Column({ name: 'deixado_no_ambiente_em', type: 'timestamp', nullable: true })
+  deixadoNoAmbienteEm: Date;
+
 }

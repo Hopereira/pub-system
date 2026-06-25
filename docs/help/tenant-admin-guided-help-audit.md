@@ -13,7 +13,7 @@
 | Empresa | `/dashboard/admin/empresa` | Salvar | Formulário completo | — | Dados do estabelecimento, CNPJ, slug | P0 |
 | Funcionários | `/dashboard/admin/funcionarios` | Novo Funcionário | Tabela de funcionários | Editar, Inativar, Redefinir senha | Cadastro, cargos, permissões | P0 |
 | Cardápio | `/dashboard/admin/cardapio` | Novo Produto | Tabela de produtos | Editar, Desativar, Upload foto | Produtos, categorias, preços | P0 |
-| Mesas | `/dashboard/admin/mesas` | Nova Mesa | Tabela de mesas, Gerar QR Code | Editar, Excluir | Mesas, ambientes, QR code | P0 |
+| Mesas | `/dashboard/admin/mesas` | Nova Mesa | Tabela de mesas, QR Code de comanda | Editar, Excluir | Mesas, ambientes, QR code de comanda | P0 |
 | Ambientes | `/dashboard/admin/ambientes` | Novo Ambiente | Tabela de ambientes | Editar, Excluir | PREPARO vs ATENDIMENTO | P1 |
 | Pontos de Entrega | `/dashboard/admin/pontos-entrega` | Novo Ponto | Tabela de pontos | Editar, Excluir | Balcão, retirada | P1 |
 | Agenda de Eventos | `/dashboard/admin/agenda-eventos` | Novo Evento | Tabela de eventos, QR Code | Editar, Publicar, Excluir | Criação, página pública | P1 |

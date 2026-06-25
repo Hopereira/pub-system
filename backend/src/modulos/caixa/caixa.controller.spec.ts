@@ -1,9 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { Reflector } from '@nestjs/core';
 import { CaixaController } from './caixa.controller';
 import { CaixaService } from './caixa.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
+import { Cargo } from '../funcionario/enums/cargo.enum';
+import { ROLES_KEY } from '../../auth/decorators/roles.decorator';
 
 const mockRelatorioVazio = {
   periodo: { inicio: '2026-06-12T00:00:00.000Z', fim: '2026-06-12T23:59:59.000Z', timezone: 'America/Sao_Paulo' },
@@ -176,6 +179,73 @@ describe('CaixaController', () => {
 
       expect(mockCaixaService.auditoriaVendasDashboard).toHaveBeenCalledTimes(1);
       expect(mockCaixaService.getResumoCaixa).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── Roles: GET /caixa/aberto ────────────────────────────────────────────────
+  describe('GET /caixa/aberto — @Roles (D6 corrigido)', () => {
+    let rolesGuard: RolesGuard;
+    let reflector: Reflector;
+
+    const makeContext = (cargo: Cargo) => ({
+      getHandler: () => CaixaController.prototype.getCaixaAberto,
+      getClass: () => CaixaController,
+      switchToHttp: () => ({ getRequest: () => ({ user: { id: 'u1', cargo } }) }),
+      getType: () => 'http',
+      getArgs: () => [],
+      getArgByIndex: () => undefined,
+      switchToRpc: () => ({}),
+      switchToWs: () => ({}),
+    });
+
+    beforeEach(async () => {
+      const module = await Test.createTestingModule({
+        controllers: [CaixaController],
+        providers: [
+          { provide: CaixaService, useValue: mockCaixaService },
+          RolesGuard,
+          Reflector,
+        ],
+      })
+        .overrideGuard(JwtAuthGuard).useValue({ canActivate: () => true })
+        .overrideGuard(EmployeeSessionGuard).useValue({ canActivate: () => true })
+        .compile();
+
+      rolesGuard = module.get<RolesGuard>(RolesGuard);
+      reflector = module.get<Reflector>(Reflector);
+    });
+
+    it('deve incluir GERENTE nas roles de getCaixaAberto', () => {
+      const roles = reflector.get<Cargo[]>(ROLES_KEY, CaixaController.prototype.getCaixaAberto);
+      expect(roles).toContain(Cargo.GERENTE);
+    });
+
+    it('ADMIN → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.ADMIN) as any)).toBe(true);
+    });
+
+    it('GERENTE → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.GERENTE) as any)).toBe(true);
+    });
+
+    it('SUPER_ADMIN → canActivate true (bypass)', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.SUPER_ADMIN) as any)).toBe(true);
+    });
+
+    it('CAIXA → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.CAIXA) as any)).toBe(true);
+    });
+
+    it('GARCOM → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.GARCOM) as any)).toBe(true);
+    });
+
+    it('COZINHEIRO → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.COZINHEIRO) as any)).toBe(true);
+    });
+
+    it('BARTENDER → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.BARTENDER) as any)).toBe(true);
     });
   });
 });
