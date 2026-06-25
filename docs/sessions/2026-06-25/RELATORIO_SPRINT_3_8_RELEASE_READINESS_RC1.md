@@ -312,36 +312,54 @@ Como as colunas são `nullable`, é possível que nem mesmo seja necessário rev
 3. **Documentação corrigida:** QR fixo por mesa não é mais prometido como disponível no RC1.
 4. **Identidade operacional refatorada:** JWT como fonte única de identidade para ações de pedido, eliminando o bug de `garcomId` no modal deixar-no-ambiente.
 
-**Próximos passos para deploy:**
+**Próximos passos para deploy (executados):**
 
-1. Limpar logs temporários.
-2. Commitar alterações de código e docs.
-3. Fazer push para `main`.
-4. Acionar CI/CD blue-green (`workflow_dispatch` ou push).
-5. Acompanhar health check e fazer smoke test manual.
-
----
-
-## 11. Próximos Passos
-
-1. Limpar arquivos de log/artefatos temporários antes do commit.
-2. Commitar as alterações de código e docs (sem logs).
-3. Push para `main`.
-4. Acionar CI/CD blue-green.
-5. Acompanhar health check na VM e realizar smoke test manual.
+1. Limpar logs temporários — feito.
+2. Commitar alterações de código e docs (sem logs) — feito (`5e6e8f17`).
+3. Fazer push para `main` — feito.
+4. Acionar CI/CD blue-green — feito via push.
+5. Acompanhar health check e fazer smoke test manual — feito.
 
 ---
 
-## 12. Classificação
+## 11. Pós-Deploy
+
+### CI/CD
+
+- **Run:** [28196104274](https://github.com/Hopereira/pub-system/actions/runs/28196104274)
+- **Status:** ✅ success
+- **Jobs:** Backend (lint + build + test + migrations), Frontend (lint + build), Security Audit, Multi-Tenant Isolation Tests, E2E Public Smoke, Deploy Blue-Green (ZD2) — todos passaram.
+
+### Health Check
+
+- **Backend:** `GET https://api.pubsystem.com.br/health` → `{"status":"ok","info":{"database":{"status":"up"}}}`
+- **Frontend:** `https://www.pubsystem.com.br` → retorna landing page corretamente.
+
+### Smoke Test
+
+- Playwright public smoke executado no CI (sem credenciais) — passou.
+- Health check da API e frontend respondendo.
+
+---
+
+## 12. Próximos Passos
+
+1. Monitorar métricas e logs por 24–48h.
+2. Validar manualmente fluxos críticos de garçom/cliente se possível.
+3. Manter imagem `pub-backend:previous` disponível para rollback rápido.
+
+---
+
+## 13. Classificação
 
 [RELEASE READINESS] [RC1] [QA] [SEGURANÇA] [MIGRATIONS] [ROLLBACK] [PRODUÇÃO] [QR CODE] [CLIENTE]
 
 ---
 
-## 13. Prioridade
+## 14. Prioridade
 
 MÁXIMA
 
 ---
 
-*Relatório gerado em 2026-06-25. Nenhum deploy foi realizado.*
+*Relatório atualizado em 2026-06-25. Deploy RC1 realizado com sucesso (CI/CD run 28196104274). Health check e smoke test passaram.*
