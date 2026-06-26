@@ -1,3 +1,322 @@
+# Sprint 1.3 — Auditoria de Uso Real do GERENTE
+
+## Objetivo
+
+Determinar se existe uso real das permissões administrativas atualmente concedidas ao cargo GERENTE.
+
+IMPORTANTE:
+
+Esta sprint NÃO deve alterar código.
+
+Esta sprint NÃO deve alterar permissões.
+
+Esta sprint NÃO deve criar migration.
+
+Esta sprint NÃO deve criar PR.
+
+Somente auditoria.
+
+---
+
+# Contexto
+
+Auditoria anterior identificou divergência:
+
+Documentação desejada:
+
+GERENTE = Supervisor Operacional
+
+GERENTE NÃO deveria:
+
+* criar produto
+* editar produto
+* criar mesa
+* editar mesa
+
+Porém o backend atualmente permite alguns desses fluxos.
+
+Antes de remover qualquer permissão precisamos descobrir:
+
+Existe uso real em produção?
+
+---
+
+# Regra de Ouro
+
+Ler antes:
+
+* RELATORIO_SPRINT1_PERSONAS_E_PERMISSOES.md
+* RELATORIO_SPRINT_1_1_SUPER_ADMIN_UPDATE.md
+* RELATORIO_SPRINT_1_2_FRONTEND_ROUTE_GUARDS.md
+* docs/current/PERMISSOES.md
+* docs/current/ARQUITETURA.md
+
+Validar tudo contra o código atual.
+
+---
+
+# FASE 1 — Mapear Permissões Reais do GERENTE
+
+Localizar:
+
+Controllers
+Services
+Guards
+Roles
+
+Produzir tabela:
+
+| Módulo | GERENTE pode acessar? | Operação |
+| ------ | --------------------- | -------- |
+
+Mapear pelo menos:
+
+* Produtos
+* Categorias
+* Mesas
+* Ambientes
+* Funcionários
+* Caixa
+* Relatórios
+* Dashboard
+* Suporte
+* Eventos
+* Configurações
+
+---
+
+# FASE 2 — Mapear Fluxos de Escrita
+
+Responder:
+
+GERENTE consegue:
+
+* criar produto?
+* editar produto?
+* excluir produto?
+
+---
+
+GERENTE consegue:
+
+* criar mesa?
+* editar mesa?
+* excluir mesa?
+
+---
+
+GERENTE consegue:
+
+* criar funcionário?
+* editar funcionário?
+* alterar cargo?
+
+---
+
+GERENTE consegue:
+
+* alterar configuração do tenant?
+
+---
+
+Produzir tabela.
+
+---
+
+# FASE 3 — Auditoria de Uso Real
+
+SEM alterar produção.
+
+Usar apenas leitura.
+
+Verificar se existem:
+
+Audit Logs
+Histórico
+Eventos
+
+que permitam identificar ações executadas por GERENTE.
+
+Responder:
+
+Últimos 30 dias:
+
+Quantos produtos foram:
+
+* criados por GERENTE
+* editados por GERENTE
+* removidos por GERENTE
+
+---
+
+Quantas mesas foram:
+
+* criadas por GERENTE
+* editadas por GERENTE
+* removidas por GERENTE
+
+---
+
+Quantos funcionários foram:
+
+* criados por GERENTE
+* editados por GERENTE
+
+---
+
+# FASE 4 — Classificação de Uso
+
+Classificar cada permissão.
+
+## Não Utilizada
+
+Nenhum uso encontrado.
+
+---
+
+## Uso Baixo
+
+Uso raro.
+
+---
+
+## Uso Moderado
+
+Uso recorrente.
+
+---
+
+## Uso Crítico
+
+Uso frequente por múltiplos tenants.
+
+---
+
+Produzir tabela.
+
+---
+
+# FASE 5 — Impacto de Remoção
+
+Para cada permissão:
+
+Responder:
+
+Se remover hoje:
+
+* quais telas param de funcionar?
+* quais APIs deixam de responder?
+* quais E2Es quebram?
+* quais tenants podem ser impactados?
+
+---
+
+Classificar:
+
+Baixo
+Médio
+Alto
+
+---
+
+# FASE 6 — Código Morto e Legado
+
+Identificar:
+
+* menus ocultos
+* guards redundantes
+* permissões não utilizadas
+* endpoints nunca usados por GERENTE
+
+Mas NÃO remover.
+
+Somente documentar.
+
+---
+
+# FASE 7 — Recomendação
+
+Para cada capacidade:
+
+Exemplo:
+
+produto.create
+
+Resultado:
+
+* manter
+* remover
+* revisar
+
+Justificar com dados.
+
+---
+
+# Relatório Obrigatório
+
+Criar:
+
+docs/sessions/YYYY-MM-DD/RELATORIO_SPRINT_1_3_AUDITORIA_GERENTE.md
+
+Conteúdo:
+
+## Estado Atual
+
+Permissões reais.
+
+## Uso Real
+
+Dados encontrados.
+
+## Impacto
+
+O que quebra se remover.
+
+## Código Legado
+
+Encontrado.
+
+## Recomendação
+
+Permissão por permissão.
+
+## Conclusão
+
+Responder explicitamente:
+
+É seguro remover permissões administrativas do GERENTE?
+
+SIM
+ou
+NÃO
+
+Justificar tecnicamente.
+
+---
+
+# Critério de Aceitação
+
+* [ ] Nenhum código alterado
+* [ ] Nenhuma migration criada
+* [ ] Nenhuma tabela alterada
+* [ ] Nenhum deploy realizado
+* [ ] Permissões reais mapeadas
+* [ ] Uso real auditado
+* [ ] Impacto analisado
+* [ ] Código legado identificado
+* [ ] Relatório criado
+
+## Importante
+
+Se não existir fonte confiável para provar uso real do GERENTE:
+
+NÃO inventar.
+
+Documentar a limitação.
+
+Propor instrumentação futura.
+
+A auditoria deve ser baseada apenas em evidências encontradas.
 # Relatório Sprint 1.2 — Blindagem de Rotas Administrativas no Frontend
 
 **Data:** 2026-06-19  
