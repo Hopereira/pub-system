@@ -327,7 +327,7 @@ describe('Pedido (e2e)', () => {
   describe('Fluxo Completo de Pedido', () => {
     let novoItemId: string;
 
-    it('deve completar fluxo: FEITO → EM_PREPARO → PRONTO → ENTREGUE', async () => {
+    it('deve respeitar máquina de estados: FEITO → EM_PREPARO → PRONTO, e rejeitar PRONTO → ENTREGUE', async () => {
       if (!comandaId || !produtoId) {
         console.log('Skipping: Comanda ou Produto não disponível');
         return;
@@ -372,15 +372,13 @@ describe('Pedido (e2e)', () => {
       expect(prontoResponse.body.status).toBe('PRONTO');
       expect(prontoResponse.body.prontoEm).toBeDefined();
 
-      // 4. Marcar como entregue
+      // 4. PRONTO → ENTREGUE direto é rejeitado pela máquina de estados
       const entregueResponse = await request(app.getHttpServer())
         .patch(`/pedidos/item/${novoItemId}/status`)
         .set('Authorization', `Bearer ${authToken}`)
         .send({ status: 'ENTREGUE' });
 
-      expect(entregueResponse.status).toBe(200);
-      expect(entregueResponse.body.status).toBe('ENTREGUE');
-      expect(entregueResponse.body.entregueEm).toBeDefined();
+      expect(entregueResponse.status).toBe(400);
     });
   });
 

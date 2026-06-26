@@ -169,6 +169,12 @@ describe('Validação de Posse na Entrega (e2e)', () => {
       .patch(`/pedidos/item/${itemId}/status`)
       .set('Authorization', `Bearer ${adminToken}`)
       .set('x-tenant-id', testTenantId)
+      .send({ status: PedidoStatus.EM_PREPARO });
+
+    await request(app.getHttpServer())
+      .patch(`/pedidos/item/${itemId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-tenant-id', testTenantId)
       .send({ status: PedidoStatus.PRONTO });
 
     return itemId;

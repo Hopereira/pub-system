@@ -174,13 +174,20 @@ describe('Fluxo DEIXADO_NO_AMBIENTE (e2e)', () => {
       itemPedidoId = res.body.itens[0].id;
     });
 
-    it('avança item para PRONTO via ADMIN (simula cozinha)', async () => {
-      const res = await request(app.getHttpServer())
+    it('avança item para PRONTO via ADMIN (simula cozinha: FEITO → EM_PREPARO → PRONTO)', async () => {
+      let res = await request(app.getHttpServer())
+        .patch(`/pedidos/item/${itemPedidoId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('x-tenant-id', testTenantId)
+        .send({ status: PedidoStatus.EM_PREPARO });
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe(PedidoStatus.EM_PREPARO);
+
+      res = await request(app.getHttpServer())
         .patch(`/pedidos/item/${itemPedidoId}/status`)
         .set('Authorization', `Bearer ${adminToken}`)
         .set('x-tenant-id', testTenantId)
         .send({ status: PedidoStatus.PRONTO });
-
       expect(res.status).toBe(200);
       expect(res.body.status).toBe(PedidoStatus.PRONTO);
     });
@@ -269,6 +276,12 @@ describe('Fluxo DEIXADO_NO_AMBIENTE (e2e)', () => {
 
       expect(res.status).toBe(201);
       outroItemId = res.body.itens[0].id;
+
+      await request(app.getHttpServer())
+        .patch(`/pedidos/item/${outroItemId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('x-tenant-id', testTenantId)
+        .send({ status: PedidoStatus.EM_PREPARO });
 
       await request(app.getHttpServer())
         .patch(`/pedidos/item/${outroItemId}/status`)
