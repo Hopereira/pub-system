@@ -357,6 +357,13 @@ A flag existe no banco mas `retirarItem` sempre usa `produto.ambiente` como ambi
 - Ajustados para respeitar a nova máquina de estados: `FEITO → EM_PREPARO → PRONTO` em vez de transição direta `FEITO → PRONTO`.
 - Teste de fluxo completo em `pedido.e2e-spec.ts` atualizado para validar que `PRONTO → ENTREGUE` direto é rejeitado (400) e que o caminho esperado é `FEITO → EM_PREPARO → PRONTO`.
 
+### 8.4 Banco de dados
+
+**Arquivo:** `backend/src/database/migrations/1751600000000-AddItemPedidoEntregaIndexes.ts`
+
+- Adicionadas colunas ausentes em produção (`synchronize=false`) antes da criação dos índices: `entregue_por_id`, `entregue_em`, `tempo_total_minutos` em `pedidos`; e `ambiente_retirada_id`, `quase_pronto_em`, `retirado_em`, `retirado_por_garcom_id`, `garcom_entrega_id`, `tempoentregaminutos`, `tempo_reacao_minutos`, `tempo_entrega_final_minutos`, `deixado_por_garcom_id`, `deixado_no_ambiente_em`, `entregue_em` em `itens_pedido`.
+- Instruções `IF NOT EXISTS` mantêm a migration idempotente para bancos já sincronizados.
+
 ## 9. Validação
 
 - ✅ Backend build: `npm run build` — exit 0
