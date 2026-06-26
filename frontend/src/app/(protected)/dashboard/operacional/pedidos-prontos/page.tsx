@@ -185,15 +185,23 @@ const PedidosProntosPage = () => {
         await retirarItem(itemId);
       } catch (retirarError: any) {
         const mensagem = retirarError.response?.data?.message || '';
-        // Se já foi retirado, segue para entrega
-        if (mensagem.includes('Status atual: RETIRADO')) {
+        const cause = retirarError.response?.data?.cause || '';
+        const lower = mensagem.toLowerCase();
+        const porOutroGarcom = lower.includes('por outro garçom') || cause === 'POSSE_VIOLADA';
+        const jaRetirado = lower.includes('já retirado') || mensagem.includes('Status atual: RETIRADO');
+
+        if (jaRetirado && !porOutroGarcom) {
+          // Item já retirado pelo mesmo garçom: segue para entrega
           logger.log('⏭️ Item já retirado, seguindo para entrega', {
             module: 'PedidosProntosPage',
             data: { itemId }
           });
+        } else if (porOutroGarcom) {
+          toast.error('⚠️ Item retirado por outro garçom. Apenas quem retirou pode marcar como entregue.');
+          return;
         } else if (
-          mensagem.toLowerCase().includes('turno') ||
-          mensagem.toLowerCase().includes('check-in')
+          lower.includes('turno') ||
+          lower.includes('check-in')
         ) {
           toast.error('⏰ Faça check-in antes de retirar pedidos. Acesse a Área do Garçom para iniciar seu turno.');
           return;

@@ -35,6 +35,42 @@ export function calcularMinutosDiff(
   return diff >= 0 ? diff : null;
 }
 
+export function formatarHorario(ts?: string | Date | null): string | null {
+  if (!ts) return null;
+  return new Date(ts).toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function getProntoEmLabel(item: ItemPedido): string | null {
+  return formatarHorario(item.prontoEm);
+}
+
+export function getRetiradoEmLabel(item: ItemPedido): string | null {
+  return formatarHorario(item.retiradoEm);
+}
+
+export function getRetiradoPorGarcomLabel(item: ItemPedido): string {
+  return item.retiradoPorGarcom?.nome ?? 'Não registrado';
+}
+
+export function getEntregueEmLabel(item: ItemPedido): string | null {
+  return formatarHorario(item.entregueEm);
+}
+
+export function getGarcomEntregaItemLabel(item: ItemPedido): string {
+  return item.garcomEntrega?.nome ?? 'Não registrado';
+}
+
+export function getTempoReacaoItemLabel(item: ItemPedido): string {
+  return formatarMinutosLabel(item.tempoReacaoMinutos);
+}
+
+export function getTempoEntregaItemLabel(item: ItemPedido): string {
+  return formatarMinutosLabel(item.tempoEntregaMinutos);
+}
+
 // ─── garcom que entregou ─────────────────────────────────────────────────────
 
 /**
@@ -193,13 +229,12 @@ export function temItensProntos(pedido: Pedido): boolean {
 }
 
 export function temItensEntregues(pedido: Pedido): boolean {
-  return (
-    pedido.itens?.every(
-      (i: ItemPedido) =>
-        i.status === PedidoStatus.ENTREGUE ||
-        i.status === PedidoStatus.CANCELADO ||
-        i.status === PedidoStatus.DEIXADO_NO_AMBIENTE,
-    ) ?? false
+  if (!pedido.itens?.length) return false;
+  return pedido.itens.every(
+    (i: ItemPedido) =>
+      i.status === PedidoStatus.ENTREGUE ||
+      i.status === PedidoStatus.CANCELADO ||
+      i.status === PedidoStatus.DEIXADO_NO_AMBIENTE,
   );
 }
 

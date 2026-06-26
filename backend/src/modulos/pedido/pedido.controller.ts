@@ -317,7 +317,7 @@ export class PedidoController {
     return this.pedidoService.deixarNoAmbiente(id, currentUser.id, dto);
   }
 
-  // ✅ NOVO: Marcar item como entregue
+  // ✅ NOVO: Marca item como entregue
   @Patch('item/:id/marcar-entregue')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Cargo.ADMIN, Cargo.GARCOM)
@@ -347,5 +347,61 @@ export class PedidoController {
     @CurrentUser() currentUser: { id: string; cargo: string; tenantId?: string },
   ) {
     return this.pedidoService.marcarComoEntregue(id, currentUser.id, dto);
+  }
+
+  // ✅ NOVO: Lista itens deixados no ambiente aguardando retirada pelo cliente
+  @Get('itens/deixados-no-ambiente')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.GARCOM)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Lista itens deixados no ambiente aguardando retirada pelo cliente',
+    description:
+      'Retorna todos os itens com status DEIXADO_NO_AMBIENTE com dados completos de cliente, local, produto, ambiente e garçom.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Lista de itens deixados no ambiente retornada.',
+  })
+  @ApiResponse({ status: 401, description: 'Não autenticado.' })
+  @ApiResponse({ status: 403, description: 'Sem permissão.' })
+  listarItensDeixadosNoAmbiente() {
+    return this.pedidoService.listarItensDeixadosNoAmbiente();
+  }
+
+  // ✅ NOVO: Marca item deixado no ambiente como entregue pelo cliente
+  @Patch('item/:id/cliente-retirou')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Cargo.ADMIN, Cargo.GARCOM)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Marca item deixado no ambiente como entregue pelo cliente',
+    description:
+      'Quando o cliente retira no ambiente um item anteriormente deixado, registra a entrega final e emite WebSocket.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Item marcado como entregue pelo cliente.',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'UUID inválido ou item não está DEIXADO_NO_AMBIENTE.',
+  })
+  @ApiResponse({ status: 401, description: 'Não autenticado.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Sem permissão (apenas ADMIN e GARCOM).',
+  })
+  @ApiResponse({ status: 404, description: 'Item ou garçom não encontrado.' })
+  marcarComoRetiradoPeloCliente(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MarcarEntregueDto,
+    @CurrentUser() currentUser: { id: string; cargo: string; tenantId?: string },
+  ) {
+    return this.pedidoService.marcarComoRetiradoPeloCliente(
+      id,
+      currentUser.id,
+      dto,
+    );
   }
 }

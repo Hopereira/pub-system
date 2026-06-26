@@ -18,6 +18,13 @@ import { TenantAwareEntity } from '../../../common/tenant/entities/tenant-aware.
 
 @Entity('itens_pedido')
 @Check('chk_quantidade_positiva', '"quantidade" > 0')
+@Index('idx_item_retirado_por_garcom', ['retiradoPorGarcomId'])
+@Index('idx_item_garcom_entrega', ['garcomEntregaId'])
+@Index('idx_item_deixado_por_garcom', ['deixadoPorGarcomId'])
+@Index('idx_item_ambiente_retirada', ['ambienteRetiradaId'])
+@Index('idx_item_retirado_em', ['retiradoEm'])
+@Index('idx_item_entregue_em', ['entregueEm'])
+@Index('idx_item_status_entregue_em', ['status', 'entregueEm'])
 export class ItemPedido extends TenantAwareEntity {
   @Column({ type: 'uuid', name: 'tenant_id', nullable: false })
   declare tenantId: string;

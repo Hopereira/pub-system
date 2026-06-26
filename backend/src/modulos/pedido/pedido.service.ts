@@ -620,6 +620,123 @@ export class PedidoService {
     return pedido;
   }
 
+  /**
+   * Valida transição de status de um item de pedido.
+   * Retornos, entregas e "deixado no ambiente" só podem ocorrer pelos métodos dedicados.
+   */
+  private validarTransicaoStatus(
+    statusAtual: PedidoStatus,
+    statusNovo: PedidoStatus,
+  ): void {
+    // Estados finais não permitem alteração
+    const statusFinais = [
+      PedidoStatus.ENTREGUE,
+      PedidoStatus.DEIXADO_NO_AMBIENTE,
+      PedidoStatus.CANCELADO,
+    ];
+    if (statusFinais.includes(statusAtual)) {
+      throw new BadRequestException(
+        `Item em status ${statusAtual} não pode ser alterado.`,
+      );
+    }
+
+    // Retirada, entrega e deixado no ambiente só são permitidos pelos métodos específicos
+    if (
+      statusNovo === PedidoStatus.RETIRADO ||
+      statusNovo === PedidoStatus.ENTREGUE ||
+      statusNovo === PedidoStatus.DEIXADO_NO_AMBIENTE
+    ) {
+      throw new BadRequestException(
+        `Transição para ${statusNovo} não é permitida via atualização de status. Use o endpoint específico.`,
+      );
+    }
+
+    const transicoesValidas: Record<PedidoStatus, PedidoStatus[]> = {
+      [PedidoStatus.FEITO]: [
+        PedidoStatus.EM_PREPARO,
+        PedidoStatus.CANCELADO,
+      ],
+      [PedidoStatus.EM_PREPARO]: [
+        PedidoStatus.QUASE_PRONTO,
+        PedidoStatus.PRONTO,
+        PedidoStatus.CANCELADO,
+        PedidoStatus.FEITO,
+      ],
+      [PedidoStatus.QUASE_PRONTO]: [
+        PedidoStatus.PRONTO,
+        PedidoStatus.EM_PREPARO,
+        PedidoStatus.CANCELADO,
+      ],
+      [PedidoStatus.PRONTO]: [
+        PedidoStatus.EM_PREPARO,
+        PedidoStatus.CANCELADO,
+      ],
+      [PedidoStatus.RETIRADO]: [],
+      [PedidoStatus.ENTREGUE]: [],
+      [PedidoStatus.DEIXADO_NO_AMBIENTE]: [],
+      [PedidoStatus.CANCELADO]: [],
+    };
+
+    if (!transicoesValidas[statusAtual]?.includes(statusNovo)) {
+      throw new BadRequestException(
+        `Transição de status inválida: ${statusAtual} → ${statusNovo}.`,
+      );
+    }
+  }
+
+  /**
+   * Calcula o status agregado do pedido com base nos status dos itens.
+   * Prioridade: RETIRADO > PRONTO > QUASE_PRONTO > EM_PREPARO > FEITO.
+   * Estados finais (ENTREGUE/CANCELADO/DEIXADO_NO_AMBIENTE) só dominam se todos os itens estiverem neles.
+   */
+  private calcularStatusPedido(itens: ItemPedido[]): PedidoStatus {
+    if (!itens?.length) {
+      return PedidoStatus.FEITO;
+    }
+
+    const todos = (status: PedidoStatus) =>
+      itens.every((item) => item.status === status);
+
+    if (todos(PedidoStatus.CANCELADO)) {
+      return PedidoStatus.CANCELADO;
+    }
+
+    if (todos(PedidoStatus.DEIXADO_NO_AMBIENTE)) {
+      return PedidoStatus.DEIXADO_NO_AMBIENTE;
+    }
+
+    if (todos(PedidoStatus.ENTREGUE)) {
+      return PedidoStatus.ENTREGUE;
+    }
+
+    const todosFinalizados = itens.every((item) =>
+      [
+        PedidoStatus.ENTREGUE,
+        PedidoStatus.CANCELADO,
+        PedidoStatus.DEIXADO_NO_AMBIENTE,
+      ].includes(item.status),
+    );
+    if (todosFinalizados) {
+      return PedidoStatus.ENTREGUE;
+    }
+
+    const prioridade = [
+      PedidoStatus.RETIRADO,
+      PedidoStatus.PRONTO,
+      PedidoStatus.QUASE_PRONTO,
+      PedidoStatus.EM_PREPARO,
+      PedidoStatus.FEITO,
+    ];
+
+    for (const status of prioridade) {
+      if (itens.some((item) => item.status === status)) {
+        return status;
+      }
+    }
+
+    return PedidoStatus.FEITO;
+  }
+
   async updateItemStatus(
     itemPedidoId: string,
     updateDto: UpdateItemPedidoStatusDto,
@@ -671,6 +788,10 @@ export class PedidoService {
     }
 
     const statusAnterior = itemPedido.status;
+
+    // Valida máquina de estados antes de alterar
+    this.validarTransicaoStatus(statusAnterior, updateDto.status);
+
     itemPedido.status = updateDto.status;
 
     // Registra timestamps para cálculo de tempo de preparo
@@ -728,6 +849,20 @@ export class PedidoService {
     await this.cacheInvalidationService.invalidatePedidos();
 
     const pedidoPaiCompleto = await this.findOne(itemAtualizado.pedido.id);
+
+    // Atualiza status agregado do pedido
+    if (pedidoPaiCompleto.itens) {
+      const statusAnteriorPedido = pedidoPaiCompleto.status;
+      const novoStatus = this.calcularStatusPedido(pedidoPaiCompleto.itens);
+      if (novoStatus !== statusAnteriorPedido) {
+        pedidoPaiCompleto.status = novoStatus;
+        await this.pedidoRepository.save(pedidoPaiCompleto);
+        this.logger.log(
+          `📊 Status do pedido ${pedidoPaiCompleto.id} atualizado: ${statusAnteriorPedido} → ${novoStatus}`,
+        );
+      }
+    }
+
     this.pedidosGateway.emitStatusAtualizado(pedidoPaiCompleto);
 
     return itemAtualizado;
@@ -785,8 +920,19 @@ export class PedidoService {
 
     // Formata resposta com informações de localização
     return pedidos.map((pedido) => {
+      const itensProntos = pedido.itens.filter(
+        (item) => item.status === PedidoStatus.PRONTO,
+      );
+
+      // Tempo de espera é calculado a partir do momento que o primeiro item pronto ficou pronto
+      const prontoTimes = itensProntos
+        .filter((item) => item.prontoEm)
+        .map((item) => new Date(item.prontoEm!).getTime());
+      const baseTempo = prontoTimes.length
+        ? Math.min(...prontoTimes)
+        : new Date(pedido.data).getTime();
       const tempoEspera = Math.floor(
-        (Date.now() - new Date(pedido.data).getTime()) / 60000,
+        (Date.now() - baseTempo) / 60000,
       );
 
       return {
@@ -810,9 +956,7 @@ export class PedidoService {
                   pedido.comanda.pontoEntrega?.ambientePreparo?.nome,
               },
             },
-        itens: pedido.itens.filter(
-          (item) => item.status === PedidoStatus.PRONTO,
-        ),
+        itens: itensProntos,
         tempoEspera: `${tempoEspera} min`,
         data: pedido.data,
       };
@@ -969,7 +1113,114 @@ export class PedidoService {
       }
     }
 
+    // Atualiza status agregado do pedido
+    const pedidoAtualizado = await this.pedidoRepository.findOne({
+      where: { id: item.pedido.id },
+      relations: ['itens'],
+    });
+    if (pedidoAtualizado?.itens?.length) {
+      const statusAnteriorPedido = pedidoAtualizado.status;
+      const novoStatus = this.calcularStatusPedido(pedidoAtualizado.itens);
+      if (novoStatus !== statusAnteriorPedido) {
+        pedidoAtualizado.status = novoStatus;
+        await this.pedidoRepository.save(pedidoAtualizado);
+        this.logger.log(
+          `📊 Status do pedido ${pedidoAtualizado.id} atualizado: ${statusAnteriorPedido} → ${novoStatus}`,
+        );
+      }
+    }
+
     return item;
+  }
+
+  /**
+   * Lista todos os itens DEIXADO_NO_AMBIENTE aguardando retirada pelo cliente.
+   * Inclui dados completos de cliente, mesa/ponto de entrega, comanda, pedido,
+   * produto, ambiente de retirada, garçom que deixou e motivo.
+   */
+  async listarItensDeixadosNoAmbiente(): Promise<any[]> {
+    this.logger.log('📋 Listando itens deixados no ambiente');
+
+    const itens = await this.itemPedidoRepository.find({
+      where: { status: PedidoStatus.DEIXADO_NO_AMBIENTE },
+      relations: [
+        'pedido',
+        'pedido.comanda',
+        'pedido.comanda.mesa',
+        'pedido.comanda.mesa.ambiente',
+        'pedido.comanda.pontoEntrega',
+        'pedido.comanda.pontoEntrega.mesaProxima',
+        'pedido.comanda.cliente',
+        'produto',
+        'produto.ambiente',
+        'ambienteRetirada',
+        'deixadoPorGarcom',
+      ],
+      order: { deixadoNoAmbienteEm: 'DESC' },
+    });
+
+    return itens.map((item) => ({
+      itemId: item.id,
+      tenantId: item.tenantId,
+      status: item.status,
+      quantidade: item.quantidade,
+      observacao: item.observacao,
+      motivo: item.motivoCancelamento,
+      deixadoEm: item.deixadoNoAmbienteEm,
+      deixadoPorGarcom: item.deixadoPorGarcom
+        ? {
+            id: item.deixadoPorGarcom.id,
+            nome: item.deixadoPorGarcom.nome,
+          }
+        : null,
+      ambienteRetirada: item.ambienteRetirada
+        ? {
+            id: item.ambienteRetirada.id,
+            nome: item.ambienteRetirada.nome,
+          }
+        : null,
+      produto: item.produto
+        ? {
+            id: item.produto.id,
+            nome: item.produto.nome,
+            ambiente: item.produto.ambiente?.nome,
+          }
+        : null,
+      pedido: item.pedido
+        ? {
+            id: item.pedido.id,
+            data: item.pedido.data,
+            status: item.pedido.status,
+          }
+        : null,
+      comanda: item.pedido?.comanda
+        ? {
+            id: item.pedido.comanda.id,
+            cliente: item.pedido.comanda.cliente
+              ? {
+                  id: item.pedido.comanda.cliente.id,
+                  nome: item.pedido.comanda.cliente.nome,
+                }
+              : null,
+            mesa: item.pedido.comanda.mesa
+              ? {
+                  id: item.pedido.comanda.mesa.id,
+                  numero: item.pedido.comanda.mesa.numero,
+                  ambiente: item.pedido.comanda.mesa.ambiente?.nome,
+                }
+              : null,
+            pontoEntrega: item.pedido.comanda.pontoEntrega
+              ? {
+                  id: item.pedido.comanda.pontoEntrega.id,
+                  nome: item.pedido.comanda.pontoEntrega.nome,
+                  mesaProxima: item.pedido.comanda.pontoEntrega.mesaProxima
+                    ? item.pedido.comanda.pontoEntrega.mesaProxima.numero
+                    : null,
+                }
+              : null,
+          }
+        : null,
+    }));
   }
 
   /**
@@ -1006,6 +1257,21 @@ export class PedidoService {
     if (!item) {
       throw new NotFoundException(
         `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
+      );
+    }
+
+    // Idempotência: item já retirado pelo mesmo garçom não precisa processar novamente
+    if (item.status === PedidoStatus.RETIRADO) {
+      if (item.retiradoPorGarcomId === executorId) {
+        this.logger.log(
+          `🔄 Item ${itemPedidoId} já retirado pelo mesmo garçom. Retornando sem alterações.`,
+        );
+        return item;
+      }
+      throw new BadRequestException(
+        'Item já foi retirado por outro garçom. ' +
+          'Apenas quem retirou pode marcar como entregue.',
+        { cause: 'POSSE_VIOLADA' },
       );
     }
 
@@ -1070,6 +1336,10 @@ export class PedidoService {
     if (ambientePreparo?.id) {
       retirarSetValues.ambienteRetiradaId = ambientePreparo.id;
     }
+    // Persiste correção de tenantId se necessário (evita órfão de tenant)
+    if (item.tenantId) {
+      retirarSetValues.tenantId = item.tenantId;
+    }
 
     const retirarUpdate = await this.itemPedidoRepository.rawRepository
       .createQueryBuilder()
@@ -1082,9 +1352,34 @@ export class PedidoService {
       .execute();
 
     if (retirarUpdate.affected === 0) {
+      // Recarrega o item para verificar se outro garçom retirou no meio-tempo
+      const itemAtualizado = await this.itemPedidoRepository.rawRepository.findOne({
+        where: { id: itemPedidoId },
+      });
+
+      if (itemAtualizado?.status === PedidoStatus.RETIRADO) {
+        if (itemAtualizado.retiradoPorGarcomId === executorId) {
+          this.logger.log(
+            `🔄 Item ${itemPedidoId} retirado pelo mesmo garçom durante a requisição. Retornando sem alterações.`,
+          );
+          item.status = itemAtualizado.status;
+          item.retiradoEm = itemAtualizado.retiradoEm;
+          item.retiradoPorGarcomId = itemAtualizado.retiradoPorGarcomId;
+          item.tempoReacaoMinutos = itemAtualizado.tempoReacaoMinutos;
+          item.ambienteRetiradaId = itemAtualizado.ambienteRetiradaId;
+          return item;
+        }
+        throw new BadRequestException(
+          'Item já foi retirado por outro garçom. ' +
+            'Apenas quem retirou pode marcar como entregue.',
+          { cause: 'POSSE_VIOLADA' },
+        );
+      }
+
       throw new BadRequestException(
         'Item não está disponível para retirada. ' +
           'Verifique se outro garçom já o retirou.',
+        { cause: 'NAO_DISPONIVEL' },
       );
     }
 
@@ -1163,6 +1458,19 @@ export class PedidoService {
       }
 
       if (pedidoCompleto) {
+        // Atualiza status agregado do pedido
+        if (pedidoCompleto.itens) {
+          const statusAnteriorPedido = pedidoCompleto.status;
+          const novoStatus = this.calcularStatusPedido(pedidoCompleto.itens);
+          if (novoStatus !== statusAnteriorPedido) {
+            pedidoCompleto.status = novoStatus;
+            await this.pedidoRepository.save(pedidoCompleto);
+            this.logger.log(
+              `📊 Status do pedido ${pedidoCompleto.id} atualizado: ${statusAnteriorPedido} → ${novoStatus}`,
+            );
+          }
+        }
+
         this.pedidosGateway.emitStatusAtualizado(pedidoCompleto);
       }
 
@@ -1224,6 +1532,14 @@ export class PedidoService {
       throw new NotFoundException(
         `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
       );
+    }
+
+    // Idempotência: item já entregue — retorna sem alterações
+    if (item.status === PedidoStatus.ENTREGUE) {
+      this.logger.log(
+        `🔄 Item ${itemPedidoId} já entregue. Retornando sem alterações.`,
+      );
+      return item;
     }
 
     // Verifica se o item está RETIRADO (não PRONTO)
@@ -1294,6 +1610,53 @@ export class PedidoService {
 
     await this.itemPedidoRepository.save(item);
 
+    // Atualiza o pedido quando todos os itens estiverem finalizados
+    const pedidoAtualizado = await this.pedidoRepository.findOne({
+      where: { id: item.pedido.id },
+      relations: ['itens'],
+    });
+
+    if (pedidoAtualizado?.itens?.length) {
+      const statusAnteriorPedido = pedidoAtualizado.status;
+      const novoStatus = this.calcularStatusPedido(pedidoAtualizado.itens);
+      const todosFinalizados = novoStatus === PedidoStatus.ENTREGUE;
+
+      if (novoStatus !== statusAnteriorPedido) {
+        if (todosFinalizados) {
+          const prontoTimes = pedidoAtualizado.itens
+            .filter((i) => i.prontoEm)
+            .map((i) => new Date(i.prontoEm!).getTime());
+          const entregueTimes = pedidoAtualizado.itens
+            .filter((i) => i.entregueEm)
+            .map((i) => new Date(i.entregueEm!).getTime());
+          const minPronto = prontoTimes.length ? Math.min(...prontoTimes) : null;
+          const maxEntregue = entregueTimes.length ? Math.max(...entregueTimes) : null;
+          const tempoTotal =
+            minPronto && maxEntregue
+              ? Math.round((maxEntregue - minPronto) / 60000)
+              : null;
+
+          pedidoAtualizado.entreguePorId = executorId;
+          pedidoAtualizado.entregueEm = agora;
+          if (tempoTotal !== null) {
+            pedidoAtualizado.tempoTotalMinutos = tempoTotal;
+          }
+        }
+
+        pedidoAtualizado.status = novoStatus;
+        await this.pedidoRepository.save(pedidoAtualizado);
+
+        this.logger.log(
+          `📊 Status do pedido ${pedidoAtualizado.id} atualizado: ${statusAnteriorPedido} → ${novoStatus}`,
+        );
+        if (todosFinalizados) {
+          this.logger.log(
+            `📦 Pedido ${pedidoAtualizado.id} finalizado | Entregue por: ${garcom.nome}`,
+          );
+        }
+      }
+    }
+
     this.logger.log(
       `✅ Item entregue | Produto: ${item.produto?.nome || 'Item'} | Garçom: ${garcom.nome} | Tempo total: ${tempoEntregaMinutos || 'N/A'} min | Última milha: ${tempoEntregaFinalMinutos || 'N/A'} min`,
     );
@@ -1360,6 +1723,233 @@ export class PedidoService {
         this.pedidosGateway.server
           .to(`comanda_${tenantId}_${comanda.id}`)
           .emit('item_entregue', {
+            itemId: item.id,
+            produtoNome: item.produto?.nome,
+            garcomNome: garcom.nome,
+          });
+      }
+    }
+
+    return item;
+  }
+
+  /**
+   * ✅ NOVO: Marca item deixado no ambiente como entregue pelo cliente.
+   * Quando o cliente retira o item no ambiente, o garçom registra a entrega final.
+   */
+  async marcarComoRetiradoPeloCliente(
+    itemPedidoId: string,
+    executorId: string,
+    _dto: MarcarEntregueDto,
+  ): Promise<ItemPedido> {
+    // Primeiro tenta com filtro de tenant
+    let item = await this.itemPedidoRepository.findOne({
+      where: { id: itemPedidoId },
+      relations: ['pedido', 'pedido.comanda', 'produto', 'deixadoPorGarcom'],
+    });
+
+    // Se não encontrou com filtro de tenant, busca sem filtro
+    if (!item) {
+      item = await this.itemPedidoRepository.rawRepository.findOne({
+        where: { id: itemPedidoId },
+        relations: ['pedido', 'pedido.comanda', 'produto', 'deixadoPorGarcom'],
+      });
+
+      // Corrige tenantId se necessário
+      if (item && !item.tenantId) {
+        const currentTenantId = this.getTenantId();
+        if (currentTenantId) {
+          this.logger.warn(
+            `🔧 Corrigindo tenantId do item ${itemPedidoId}`,
+          );
+          item.tenantId = currentTenantId;
+        }
+      }
+    }
+
+    if (!item) {
+      throw new NotFoundException(
+        `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
+      );
+    }
+
+    // Idempotência: item já entregue — retorna sem alterações
+    if (item.status === PedidoStatus.ENTREGUE) {
+      this.logger.log(
+        `🔄 Item ${itemPedidoId} já entregue. Retornando sem alterações.`,
+      );
+      return item;
+    }
+
+    // Verifica se o item está DEIXADO_NO_AMBIENTE
+    if (item.status !== PedidoStatus.DEIXADO_NO_AMBIENTE) {
+      throw new BadRequestException(
+        'Apenas itens com status DEIXADO_NO_AMBIENTE podem ser marcados como retirados pelo cliente.',
+      );
+    }
+
+    // Busca o garçom
+    const garcom = await this.funcionarioRepository.findOne({
+      where: { id: executorId },
+    });
+
+    if (!garcom) {
+      throw new NotFoundException(
+        `Garçom com ID "${executorId}" não encontrado.`,
+      );
+    }
+
+    // Valida se o garçom está em turno ativo
+    const turnoAtivo = await this.turnoRepository.findOne({
+      where: {
+        funcionarioId: executorId,
+        ativo: true,
+        checkOut: null as any,
+      },
+    });
+
+    if (!turnoAtivo) {
+      throw new BadRequestException(
+        `Garçom ${garcom.nome} não possui turno ativo. ` +
+          'Faça check-in antes de operar.',
+        { cause: 'FORBIDDEN', description: 'Sem turno ativo' },
+      );
+    }
+
+    // Valida posse: apenas o garçom que deixou no ambiente pode registrar retirada pelo cliente
+    if (item.deixadoPorGarcomId && item.deixadoPorGarcomId !== executorId) {
+      throw new BadRequestException(
+        'Apenas o garçom que deixou o item no ambiente pode registrar a retirada pelo cliente.',
+        { cause: 'POSSE_VIOLADA' },
+      );
+    }
+
+    const agora = new Date();
+
+    // Calcula tempo de entrega FINAL (do momento que foi DEIXADO no ambiente até agora)
+    let tempoEntregaFinalMinutos = null;
+    if (item.deixadoNoAmbienteEm) {
+      const diferencaMs =
+        agora.getTime() - new Date(item.deixadoNoAmbienteEm).getTime();
+      tempoEntregaFinalMinutos = Math.round(diferencaMs / 60000);
+    }
+
+    // Calcula tempo TOTAL de entrega (do momento que ficou PRONTO até agora)
+    let tempoEntregaMinutos = null;
+    if (item.prontoEm) {
+      const diferencaMs =
+        agora.getTime() - new Date(item.prontoEm).getTime();
+      tempoEntregaMinutos = Math.round(diferencaMs / 60000);
+    }
+
+    // Atualiza o item
+    item.status = PedidoStatus.ENTREGUE;
+    item.entregueEm = agora;
+    item.garcomEntregaId = executorId;
+    item.tempoEntregaMinutos = tempoEntregaMinutos;
+    item.tempoEntregaFinalMinutos = tempoEntregaFinalMinutos;
+
+    await this.itemPedidoRepository.save(item);
+
+    // Atualiza o pedido
+    const pedidoAtualizado = await this.pedidoRepository.findOne({
+      where: { id: item.pedido.id },
+      relations: ['itens'],
+    });
+
+    if (pedidoAtualizado?.itens?.length) {
+      const statusAnteriorPedido = pedidoAtualizado.status;
+      const novoStatus = this.calcularStatusPedido(pedidoAtualizado.itens);
+      const todosFinalizados = novoStatus === PedidoStatus.ENTREGUE;
+
+      if (novoStatus !== statusAnteriorPedido) {
+        if (todosFinalizados) {
+          const prontoTimes = pedidoAtualizado.itens
+            .filter((i) => i.prontoEm)
+            .map((i) => new Date(i.prontoEm!).getTime());
+          const entregueTimes = pedidoAtualizado.itens
+            .filter((i) => i.entregueEm)
+            .map((i) => new Date(i.entregueEm!).getTime());
+          const minPronto = prontoTimes.length ? Math.min(...prontoTimes) : null;
+          const maxEntregue = entregueTimes.length ? Math.max(...entregueTimes) : null;
+          const tempoTotal =
+            minPronto && maxEntregue
+              ? Math.round((maxEntregue - minPronto) / 60000)
+              : null;
+
+          pedidoAtualizado.entreguePorId = executorId;
+          pedidoAtualizado.entregueEm = agora;
+          if (tempoTotal !== null) {
+            pedidoAtualizado.tempoTotalMinutos = tempoTotal;
+          }
+        }
+
+        pedidoAtualizado.status = novoStatus;
+        await this.pedidoRepository.save(pedidoAtualizado);
+
+        this.logger.log(
+          `📊 Status do pedido ${pedidoAtualizado.id} atualizado: ${statusAnteriorPedido} → ${novoStatus}`,
+        );
+        if (todosFinalizados) {
+          this.logger.log(
+            `📦 Pedido ${pedidoAtualizado.id} finalizado | Entregue por: ${garcom.nome}`,
+          );
+        }
+      }
+    }
+
+    this.logger.log(
+      `✅ Item retirado pelo cliente | Produto: ${item.produto?.nome || 'Item'} | Garçom: ${garcom.nome} | Tempo total: ${tempoEntregaMinutos || 'N/A'} min | Última milha: ${tempoEntregaFinalMinutos || 'N/A'} min`,
+    );
+
+    // Emite evento WebSocket
+    const comanda = item.pedido?.comanda;
+    if (comanda) {
+      // Recarrega pedido completo para o status_atualizado
+      const _relacoesPedidoCompleto = [
+        'comanda',
+        'comanda.mesa',
+        'comanda.cliente',
+        'comanda.pontoEntrega',
+        'criadoPor',
+        'entreguePor',
+        'itens',
+        'itens.produto',
+        'itens.produto.ambiente',
+        'itens.garcomEntrega',
+        'itens.retiradoPorGarcom',
+        'itens.deixadoPorGarcom',
+      ];
+      let pedidoCompleto = await this.pedidoRepository.findOne({
+        where: { id: item.pedido.id },
+        relations: _relacoesPedidoCompleto,
+      });
+      if (!pedidoCompleto) {
+        pedidoCompleto = await this.pedidoRepository.rawRepository.findOne({
+          where: { id: item.pedido.id },
+          relations: _relacoesPedidoCompleto,
+        });
+      }
+      if (pedidoCompleto) {
+        this.pedidosGateway.emitStatusAtualizado(pedidoCompleto);
+      }
+
+      const tenantId = this.getTenantId();
+      if (tenantId) {
+        this.pedidosGateway.server
+          .to(`tenant_${tenantId}`)
+          .emit('item_retirado_pelo_cliente', {
+            itemId: item.id,
+            pedidoId: item.pedido.id,
+            produtoNome: item.produto?.nome,
+            garcomNome: garcom.nome,
+            tempoEntregaFinalMinutos,
+            tempoEntregaMinutos,
+          });
+
+        this.pedidosGateway.server
+          .to(`comanda_${tenantId}_${comanda.id}`)
+          .emit('item_retirado_pelo_cliente', {
             itemId: item.id,
             produtoNome: item.produto?.nome,
             garcomNome: garcom.nome,

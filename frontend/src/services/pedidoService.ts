@@ -10,6 +10,26 @@ export interface ItemPedidoAtualizado extends ItemPedido {
   tempoEntregaFinalMinutos?: number;
 }
 
+export interface ItemDeixadoNoAmbiente {
+  itemId: string;
+  tenantId: string;
+  status: string;
+  quantidade: number;
+  observacao?: string;
+  motivo?: string;
+  deixadoEm?: string;
+  deixadoPorGarcom: { id: string; nome: string } | null;
+  ambienteRetirada: { id: string; nome: string } | null;
+  produto: { id: string; nome: string; ambiente?: string } | null;
+  pedido: { id: string; data: string; status: string } | null;
+  comanda: {
+    id: string;
+    cliente: { id: string; nome: string } | null;
+    mesa: { id: string; numero: number; ambiente?: string } | null;
+    pontoEntrega: { id: string; nome: string; mesaProxima?: number } | null;
+  } | null;
+}
+
 export const adicionarItensAoPedido = async (data: AddItemPedidoDto): Promise<Pedido> => {
   try {
     logger.log('📝 Adicionando itens ao pedido', { 
@@ -301,3 +321,55 @@ export const marcarComoEntregue = async (
     throw error;
   }
 };
+
+/**
+ * ✅ NOVO: Lista itens deixados no ambiente aguardando retirada pelo cliente
+ * Rota: GET /pedidos/itens/deixados-no-ambiente
+ */
+export const getItensDeixadosNoAmbiente = async (): Promise<ItemDeixadoNoAmbiente[]> => {
+  try {
+    logger.log('📦 Buscando itens deixados no ambiente', {
+      module: 'PedidoService',
+    });
+    const response = await api.get<ItemDeixadoNoAmbiente[]>('/pedidos/itens/deixados-no-ambiente');
+    logger.log(`✅ ${response.data.length} itens deixados no ambiente encontrados`, {
+      module: 'PedidoService',
+    });
+    return response.data;
+  } catch (error) {
+    logger.error('Erro ao buscar itens deixados no ambiente', {
+      module: 'PedidoService',
+      error: error as Error
+    });
+    throw error;
+  }
+};
+
+/**
+ * ✅ NOVO: Marca item deixado no ambiente como entregue/retirado pelo cliente
+ * Rota: PATCH /pedidos/item/:id/cliente-retirou
+ */
+export const clienteRetirouItem = async (
+  itemPedidoId: string,
+): Promise<ItemPedidoAtualizado> => {
+  try {
+    logger.log('👤 Cliente retirando item', {
+      module: 'PedidoService',
+      data: { itemPedidoId }
+    });
+    const response = await api.patch<ItemPedidoAtualizado>(`/pedidos/item/${itemPedidoId}/cliente-retirou`, {});
+    logger.log('✅ Item marcado como retirado pelo cliente', {
+      module: 'PedidoService',
+      data: { itemPedidoId }
+    });
+    return response.data;
+  } catch (error) {
+    logger.error('Erro ao marcar retirada pelo cliente', {
+      module: 'PedidoService',
+      data: { itemPedidoId },
+      error: error as Error
+    });
+    throw error;
+  }
+};
+

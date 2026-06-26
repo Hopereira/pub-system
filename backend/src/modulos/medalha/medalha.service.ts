@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Medalha } from './entities/medalha.entity';
 import { MedalhaGarcom } from './entities/medalha-garcom.entity';
 import { ItemPedido } from '../pedido/entities/item-pedido.entity';
+import { PedidoStatus } from '../pedido/enums/pedido-status.enum';
 import { TipoMedalha } from './enums/tipo-medalha.enum';
 import { NivelMedalha } from './enums/nivel-medalha.enum';
 import { MedalhaRepository } from './medalha.repository';
@@ -162,15 +163,16 @@ export class MedalhaService {
     const mesAtras = new Date(hoje);
     mesAtras.setDate(hoje.getDate() - 30);
 
-    // Buscar todos os itens retirados pelo garçom
+    // Buscar todos os itens entregues pelo garçom
     const itens = await this.itemPedidoRepository.find({
       where: {
-        retiradoPorGarcomId: garcomId,
+        status: PedidoStatus.ENTREGUE,
+        garcomEntregaId: garcomId,
       },
-      order: { retiradoEm: 'ASC' },
+      order: { entregueEm: 'ASC' },
     });
 
-    const itensHoje = itens.filter((i) => new Date(i.retiradoEm) >= hoje);
+    const itensHoje = itens.filter((i) => new Date(i.entregueEm) >= hoje);
 
     const itensRapidos = itens.filter(
       (i) => i.tempoReacaoMinutos !== null && i.tempoReacaoMinutos < 2,

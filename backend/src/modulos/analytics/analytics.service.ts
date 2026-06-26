@@ -3,6 +3,7 @@ import { Between, MoreThanOrEqual, LessThanOrEqual } from 'typeorm';
 import { Pedido } from '../pedido/entities/pedido.entity';
 import { ItemPedido } from '../pedido/entities/item-pedido.entity';
 import { Comanda } from '../comanda/entities/comanda.entity';
+import { PedidoStatus } from '../pedido/enums/pedido-status.enum';
 import { PedidoRepository } from '../pedido/pedido.repository';
 import { ItemPedidoRepository } from '../pedido/item-pedido.repository';
 import { ComandaRepository } from '../comanda/comanda.repository';
@@ -489,20 +490,21 @@ export class AnalyticsService {
         break;
     }
 
-    // Buscar itens retirados no período
+    // Buscar itens entregues no período
     const whereClause: any = {
-      retiradoEm: MoreThanOrEqual(dataInicio),
+      status: PedidoStatus.ENTREGUE,
+      entregueEm: MoreThanOrEqual(dataInicio),
     };
 
-    const itensRetirados = await this.itemPedidoRepository.find({
+    const itensEntregues = await this.itemPedidoRepository.find({
       where: whereClause,
-      relations: ['retiradoPorGarcom', 'produto', 'produto.ambiente'],
+      relations: ['garcomEntrega', 'produto', 'produto.ambiente'],
     });
 
     // Filtrar por ambiente se necessário
-    let itensFiltrados = itensRetirados;
+    let itensFiltrados = itensEntregues;
     if (filtro.ambienteId) {
-      itensFiltrados = itensRetirados.filter(
+      itensFiltrados = itensEntregues.filter(
         (item) => item.produto?.ambiente?.id === filtro.ambienteId,
       );
     }
@@ -511,11 +513,11 @@ export class AnalyticsService {
     const garconsMap = new Map();
 
     itensFiltrados.forEach((item) => {
-      if (item.retiradoPorGarcom) {
-        const key = item.retiradoPorGarcom.id;
+      if (item.garcomEntrega) {
+        const key = item.garcomEntrega.id;
         const existing = garconsMap.get(key) || {
-          funcionarioId: item.retiradoPorGarcom.id,
-          funcionarioNome: item.retiradoPorGarcom.nome,
+          funcionarioId: item.garcomEntrega.id,
+          funcionarioNome: item.garcomEntrega.nome,
           totalEntregas: 0,
           somaReacoes: 0,
           totalReacoes: 0,
@@ -650,14 +652,15 @@ export class AnalyticsService {
         break;
     }
 
-    // Buscar itens do garçom
+    // Buscar itens entregues pelo garçom
     const itens = await this.itemPedidoRepository.find({
       where: {
-        retiradoPorGarcomId: garcomId,
-        retiradoEm: MoreThanOrEqual(dataInicio),
+        status: PedidoStatus.ENTREGUE,
+        garcomEntregaId: garcomId,
+        entregueEm: MoreThanOrEqual(dataInicio),
       },
       relations: ['produto', 'produto.ambiente'],
-      order: { retiradoEm: 'ASC' },
+      order: { entregueEm: 'ASC' },
     });
 
     // Calcular estatísticas
@@ -700,7 +703,7 @@ export class AnalyticsService {
       diaFim.setHours(23, 59, 59, 999);
 
       const itensDoDia = itens.filter((item) => {
-        const dataItem = new Date(item.retiradoEm);
+        const dataItem = new Date(item.entregueEm);
         return dataItem >= dia && dataItem <= diaFim;
       });
 

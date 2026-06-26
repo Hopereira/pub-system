@@ -13,6 +13,7 @@ interface ItemPedido {
   };
   quantidade: number;
   observacao?: string;
+  prontoEm?: string | Date;
 }
 
 interface LocalInfo {
@@ -40,6 +41,23 @@ interface PedidoProntoCardProps {
   onMarcarEntregue: (itemId: string) => void;
   isDestacado?: boolean;
   entregandoIds?: Set<string>;
+}
+
+function formatarProntoEm(prontoEm?: string | Date): string {
+  if (!prontoEm) return '';
+  const data = new Date(prontoEm);
+  if (Number.isNaN(data.getTime())) return '';
+  return data.toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function minutosDesdePronto(prontoEm?: string | Date): number | null {
+  if (!prontoEm) return null;
+  const data = new Date(prontoEm);
+  if (Number.isNaN(data.getTime())) return null;
+  return Math.max(0, Math.floor((Date.now() - data.getTime()) / 60000));
 }
 
 export const PedidoProntoCard = ({
@@ -127,7 +145,10 @@ export const PedidoProntoCard = ({
         <div className="space-y-2">
           <p className="text-sm font-medium">Itens do Pedido ({itens.length}):</p>
           <div className="space-y-2">
-            {itens.map((item) => (
+            {itens.map((item) => {
+              const horaPronto = formatarProntoEm(item.prontoEm);
+              const minutosPronto = minutosDesdePronto(item.prontoEm);
+              return (
               <div
                 key={item.id}
                 className="flex items-start justify-between p-2 bg-background border rounded"
@@ -138,6 +159,16 @@ export const PedidoProntoCard = ({
                       {item.quantidade}x
                     </Badge>
                     <span className="text-sm font-medium">{item.produto.nome}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 ml-10">
+                    {horaPronto && (
+                      <span>Pronto às {horaPronto}</span>
+                    )}
+                    {minutosPronto !== null && (
+                      <span className={minutosPronto > 5 ? 'text-red-500 font-medium' : ''}>
+                        {minutosPronto} min parado
+                      </span>
+                    )}
                   </div>
                   {item.observacao && (
                     <p className="text-xs text-muted-foreground mt-1 ml-10">
@@ -167,7 +198,8 @@ export const PedidoProntoCard = ({
                   </Button>
                 </div>
               </div>
-            ))}
+            );
+          })}
           </div>
         </div>
 

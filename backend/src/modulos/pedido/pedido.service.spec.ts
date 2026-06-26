@@ -484,7 +484,7 @@ describe('PedidoService', () => {
       expect(result.prontoEm).toBeDefined();
     });
 
-    it('deve atualizar status de item para ENTREGUE e registrar entregueEm', async () => {
+    it('deve rejeitar transição inválida de PRONTO para ENTREGUE', async () => {
       const itemPronto = {
         ...mockItemPedido,
         status: PedidoStatus.PRONTO,
@@ -498,12 +498,11 @@ describe('PedidoService', () => {
       );
       mockPedidoRepository.findOne.mockResolvedValue(mockPedido);
 
-      const result = await service.updateItemStatus(mockItemPedido.id, {
-        status: PedidoStatus.ENTREGUE,
-      });
-
-      expect(result.status).toBe(PedidoStatus.ENTREGUE);
-      expect(result.entregueEm).toBeDefined();
+      await expect(
+        service.updateItemStatus(mockItemPedido.id, {
+          status: PedidoStatus.ENTREGUE,
+        }),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('deve registrar motivo de cancelamento', async () => {
@@ -595,6 +594,81 @@ describe('PedidoService', () => {
       await expect(
         service.retirarItem(mockItemPedido.id, executorId, retirarItemDto),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('deve retornar item sem alterações quando já retirado pelo mesmo garçom', async () => {
+      const itemRetirado = {
+        ...mockItemPedido,
+        status: PedidoStatus.RETIRADO,
+        retiradoPorGarcomId: executorId,
+        retiradoEm: new Date(Date.now() - 60000),
+      };
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemRetirado);
+
+      const result = await service.retirarItem(
+        mockItemPedido.id,
+        executorId,
+        retirarItemDto,
+      );
+
+      expect(result.status).toBe(PedidoStatus.RETIRADO);
+      expect(result.retiradoPorGarcomId).toBe(executorId);
+      expect(
+        mockItemPedidoRepository.rawRepository.createQueryBuilder,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('deve lançar BadRequestException quando item já foi retirado por outro garçom', async () => {
+      const itemRetirado = {
+        ...mockItemPedido,
+        status: PedidoStatus.RETIRADO,
+        retiradoPorGarcomId: 'outro-garcom-id',
+        retiradoEm: new Date(Date.now() - 60000),
+      };
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemRetirado);
+
+      await expect(
+        service.retirarItem(mockItemPedido.id, executorId, retirarItemDto),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('deve tratar race condition quando item é retirado pelo mesmo garçom durante a requisição', async () => {
+      const itemPronto = {
+        ...mockItemPedido,
+        status: PedidoStatus.PRONTO,
+        prontoEm: new Date(Date.now() - 120000),
+        produto: mockProduto,
+        pedido: { ...mockPedido, comanda: mockComanda },
+      };
+      const itemRetirado = {
+        ...itemPronto,
+        status: PedidoStatus.RETIRADO,
+        retiradoPorGarcomId: executorId,
+        retiradoEm: new Date(),
+        tempoReacaoMinutos: 2,
+      };
+
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemPronto);
+      mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
+      mockItemPedidoRepository.rawRepository.findOne.mockResolvedValueOnce(itemRetirado);
+      mockItemPedidoRepository.rawRepository.createQueryBuilder.mockReturnValueOnce({
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({ affected: 0 }),
+      });
+      mockRetiradaItemRepository.create.mockReturnValue({});
+      mockRetiradaItemRepository.save.mockResolvedValue({});
+
+      const result = await service.retirarItem(
+        mockItemPedido.id,
+        executorId,
+        retirarItemDto,
+      );
+
+      expect(result.status).toBe(PedidoStatus.RETIRADO);
+      expect(result.retiradoPorGarcomId).toBe(executorId);
     });
   });
 
@@ -718,6 +792,117 @@ describe('PedidoService', () => {
 
       await expect(
         service.deixarNoAmbiente('invalid-id', executorId, deixarNoAmbienteDto),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  // ============================================
+  // TESTES: listarItensDeixadosNoAmbiente()
+  // ============================================
+  describe('listarItensDeixadosNoAmbiente', () => {
+    it('deve retornar itens deixados no ambiente formatados', async () => {
+      const itemDeixado = {
+        ...mockItemPedido,
+        status: PedidoStatus.DEIXADO_NO_AMBIENTE,
+        deixadoNoAmbienteEm: new Date(Date.now() - 300000),
+        deixadoPorGarcom: mockFuncionario,
+        produto: mockProduto,
+        pedido: {
+          ...mockPedido,
+          comanda: {
+            ...mockComanda,
+            cliente: { id: 'cliente-1', nome: 'Cliente Teste' },
+            mesa: { id: 'mesa-1', numero: 5, ambiente: { nome: 'Área externa' } },
+          },
+        },
+      };
+
+      mockItemPedidoRepository.find.mockResolvedValue([itemDeixado]);
+
+      const result = await service.listarItensDeixadosNoAmbiente();
+
+      expect(result).toHaveLength(1);
+      expect(result[0].itemId).toBe(mockItemPedido.id);
+      expect(result[0].status).toBe(PedidoStatus.DEIXADO_NO_AMBIENTE);
+      expect(result[0].comanda.cliente.nome).toBe('Cliente Teste');
+      expect(result[0].comanda.mesa.numero).toBe(5);
+      expect(result[0].deixadoPorGarcom.nome).toBe(mockFuncionario.nome);
+      expect(result[0].produto.nome).toBe(mockProduto.nome);
+      expect(mockItemPedidoRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: PedidoStatus.DEIXADO_NO_AMBIENTE },
+        }),
+      );
+    });
+
+    it('deve retornar lista vazia quando não houver itens deixados no ambiente', async () => {
+      mockItemPedidoRepository.find.mockResolvedValue([]);
+
+      const result = await service.listarItensDeixadosNoAmbiente();
+
+      expect(result).toHaveLength(0);
+    });
+  });
+
+  // ============================================
+  // TESTES: marcarComoRetiradoPeloCliente()
+  // ============================================
+  describe('marcarComoRetiradoPeloCliente', () => {
+    const marcarEntregueDto = {};
+    const executorId = mockFuncionario.id;
+
+    it('deve marcar item DEIXADO_NO_AMBIENTE como ENTREGUE pelo cliente', async () => {
+      const itemDeixado = {
+        ...mockItemPedido,
+        status: PedidoStatus.DEIXADO_NO_AMBIENTE,
+        prontoEm: new Date(Date.now() - 300000),
+        deixadoNoAmbienteEm: new Date(Date.now() - 60000),
+        deixadoPorGarcomId: mockFuncionario.id,
+        pedido: { ...mockPedido, comanda: mockComanda },
+      };
+
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemDeixado);
+      mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
+      mockItemPedidoRepository.save.mockImplementation((item) =>
+        Promise.resolve(item),
+      );
+
+      const result = await service.marcarComoRetiradoPeloCliente(
+        mockItemPedido.id,
+        executorId,
+        marcarEntregueDto,
+      );
+
+      expect(result.status).toBe(PedidoStatus.ENTREGUE);
+      expect(result.entregueEm).toBeDefined();
+      expect(result.garcomEntregaId).toBe(mockFuncionario.id);
+      expect(result.tempoEntregaMinutos).toBeDefined();
+      expect(result.tempoEntregaFinalMinutos).toBeDefined();
+    });
+
+    it('deve lançar BadRequestException se item não estiver DEIXADO_NO_AMBIENTE', async () => {
+      const itemPronto = { ...mockItemPedido, status: PedidoStatus.PRONTO };
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemPronto);
+
+      await expect(
+        service.marcarComoRetiradoPeloCliente(
+          mockItemPedido.id,
+          executorId,
+          marcarEntregueDto,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('deve lançar NotFoundException se item não existir', async () => {
+      mockItemPedidoRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.marcarComoRetiradoPeloCliente(
+          'invalid-id',
+          executorId,
+          marcarEntregueDto,
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });

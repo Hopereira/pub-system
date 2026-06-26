@@ -4,9 +4,11 @@ import { useEffect, useState, useCallback } from 'react';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, User, Wifi, WifiOff } from 'lucide-react';
+import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, User, Wifi, WifiOff, HandHeart } from 'lucide-react';
 import * as pedidoService from '@/services/pedidoService';
+import { ItemDeixadoNoAmbiente } from '@/services/pedidoService';
 import { Pedido } from '@/types/pedido';
+import { toast } from 'sonner';
 import { PedidoStatus } from '@/types/pedido-status.enum';
 import { useAuth } from '@/context/AuthContext';
 import { useTurno } from '@/context/TurnoContext';
@@ -17,15 +19,17 @@ import {
   dedupePedidos,
   temItensProntos,
   temItensEntregues,
-  getGarcomEntregaLabel,
   getGarcomCriouLabel,
-  getTempoEntregaLabel,
   getMesaLabel,
   getClienteLabel,
   getItensResumo,
-  getHorarioEntregaLabel,
-  getModoEntrega,
-  getAmbienteRetiradaLabel,
+  getProntoEmLabel,
+  getRetiradoEmLabel,
+  getRetiradoPorGarcomLabel,
+  getEntregueEmLabel,
+  getGarcomEntregaItemLabel,
+  getTempoReacaoItemLabel,
+  getTempoEntregaItemLabel,
 } from '@/utils/normalizePedidoOperacional';
 
 
@@ -36,6 +40,8 @@ export default function GarcomPage() {
   const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const [pedidosProntos, setPedidosProntos] = useState<Pedido[]>([]);
   const [pedidosEntregues, setPedidosEntregues] = useState<Pedido[]>([]);
+  const [itensDeixados, setItensDeixados] = useState<ItemDeixadoNoAmbiente[]>([]);
+  const [retirandoIds, setRetirandoIds] = useState<Set<string>>(new Set());
   const [horaAtual, setHoraAtual] = useState<string>('');
   const [dataAtual, setDataAtual] = useState<string>('');
 
@@ -45,19 +51,21 @@ export default function GarcomPage() {
   // ── carga inicial ────────────────────────────────────────────────────────
   const carregarDados = useCallback(async () => {
     try {
-      const [prontos, todos] = await Promise.all([
+      const [prontos, todos, deixados] = await Promise.all([
         pedidoService.getPedidosProntos().catch(() => []),
         pedidoService.getPedidos({ status: PedidoStatus.ENTREGUE }).catch(() => []),
+        pedidoService.getItensDeixadosNoAmbiente().catch(() => []),
       ]);
       // prontos: converte PedidoPronto[] → Pedido[] e deduplicar
       setPedidosProntos(dedupePedidos(prontos as unknown as Pedido[]));
-      // entregues: filtrar apenas pedidos com itens entregues, dedupar, últimos 5
+      // entregues: filtrar apenas pedidos com itens entregues, dedupar, últimos 3
       const entregues = dedupePedidos(
         (todos as Pedido[]).filter(p =>
           p.itens?.some(i => i.status === PedidoStatus.ENTREGUE)
         )
       ).reverse().slice(0, 3);
       setPedidosEntregues(entregues);
+      setItensDeixados(deixados);
     } catch (error) {
       console.error('Erro ao carregar dados do garçom:', error);
     }
@@ -105,6 +113,27 @@ export default function GarcomPage() {
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, []);
+
+  // ── ação: cliente retirou item deixado no ambiente ─────────────────────────
+  const handleClienteRetirou = useCallback(async (itemId: string) => {
+    if (retirandoIds.has(itemId)) return;
+    setRetirandoIds(prev => new Set(prev).add(itemId));
+    try {
+      await pedidoService.clienteRetirouItem(itemId);
+      toast.success('Item marcado como retirado pelo cliente');
+      setItensDeixados(prev => prev.filter(i => i.itemId !== itemId));
+      await carregarDados();
+    } catch (error) {
+      toast.error('Erro ao registrar retirada pelo cliente');
+      console.error(error);
+    } finally {
+      setRetirandoIds(prev => {
+        const next = new Set(prev);
+        next.delete(itemId);
+        return next;
+      });
+    }
+  }, [retirandoIds, carregarDados]);
 
   if (!user) {
     return (
@@ -335,6 +364,84 @@ export default function GarcomPage() {
         </CardContent>
       </Card>
 
+      {/* Itens deixados no ambiente - Aguardando retirada pelo cliente */}
+      {itensDeixados.length > 0 && (
+        <Card className="border-2 border-orange-200">
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <HandHeart className="h-5 w-5 text-orange-600" />
+                Aguardando retirada pelo cliente
+              </div>
+              <Badge variant="outline" className="text-lg px-3 py-1 bg-orange-100 text-orange-800 border-orange-300">
+                {itensDeixados.length}
+              </Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-3">
+              {itensDeixados.map((item) => {
+                const local = item.comanda?.mesa
+                  ? `Mesa ${item.comanda.mesa.numero}`
+                  : item.comanda?.pontoEntrega?.nome ?? 'Balcão';
+                const cliente = item.comanda?.cliente?.nome ?? 'Cliente Avulso';
+                const deixadoEm = item.deixadoEm
+                  ? new Date(item.deixadoEm).toLocaleTimeString('pt-BR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : null;
+                const minutosParados = item.deixadoEm
+                  ? Math.floor((Date.now() - new Date(item.deixadoEm).getTime()) / 60000)
+                  : null;
+                return (
+                  <div
+                    key={item.itemId}
+                    className={`p-3 bg-orange-50 border border-orange-200 rounded-lg ${
+                      minutosParados && minutosParados > 10 ? 'ring-1 ring-red-400' : ''
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-semibold text-sm">{local}</p>
+                          <span className="text-xs text-muted-foreground">• {cliente}</span>
+                        </div>
+                        <p className="text-sm font-medium mt-1">
+                          {item.quantidade}x {item.produto?.nome ?? 'Item'}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Ambiente: {item.ambienteRetirada?.nome ?? 'N/A'}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Deixado por: {item.deixadoPorGarcom?.nome ?? 'N/A'}
+                          {deixadoEm && ` às ${deixadoEm}`}
+                        </p>
+                        {item.motivo && (
+                          <p className="text-xs text-orange-700 mt-1">Motivo: {item.motivo}</p>
+                        )}
+                        {minutosParados !== null && (
+                          <p className={`text-xs mt-1 ${minutosParados > 10 ? 'text-red-600 font-medium' : 'text-muted-foreground'}`}>
+                            Parado há {minutosParados} min
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => handleClienteRetirou(item.itemId)}
+                        disabled={retirandoIds.has(item.itemId)}
+                        className="flex-shrink-0 px-3 py-2 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      >
+                        {retirandoIds.has(item.itemId) ? 'Registrando...' : 'Cliente retirou'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Pedidos Entregues - Últimos 3 */}
       {pedidosEntregues.length > 0 && (
         <Card className="border-2 border-green-200">
@@ -352,78 +459,74 @@ export default function GarcomPage() {
           <CardContent>
             <div className="space-y-3">
               {pedidosEntregues.map((pedido) => {
-                const modo = getModoEntrega(pedido);
                 const clienteNome = getClienteLabel(pedido);
-                const garcomNome = getGarcomEntregaLabel(pedido);
-                const ambienteRetirada = getAmbienteRetiradaLabel(pedido);
-                const horario = getHorarioEntregaLabel(pedido);
-                const tempo = getTempoEntregaLabel(pedido);
+                const entregueItens = pedido.itens?.filter(
+                  i => i.status === PedidoStatus.ENTREGUE
+                ) ?? [];
                 return (
                   <div
                     key={pedido.id}
                     className="p-3 bg-green-50 border border-green-200 rounded-lg"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex-1 min-w-0">
-
-                        {/* Local • Cliente */}
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <p className="font-semibold text-sm">
-                            {getMesaLabel(pedido)}
-                          </p>
-                          {clienteNome !== 'Cliente Avulso' && (
-                            <span className="text-xs text-muted-foreground">
-                              • {clienteNome}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Modo de entrega */}
-                        <div className="flex items-center gap-1 mt-1">
-                          <User className="h-3 w-3 text-muted-foreground flex-shrink-0" />
-                          {modo === 'retirada' ? (
-                            <p className="text-xs text-muted-foreground">
-                              Retirado no ambiente:
-                              <span className="font-medium text-foreground ml-1">
-                                {ambienteRetirada ?? 'Desconhecido'}
-                              </span>
-                            </p>
-                          ) : (
-                            <p className="text-xs text-muted-foreground">
-                              Entregue por:
-                              <span className="font-medium text-foreground ml-1">
-                                {garcomNome}
-                              </span>
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Itens */}
-                        {pedido.itens && pedido.itens.length > 0 && (
-                          <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                            {getItensResumo(pedido)}
-                          </p>
-                        )}
-
-                        {/* Tempo + Hora */}
-                        <div className="flex items-center gap-3 mt-0.5">
-                          <div className="flex items-center gap-1">
-                            <Clock className="h-3 w-3 text-muted-foreground" />
-                            <span className="text-xs text-muted-foreground">
-                              Tempo: <span className="font-medium text-green-700">{tempo}</span>
-                            </span>
-                          </div>
-                          {horario && (
-                            <span className="text-xs text-muted-foreground">
-                              Entregue às <span className="font-medium">{horario}</span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <Badge variant="outline" className="bg-green-100 text-green-800 border-green-300 flex-shrink-0 self-start">
+                    {/* Local • Cliente */}
+                    <div className="flex items-center gap-1.5 flex-wrap mb-2">
+                      <p className="font-semibold text-sm">
+                        {getMesaLabel(pedido)}
+                      </p>
+                      {clienteNome !== 'Cliente Avulso' && (
+                        <span className="text-xs text-muted-foreground">
+                          • {clienteNome}
+                        </span>
+                      )}
+                      <Badge variant="outline" className="bg-green-100 text-green-800 border-green-300 text-xs">
                         ENTREGUE
                       </Badge>
+                    </div>
+
+                    {/* Itens com rastreabilidade */}
+                    <div className="space-y-2">
+                      {entregueItens.map((item) => {
+                        const pronto = getProntoEmLabel(item);
+                        const retirado = getRetiradoEmLabel(item);
+                        const entregue = getEntregueEmLabel(item);
+                        const retiradoPor = getRetiradoPorGarcomLabel(item);
+                        const entreguePor = getGarcomEntregaItemLabel(item);
+                        const tempoReacao = getTempoReacaoItemLabel(item);
+                        const tempoEntrega = getTempoEntregaItemLabel(item);
+                        return (
+                          <div
+                            key={item.id}
+                            className="pl-2 border-l-2 border-green-300 text-sm"
+                          >
+                            <p className="font-medium text-sm">
+                              {item.quantidade}x {item.produto?.nome ?? 'Item'}
+                            </p>
+                            <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 mt-1 text-xs text-muted-foreground">
+                              {pronto && (
+                                <span>Pronto: <span className="text-foreground font-medium">{pronto}</span></span>
+                              )}
+                              {retirado && (
+                                <span>Retirado: <span className="text-foreground font-medium">{retirado}</span></span>
+                              )}
+                              {entregue && (
+                                <span>Entregue: <span className="text-foreground font-medium">{entregue}</span></span>
+                              )}
+                              {retiradoPor !== 'Não registrado' && (
+                                <span>Retirado por: <span className="text-foreground font-medium">{retiradoPor}</span></span>
+                              )}
+                              {entreguePor !== 'Não registrado' && (
+                                <span>Entregue por: <span className="text-foreground font-medium">{entreguePor}</span></span>
+                              )}
+                              {tempoReacao !== 'Não registrado' && (
+                                <span>Reação: <span className="text-foreground font-medium">{tempoReacao}</span></span>
+                              )}
+                              {tempoEntrega !== 'Não registrado' && (
+                                <span>Entrega: <span className="text-foreground font-medium">{tempoEntrega}</span></span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
