@@ -21,6 +21,32 @@ export class AddItemPedidoEntregaIndexes1751600000000
   name = 'AddItemPedidoEntregaIndexes1751600000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // Adiciona colunas faltantes (idempotente) antes de criar índices.
+    // As colunas abaixo foram introduzidas pelo fluxo de rastreabilidade do
+    // garçom; em bancos sincronizados via synchronize elas já existem, mas em
+    // produção (synchronize=false) precisam ser criadas pela migration.
+    await queryRunner.query(`
+      ALTER TABLE "pedidos"
+        ADD COLUMN IF NOT EXISTS "entregue_por_id" UUID,
+        ADD COLUMN IF NOT EXISTS "entregue_em" TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS "tempo_total_minutos" INTEGER
+    `);
+
+    await queryRunner.query(`
+      ALTER TABLE "itens_pedido"
+        ADD COLUMN IF NOT EXISTS "ambiente_retirada_id" UUID,
+        ADD COLUMN IF NOT EXISTS "quase_pronto_em" TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS "retirado_em" TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS "retirado_por_garcom_id" UUID,
+        ADD COLUMN IF NOT EXISTS "garcom_entrega_id" UUID,
+        ADD COLUMN IF NOT EXISTS "tempoentregaminutos" INTEGER,
+        ADD COLUMN IF NOT EXISTS "tempo_reacao_minutos" INTEGER,
+        ADD COLUMN IF NOT EXISTS "tempo_entrega_final_minutos" INTEGER,
+        ADD COLUMN IF NOT EXISTS "deixado_por_garcom_id" UUID,
+        ADD COLUMN IF NOT EXISTS "deixado_no_ambiente_em" TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS "entregue_em" TIMESTAMP
+    `);
+
     await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS "idx_item_retirado_por_garcom"
         ON "itens_pedido" ("retirado_por_garcom_id")
@@ -84,6 +110,28 @@ export class AddItemPedidoEntregaIndexes1751600000000
 
     await queryRunner.query(`
       DROP INDEX IF EXISTS "idx_item_retirado_por_garcom"
+    `);
+
+    await queryRunner.query(`
+      ALTER TABLE "itens_pedido"
+        DROP COLUMN IF EXISTS "entregue_em",
+        DROP COLUMN IF EXISTS "deixado_no_ambiente_em",
+        DROP COLUMN IF EXISTS "deixado_por_garcom_id",
+        DROP COLUMN IF EXISTS "tempo_entrega_final_minutos",
+        DROP COLUMN IF EXISTS "tempo_reacao_minutos",
+        DROP COLUMN IF EXISTS "tempoentregaminutos",
+        DROP COLUMN IF EXISTS "garcom_entrega_id",
+        DROP COLUMN IF EXISTS "retirado_por_garcom_id",
+        DROP COLUMN IF EXISTS "retirado_em",
+        DROP COLUMN IF EXISTS "quase_pronto_em",
+        DROP COLUMN IF EXISTS "ambiente_retirada_id"
+    `);
+
+    await queryRunner.query(`
+      ALTER TABLE "pedidos"
+        DROP COLUMN IF EXISTS "tempo_total_minutos",
+        DROP COLUMN IF EXISTS "entregue_em",
+        DROP COLUMN IF EXISTS "entregue_por_id"
     `);
   }
 }
