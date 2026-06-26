@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BACKEND_URL } from '@/lib/bff-config';
 
-// Aumentar timeout da Vercel Serverless Function para 60s
-// Necessário para uploads de imagem via GCS (Oracle VM pode demorar ~20s)
-// Plano Pro da Vercel permite até 300s; Hobby permite até 60s
-export const maxDuration = 60;
+// Timeout da Vercel Serverless Function:
+//   - 300s no Plano Pro (necessário para backup operations: pg_dump + gzip + hash)
+//   - Hobby permite até 60s (backups podem falhar no Hobby)
+export const maxDuration = 300;
 
 // Aumentar limite de body para suportar upload de imagem de produto (máx 5MB)
 // O default do Next.js é 4MB — insuficiente para imagens próximas ao limite
@@ -93,8 +93,11 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
     if (method !== 'GET') {
       const contentType = request.headers.get('content-type');
       if (contentType?.includes('application/json')) {
-        const jsonBody = await request.json();
-        body = JSON.stringify(jsonBody);
+        const rawBody = await request.text();
+        if (rawBody.trim() !== '') {
+          const jsonBody = JSON.parse(rawBody);
+          body = JSON.stringify(jsonBody);
+        }
         headers['content-type'] = 'application/json';
       } else if (contentType?.includes('multipart/form-data')) {
         // Passar o body binário intacto — não converter para string (corromperia binários)
@@ -108,9 +111,12 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
       }
     }
 
-    // Timeout explícito de 55s (abaixo do limite da Vercel de 60s para Pro, ou 10s no Hobby)
+    // Rotas de backup envolvem pg_dump + gzip + hash — podem demorar vários minutos.
+    // Timeout diferenciado: 290s para backup (abaixo dos 300s do maxDuration) e 55s para o resto.
+    const isBackupRoute = path.startsWith('super-admin/backups');
+    const fetchTimeoutMs = isBackupRoute ? 290_000 : 55_000;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 55000);
+    const timeoutId = setTimeout(() => controller.abort(), fetchTimeoutMs);
 
     let response: Response;
     try {
@@ -144,15 +150,20 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
     return nextResponse;
   } catch (error: any) {
     const isTimeout = error?.name === 'AbortError';
+    const errorCode = error?.code ?? error?.cause?.code ?? 'unknown';
     const safeMessage = isTimeout
       ? 'Proxy timeout ao enviar requisição — o backend não respondeu a tempo'
       : `Proxy error: ${error?.message ?? 'unknown'}`;
 
-    console.error(`[BFF Proxy] method=${method} path=${pathSegments?.join('/') ?? '?'} timeout=${isTimeout} error=${error?.message ?? error}`);
+    console.error(
+      `[BFF Proxy] method=${method} path=${pathSegments?.join('/') ?? '?'} ` +
+      `timeout=${isTimeout} errorCode=${errorCode} error=${error?.message ?? error} ` +
+      `cause=${error?.cause?.message ?? error?.cause ?? 'none'}`,
+    );
 
     return NextResponse.json(
-      { statusCode: 500, message: safeMessage, timeout: isTimeout },
-      { status: 500 }
+      { statusCode: 500, message: safeMessage, timeout: isTimeout, errorCode },
+      { status: 500 },
     );
   }
 }

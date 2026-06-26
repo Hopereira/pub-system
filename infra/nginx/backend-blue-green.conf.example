@@ -90,6 +90,34 @@ server {
         proxy_read_timeout 5s;
     }
     
+    # ==========================================================================
+    # Backup routes — operações pesadas (pg_dump + gzip + sha256)
+    # Necessitam de timeouts estendidos: até 5 minutos em discos lentos.
+    # IMPORTANTE: este bloco deve aparecer ANTES de location / para ter prioridade.
+    # Para aplicar na VM após modificação deste arquivo:
+    #   sudo nginx -t && sudo systemctl reload nginx
+    # ==========================================================================
+    location ~* ^/super-admin/backups {
+        proxy_pass http://backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket support (herdado)
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # Timeouts estendidos para backup
+        proxy_connect_timeout 60s;
+        proxy_send_timeout    300s;
+        proxy_read_timeout    300s;
+
+        proxy_intercept_errors on;
+        error_page 500 502 503 504 /50x.html;
+    }
+
     # Main API
     location / {
         proxy_pass http://backend;

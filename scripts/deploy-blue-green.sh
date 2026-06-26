@@ -254,6 +254,59 @@ EOF
     success "Release registrada em ${RELEASES_FILE}"
 }
 
+# Garantir que o Nginx tem timeouts extendidos para rotas de backup.
+# Idempotente: verifica antes de modificar. Nunca falha o deploy.
+ensure_nginx_backup_timeouts() {
+    local nginx_site="/etc/nginx/sites-available/pub-backend"
+
+    if [[ ! -f "${nginx_site}" ]]; then
+        warn "ensure_nginx_backup_timeouts: ${nginx_site} não encontrado, pulando"
+        return 0
+    fi
+
+    if grep -q 'super-admin/backups' "${nginx_site}" 2>/dev/null; then
+        log "Nginx: location backup já presente em ${nginx_site}, nada a fazer"
+        return 0
+    fi
+
+    log "Nginx: adicionando location block para backup com proxy_read_timeout 300s..."
+
+    local backup_block
+    backup_block=$(
+        cat <<'NGINX_BLOCK'
+    # Backup routes — pg_dump + gzip + hash (added by deploy-blue-green.sh)
+    location ~* ^/super-admin/backups {
+        proxy_pass http://backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 60s;
+        proxy_send_timeout    300s;
+        proxy_read_timeout    300s;
+        proxy_intercept_errors on;
+        error_page 500 502 503 504 /50x.html;
+    }
+
+NGINX_BLOCK
+    )
+
+    # Inserir o bloco imediatamente antes do 'location /' principal
+    if sudo sed -i "s|# Main API|${backup_block}\n    # Main API|"\
+            "${nginx_site}" 2>/dev/null; then
+        if sudo nginx -t 2>&1 | tee -a "${LOG_FILE}"; then
+            sudo systemctl reload nginx 2>&1 | tee -a "${LOG_FILE}" || true
+            success "Nginx: location backup aplicado e Nginx recarregado"
+        else
+            warn "Nginx: config inválida após patch, revertendo..."
+            sudo git checkout "${nginx_site}" 2>/dev/null || true
+        fi
+    else
+        warn "ensure_nginx_backup_timeouts: sed falhou, Nginx não modificado"
+    fi
+}
+
 # Atualizar Nginx upstream
 update_nginx() {
     local new_color="$1"
@@ -481,8 +534,12 @@ main() {
         exit 1
     fi
 
+    # 6. Garantir timeouts Nginx para backup antes de trocar tráfego
+    log "=== Fase 4a: Garantir Nginx Backup Timeouts ==="
+    ensure_nginx_backup_timeouts
+
     # 6. Trocar Nginx para cor inativa
-    log "=== Fase 4: Troca de Tráfego (Nginx) ==="
+    log "=== Fase 4b: Troca de Tráfego (Nginx) ==="
     if ! update_nginx "${INACTIVE_COLOR}"; then
         error "Falha ao atualizar Nginx. Iniciando rollback..."
         # Recarregar Nginx com a configuração antiga (se possível)
