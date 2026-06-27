@@ -186,9 +186,25 @@ const PedidosProntosPage = () => {
       } catch (retirarError: any) {
         const mensagem = retirarError.response?.data?.message || '';
         const cause = retirarError.response?.data?.cause || '';
+        const errorCode = retirarError.response?.data?.errorCode || cause || '';
         const lower = mensagem.toLowerCase();
-        const porOutroGarcom = lower.includes('por outro garçom') || cause === 'POSSE_VIOLADA';
+        const porOutroGarcom =
+          lower.includes('por outro garçom') ||
+          cause === 'POSSE_VIOLADA' ||
+          errorCode === 'ITEM_ALREADY_TAKEN';
         const jaRetirado = lower.includes('já retirado') || mensagem.includes('Status atual: RETIRADO');
+
+        logger.error('Erro ao retirar item antes da entrega', {
+          module: 'PedidosProntosPage',
+          data: {
+            itemId,
+            status: retirarError.response?.status,
+            message: mensagem,
+            errorCode,
+            cause,
+          },
+          error: retirarError as Error,
+        });
 
         if (jaRetirado && !porOutroGarcom) {
           // Item já retirado pelo mesmo garçom: segue para entrega
@@ -197,13 +213,14 @@ const PedidosProntosPage = () => {
             data: { itemId }
           });
         } else if (porOutroGarcom) {
-          toast.error('⚠️ Item retirado por outro garçom. Apenas quem retirou pode marcar como entregue.');
+          toast.error(mensagem || 'Item retirado por outro garçom. Apenas quem retirou pode marcar como entregue.');
           return;
         } else if (
           lower.includes('turno') ||
-          lower.includes('check-in')
+          lower.includes('check-in') ||
+          errorCode === 'NO_ACTIVE_SHIFT'
         ) {
-          toast.error('⏰ Faça check-in antes de retirar pedidos. Acesse a Área do Garçom para iniciar seu turno.');
+          toast.error(mensagem || 'Faça check-in antes de retirar pedidos.');
           return;
         } else {
           throw retirarError;
@@ -220,11 +237,23 @@ const PedidosProntosPage = () => {
         await marcarComoEntregue(itemId);
       } catch (entregarError: any) {
         const mensagem = entregarError.response?.data?.message || '';
+        const errorCode = entregarError.response?.data?.errorCode || entregarError.response?.data?.cause || '';
+        logger.error('Erro ao marcar item como entregue', {
+          module: 'PedidosProntosPage',
+          data: {
+            itemId,
+            status: entregarError.response?.status,
+            message: mensagem,
+            errorCode,
+          },
+          error: entregarError as Error,
+        });
         if (
           mensagem.toLowerCase().includes('turno') ||
-          mensagem.toLowerCase().includes('check-in')
+          mensagem.toLowerCase().includes('check-in') ||
+          errorCode === 'NO_ACTIVE_SHIFT'
         ) {
-          toast.error('⏰ Faça check-in antes de entregar pedidos. Acesse a Área do Garçom para iniciar seu turno.');
+          toast.error(mensagem || 'Faça check-in antes de entregar pedidos.');
           return;
         }
         throw entregarError;

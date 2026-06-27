@@ -21,6 +21,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message = 'Algo não saiu como esperado. Tente novamente em instantes.';
     let details: any = null;
+    let errorCode: string | null = null;
+    let cause: string | null = null;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -44,6 +46,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
         } else {
           message = raw.message || message;
           details = null;
+          errorCode = raw.errorCode || null;
+          cause = raw.cause || null;
         }
       }
 
@@ -91,6 +95,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       path: request.url,
       method: request.method,
       message,
+      ...(errorCode && { errorCode }),
+      ...(cause && { cause }),
       ...(details && { errors: details }),
     });
   }

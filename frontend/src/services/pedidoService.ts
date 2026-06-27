@@ -285,9 +285,16 @@ export const retirarItem = async (
     });
     return response.data;
   } catch (error) {
+    const response = (error as any)?.response;
     logger.error('Erro ao marcar item como retirado', {
       module: 'PedidoService',
-      data: { itemPedidoId },
+      data: {
+        itemPedidoId,
+        status: response?.status,
+        message: response?.data?.message,
+        errorCode: response?.data?.errorCode,
+        cause: response?.data?.cause,
+      },
       error: error as Error
     });
     throw error;
@@ -313,9 +320,16 @@ export const marcarComoEntregue = async (
     });
     return response.data;
   } catch (error) {
+    const response = (error as any)?.response;
     logger.error('Erro ao marcar item como entregue', {
       module: 'PedidoService',
-      data: { itemPedidoId },
+      data: {
+        itemPedidoId,
+        status: response?.status,
+        message: response?.data?.message,
+        errorCode: response?.data?.errorCode,
+        cause: response?.data?.cause,
+      },
       error: error as Error
     });
     throw error;

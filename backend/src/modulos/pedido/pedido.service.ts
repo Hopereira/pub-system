@@ -35,7 +35,17 @@ import { ProdutoRepository } from '../produto/produto.repository';
 import { AmbienteRepository } from '../ambiente/ambiente.repository';
 import { FuncionarioRepository } from '../funcionario/funcionario.repository';
 import { TurnoRepository } from '../turno/turno.repository';
-import { In } from 'typeorm';
+import { In, IsNull } from 'typeorm';
+import { isEmployeeSessionExpired } from '../../auth/helpers/employee-session.helper';
+
+const DEBUG_ITEM_PRESO_ID = '49d6dab0-0264-4a1f-aa81-53e96c834df0';
+
+type RetirarItemErrorCode =
+  | 'ITEM_NOT_READY'
+  | 'ITEM_ALREADY_TAKEN'
+  | 'NO_ACTIVE_SHIFT'
+  | 'TENANT_MISMATCH'
+  | 'STALE_READY_ITEM';
 
 @Injectable({ scope: Scope.REQUEST })
 export class PedidoService {
@@ -70,9 +80,35 @@ export class PedidoService {
     } catch {
       // Ignorar
     }
+    const requestTenantId = this.request?.tenant?.id;
+    if (requestTenantId) return requestTenantId;
     const userTenantId = this.request?.user?.tenantId;
     if (userTenantId) return userTenantId;
     return this.request?.headers?.['x-tenant-id'] || null;
+  }
+
+  private createRetirarItemBadRequest(
+    message: string,
+    errorCode: RetirarItemErrorCode,
+  ): BadRequestException {
+    return new BadRequestException({
+      message,
+      errorCode,
+      cause: errorCode,
+    });
+  }
+
+  private logRetirarItemAudit(
+    stage: string,
+    data: Record<string, unknown>,
+  ): void {
+    this.logger.warn(
+      JSON.stringify({
+        event: 'pedido_item_retirar_audit',
+        stage,
+        ...data,
+      }),
+    );
   }
 
   /**
@@ -904,6 +940,8 @@ export class PedidoService {
       .leftJoinAndSelect('itemPedido.produto', 'produto')
       // 🔒 CORREÇÃO: Usar andWhere para NÃO sobrescrever filtro de tenant
       .andWhere('itemPedido.status = :status', { status: PedidoStatus.PRONTO })
+      .andWhere('itemPedido.retiradoPorGarcomId IS NULL')
+      .andWhere('(itemPedido.tenantId = pedido.tenantId OR itemPedido.tenantId IS NULL)')
       .orderBy('pedido.data', 'ASC');
 
     if (ambienteId) {
@@ -919,48 +957,67 @@ export class PedidoService {
     );
 
     // Formata resposta com informações de localização
-    return pedidos.map((pedido) => {
-      const itensProntos = pedido.itens.filter(
-        (item) => item.status === PedidoStatus.PRONTO,
-      );
+    return pedidos
+      .map((pedido) => {
+        const itensProntos = pedido.itens.filter(
+          (item) =>
+            item.status === PedidoStatus.PRONTO &&
+            !item.retiradoPorGarcomId &&
+            (!item.tenantId || item.tenantId === pedido.tenantId),
+        );
 
-      // Tempo de espera é calculado a partir do momento que o primeiro item pronto ficou pronto
-      const prontoTimes = itensProntos
-        .filter((item) => item.prontoEm)
-        .map((item) => new Date(item.prontoEm!).getTime());
-      const baseTempo = prontoTimes.length
-        ? Math.min(...prontoTimes)
-        : new Date(pedido.data).getTime();
-      const tempoEspera = Math.floor(
-        (Date.now() - baseTempo) / 60000,
-      );
+        for (const item of itensProntos) {
+          if (item.id === DEBUG_ITEM_PRESO_ID) {
+            this.logRetirarItemAudit('find_prontos_debug_item', {
+              itemPedidoId: item.id,
+              itemStatus: item.status,
+              itemTenantId: item.tenantId,
+              pedidoTenantId: pedido.tenantId,
+              retiradoPorGarcomId: item.retiradoPorGarcomId,
+              garcomEntregaId: item.garcomEntregaId,
+              requestTenantId: this.getTenantId(),
+            });
+          }
+        }
 
-      return {
-        pedidoId: pedido.id,
-        comandaId: pedido.comanda.id,
-        cliente: pedido.comanda.cliente?.nome || 'Cliente Avulso',
-        local: pedido.comanda.mesa
-          ? {
-              tipo: 'MESA',
-              mesa: {
-                numero: pedido.comanda.mesa.numero,
-                ambiente: pedido.comanda.mesa.ambiente?.nome,
+        // Tempo de espera é calculado a partir do momento que o primeiro item pronto ficou pronto
+        const prontoTimes = itensProntos
+          .filter((item) => item.prontoEm)
+          .map((item) => new Date(item.prontoEm!).getTime());
+        const baseTempo = prontoTimes.length
+          ? Math.min(...prontoTimes)
+          : new Date(pedido.data).getTime();
+        const tempoEspera = Math.floor(
+          (Date.now() - baseTempo) / 60000,
+        );
+
+        return {
+          pedidoId: pedido.id,
+          comandaId: pedido.comanda.id,
+          cliente: pedido.comanda.cliente?.nome || 'Cliente Avulso',
+          local: pedido.comanda.mesa
+            ? {
+                tipo: 'MESA',
+                mesa: {
+                  numero: pedido.comanda.mesa.numero,
+                  ambiente: pedido.comanda.mesa.ambiente?.nome,
+                },
+              }
+            : {
+                tipo: 'PONTO_ENTREGA',
+                pontoEntrega: {
+                  nome: pedido.comanda.pontoEntrega?.nome || 'N/A',
+                  mesaProxima: pedido.comanda.pontoEntrega?.mesaProxima?.numero,
+                  ambientePreparo:
+                    pedido.comanda.pontoEntrega?.ambientePreparo?.nome,
+                },
               },
-            }
-          : {
-              tipo: 'PONTO_ENTREGA',
-              pontoEntrega: {
-                nome: pedido.comanda.pontoEntrega?.nome || 'N/A',
-                mesaProxima: pedido.comanda.pontoEntrega?.mesaProxima?.numero,
-                ambientePreparo:
-                  pedido.comanda.pontoEntrega?.ambientePreparo?.nome,
-              },
-            },
-        itens: itensProntos,
-        tempoEspera: `${tempoEspera} min`,
-        data: pedido.data,
-      };
-    });
+          itens: itensProntos,
+          tempoEspera: `${tempoEspera} min`,
+          data: pedido.data,
+        };
+      })
+      .filter((pedido) => pedido.itens.length > 0);
   }
 
   /**
@@ -1036,7 +1093,7 @@ export class PedidoService {
       where: {
         funcionarioId: executorId,
         ativo: true,
-        checkOut: null as any,
+        checkOut: IsNull(),
       },
     });
 
@@ -1231,6 +1288,8 @@ export class PedidoService {
     executorId: string,
     _dto: RetirarItemDto,
   ): Promise<ItemPedido> {
+    const requestTenantId = this.getTenantId();
+
     // Primeiro tenta com filtro de tenant
     let item = await this.itemPedidoRepository.findOne({
       where: { id: itemPedidoId },
@@ -1255,8 +1314,43 @@ export class PedidoService {
     }
 
     if (!item) {
+      this.logRetirarItemAudit('item_not_found_with_tenant', {
+        itemPedidoId,
+        executorId,
+        requestTenantId,
+      });
       throw new NotFoundException(
         `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
+      );
+    }
+
+    if (itemPedidoId === DEBUG_ITEM_PRESO_ID) {
+      this.logRetirarItemAudit('retirar_start_debug_item', {
+        itemPedidoId,
+        itemStatus: item.status,
+        itemTenantId: item.tenantId,
+        pedidoTenantId: item.pedido?.tenantId,
+        retiradoPorGarcomId: item.retiradoPorGarcomId,
+        garcomEntregaId: item.garcomEntregaId,
+        executorId,
+        requestTenantId,
+      });
+    }
+
+    if (requestTenantId && item.tenantId && item.tenantId !== requestTenantId) {
+      this.logRetirarItemAudit('tenant_mismatch_before_update', {
+        itemPedidoId,
+        itemStatus: item.status,
+        itemTenantId: item.tenantId,
+        pedidoTenantId: item.pedido?.tenantId,
+        retiradoPorGarcomId: item.retiradoPorGarcomId,
+        garcomEntregaId: item.garcomEntregaId,
+        executorId,
+        requestTenantId,
+      });
+      throw this.createRetirarItemBadRequest(
+        'Item pertence a outro tenant e não pode ser retirado por este usuário.',
+        'TENANT_MISMATCH',
       );
     }
 
@@ -1268,18 +1362,19 @@ export class PedidoService {
         );
         return item;
       }
-      throw new BadRequestException(
+      throw this.createRetirarItemBadRequest(
         'Item já foi retirado por outro garçom. ' +
           'Apenas quem retirou pode marcar como entregue.',
-        { cause: 'POSSE_VIOLADA' },
+        'ITEM_ALREADY_TAKEN',
       );
     }
 
     // Verifica se o item está no estado PRONTO
     if (item.status !== PedidoStatus.PRONTO) {
-      throw new BadRequestException(
+      throw this.createRetirarItemBadRequest(
         'Apenas itens com status PRONTO podem ser retirados. ' +
           `Status atual: ${item.status}`,
+        'ITEM_NOT_READY',
       );
     }
 
@@ -1299,15 +1394,32 @@ export class PedidoService {
       where: {
         funcionarioId: executorId,
         ativo: true,
-        checkOut: null as any, // TypeORM IsNull workaround
+        checkOut: IsNull(),
       },
     });
 
-    if (!turnoAtivo) {
-      throw new BadRequestException(
+    const turnoAtivoValido =
+      turnoAtivo && (!turnoAtivo.checkIn || !isEmployeeSessionExpired(turnoAtivo.checkIn));
+
+    this.logRetirarItemAudit('pre_atomic_update', {
+      itemPedidoId,
+      itemStatus: item.status,
+      itemTenantId: item.tenantId,
+      pedidoTenantId: item.pedido?.tenantId,
+      retiradoPorGarcomId: item.retiradoPorGarcomId,
+      garcomEntregaId: item.garcomEntregaId,
+      executorId,
+      requestTenantId,
+      turnoAtivoEncontrado: !!turnoAtivo,
+      turnoAtivoValido: !!turnoAtivoValido,
+      turnoId: turnoAtivo?.id || null,
+    });
+
+    if (!turnoAtivoValido) {
+      throw this.createRetirarItemBadRequest(
         `Garçom ${garcom.nome} não possui turno ativo. ` +
           'Faça check-in antes de retirar pedidos.',
-        { cause: 'FORBIDDEN', description: 'Sem turno ativo' },
+        'NO_ACTIVE_SHIFT',
       );
     }
 
@@ -1346,10 +1458,29 @@ export class PedidoService {
       .update(ItemPedido)
       .set(retirarSetValues)
       .where(
-        'id = :id AND status = :status AND retirado_por_garcom_id IS NULL',
-        { id: itemPedidoId, status: PedidoStatus.PRONTO },
+        requestTenantId
+          ? 'id = :id AND status = :status AND retirado_por_garcom_id IS NULL AND (tenant_id = :tenantId OR tenant_id IS NULL)'
+          : 'id = :id AND status = :status AND retirado_por_garcom_id IS NULL AND tenant_id IS NULL',
+        {
+          id: itemPedidoId,
+          status: PedidoStatus.PRONTO,
+          tenantId: requestTenantId,
+        },
       )
       .execute();
+
+    this.logRetirarItemAudit('post_atomic_update', {
+      itemPedidoId,
+      itemStatus: item.status,
+      itemTenantId: item.tenantId,
+      pedidoTenantId: item.pedido?.tenantId,
+      retiradoPorGarcomId: item.retiradoPorGarcomId,
+      garcomEntregaId: item.garcomEntregaId,
+      executorId,
+      requestTenantId,
+      turnoAtivoEncontrado: !!turnoAtivo,
+      affected: retirarUpdate.affected || 0,
+    });
 
     if (retirarUpdate.affected === 0) {
       // Recarrega o item para verificar se outro garçom retirou no meio-tempo
@@ -1369,17 +1500,30 @@ export class PedidoService {
           item.ambienteRetiradaId = itemAtualizado.ambienteRetiradaId;
           return item;
         }
-        throw new BadRequestException(
+        throw this.createRetirarItemBadRequest(
           'Item já foi retirado por outro garçom. ' +
             'Apenas quem retirou pode marcar como entregue.',
-          { cause: 'POSSE_VIOLADA' },
+          'ITEM_ALREADY_TAKEN',
         );
       }
 
-      throw new BadRequestException(
-        'Item não está disponível para retirada. ' +
-          'Verifique se outro garçom já o retirou.',
-        { cause: 'NAO_DISPONIVEL' },
+      if (itemAtualizado?.status && itemAtualizado.status !== PedidoStatus.PRONTO) {
+        throw this.createRetirarItemBadRequest(
+          `Item não está mais pronto para retirada. Status atual: ${itemAtualizado.status}`,
+          'ITEM_NOT_READY',
+        );
+      }
+
+      if (requestTenantId && itemAtualizado?.tenantId && itemAtualizado.tenantId !== requestTenantId) {
+        throw this.createRetirarItemBadRequest(
+          'Item pertence a outro tenant e não pode ser retirado por este usuário.',
+          'TENANT_MISMATCH',
+        );
+      }
+
+      throw this.createRetirarItemBadRequest(
+        'Item apareceu como pronto, mas não está mais disponível para retirada. Recarregue a tela.',
+        'STALE_READY_ITEM',
       );
     }
 
@@ -1565,7 +1709,7 @@ export class PedidoService {
       where: {
         funcionarioId: executorId,
         ativo: true,
-        checkOut: null as any, // TypeORM IsNull workaround
+        checkOut: IsNull(),
       },
     });
 
@@ -1804,7 +1948,7 @@ export class PedidoService {
       where: {
         funcionarioId: executorId,
         ativo: true,
-        checkOut: null as any,
+        checkOut: IsNull(),
       },
     });
 
