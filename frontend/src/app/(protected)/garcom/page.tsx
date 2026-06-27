@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, User, Wifi, WifiOff, HandHeart } from 'lucide-react';
+import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, User, Wifi, WifiOff, HandHeart, Truck } from 'lucide-react';
 import * as pedidoService from '@/services/pedidoService';
 import { ItemDeixadoNoAmbiente } from '@/services/pedidoService';
 import { Pedido } from '@/types/pedido';
@@ -18,7 +18,8 @@ import {
   removePedido,
   dedupePedidos,
   temItensProntos,
-  temItensEntregues,
+  temItensRetiradosPorGarcom,
+  temItensEntreguesPorGarcom,
   getGarcomCriouLabel,
   getMesaLabel,
   getClienteLabel,
@@ -40,6 +41,7 @@ export default function GarcomPage() {
   const { user } = useAuth();
   const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const [pedidosProntos, setPedidosProntos] = useState<Pedido[]>([]);
+  const [minhasEntregas, setMinhasEntregas] = useState<Pedido[]>([]);
   const [pedidosEntregues, setPedidosEntregues] = useState<Pedido[]>([]);
   const [itensDeixados, setItensDeixados] = useState<ItemDeixadoNoAmbiente[]>([]);
   const [retirandoIds, setRetirandoIds] = useState<Set<string>>(new Set());
@@ -51,26 +53,36 @@ export default function GarcomPage() {
 
   // ── carga inicial ────────────────────────────────────────────────────────
   const carregarDados = useCallback(async () => {
+    if (!user?.id) return;
     try {
-      const [prontos, todos, deixados] = await Promise.all([
-        pedidoService.getPedidosProntos().catch(() => []),
+      const [prontos, retirados, entreguesResponse, deixados] = await Promise.all([
+        pedidoService.getPedidos({ status: PedidoStatus.PRONTO }).catch(() => []),
+        pedidoService.getPedidos({ status: PedidoStatus.RETIRADO }).catch(() => []),
         pedidoService.getPedidos({ status: PedidoStatus.ENTREGUE }).catch(() => []),
         pedidoService.getItensDeixadosNoAmbiente().catch(() => []),
       ]);
-      // prontos: converte PedidoPronto[] → Pedido[] e deduplicar
-      setPedidosProntos(dedupePedidos(prontos as unknown as Pedido[]));
-      // entregues: filtrar apenas pedidos com itens entregues, dedupar, últimos 3
+
+      const prontosDisponiveis = dedupePedidos(
+        (prontos as Pedido[]).filter(temItensProntos),
+      );
+      const aCaminho = dedupePedidos(
+        (retirados as Pedido[]).filter((pedido) => temItensRetiradosPorGarcom(pedido, user.id)),
+      );
       const entregues = dedupePedidos(
-        (todos as Pedido[]).filter(p =>
-          p.itens?.some(i => i.status === PedidoStatus.ENTREGUE)
-        )
-      ).reverse().slice(0, 3);
+        (entreguesResponse as Pedido[]).filter((pedido) => temItensEntreguesPorGarcom(pedido, user.id)),
+      ).slice(0, 3);
+      const deixadosDoGarcom = deixados.filter(
+        (item) => !item.deixadoPorGarcom?.id || item.deixadoPorGarcom.id === user.id,
+      );
+
+      setPedidosProntos(prontosDisponiveis);
+      setMinhasEntregas(aCaminho);
       setPedidosEntregues(entregues);
-      setItensDeixados(deixados);
+      setItensDeixados(deixadosDoGarcom);
     } catch (error) {
       console.error('Erro ao carregar dados do garçom:', error);
     }
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     if (user?.id) carregarDados();
@@ -88,20 +100,26 @@ export default function GarcomPage() {
   useEffect(() => {
     if (!pedidoAtualizado) return;
 
-    const entregue = temItensEntregues(pedidoAtualizado);
     const pronto = temItensProntos(pedidoAtualizado);
+    const retiradoPorUsuario = temItensRetiradosPorGarcom(pedidoAtualizado, user?.id);
+    const entreguePorUsuario = temItensEntreguesPorGarcom(pedidoAtualizado, user?.id);
 
     // Move entre listas sem reload
-    if (entregue) {
+    if (entreguePorUsuario) {
       setPedidosProntos(prev => removePedido(prev, pedidoAtualizado.id));
+      setMinhasEntregas(prev => removePedido(prev, pedidoAtualizado.id));
       setPedidosEntregues(prev => upsertPedido(prev, pedidoAtualizado).slice(0, 3));
     } else if (pronto) {
       setPedidosProntos(prev => upsertPedido(prev, pedidoAtualizado));
-    } else {
-      // status intermediário ou cancelado: remove de prontos
+      setMinhasEntregas(prev => removePedido(prev, pedidoAtualizado.id));
+    } else if (retiradoPorUsuario) {
       setPedidosProntos(prev => removePedido(prev, pedidoAtualizado.id));
+      setMinhasEntregas(prev => upsertPedido(prev, pedidoAtualizado));
+    } else {
+      setPedidosProntos(prev => removePedido(prev, pedidoAtualizado.id));
+      setMinhasEntregas(prev => removePedido(prev, pedidoAtualizado.id));
     }
-  }, [pedidoAtualizado]);
+  }, [pedidoAtualizado, user?.id]);
 
   // ── realtime: fila de itens deixados no ambiente ──────────────────────────
   useEffect(() => {
@@ -109,11 +127,18 @@ export default function GarcomPage() {
 
     if (itemStatusAtualizado.statusNovo === PedidoStatus.DEIXADO_NO_AMBIENTE) {
       const itemDeixado = itemDeixadoFromEvento(itemStatusAtualizado);
-      if (!itemDeixado) return;
-      setItensDeixados((prev) => [
-        itemDeixado,
-        ...prev.filter((item) => item.itemId !== itemDeixado.itemId),
-      ]);
+      if (itemDeixado && (!itemDeixado.deixadoPorGarcom?.id || itemDeixado.deixadoPorGarcom.id === user?.id)) {
+        setItensDeixados((prev) => [
+          itemDeixado,
+          ...prev.filter((item) => item.itemId !== itemDeixado.itemId),
+        ]);
+      }
+      setPedidosProntos((prev) => removePedido(prev, itemStatusAtualizado.pedidoId));
+      setMinhasEntregas((prev) => removePedido(prev, itemStatusAtualizado.pedidoId));
+      return;
+    }
+
+    if (itemStatusAtualizado.statusNovo === PedidoStatus.RETIRADO) {
       setPedidosProntos((prev) => removePedido(prev, itemStatusAtualizado.pedidoId));
       return;
     }
@@ -122,8 +147,9 @@ export default function GarcomPage() {
       setItensDeixados((prev) =>
         prev.filter((item) => item.itemId !== itemStatusAtualizado.itemPedidoId),
       );
+      setMinhasEntregas((prev) => removePedido(prev, itemStatusAtualizado.pedidoId));
     }
-  }, [itemStatusAtualizado]);
+  }, [itemStatusAtualizado, user?.id]);
 
   // ── relógio ───────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -145,7 +171,6 @@ export default function GarcomPage() {
       await pedidoService.clienteRetirouItem(itemId);
       toast.success('Item marcado como retirado pelo cliente');
       setItensDeixados(prev => prev.filter(i => i.itemId !== itemId));
-      await carregarDados();
     } catch (error) {
       toast.error('Erro ao registrar retirada pelo cliente');
       console.error(error);
@@ -156,7 +181,7 @@ export default function GarcomPage() {
         return next;
       });
     }
-  }, [retirandoIds, carregarDados]);
+  }, [retirandoIds]);
 
   if (!user) {
     return (
@@ -282,8 +307,8 @@ export default function GarcomPage() {
                 Pedidos Prontos
               </h3>
               <p className="text-sm text-muted-foreground mt-1">
-                {pedidosProntos.length > 0 
-                  ? `${pedidosProntos.length} aguardando entrega` 
+                {pedidosProntos.length > 0
+                  ? `${pedidosProntos.length} disponíveis para retirada`
                   : 'Nenhum no momento'
                 }
               </p>
@@ -387,6 +412,87 @@ export default function GarcomPage() {
         </CardContent>
       </Card>
 
+      {/* Minhas entregas a caminho */}
+      <Card className={minhasEntregas.length > 0 ? 'border-2 border-blue-200' : ''}>
+        <CardHeader>
+          <CardTitle className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Truck className="h-5 w-5 text-blue-600" />
+              Minhas entregas
+            </div>
+            {minhasEntregas.length > 0 && (
+              <Badge variant="outline" className="text-lg px-3 py-1 bg-blue-100 text-blue-800 border-blue-300">
+                {minhasEntregas.length}
+              </Badge>
+            )}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {minhasEntregas.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              <Truck className="h-12 w-12 mx-auto mb-3 opacity-50" />
+              <p>Nenhum pedido a caminho com você</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {minhasEntregas.slice(0, 3).map((pedido) => {
+                const itensRetirados = pedido.itens?.filter(
+                  (item) => item.status === PedidoStatus.RETIRADO && item.retiradoPorGarcomId === user.id,
+                ) ?? [];
+                return (
+                  <div
+                    key={pedido.id}
+                    className="p-3 bg-blue-50 border border-blue-200 rounded-lg"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="font-semibold text-sm">{getMesaLabel(pedido)}</p>
+                        {getClienteLabel(pedido) !== 'Cliente Avulso' && (
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            {getClienteLabel(pedido)}
+                          </p>
+                        )}
+                        <p className="text-xs text-blue-700 mt-1">
+                          {getItensResumo({ ...pedido, itens: itensRetirados })}
+                        </p>
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 mt-2 text-xs text-muted-foreground">
+                          {itensRetirados[0] && getProntoEmLabel(itensRetirados[0]) && (
+                            <span>Pronto: <span className="text-foreground font-medium">{getProntoEmLabel(itensRetirados[0])}</span></span>
+                          )}
+                          {itensRetirados[0] && getRetiradoEmLabel(itensRetirados[0]) && (
+                            <span>Retirado: <span className="text-foreground font-medium">{getRetiradoEmLabel(itensRetirados[0])}</span></span>
+                          )}
+                          {itensRetirados[0] && (
+                            <span>Retirado por: <span className="text-foreground font-medium">{getRetiradoPorGarcomLabel(itensRetirados[0])}</span></span>
+                          )}
+                          {itensRetirados[0] && getTempoReacaoItemLabel(itensRetirados[0]) !== 'Não registrado' && (
+                            <span>Reação: <span className="text-foreground font-medium">{getTempoReacaoItemLabel(itensRetirados[0])}</span></span>
+                          )}
+                        </div>
+                      </div>
+                      <Badge variant="outline" className="bg-blue-100 text-blue-800 border-blue-300">
+                        A caminho
+                      </Badge>
+                    </div>
+                  </div>
+                );
+              })}
+              {minhasEntregas.length > 3 && (
+                <p className="text-center text-sm text-muted-foreground">
+                  + {minhasEntregas.length - 3} entregas
+                </p>
+              )}
+              <a
+                href="/dashboard/operacional/pedidos-prontos"
+                className="block w-full mt-4 p-3 bg-blue-600 text-white text-center rounded-lg hover:bg-blue-700 transition-colors font-semibold"
+              >
+                Ver Minhas Entregas
+              </a>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Itens deixados no ambiente - Aguardando retirada pelo cliente */}
       {itensDeixados.length > 0 && (
         <Card className="border-2 border-orange-200">
@@ -484,7 +590,7 @@ export default function GarcomPage() {
               {pedidosEntregues.map((pedido) => {
                 const clienteNome = getClienteLabel(pedido);
                 const entregueItens = pedido.itens?.filter(
-                  i => i.status === PedidoStatus.ENTREGUE
+                  i => i.status === PedidoStatus.ENTREGUE && i.garcomEntregaId === user.id
                 ) ?? [];
                 return (
                   <div

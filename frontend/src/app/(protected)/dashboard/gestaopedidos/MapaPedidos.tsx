@@ -205,7 +205,6 @@ export default function MapaPedidos() {
     try {
       await retirarItem(itemId);
       toast.success('Item retirado com sucesso!');
-      await loadPedidos();
     } catch (error) {
       logger.error('Erro ao retirar item', { 
         module: 'MapaPedidos',
@@ -236,7 +235,6 @@ export default function MapaPedidos() {
     try {
       await marcarComoEntregue(itemId);
       toast.success('✅ Item marcado como entregue!');
-      await loadPedidos();
     } catch (error) {
       logger.error('Erro ao marcar item como entregue', { 
         module: 'MapaPedidos',
@@ -646,11 +644,15 @@ export default function MapaPedidos() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-2">
-                {pedido.itens.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-col gap-2 border-b pb-2 last:border-0"
-                  >
+                {pedido.itens.map((item) => {
+                  const retiradoPorUsuario = Boolean(user?.id && item.retiradoPorGarcomId === user.id);
+                  const retiradoPorOutroGarcom = item.status === PedidoStatus.RETIRADO && !retiradoPorUsuario;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-col gap-2 border-b pb-2 last:border-0"
+                    >
                     <div className="flex justify-between items-start">
                       <div className="flex-1">
                         <p className="font-medium text-sm">{item.produto?.nome || 'Produto removido'}</p>
@@ -694,7 +696,7 @@ export default function MapaPedidos() {
                     
                     {/* ✅ CORREÇÃO: Botões de Ação - desabilitados se produto removido */}
                     <div className="flex gap-2">
-                      {item.produto && item.status === PedidoStatus.PRONTO && (
+                      {item.produto && item.status === PedidoStatus.PRONTO && isGarcom && (
                         <Button
                           size="sm"
                           variant="default"
@@ -706,7 +708,7 @@ export default function MapaPedidos() {
                         </Button>
                       )}
                       
-                      {item.produto && item.status === PedidoStatus.RETIRADO && (
+                      {item.produto && item.status === PedidoStatus.RETIRADO && retiradoPorUsuario && (
                         <>
                           <Button
                             size="sm"
@@ -728,13 +730,25 @@ export default function MapaPedidos() {
                           </Button>
                         </>
                       )}
+                      {retiradoPorOutroGarcom && (
+                        <span className="text-xs text-purple-700 font-medium">
+                          A caminho com {item.retiradoPorGarcom?.nome || 'outro garçom'}
+                        </span>
+                      )}
+                      {item.status === PedidoStatus.ENTREGUE && (
+                        <span className="text-xs text-blue-700 font-medium">Entrega finalizada</span>
+                      )}
+                      {item.status === PedidoStatus.DEIXADO_NO_AMBIENTE && (
+                        <span className="text-xs text-orange-700 font-medium">Deixado no ambiente</span>
+                      )}
                       {/* Aviso se produto foi removido */}
                       {!item.produto && (
                         <span className="text-xs text-red-500 italic">Produto indisponível</span>
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
 
               </CardContent>
             </Card>

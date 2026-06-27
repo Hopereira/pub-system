@@ -20,6 +20,12 @@ export interface ItemPedido {
     id: string;
     nome: string;
   } | null;
+  deixadoPorGarcomId?: string | null;
+  deixadoPorGarcom?: {
+    id: string;
+    nome: string;
+  } | null;
+  deixadoNoAmbienteEm?: string | null;
   // Timestamps para cálculo de tempo de preparo
   iniciadoEm?: string | null;
   prontoEm?: string | null;

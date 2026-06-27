@@ -223,7 +223,27 @@ export function temItensProntos(pedido: Pedido): boolean {
   return (
     pedido.itens?.some(
       (i: ItemPedido) =>
-        i.status === PedidoStatus.PRONTO || i.status === PedidoStatus.RETIRADO,
+        i.status === PedidoStatus.PRONTO && !i.retiradoPorGarcomId,
+    ) ?? false
+  );
+}
+
+export function temItensRetiradosPorGarcom(pedido: Pedido, garcomId?: string | null): boolean {
+  if (!garcomId) return false;
+  return (
+    pedido.itens?.some(
+      (i: ItemPedido) =>
+        i.status === PedidoStatus.RETIRADO && i.retiradoPorGarcomId === garcomId,
+    ) ?? false
+  );
+}
+
+export function temItensEntreguesPorGarcom(pedido: Pedido, garcomId?: string | null): boolean {
+  if (!garcomId) return false;
+  return (
+    pedido.itens?.some(
+      (i: ItemPedido) =>
+        i.status === PedidoStatus.ENTREGUE && i.garcomEntregaId === garcomId,
     ) ?? false
   );
 }
