@@ -65,6 +65,8 @@ const PedidosProntosPage = () => {
   const timeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
   const [entregandoIds, setEntregandoIds] = useState<Set<string>>(new Set());
   const [retirandoIds, setRetirandoIds] = useState<Set<string>>(new Set());
+  const didInitialLoadRef = useRef(false);
+  const fallbackRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ✅ CORREÇÃO: Usa SocketContext autenticado (com JWT) ao invés de io() manual sem auth
   const { pedidoAtualizado, novoPedido, isConnected } = usePedidosSubscription();
@@ -169,31 +171,66 @@ const PedidosProntosPage = () => {
     }
   }, [ambienteSelecionado]);
 
+  const cancelFallbackRefresh = useCallback(() => {
+    if (fallbackRefreshRef.current) {
+      clearTimeout(fallbackRefreshRef.current);
+      fallbackRefreshRef.current = null;
+    }
+  }, []);
+
+  const scheduleFallbackRefresh = useCallback(() => {
+    cancelFallbackRefresh();
+    fallbackRefreshRef.current = setTimeout(() => {
+      loadPedidos();
+      fallbackRefreshRef.current = null;
+    }, 1500);
+  }, [cancelFallbackRefresh, loadPedidos]);
+
+  const applyPedidoRealtime = useCallback((pedido: Pedido) => {
+    cancelFallbackRefresh();
+    const ambienteId = ambienteSelecionado === 'todos' ? undefined : ambienteSelecionado;
+    const pronto = normalizePedidoOperacional(pedido, PedidoStatus.PRONTO, ambienteId);
+    const retirado = normalizePedidoOperacional(pedido, PedidoStatus.RETIRADO, ambienteId);
+    const atualizados = [pronto, retirado].filter(Boolean) as PedidoPronto[];
+
+    setPedidos((prev) => {
+      const semPedido = prev.filter((item) => item.pedidoId !== pedido.id);
+      return [...atualizados, ...semPedido].sort(
+        (a, b) => new Date(b.data).getTime() - new Date(a.data).getTime(),
+      );
+    });
+  }, [ambienteSelecionado, cancelFallbackRefresh]);
+
   useEffect(() => {
     loadInitialData();
   }, []);
 
   useEffect(() => {
+    return () => cancelFallbackRefresh();
+  }, [cancelFallbackRefresh]);
+
+  useEffect(() => {
+    if (!didInitialLoadRef.current) return;
     loadPedidos();
   }, [ambienteSelecionado, loadPedidos]);
 
-  // ✅ CORREÇÃO: Recarrega lista quando status de qualquer pedido é atualizado via WebSocket
+  // Atualiza a lista localmente quando status de qualquer pedido muda via WebSocket
   useEffect(() => {
     if (pedidoAtualizado) {
-      logger.log('🔄 Status atualizado via WS — recarregando pedidos prontos', {
+      logger.log('🔄 Status atualizado via WS — aplicando delta em pedidos prontos', {
         module: 'PedidosProntosPage',
         data: { pedidoId: pedidoAtualizado.id },
       });
-      loadPedidos();
+      applyPedidoRealtime(pedidoAtualizado);
     }
-  }, [pedidoAtualizado, loadPedidos]);
+  }, [pedidoAtualizado, applyPedidoRealtime]);
 
-  // ✅ Recarrega quando novo pedido chega (pode ser novo pedido já pronto)
+  // Aplica novo pedido localmente quando ele já for relevante para a fila
   useEffect(() => {
     if (novoPedido) {
-      loadPedidos();
+      applyPedidoRealtime(novoPedido);
     }
-  }, [novoPedido, loadPedidos]);
+  }, [novoPedido, applyPedidoRealtime]);
 
   const loadInitialData = async () => {
     try {
@@ -221,6 +258,7 @@ const PedidosProntosPage = () => {
       toast.error('Erro ao carregar pedidos prontos');
     } finally {
       setIsLoading(false);
+      didInitialLoadRef.current = true;
     }
   };
 
@@ -245,7 +283,7 @@ const PedidosProntosPage = () => {
   };
 
   const handleModalSuccess = () => {
-    loadPedidos(); // Recarregar lista após sucesso
+    scheduleFallbackRefresh();
   };
 
   const handleRetirarItem = async (itemId: string) => {
@@ -269,7 +307,7 @@ const PedidosProntosPage = () => {
       });
       await retirarItem(itemId);
       toast.success('Item retirado da cozinha. Agora entregue ao cliente ou registre cliente não encontrado.');
-      await loadPedidos();
+      scheduleFallbackRefresh();
     } catch (error: any) {
       const mensagem = error.response?.data?.message || '';
       const errorCode = error.response?.data?.errorCode || error.response?.data?.cause || '';
@@ -353,7 +391,7 @@ const PedidosProntosPage = () => {
       }
       
       toast.success('✅ Item entregue com sucesso!');
-      await loadPedidos();
+      scheduleFallbackRefresh();
     } catch (error: any) {
       logger.error('Erro ao entregar item', {
         module: 'PedidosProntosPage',
@@ -361,8 +399,7 @@ const PedidosProntosPage = () => {
       });
       const mensagemErro = error.response?.data?.message || 'Erro ao entregar item';
       toast.error(mensagemErro);
-      // Em caso de erro, recarrega para garantir consistência
-      loadPedidos();
+      scheduleFallbackRefresh();
     } finally {
       setEntregandoIds(prev => {
         const next = new Set(prev);

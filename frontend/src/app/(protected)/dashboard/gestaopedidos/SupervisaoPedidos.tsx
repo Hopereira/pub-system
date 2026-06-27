@@ -47,17 +47,26 @@ export default function SupervisaoPedidos() {
     loadInitialData();
   }, []);
 
-  // Recarrega quando recebe novo pedido
+  // Atualiza localmente quando recebe novo pedido
   useEffect(() => {
     if (novoPedido) {
-      loadPedidos();
+      setPedidos((prev) => {
+        const exists = prev.some((p) => p.id === novoPedido.id);
+        return exists ? prev : [novoPedido, ...prev];
+      });
     }
   }, [novoPedido]);
 
-  // Recarrega quando pedido é atualizado
+  // Atualiza localmente quando pedido é atualizado
   useEffect(() => {
     if (pedidoAtualizado) {
-      loadPedidos();
+      setPedidos((prev) => {
+        const exists = prev.some((p) => p.id === pedidoAtualizado.id);
+        if (exists) {
+          return prev.map((p) => (p.id === pedidoAtualizado.id ? pedidoAtualizado : p));
+        }
+        return [pedidoAtualizado, ...prev];
+      });
     }
   }, [pedidoAtualizado]);
 

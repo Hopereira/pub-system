@@ -1035,7 +1035,12 @@ export class PedidoService {
       relations: [
         'pedido',
         'pedido.comanda',
+        'pedido.comanda.mesa',
+        'pedido.comanda.mesa.ambiente',
+        'pedido.comanda.cliente',
+        'pedido.comanda.pontoEntrega',
         'produto',
+        'produto.ambiente',
         'ambienteRetirada',
       ],
     });
@@ -1047,7 +1052,12 @@ export class PedidoService {
         relations: [
           'pedido',
           'pedido.comanda',
+          'pedido.comanda.mesa',
+          'pedido.comanda.mesa.ambiente',
+          'pedido.comanda.cliente',
+          'pedido.comanda.pontoEntrega',
           'produto',
+          'produto.ambiente',
           'ambienteRetirada',
         ],
       });
@@ -1150,16 +1160,74 @@ export class PedidoService {
     if (tenantId) {
       const comanda = item.pedido?.comanda;
       const payload = {
+        tenantId,
         itemId: item.id,
+        itemPedidoId: item.id,
+        pedidoId: item.pedido.id,
+        pedidoStatus: PedidoStatus.DEIXADO_NO_AMBIENTE,
+        statusAnterior: PedidoStatus.RETIRADO,
+        statusNovo: PedidoStatus.DEIXADO_NO_AMBIENTE,
+        statusAtual: PedidoStatus.DEIXADO_NO_AMBIENTE,
+        timestamps: {
+          prontoEm: item.prontoEm,
+          retiradoEm: item.retiradoEm,
+          deixadoNoAmbienteEm: agora,
+        },
+        produto: {
+          id: item.produto?.id,
+          nome: item.produto?.nome,
+          ambiente: item.produto?.ambiente
+            ? {
+                id: item.produto.ambiente.id,
+                nome: item.produto.ambiente.nome,
+              }
+            : undefined,
+        },
         produtoNome: item.produto?.nome,
         ambiente: ambienteRetirada.nome,
+        ambienteId: ambienteRetirada.id,
+        ambienteNome: ambienteRetirada.nome,
+        ambienteRetirada: {
+          id: ambienteRetirada.id,
+          nome: ambienteRetirada.nome,
+        },
+        comanda: comanda
+          ? {
+              id: comanda.id,
+              cliente: comanda.cliente
+                ? {
+                    id: comanda.cliente.id,
+                    nome: comanda.cliente.nome,
+                  }
+                : null,
+              mesa: comanda.mesa
+                ? {
+                    id: comanda.mesa.id,
+                    numero: comanda.mesa.numero,
+                    ambiente: comanda.mesa.ambiente?.nome,
+                  }
+                : null,
+              pontoEntrega: comanda.pontoEntrega
+                ? {
+                    id: comanda.pontoEntrega.id,
+                    nome: comanda.pontoEntrega.nome,
+                  }
+                : null,
+            }
+          : null,
         mensagem: `Seu pedido está pronto para retirada no ${ambienteRetirada.nome}`,
+        garcom: { id: executorId, nome: garcom.nome },
         garcomId: executorId,
         garcomNome: garcom.nome,
+        motivo: dto.motivo || 'Cliente não estava no local',
+        tempoReacaoMinutos,
       };
       this.pedidosGateway.server
         .to(`tenant_${tenantId}`)
         .emit('item_deixado_no_ambiente', payload);
+      this.pedidosGateway.server
+        .to(`tenant_${tenantId}`)
+        .emit('pedido_item_status_atualizado', payload);
       if (comanda) {
         this.pedidosGateway.server
           .to(`public_comanda_${tenantId}_${comanda.id}`)
@@ -1622,19 +1690,65 @@ export class PedidoService {
       const tenantId = this.getTenantId();
       if (tenantId) {
         const itemRetiradoPayload = {
+          tenantId,
           itemId: item.id,
+          itemPedidoId: item.id,
           pedidoId: item.pedido.id,
+          pedidoStatus: pedidoCompleto?.status,
+          produto: {
+            id: item.produto?.id,
+            nome: item.produto?.nome,
+            ambiente: ambientePreparo
+              ? { id: ambientePreparo.id, nome: ambientePreparo.nome }
+              : undefined,
+          },
           produtoNome: item.produto?.nome,
           ambienteId: ambientePreparo?.id,
           ambienteNome: ambientePreparo?.nome,
+          ambienteRetirada: ambientePreparo
+            ? { id: ambientePreparo.id, nome: ambientePreparo.nome }
+            : null,
+          comanda: pedidoCompleto?.comanda
+            ? {
+                id: pedidoCompleto.comanda.id,
+                cliente: pedidoCompleto.comanda.cliente
+                  ? {
+                      id: pedidoCompleto.comanda.cliente.id,
+                      nome: pedidoCompleto.comanda.cliente.nome,
+                    }
+                  : null,
+                mesa: pedidoCompleto.comanda.mesa
+                  ? {
+                      id: pedidoCompleto.comanda.mesa.id,
+                      numero: pedidoCompleto.comanda.mesa.numero,
+                      ambiente: pedidoCompleto.comanda.mesa.ambiente?.nome,
+                    }
+                  : null,
+                pontoEntrega: pedidoCompleto.comanda.pontoEntrega
+                  ? {
+                      id: pedidoCompleto.comanda.pontoEntrega.id,
+                      nome: pedidoCompleto.comanda.pontoEntrega.nome,
+                    }
+                  : null,
+              }
+            : null,
+          garcom: { id: executorId, nome: garcom.nome },
           garcomId: executorId,
           garcomNome: garcom.nome,
+          timestamps: {
+            prontoEm: item.prontoEm,
+            retiradoEm: agora,
+          },
           retiradoEm: agora,
           tempoReacaoMinutos,
           statusAnterior: PedidoStatus.PRONTO,
+          statusNovo: PedidoStatus.RETIRADO,
           statusAtual: PedidoStatus.RETIRADO,
         };
         this.pedidosGateway.server.to(`tenant_${tenantId}`).emit('item_retirado', itemRetiradoPayload);
+        this.pedidosGateway.server
+          .to(`tenant_${tenantId}`)
+          .emit('pedido_item_status_atualizado', itemRetiradoPayload);
       }
     }
 
@@ -1854,14 +1968,60 @@ export class PedidoService {
       // Evento específico de item entregue (isolado por tenant)
       const tenantId = this.getTenantId();
       if (tenantId) {
-        this.pedidosGateway.server.to(`tenant_${tenantId}`).emit('item_entregue', {
+        const itemEntreguePayload = {
+          tenantId,
           itemId: item.id,
+          itemPedidoId: item.id,
           pedidoId: item.pedido.id,
+          pedidoStatus: pedidoCompleto?.status,
+          produto: {
+            id: item.produto?.id,
+            nome: item.produto?.nome,
+          },
           produtoNome: item.produto?.nome,
+          comanda: pedidoCompleto?.comanda
+            ? {
+                id: pedidoCompleto.comanda.id,
+                cliente: pedidoCompleto.comanda.cliente
+                  ? {
+                      id: pedidoCompleto.comanda.cliente.id,
+                      nome: pedidoCompleto.comanda.cliente.nome,
+                    }
+                  : null,
+                mesa: pedidoCompleto.comanda.mesa
+                  ? {
+                      id: pedidoCompleto.comanda.mesa.id,
+                      numero: pedidoCompleto.comanda.mesa.numero,
+                      ambiente: pedidoCompleto.comanda.mesa.ambiente?.nome,
+                    }
+                  : null,
+                pontoEntrega: pedidoCompleto.comanda.pontoEntrega
+                  ? {
+                      id: pedidoCompleto.comanda.pontoEntrega.id,
+                      nome: pedidoCompleto.comanda.pontoEntrega.nome,
+                    }
+                  : null,
+              }
+            : null,
+          garcom: { id: executorId, nome: garcom.nome },
+          garcomId: executorId,
           garcomNome: garcom.nome,
+          timestamps: {
+            prontoEm: item.prontoEm,
+            retiradoEm: item.retiradoEm,
+            entregueEm: agora,
+          },
+          statusAnterior: PedidoStatus.RETIRADO,
+          statusNovo: PedidoStatus.ENTREGUE,
+          statusAtual: PedidoStatus.ENTREGUE,
           tempoEntregaFinalMinutos,
           tempoEntregaMinutos,
-        });
+        };
+
+        this.pedidosGateway.server.to(`tenant_${tenantId}`).emit('item_entregue', itemEntreguePayload);
+        this.pedidosGateway.server
+          .to(`tenant_${tenantId}`)
+          .emit('pedido_item_status_atualizado', itemEntreguePayload);
 
         // Notifica cliente específico da comanda (room com tenantId)
         this.pedidosGateway.server
@@ -2080,16 +2240,62 @@ export class PedidoService {
 
       const tenantId = this.getTenantId();
       if (tenantId) {
+        const itemRetiradoClientePayload = {
+          tenantId,
+          itemId: item.id,
+          itemPedidoId: item.id,
+          pedidoId: item.pedido.id,
+          pedidoStatus: pedidoCompleto?.status,
+          produto: {
+            id: item.produto?.id,
+            nome: item.produto?.nome,
+          },
+          produtoNome: item.produto?.nome,
+          comanda: pedidoCompleto?.comanda
+            ? {
+                id: pedidoCompleto.comanda.id,
+                cliente: pedidoCompleto.comanda.cliente
+                  ? {
+                      id: pedidoCompleto.comanda.cliente.id,
+                      nome: pedidoCompleto.comanda.cliente.nome,
+                    }
+                  : null,
+                mesa: pedidoCompleto.comanda.mesa
+                  ? {
+                      id: pedidoCompleto.comanda.mesa.id,
+                      numero: pedidoCompleto.comanda.mesa.numero,
+                      ambiente: pedidoCompleto.comanda.mesa.ambiente?.nome,
+                    }
+                  : null,
+                pontoEntrega: pedidoCompleto.comanda.pontoEntrega
+                  ? {
+                      id: pedidoCompleto.comanda.pontoEntrega.id,
+                      nome: pedidoCompleto.comanda.pontoEntrega.nome,
+                    }
+                  : null,
+              }
+            : null,
+          garcom: { id: executorId, nome: garcom.nome },
+          garcomId: executorId,
+          garcomNome: garcom.nome,
+          timestamps: {
+            prontoEm: item.prontoEm,
+            retiradoEm: item.retiradoEm,
+            entregueEm: agora,
+          },
+          statusAnterior: PedidoStatus.DEIXADO_NO_AMBIENTE,
+          statusNovo: PedidoStatus.ENTREGUE,
+          statusAtual: PedidoStatus.ENTREGUE,
+          tempoEntregaFinalMinutos,
+          tempoEntregaMinutos,
+        };
+
         this.pedidosGateway.server
           .to(`tenant_${tenantId}`)
-          .emit('item_retirado_pelo_cliente', {
-            itemId: item.id,
-            pedidoId: item.pedido.id,
-            produtoNome: item.produto?.nome,
-            garcomNome: garcom.nome,
-            tempoEntregaFinalMinutos,
-            tempoEntregaMinutos,
-          });
+          .emit('item_retirado_pelo_cliente', itemRetiradoClientePayload);
+        this.pedidosGateway.server
+          .to(`tenant_${tenantId}`)
+          .emit('pedido_item_status_atualizado', itemRetiradoClientePayload);
 
         this.pedidosGateway.server
           .to(`comanda_${tenantId}_${comanda.id}`)

@@ -31,6 +31,7 @@ import {
   getTempoReacaoItemLabel,
   getTempoEntregaItemLabel,
 } from '@/utils/normalizePedidoOperacional';
+import { itemDeixadoFromEvento } from '@/utils/pedidoRealtime';
 
 
 // ─── componente ─────────────────────────────────────────────────────────────
@@ -46,7 +47,7 @@ export default function GarcomPage() {
   const [dataAtual, setDataAtual] = useState<string>('');
 
   // ✅ Usa SocketContext autenticado (com JWT → entra no room do tenant)
-  const { pedidoAtualizado, novoPedido, isConnected } = usePedidosSubscription();
+  const { pedidoAtualizado, novoPedido, itemStatusAtualizado, isConnected } = usePedidosSubscription();
 
   // ── carga inicial ────────────────────────────────────────────────────────
   const carregarDados = useCallback(async () => {
@@ -101,6 +102,28 @@ export default function GarcomPage() {
       setPedidosProntos(prev => removePedido(prev, pedidoAtualizado.id));
     }
   }, [pedidoAtualizado]);
+
+  // ── realtime: fila de itens deixados no ambiente ──────────────────────────
+  useEffect(() => {
+    if (!itemStatusAtualizado) return;
+
+    if (itemStatusAtualizado.statusNovo === PedidoStatus.DEIXADO_NO_AMBIENTE) {
+      const itemDeixado = itemDeixadoFromEvento(itemStatusAtualizado);
+      if (!itemDeixado) return;
+      setItensDeixados((prev) => [
+        itemDeixado,
+        ...prev.filter((item) => item.itemId !== itemDeixado.itemId),
+      ]);
+      setPedidosProntos((prev) => removePedido(prev, itemStatusAtualizado.pedidoId));
+      return;
+    }
+
+    if (itemStatusAtualizado.statusNovo === PedidoStatus.ENTREGUE) {
+      setItensDeixados((prev) =>
+        prev.filter((item) => item.itemId !== itemStatusAtualizado.itemPedidoId),
+      );
+    }
+  }, [itemStatusAtualizado]);
 
   // ── relógio ───────────────────────────────────────────────────────────────
   useEffect(() => {
