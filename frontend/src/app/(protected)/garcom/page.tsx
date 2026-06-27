@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, User, Wifi, WifiOff, HandHeart, Truck } from 'lucide-react';
+import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, Wifi, WifiOff, HandHeart, Truck } from 'lucide-react';
 import * as pedidoService from '@/services/pedidoService';
 import { ItemDeixadoNoAmbiente } from '@/services/pedidoService';
 import { Pedido, ItemPedido } from '@/types/pedido';
@@ -22,10 +22,8 @@ import {
   temItensProntos,
   temItensRetiradosPorGarcom,
   temItensEntreguesPorGarcom,
-  getGarcomCriouLabel,
   getMesaLabel,
   getClienteLabel,
-  getItensResumo,
   getProntoEmLabel,
   getRetiradoEmLabel,
   getRetiradoPorGarcomLabel,
@@ -308,6 +306,65 @@ export default function GarcomPage() {
       });
     }
   }, [retirandoIds]);
+
+  const handleRetirarItem = useCallback(async (itemId: string) => {
+    if (!user?.id) {
+      toast.error('Usuário não autenticado');
+      return;
+    }
+    if (retirandoIds.has(itemId)) return;
+    setRetirandoIds((prev) => new Set(prev).add(itemId));
+
+    try {
+      await pedidoService.retirarItem(itemId);
+      let movido: Pedido | null = null;
+      setPedidosProntos((prev) =>
+        prev
+          .map((pedido) => {
+            const itensMoved = (pedido.itens || [])
+              .filter((item) => item.id === itemId)
+              .map((item) => ({
+                ...item,
+                status: PedidoStatus.RETIRADO,
+                retiradoEm: new Date().toISOString(),
+                retiradoPorGarcomId: user.id,
+                retiradoPorGarcom: { id: user.id, nome: user.nome },
+              }));
+            if (itensMoved.length > 0) {
+              movido = { ...pedido, itens: itensMoved };
+            }
+            return {
+              ...pedido,
+              itens: (pedido.itens || []).filter((item) => item.id !== itemId),
+            };
+          })
+          .filter((pedido) => (pedido.itens || []).length > 0),
+      );
+      if (movido) {
+        setMinhasEntregas((prev) => dedupePedidos([(movido as Pedido), ...prev]));
+      }
+      toast.success('Item retirado. Agora entregue ao cliente ou registre cliente não encontrado.');
+      scheduleFallbackRefresh();
+    } catch (error: any) {
+      const mensagem = error.response?.data?.message || '';
+      const errorCode = error.response?.data?.errorCode || error.response?.data?.cause || '';
+      if (
+        mensagem.toLowerCase().includes('turno') ||
+        mensagem.toLowerCase().includes('check-in') ||
+        errorCode === 'NO_ACTIVE_SHIFT'
+      ) {
+        toast.error(mensagem || 'Faça check-in antes de retirar pedidos.');
+      } else {
+        toast.error(mensagem || 'Erro ao retirar item');
+      }
+    } finally {
+      setRetirandoIds((prev) => {
+        const next = new Set(prev);
+        next.delete(itemId);
+        return next;
+      });
+    }
+  }, [retirandoIds, scheduleFallbackRefresh, user]);
 
   const handleMarcarEntregue = useCallback(async (itemId: string) => {
     if (!user?.id) {
@@ -637,37 +694,28 @@ export default function GarcomPage() {
           ) : (
             <div className="space-y-3">
               {pedidosProntos.slice(0, 3).map((pedido) => {
-                const garcomCriou = getGarcomCriouLabel(pedido);
+                const itensProntos = pedido.itens?.filter(
+                  (item) => item.status === PedidoStatus.PRONTO && !item.retiradoPorGarcomId,
+                ) ?? [];
+                const pedidoCard = getPedidoCardGarcom(pedido, itensProntos);
+                if (!pedidoCard) return null;
                 return (
-                  <div
+                  <PedidoProntoCard
                     key={pedido.id}
-                    className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg"
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <p className="font-semibold text-sm">
-                          {getMesaLabel(pedido)}
-                        </p>
-                        {getClienteLabel(pedido) !== 'Cliente Avulso' && (
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {getClienteLabel(pedido)}
-                          </p>
-                        )}
-                        <div className="flex items-center gap-1 mt-0.5">
-                          <User className="h-3 w-3 text-muted-foreground" />
-                          <p className="text-xs text-muted-foreground">
-                            Garçom: <span className="font-medium text-foreground">{garcomCriou}</span>
-                          </p>
-                        </div>
-                        <p className="text-xs text-muted-foreground mt-1 text-yellow-700">
-                          {getItensResumo(pedido)}
-                        </p>
-                      </div>
-                      <Badge variant="outline" className="bg-yellow-100 text-yellow-800 border-yellow-300">
-                        PRONTO
-                      </Badge>
-                    </div>
-                  </div>
+                    pedidoId={pedidoCard.pedidoId}
+                    comandaId={pedidoCard.comandaId}
+                    cliente={pedidoCard.cliente}
+                    local={pedidoCard.local}
+                    itens={pedidoCard.itens}
+                    tempoEspera={pedidoCard.tempoEspera}
+                    data={pedidoCard.data}
+                    onRetirar={handleRetirarItem}
+                    onDeixarNoAmbiente={() => undefined}
+                    onMarcarEntregue={() => undefined}
+                    retirandoIds={retirandoIds}
+                    entregandoIds={entregandoIds}
+                    usuarioAtual={user}
+                  />
                 );
               })}
               {pedidosProntos.length > 3 && (
