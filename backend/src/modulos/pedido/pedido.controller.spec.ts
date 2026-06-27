@@ -9,6 +9,7 @@ import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { ROLES_KEY } from '../../auth/decorators/roles.decorator';
 import { RetirarItemDto } from './dto/retirar-item.dto';
+import { MarcarEntregueDto } from './dto/marcar-entregue.dto';
 
 const mockPedidoService = {
   create: jest.fn().mockResolvedValue({ id: 'ped-1' }),
@@ -342,6 +343,20 @@ describe('PedidoController', () => {
   // ─── PATCH /pedidos/item/:id/marcar-entregue ────────────────────────────────
   describe('PATCH /pedidos/item/:id/marcar-entregue — @Roles(ADMIN,GARCOM)', () => {
     const handler = PedidoController.prototype.marcarComoEntregue;
+    const validationPipe = new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      forbidUnknownValues: true,
+      disableErrorMessages: true,
+    });
+
+    const validateMarcarEntregueBody = (value: unknown) =>
+      validationPipe.transform(value, {
+        type: 'body',
+        metatype: MarcarEntregueDto,
+        data: '',
+      });
 
     it('GARCOM → canActivate true (garçom marca item como entregue)', () => {
       expect(rolesGuard.canActivate(makeContext(Cargo.GARCOM, handler) as any)).toBe(true);
@@ -358,6 +373,48 @@ describe('PedidoController', () => {
     it('marcarComoEntregue → delega para pedidoService.marcarComoEntregue com executorId do JWT', async () => {
       await controller.marcarComoEntregue('item-1', {} as any, mockCurrentUser as any);
       expect(mockPedidoService.marcarComoEntregue).toHaveBeenCalledWith('item-1', mockCurrentUser.id, {});
+    });
+
+    it('ValidationPipe aceita body vazio {} e permite chegar ao controller/service', async () => {
+      const dto = await validateMarcarEntregueBody({});
+
+      await controller.marcarComoEntregue('item-1', dto as MarcarEntregueDto, mockCurrentUser as any);
+
+      expect(dto).toBeInstanceOf(MarcarEntregueDto);
+      expect(mockPedidoService.marcarComoEntregue).toHaveBeenCalledWith(
+        'item-1',
+        mockCurrentUser.id,
+        dto,
+      );
+    });
+
+    it('ValidationPipe aceita observacao string e permite chegar ao controller/service', async () => {
+      const dto = await validateMarcarEntregueBody({ observacao: 'ok' });
+
+      await controller.marcarComoEntregue('item-1', dto as MarcarEntregueDto, mockCurrentUser as any);
+
+      expect(dto).toMatchObject({ observacao: 'ok' });
+      expect(mockPedidoService.marcarComoEntregue).toHaveBeenCalledWith(
+        'item-1',
+        mockCurrentUser.id,
+        dto,
+      );
+    });
+
+    it('ValidationPipe rejeita observacao não string antes do service', async () => {
+      await expect(validateMarcarEntregueBody({ observacao: 123 })).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(mockPedidoService.marcarComoEntregue).not.toHaveBeenCalled();
+    });
+
+    it('ValidationPipe rejeita campoInvalido antes do service', async () => {
+      await expect(validateMarcarEntregueBody({ campoInvalido: 'x' })).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(mockPedidoService.marcarComoEntregue).not.toHaveBeenCalled();
     });
   });
 
