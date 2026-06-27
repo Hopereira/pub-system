@@ -41,6 +41,16 @@ export function SocketProvider({ children }: SocketProviderProps) {
   const [tokenVersion, setTokenVersion] = useState(0);
   const { tokenRef } = useAuth();
 
+  const syncListenersToSocket = useCallback((socket: Socket | null) => {
+    if (!socket) return;
+
+    listenersRef.current.forEach((callbacks, event) => {
+      callbacks.forEach((callback) => {
+        socket.on(event, callback);
+      });
+    });
+  }, []);
+
   // ✅ Função para criar conexão WebSocket
   const createConnection = useCallback(() => {
     const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
@@ -114,8 +124,10 @@ export function SocketProvider({ children }: SocketProviderProps) {
       });
     });
 
+    syncListenersToSocket(newSocket);
+
     return newSocket as Socket;
-  }, [tokenRef]);
+  }, [syncListenersToSocket, tokenRef]);
 
   // ✅ Função para reconectar com novo token
   const reconnect = useCallback(() => {
@@ -130,13 +142,6 @@ export function SocketProvider({ children }: SocketProviderProps) {
     
     // Cria nova conexão
     socketRef.current = createConnection();
-    
-    // Re-registra todos os listeners salvos
-    listenersRef.current.forEach((callbacks, event) => {
-      callbacks.forEach((callback) => {
-        socketRef.current?.on(event, callback);
-      });
-    });
   }, [createConnection]);
 
   useEffect(() => {
@@ -199,19 +204,20 @@ export function SocketProvider({ children }: SocketProviderProps) {
    * Inscreve um callback em um evento
    */
   const subscribe = useCallback((event: string, callback: SocketCallback) => {
-    if (!socketRef.current) {
-      logger.warn(`⚠️ Socket não disponível para inscrever em: ${event}`, { module: 'SocketContext' });
-      return;
-    }
-
     // Adiciona ao mapa de listeners
     if (!listenersRef.current.has(event)) {
       listenersRef.current.set(event, new Set());
     }
     listenersRef.current.get(event)?.add(callback);
 
-    // Registra o listener no socket
-    socketRef.current.on(event, callback);
+    if (socketRef.current) {
+      // Registra o listener no socket atual imediatamente
+      socketRef.current.on(event, callback);
+    } else {
+      logger.debug(`📡 Socket ainda indisponível; inscrição pendente para: ${event}`, {
+        module: 'SocketContext',
+      });
+    }
 
     logger.debug(`📡 Inscrito no evento: ${event}`, {
       module: 'SocketContext',
@@ -222,13 +228,16 @@ export function SocketProvider({ children }: SocketProviderProps) {
    * Remove a inscrição de um callback de um evento
    */
   const unsubscribe = useCallback((event: string, callback: SocketCallback) => {
-    if (!socketRef.current) return;
-
     // Remove do mapa de listeners
     listenersRef.current.get(event)?.delete(callback);
+    if (listenersRef.current.get(event)?.size === 0) {
+      listenersRef.current.delete(event);
+    }
 
-    // Remove o listener do socket
-    socketRef.current.off(event, callback);
+    // Remove o listener do socket atual, se existir
+    if (socketRef.current) {
+      socketRef.current.off(event, callback);
+    }
 
     logger.debug(`📡 Desinscrição do evento: ${event}`, {
       module: 'SocketContext',
