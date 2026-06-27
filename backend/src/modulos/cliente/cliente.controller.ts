@@ -35,7 +35,6 @@ import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
  */
 @ApiTags('Clientes')
 @Controller('clientes')
-@UseGuards(FeatureGuard)
 @RequireFeature(Feature.CLIENTES)
 export class ClienteController {
   constructor(private readonly clienteService: ClienteService) {}
@@ -79,7 +78,7 @@ export class ClienteController {
 
   // Como o seu frontend usa GET /clientes?cpf=..., vamos ajustar a rota existente:
   @Get()
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiBearerAuth()
   @ApiOperation({
@@ -110,7 +109,7 @@ export class ClienteController {
 
   // ROTA PROTEGIDA PARA BUSCA FLEXÍVEL (filtrada por tenant)
   @Get('buscar')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
   @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA, Cargo.GARCOM)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Busca clientes por nome ou CPF do tenant atual (Admin/Gerente/Caixa/Garçom).' })
@@ -120,7 +119,7 @@ export class ClienteController {
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiBearerAuth()
   @ApiOperation({
