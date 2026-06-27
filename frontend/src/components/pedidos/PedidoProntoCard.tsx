@@ -6,6 +6,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { PedidoStatus } from '@/types/pedido-status.enum';
+import {
+  canDeixarNoAmbiente,
+  canEntregar,
+  canRetirar,
+  UsuarioAcaoPedido,
+} from '@/utils/normalizePedidoOperacional';
 
 interface ItemPedido {
   id: string;
@@ -18,8 +24,13 @@ interface ItemPedido {
   status?: PedidoStatus | string;
   retiradoEm?: string | Date | null;
   entregueEm?: string | Date | null;
+  retiradoPorGarcomId?: string | null;
+  garcomEntregaId?: string | null;
+  deixadoPorGarcomId?: string | null;
   retiradoPorGarcom?: { id: string; nome: string } | null;
   garcomEntrega?: { id: string; nome: string } | null;
+  deixadoPorGarcom?: { id: string; nome: string } | null;
+  deixadoNoAmbienteEm?: string | Date | null;
   tempoReacaoMinutos?: number | null;
   tempoEntregaFinalMinutos?: number | null;
   ambienteRetirada?: { id: string; nome: string } | null;
@@ -52,6 +63,7 @@ interface PedidoProntoCardProps {
   isDestacado?: boolean;
   entregandoIds?: Set<string>;
   retirandoIds?: Set<string>;
+  usuarioAtual?: UsuarioAcaoPedido;
 }
 
 function formatarHorario(valor?: string | Date | null): string {
@@ -94,15 +106,36 @@ export const PedidoProntoCard = ({
   isDestacado = false,
   entregandoIds = new Set(),
   retirandoIds = new Set(),
+  usuarioAtual,
 }: PedidoProntoCardProps) => {
   const isMesa = local.tipo === 'MESA';
   const isPontoEntrega = local.tipo === 'PONTO_ENTREGA';
   const statusResumo = itens.some((item) => item.status === PedidoStatus.RETIRADO)
     ? PedidoStatus.RETIRADO
+    : itens.some((item) => item.status === PedidoStatus.DEIXADO_NO_AMBIENTE)
+    ? PedidoStatus.DEIXADO_NO_AMBIENTE
+    : itens.every((item) => item.status === PedidoStatus.ENTREGUE)
+    ? PedidoStatus.ENTREGUE
     : PedidoStatus.PRONTO;
+  const badgeResumo =
+    statusResumo === PedidoStatus.RETIRADO
+      ? 'A CAMINHO'
+      : statusResumo === PedidoStatus.ENTREGUE
+      ? 'ENTREGUE'
+      : statusResumo === PedidoStatus.DEIXADO_NO_AMBIENTE
+      ? 'DEIXADO NO AMBIENTE'
+      : 'PRONTO';
+  const badgeResumoClass =
+    statusResumo === PedidoStatus.RETIRADO
+      ? 'bg-purple-600'
+      : statusResumo === PedidoStatus.ENTREGUE
+      ? 'bg-blue-600'
+      : statusResumo === PedidoStatus.DEIXADO_NO_AMBIENTE
+      ? 'bg-orange-600'
+      : 'bg-green-600';
 
   return (
-    <Card className={`overflow-hidden border-l-4 ${isDestacado ? 'border-l-blue-500 bg-blue-50' : statusResumo === PedidoStatus.RETIRADO ? 'border-l-purple-500' : 'border-l-green-500'}`}>
+    <Card className={`overflow-hidden border-l-4 ${isDestacado ? 'border-l-blue-500 bg-blue-50' : statusResumo === PedidoStatus.RETIRADO ? 'border-l-purple-500' : statusResumo === PedidoStatus.DEIXADO_NO_AMBIENTE ? 'border-l-orange-500' : statusResumo === PedidoStatus.ENTREGUE ? 'border-l-blue-500' : 'border-l-green-500'}`}>
       <CardHeader className="pb-3">
         {isDestacado && (
           <Badge className="mb-2 bg-blue-500 animate-pulse">
@@ -131,8 +164,8 @@ export const PedidoProntoCard = ({
             </div>
           </div>
           <div className="flex flex-col items-end gap-2">
-            <Badge variant="default" className={statusResumo === PedidoStatus.RETIRADO ? 'bg-purple-600' : 'bg-green-600'}>
-              {statusResumo === PedidoStatus.RETIRADO ? 'A CAMINHO' : 'PRONTO'}
+            <Badge variant="default" className={badgeResumoClass}>
+              {badgeResumo}
             </Badge>
             <div className="flex items-center gap-1 text-xs text-muted-foreground">
               <Clock className="w-3 h-3" />
@@ -178,6 +211,9 @@ export const PedidoProntoCard = ({
               const minutosPronto = minutosDesdePronto(item.prontoEm);
               const tempoReacao = formatarMinutos(item.tempoReacaoMinutos);
               const tempoEntregaFinal = formatarMinutos(item.tempoEntregaFinalMinutos);
+              const podeRetirar = canRetirar(item, usuarioAtual);
+              const podeEntregar = canEntregar(item, usuarioAtual);
+              const podeDeixarNoAmbiente = canDeixarNoAmbiente(item, usuarioAtual);
               return (
               <div
                 key={item.id}
@@ -230,7 +266,7 @@ export const PedidoProntoCard = ({
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-2">
-                  {status === PedidoStatus.PRONTO && (
+                  {status === PedidoStatus.PRONTO && podeRetirar && (
                     <Button
                       variant="default"
                       size="sm"
@@ -243,7 +279,7 @@ export const PedidoProntoCard = ({
                     </Button>
                   )}
 
-                  {status === PedidoStatus.RETIRADO && (
+                  {status === PedidoStatus.RETIRADO && podeEntregar && (
                     <>
                       <Button
                         variant="default"
@@ -259,12 +295,20 @@ export const PedidoProntoCard = ({
                         variant="outline"
                         size="sm"
                         onClick={() => onDeixarNoAmbiente(item.id)}
+                        disabled={!podeDeixarNoAmbiente}
                         className="text-orange-600 hover:text-orange-700 hover:bg-orange-50 border-orange-300"
                       >
                         <PackageX className="w-4 h-4 mr-2" />
                         Cliente não encontrado
                       </Button>
                     </>
+                  )}
+
+                  {status === PedidoStatus.RETIRADO && !podeEntregar && (
+                    <div className="flex items-center gap-2 text-sm text-purple-700">
+                      <Truck className="w-4 h-4" />
+                      A caminho com {item.retiradoPorGarcom?.nome ?? 'outro garçom'}
+                    </div>
                   )}
 
                   {status === PedidoStatus.ENTREGUE && (

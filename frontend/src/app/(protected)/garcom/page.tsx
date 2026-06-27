@@ -1,18 +1,20 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, User, Wifi, WifiOff, HandHeart, Truck } from 'lucide-react';
 import * as pedidoService from '@/services/pedidoService';
 import { ItemDeixadoNoAmbiente } from '@/services/pedidoService';
-import { Pedido } from '@/types/pedido';
+import { Pedido, ItemPedido } from '@/types/pedido';
 import { toast } from 'sonner';
 import { PedidoStatus } from '@/types/pedido-status.enum';
 import { useAuth } from '@/context/AuthContext';
 import { useTurno } from '@/context/TurnoContext';
 import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
+import { PedidoProntoCard } from '@/components/pedidos/PedidoProntoCard';
+import { DeixarNoAmbienteModal } from '@/components/pedidos/DeixarNoAmbienteModal';
 import {
   upsertPedido,
   removePedido,
@@ -31,9 +33,111 @@ import {
   getGarcomEntregaItemLabel,
   getTempoReacaoItemLabel,
   getTempoEntregaItemLabel,
+  canEntregar,
+  canDeixarNoAmbiente,
 } from '@/utils/normalizePedidoOperacional';
 import { itemDeixadoFromEvento } from '@/utils/pedidoRealtime';
 
+type PedidoCardGarcom = {
+  pedidoId: string;
+  comandaId: string;
+  cliente: string;
+  local: {
+    tipo: 'MESA' | 'PONTO_ENTREGA';
+    mesa?: { numero: number; ambiente: string };
+    pontoEntrega?: { nome: string; mesaProxima?: number; ambientePreparo: string };
+  };
+  itens: Array<{
+    id: string;
+    produto: { nome: string };
+    quantidade: number;
+    observacao?: string;
+    status?: PedidoStatus | string;
+    prontoEm?: string | Date;
+    retiradoEm?: string | Date | null;
+    entregueEm?: string | Date | null;
+    retiradoPorGarcomId?: string | null;
+    retiradoPorGarcom?: { id: string; nome: string } | null;
+    garcomEntregaId?: string | null;
+    garcomEntrega?: { id: string; nome: string } | null;
+    deixadoPorGarcomId?: string | null;
+    deixadoPorGarcom?: { id: string; nome: string } | null;
+    deixadoNoAmbienteEm?: string | Date | null;
+    tempoReacaoMinutos?: number | null;
+    tempoEntregaFinalMinutos?: number | null;
+    ambienteRetirada?: { id: string; nome: string } | null;
+  }>;
+  tempoEspera: string;
+  data: Date;
+};
+
+type ItemSelecionadoAmbiente = {
+  id: string;
+  produtoNome: string;
+  localEntrega: string;
+  pedido: Pedido;
+  item: ItemPedido;
+};
+
+function getTempoEsperaPedidoCard(itens: ItemPedido[], pedido: Pedido): string {
+  const primeiraDataStatus =
+    itens
+      .map((item) => item.prontoEm || item.retiradoEm || pedido.data)
+      .filter(Boolean)
+      .map((data) => new Date(data as string).getTime())
+      .filter((time) => !Number.isNaN(time))
+      .sort((a, b) => a - b)[0] || new Date(pedido.data).getTime();
+  return `${Math.max(0, Math.floor((Date.now() - primeiraDataStatus) / 60000))} min`;
+}
+
+function getPedidoCardGarcom(pedido: Pedido, itens: ItemPedido[]): PedidoCardGarcom | null {
+  if (itens.length === 0) return null;
+  const mesa = pedido.comanda?.mesa;
+  const pontoEntrega = pedido.comanda?.pontoEntrega;
+
+  return {
+    pedidoId: pedido.id,
+    comandaId: pedido.comanda?.id || pedido.id,
+    cliente: getClienteLabel(pedido),
+    local: mesa
+      ? {
+          tipo: 'MESA',
+          mesa: {
+            numero: mesa.numero,
+            ambiente: mesa.ambiente?.nome || 'N/A',
+          },
+        }
+      : {
+          tipo: 'PONTO_ENTREGA',
+          pontoEntrega: {
+            nome: pontoEntrega?.nome || 'Balcão',
+            ambientePreparo: 'N/A',
+          },
+        },
+    itens: itens.map((item) => ({
+      id: item.id,
+      produto: { nome: item.produto?.nome || 'Item' },
+      quantidade: item.quantidade,
+      observacao: item.observacao || undefined,
+      status: item.status,
+      prontoEm: item.prontoEm || undefined,
+      retiradoEm: item.retiradoEm,
+      entregueEm: item.entregueEm,
+      retiradoPorGarcomId: item.retiradoPorGarcomId,
+      retiradoPorGarcom: item.retiradoPorGarcom,
+      garcomEntregaId: item.garcomEntregaId,
+      garcomEntrega: item.garcomEntrega,
+      deixadoPorGarcomId: item.deixadoPorGarcomId,
+      deixadoPorGarcom: item.deixadoPorGarcom,
+      deixadoNoAmbienteEm: item.deixadoNoAmbienteEm,
+      tempoReacaoMinutos: item.tempoReacaoMinutos,
+      tempoEntregaFinalMinutos: item.tempoEntregaFinalMinutos,
+      ambienteRetirada: item.ambienteRetirada,
+    })),
+    tempoEspera: getTempoEsperaPedidoCard(itens, pedido),
+    data: new Date(pedido.data),
+  };
+}
 
 // ─── componente ─────────────────────────────────────────────────────────────
 
@@ -45,8 +149,12 @@ export default function GarcomPage() {
   const [pedidosEntregues, setPedidosEntregues] = useState<Pedido[]>([]);
   const [itensDeixados, setItensDeixados] = useState<ItemDeixadoNoAmbiente[]>([]);
   const [retirandoIds, setRetirandoIds] = useState<Set<string>>(new Set());
+  const [entregandoIds, setEntregandoIds] = useState<Set<string>>(new Set());
+  const [modalOpen, setModalOpen] = useState(false);
+  const [itemSelecionado, setItemSelecionado] = useState<ItemSelecionadoAmbiente | null>(null);
   const [horaAtual, setHoraAtual] = useState<string>('');
   const [dataAtual, setDataAtual] = useState<string>('');
+  const fallbackRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ✅ Usa SocketContext autenticado (com JWT → entra no room do tenant)
   const { pedidoAtualizado, novoPedido, itemStatusAtualizado, isConnected } = usePedidosSubscription();
@@ -83,6 +191,24 @@ export default function GarcomPage() {
       console.error('Erro ao carregar dados do garçom:', error);
     }
   }, [user?.id]);
+
+  const scheduleFallbackRefresh = useCallback(() => {
+    if (fallbackRefreshRef.current) {
+      clearTimeout(fallbackRefreshRef.current);
+    }
+    fallbackRefreshRef.current = setTimeout(() => {
+      carregarDados();
+      fallbackRefreshRef.current = null;
+    }, 900);
+  }, [carregarDados]);
+
+  useEffect(() => {
+    return () => {
+      if (fallbackRefreshRef.current) {
+        clearTimeout(fallbackRefreshRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (user?.id) carregarDados();
@@ -182,6 +308,154 @@ export default function GarcomPage() {
       });
     }
   }, [retirandoIds]);
+
+  const handleMarcarEntregue = useCallback(async (itemId: string) => {
+    if (!user?.id) {
+      toast.error('Usuário não autenticado');
+      return;
+    }
+
+    const pedidoComItem = minhasEntregas.find((pedido) =>
+      pedido.itens?.some((item) => item.id === itemId && canEntregar(item, user)),
+    );
+    if (!pedidoComItem) {
+      toast.error('Somente o garçom que retirou o item pode entregar');
+      return;
+    }
+
+    if (entregandoIds.has(itemId)) return;
+    setEntregandoIds((prev) => new Set(prev).add(itemId));
+
+    try {
+      await pedidoService.marcarComoEntregue(itemId);
+      let entregue: Pedido | null = null;
+
+      setMinhasEntregas((prev) =>
+        prev
+          .map((pedido) => {
+            const itensEntregues = (pedido.itens || [])
+              .filter((item) => item.id === itemId)
+              .map((item) => ({
+                ...item,
+                status: PedidoStatus.ENTREGUE,
+                entregueEm: new Date().toISOString(),
+                garcomEntregaId: user.id,
+                garcomEntrega: { id: user.id, nome: user.nome },
+              }));
+            if (itensEntregues.length > 0) {
+              entregue = { ...pedido, status: PedidoStatus.ENTREGUE, itens: itensEntregues };
+            }
+            return {
+              ...pedido,
+              itens: (pedido.itens || []).filter((item) => item.id !== itemId),
+            };
+          })
+          .filter((pedido) => (pedido.itens || []).length > 0),
+      );
+
+      if (entregue) {
+        setPedidosEntregues((prev) => dedupePedidos([entregue as Pedido, ...prev]).slice(0, 3));
+      }
+      toast.success('Item entregue com sucesso');
+      scheduleFallbackRefresh();
+    } catch (error: any) {
+      const mensagem = error.response?.data?.message || 'Erro ao entregar item';
+      toast.error(mensagem);
+      scheduleFallbackRefresh();
+    } finally {
+      setEntregandoIds((prev) => {
+        const next = new Set(prev);
+        next.delete(itemId);
+        return next;
+      });
+    }
+  }, [entregandoIds, minhasEntregas, scheduleFallbackRefresh, user]);
+
+  const handleDeixarNoAmbiente = useCallback((itemId: string) => {
+    if (!user?.id) {
+      toast.error('Usuário não autenticado');
+      return;
+    }
+
+    const pedido = minhasEntregas.find((entrega) =>
+      entrega.itens?.some((item) => item.id === itemId),
+    );
+    const item = pedido?.itens?.find((entregaItem) => entregaItem.id === itemId);
+    if (!pedido || !item || !canDeixarNoAmbiente(item, user)) {
+      toast.error('Somente o garçom que retirou o item pode deixá-lo no ambiente');
+      return;
+    }
+
+    setItemSelecionado({
+      id: itemId,
+      produtoNome: item.produto?.nome || 'Item',
+      localEntrega: getMesaLabel(pedido),
+      pedido,
+      item,
+    });
+    setModalOpen(true);
+  }, [minhasEntregas, user]);
+
+  const handleDeixarNoAmbienteSuccess = useCallback(() => {
+    if (!itemSelecionado || !user?.id) {
+      scheduleFallbackRefresh();
+      return;
+    }
+
+    const { item, pedido } = itemSelecionado;
+    const deixadoEm = new Date().toISOString();
+
+    setMinhasEntregas((prev) =>
+      prev
+        .map((entrega) => ({
+          ...entrega,
+          itens: (entrega.itens || []).filter((entregaItem) => entregaItem.id !== item.id),
+        }))
+        .filter((entrega) => (entrega.itens || []).length > 0),
+    );
+    setItensDeixados((prev) => [
+      {
+        itemId: item.id,
+        tenantId: user.empresaId || '',
+        status: PedidoStatus.DEIXADO_NO_AMBIENTE,
+        quantidade: item.quantidade,
+        observacao: item.observacao || undefined,
+        deixadoEm,
+        deixadoPorGarcom: { id: user.id, nome: user.nome },
+        ambienteRetirada: item.ambienteRetirada || null,
+        produto: item.produto
+          ? {
+              id: item.produto.id,
+              nome: item.produto.nome,
+              ambiente: item.produto.ambiente?.nome,
+            }
+          : null,
+        pedido: { id: pedido.id, data: pedido.data, status: PedidoStatus.DEIXADO_NO_AMBIENTE },
+        comanda: pedido.comanda
+          ? {
+              id: pedido.comanda.id,
+              cliente: pedido.comanda.cliente || null,
+              mesa: pedido.comanda.mesa
+                ? {
+                    id: pedido.comanda.mesa.id,
+                    numero: pedido.comanda.mesa.numero,
+                    ambiente: pedido.comanda.mesa.ambiente?.nome,
+                  }
+                : null,
+              pontoEntrega: pedido.comanda.pontoEntrega
+                ? {
+                    id: pedido.comanda.pontoEntrega.id,
+                    nome: pedido.comanda.pontoEntrega.nome,
+                  }
+                : null,
+            }
+          : null,
+      },
+      ...prev.filter((deixado) => deixado.itemId !== item.id),
+    ]);
+    setItemSelecionado(null);
+    scheduleFallbackRefresh();
+  }, [itemSelecionado, scheduleFallbackRefresh, user]);
 
   if (!user) {
     return (
@@ -439,42 +713,25 @@ export default function GarcomPage() {
                 const itensRetirados = pedido.itens?.filter(
                   (item) => item.status === PedidoStatus.RETIRADO && item.retiradoPorGarcomId === user.id,
                 ) ?? [];
+                const pedidoCard = getPedidoCardGarcom(pedido, itensRetirados);
+                if (!pedidoCard) return null;
                 return (
-                  <div
+                  <PedidoProntoCard
                     key={pedido.id}
-                    className="p-3 bg-blue-50 border border-blue-200 rounded-lg"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm">{getMesaLabel(pedido)}</p>
-                        {getClienteLabel(pedido) !== 'Cliente Avulso' && (
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {getClienteLabel(pedido)}
-                          </p>
-                        )}
-                        <p className="text-xs text-blue-700 mt-1">
-                          {getItensResumo({ ...pedido, itens: itensRetirados })}
-                        </p>
-                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 mt-2 text-xs text-muted-foreground">
-                          {itensRetirados[0] && getProntoEmLabel(itensRetirados[0]) && (
-                            <span>Pronto: <span className="text-foreground font-medium">{getProntoEmLabel(itensRetirados[0])}</span></span>
-                          )}
-                          {itensRetirados[0] && getRetiradoEmLabel(itensRetirados[0]) && (
-                            <span>Retirado: <span className="text-foreground font-medium">{getRetiradoEmLabel(itensRetirados[0])}</span></span>
-                          )}
-                          {itensRetirados[0] && (
-                            <span>Retirado por: <span className="text-foreground font-medium">{getRetiradoPorGarcomLabel(itensRetirados[0])}</span></span>
-                          )}
-                          {itensRetirados[0] && getTempoReacaoItemLabel(itensRetirados[0]) !== 'Não registrado' && (
-                            <span>Reação: <span className="text-foreground font-medium">{getTempoReacaoItemLabel(itensRetirados[0])}</span></span>
-                          )}
-                        </div>
-                      </div>
-                      <Badge variant="outline" className="bg-blue-100 text-blue-800 border-blue-300">
-                        A caminho
-                      </Badge>
-                    </div>
-                  </div>
+                    pedidoId={pedidoCard.pedidoId}
+                    comandaId={pedidoCard.comandaId}
+                    cliente={pedidoCard.cliente}
+                    local={pedidoCard.local}
+                    itens={pedidoCard.itens}
+                    tempoEspera={pedidoCard.tempoEspera}
+                    data={pedidoCard.data}
+                    onRetirar={() => undefined}
+                    onDeixarNoAmbiente={handleDeixarNoAmbiente}
+                    onMarcarEntregue={handleMarcarEntregue}
+                    entregandoIds={entregandoIds}
+                    retirandoIds={retirandoIds}
+                    usuarioAtual={user}
+                  />
                 );
               })}
               {minhasEntregas.length > 3 && (
@@ -665,6 +922,15 @@ export default function GarcomPage() {
         </Card>
       )}
       </div>)}
+
+      <DeixarNoAmbienteModal
+        itemId={itemSelecionado?.id || null}
+        produtoNome={itemSelecionado?.produtoNome}
+        localEntrega={itemSelecionado?.localEntrega}
+        open={modalOpen}
+        onOpenChange={setModalOpen}
+        onSuccess={handleDeixarNoAmbienteSuccess}
+      />
     </div>
   );
 }

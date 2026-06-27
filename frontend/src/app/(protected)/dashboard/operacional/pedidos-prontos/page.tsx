@@ -33,6 +33,7 @@ import { toast } from 'sonner';
 import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
 import { Pedido, ItemPedido, PedidoStatus } from '@/types/pedido';
 import { itemDeixadoFromEvento } from '@/utils/pedidoRealtime';
+import { getAbaInicialPedidosProntos } from '@/utils/normalizePedidoOperacional';
 
 interface PedidoPronto {
   pedidoId: string;
@@ -223,6 +224,18 @@ const PedidosProntosPage = () => {
       setMinhasEntregas(retiradosNormalizados);
       setPedidosEntregues(entreguesNormalizados);
       setItensDeixados((deixadosData || []).filter(itemFoiDeixadoPorUsuario));
+      setAbaAtiva((abaAtual) => {
+        const abaInicial = getAbaInicialPedidosProntos(
+          prontosDisponiveis.length,
+          retiradosNormalizados.length,
+          entreguesNormalizados.length,
+        );
+        if (!didInitialLoadRef.current) return abaInicial;
+        if (abaAtual === 'prontos' && prontosDisponiveis.length === 0 && retiradosNormalizados.length > 0) {
+          return 'caminho';
+        }
+        return abaAtual;
+      });
       logger.log('✅ Filas de entrega carregadas', {
         module: 'PedidosProntosPage',
         data: {
@@ -254,7 +267,7 @@ const PedidosProntosPage = () => {
     fallbackRefreshRef.current = setTimeout(() => {
       loadPedidos();
       fallbackRefreshRef.current = null;
-    }, 1500);
+    }, 900);
   }, [cancelFallbackRefresh, loadPedidos]);
 
   const applyPedidoRealtime = useCallback((pedido: Pedido) => {
@@ -767,6 +780,7 @@ const PedidosProntosPage = () => {
             onMarcarEntregue={handleMarcarEntregue}
             entregandoIds={entregandoIds}
             retirandoIds={retirandoIds}
+            usuarioAtual={user}
           />
         </TabsContent>
 
@@ -780,6 +794,7 @@ const PedidosProntosPage = () => {
             onMarcarEntregue={handleMarcarEntregue}
             entregandoIds={entregandoIds}
             retirandoIds={retirandoIds}
+            usuarioAtual={user}
           />
         </TabsContent>
 
@@ -793,6 +808,7 @@ const PedidosProntosPage = () => {
             onMarcarEntregue={handleMarcarEntregue}
             entregandoIds={entregandoIds}
             retirandoIds={retirandoIds}
+            usuarioAtual={user}
           />
         </TabsContent>
 
@@ -866,6 +882,7 @@ function ListaPedidos({
   onMarcarEntregue,
   entregandoIds,
   retirandoIds,
+  usuarioAtual,
 }: {
   pedidos: PedidoPronto[];
   emptyText: string;
@@ -875,6 +892,7 @@ function ListaPedidos({
   onMarcarEntregue: (itemId: string) => void;
   entregandoIds: Set<string>;
   retirandoIds: Set<string>;
+  usuarioAtual?: { id?: string | null } | null;
 }) {
   if (pedidos.length === 0) {
     return (
@@ -910,6 +928,7 @@ function ListaPedidos({
             isDestacado={comandasDestacadas.has(pedido.comandaId)}
             entregandoIds={entregandoIds}
             retirandoIds={retirandoIds}
+            usuarioAtual={usuarioAtual}
           />
         </div>
       ))}

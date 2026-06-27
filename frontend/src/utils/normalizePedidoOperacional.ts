@@ -14,6 +14,15 @@
 import { Pedido, ItemPedido } from '@/types/pedido';
 import { PedidoStatus } from '@/types/pedido-status.enum';
 
+export type UsuarioAcaoPedido = {
+  id?: string | null;
+} | null | undefined;
+
+export type ItemAcaoPedido = {
+  status?: PedidoStatus | string | null;
+  retiradoPorGarcomId?: string | null;
+};
+
 // ─── helpers de tempo ────────────────────────────────────────────────────────
 
 export function formatarMinutosLabel(minutos?: number | null): string {
@@ -256,6 +265,44 @@ export function temItensEntregues(pedido: Pedido): boolean {
       i.status === PedidoStatus.CANCELADO ||
       i.status === PedidoStatus.DEIXADO_NO_AMBIENTE,
   );
+}
+
+// ─── permissões de ação operacional ─────────────────────────────────────────
+
+export function canRetirar(
+  item: ItemAcaoPedido,
+  _usuario?: UsuarioAcaoPedido,
+): boolean {
+  return item.status === PedidoStatus.PRONTO && !item.retiradoPorGarcomId;
+}
+
+export function canEntregar(
+  item: ItemAcaoPedido,
+  usuario?: UsuarioAcaoPedido,
+): boolean {
+  return Boolean(
+    usuario?.id &&
+      item.status === PedidoStatus.RETIRADO &&
+      item.retiradoPorGarcomId === usuario.id,
+  );
+}
+
+export function canDeixarNoAmbiente(
+  item: ItemAcaoPedido,
+  usuario?: UsuarioAcaoPedido,
+): boolean {
+  return canEntregar(item, usuario);
+}
+
+export function getAbaInicialPedidosProntos(
+  totalProntos: number,
+  totalMinhasEntregas: number,
+  totalEntregues = 0,
+): 'prontos' | 'caminho' | 'entregues' {
+  if (totalProntos > 0) return 'prontos';
+  if (totalMinhasEntregas > 0) return 'caminho';
+  if (totalEntregues > 0) return 'entregues';
+  return 'prontos';
 }
 
 // ─── dedup ───────────────────────────────────────────────────────────────────
