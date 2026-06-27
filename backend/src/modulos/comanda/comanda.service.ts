@@ -367,7 +367,15 @@ export class ComandaService {
 
     // Buscar do banco com paginação
     const [data, total] = await this.comandaRepository.findAndCount({
-      relations: ['mesa', 'cliente', 'paginaEvento'],
+      relations: [
+        'mesa',
+        'mesa.ambiente',
+        'cliente',
+        'paginaEvento',
+        'pontoEntrega',
+        'pontoEntrega.ambienteAtendimento',
+        'pontoEntrega.ambientePreparo',
+      ],
       order: { [sortBy]: sortOrder },
       skip: (page - 1) * limit,
       take: limit,

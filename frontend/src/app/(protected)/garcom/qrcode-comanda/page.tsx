@@ -1,40 +1,40 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RoleGuard } from '@/components/guards/RoleGuard';
-import { useAuth } from '@/context/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ArrowLeft, Search, QrCode, Download, Printer, ExternalLink, Filter, ArrowUpDown } from 'lucide-react';
+import { ArrowLeft, Search, QrCode, Download, Printer, ExternalLink, Filter, ArrowUpDown, Copy } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { QRCodeSVG } from 'qrcode.react';
-
-interface Comanda {
-  id: string;
-  status: string;
-  dataAbertura: string;
-  cliente?: {
-    id: string;
-    nome: string;
-  };
-  mesa?: {
-    numero: number;
-  };
-}
+import { getAllComandas } from '@/services/comandaService';
+import { Comanda, ComandaStatus } from '@/types/comanda';
+import { useSocket } from '@/context/SocketContext';
+import { logger } from '@/lib/logger';
+import {
+  filtrarComandasQr,
+  getClienteNomeComanda,
+  getComandaCodigo,
+  getComandaCodigoCurto,
+  getLocalComanda,
+  ordenarComandasQr,
+  QrComandaOrdenacao,
+  QrComandaStatusFiltro,
+} from '@/utils/qrcodeComanda';
 
 export default function QRCodeComandaPage() {
   const router = useRouter();
-  const { user, token } = useAuth();
+  const { subscribe, unsubscribe } = useSocket();
   const [busca, setBusca] = useState('');
-  const [filtroStatus, setFiltroStatus] = useState<string>('TODAS');
-  const [ordenacao, setOrdenacao] = useState<string>('alfabetica');
+  const [filtroStatus, setFiltroStatus] = useState<QrComandaStatusFiltro>('TODAS');
+  const [ordenacao, setOrdenacao] = useState<QrComandaOrdenacao>('alfabetica');
   const [comandas, setComandas] = useState<Comanda[]>([]);
-  const [comandaSelecionada, setComandaSelecionada] = useState<Comanda | null>(null);
   const [carregando, setCarregando] = useState(false);
+  const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // URL base para acompanhamento de pedido
   const getUrlAcompanhamento = (comandaId: string) => {
@@ -46,92 +46,74 @@ export default function QRCodeComandaPage() {
     return `${window.location.origin}/recuperar-comanda`;
   };
 
-  // Buscar comandas do garçom
-  const buscarComandas = async () => {
+  const buscarComandas = useCallback(async () => {
     setCarregando(true);
     try {
-      if (!token) {
-        toast.error('Sessão expirada. Faça login novamente.');
-        router.push('/login');
-        return;
-      }
-
-      // Buscar todas as comandas (sem filtro de status na API)
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/comandas`,
-        {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-          },
-        }
-      );
-
-      if (response.status === 401) {
-        toast.error('Sessão expirada. Faça login novamente.');
-        router.push('/login');
-        return;
-      }
-
-      if (!response.ok) {
-        throw new Error('Erro ao buscar comandas');
-      }
-
-      const data = await response.json();
-      setComandas(Array.isArray(data) ? data : (data?.data ?? []));
+      const data = await getAllComandas();
+      setComandas(data);
     } catch (error) {
       toast.error('Erro ao buscar comandas');
-      console.error(error);
+      logger.error('Erro ao buscar comandas para QR Code', {
+        module: 'QRCodeComandaPage',
+        error: error as Error,
+      });
     } finally {
       setCarregando(false);
     }
-  };
+  }, []);
+
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimeoutRef.current) {
+      clearTimeout(refreshTimeoutRef.current);
+    }
+    refreshTimeoutRef.current = setTimeout(() => {
+      buscarComandas();
+    }, 800);
+  }, [buscarComandas]);
 
   useEffect(() => {
     buscarComandas();
-  }, []);
+    return () => {
+      if (refreshTimeoutRef.current) {
+        clearTimeout(refreshTimeoutRef.current);
+      }
+    };
+  }, [buscarComandas]);
+
+  useEffect(() => {
+    subscribe('comanda_atualizada', scheduleRefresh);
+    subscribe('novo_pedido', scheduleRefresh);
+    subscribe('status_atualizado', scheduleRefresh);
+    subscribe('pedido_item_status_atualizado', scheduleRefresh);
+
+    return () => {
+      unsubscribe('comanda_atualizada', scheduleRefresh);
+      unsubscribe('novo_pedido', scheduleRefresh);
+      unsubscribe('status_atualizado', scheduleRefresh);
+      unsubscribe('pedido_item_status_atualizado', scheduleRefresh);
+    };
+  }, [subscribe, unsubscribe, scheduleRefresh]);
 
   // Aplicar filtros e ordenação
-  const comandasFiltradas = comandas
-    .filter((c) => {
-      // Filtro de busca
-      const matchBusca = 
-        c.cliente?.nome?.toLowerCase().includes(busca.toLowerCase()) ||
-        (c.mesa?.numero && c.mesa.numero.toString().includes(busca)) ||
-        c.id?.toLowerCase().includes(busca.toLowerCase());
-      
-      if (!matchBusca) return false;
-
-      // Filtro de status
-      if (filtroStatus === 'TODAS') return true;
-      return c.status === filtroStatus;
-    })
-    .sort((a, b) => {
-      // Ordenação
-      if (ordenacao === 'alfabetica') {
-        const nomeA = a.cliente?.nome || '';
-        const nomeB = b.cliente?.nome || '';
-        return nomeA.localeCompare(nomeB);
-      } else if (ordenacao === 'mesa') {
-        const mesaA = a.mesa?.numero || 999;
-        const mesaB = b.mesa?.numero || 999;
-        return mesaA - mesaB;
-      } else if (ordenacao === 'recente') {
-        return new Date(b.dataAbertura).getTime() - new Date(a.dataAbertura).getTime();
-      } else if (ordenacao === 'antiga') {
-        return new Date(a.dataAbertura).getTime() - new Date(b.dataAbertura).getTime();
-      }
-      return 0;
-    });
+  const comandasFiltradas = useMemo(() => {
+    return ordenarComandasQr(
+      filtrarComandasQr(comandas, busca, filtroStatus),
+      ordenacao,
+    );
+  }, [busca, comandas, filtroStatus, ordenacao]);
 
   const downloadQRCode = (comandaId: string, nomeCliente: string) => {
-    const canvas = document.getElementById(`qr-${comandaId}`) as HTMLCanvasElement;
-    if (!canvas) return;
+    const svg = document.getElementById(`qr-${comandaId}`) as SVGElement | null;
+    if (!svg) return;
 
-    const url = canvas.toDataURL('image/png');
+    const source = new XMLSerializer().serializeToString(svg);
+    const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.download = `QRCode-${nomeCliente.replace(/\s/g, '_')}.png`;
+    link.download = `QRCode-${nomeCliente.replace(/\s/g, '_')}.svg`;
     link.href = url;
     link.click();
+    URL.revokeObjectURL(url);
     toast.success('QR Code baixado com sucesso!');
   };
 
@@ -175,6 +157,11 @@ export default function QRCodeComandaPage() {
     toast.success('Link copiado para a área de transferência!');
   };
 
+  const copiarCodigo = (codigo: string) => {
+    navigator.clipboard.writeText(codigo);
+    toast.success('Código da comanda copiado!');
+  };
+
   return (
     <RoleGuard allowedRoles={['GARCOM', 'ADMIN']}>
       <div className="container mx-auto p-4 space-y-6">
@@ -201,7 +188,7 @@ export default function QRCodeComandaPage() {
                 <div className="relative flex-1">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Buscar por cliente, mesa ou ID..."
+                    placeholder="Buscar por cliente, CPF, telefone, mesa, ponto, status ou código..."
                     value={busca}
                     onChange={(e) => setBusca(e.target.value)}
                     className="pl-10"
@@ -218,7 +205,10 @@ export default function QRCodeComandaPage() {
                   <Filter className="h-4 w-4 text-muted-foreground" />
                   <span className="text-sm font-medium">Status:</span>
                 </div>
-                <Select value={filtroStatus} onValueChange={setFiltroStatus}>
+                <Select
+                  value={filtroStatus}
+                  onValueChange={(value) => setFiltroStatus(value as QrComandaStatusFiltro)}
+                >
                   <SelectTrigger className="w-[150px]">
                     <SelectValue placeholder="Filtrar por status" />
                   </SelectTrigger>
@@ -227,6 +217,7 @@ export default function QRCodeComandaPage() {
                     <SelectItem value="ABERTA">Abertas</SelectItem>
                     <SelectItem value="FECHADA">Fechadas</SelectItem>
                     <SelectItem value="PAGA">Pagas</SelectItem>
+                    <SelectItem value="CANCELADA">Canceladas</SelectItem>
                   </SelectContent>
                 </Select>
 
@@ -234,7 +225,10 @@ export default function QRCodeComandaPage() {
                   <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
                   <span className="text-sm font-medium">Ordenar:</span>
                 </div>
-                <Select value={ordenacao} onValueChange={setOrdenacao}>
+                <Select
+                  value={ordenacao}
+                  onValueChange={(value) => setOrdenacao(value as QrComandaOrdenacao)}
+                >
                   <SelectTrigger className="w-[180px]">
                     <SelectValue placeholder="Ordenar por" />
                   </SelectTrigger>
@@ -243,6 +237,7 @@ export default function QRCodeComandaPage() {
                     <SelectItem value="mesa">Número da Mesa</SelectItem>
                     <SelectItem value="recente">Mais Recente</SelectItem>
                     <SelectItem value="antiga">Mais Antiga</SelectItem>
+                    <SelectItem value="status">Status</SelectItem>
                   </SelectContent>
                 </Select>
 
@@ -270,7 +265,7 @@ export default function QRCodeComandaPage() {
                   {getUrlRecuperacao()}
                 </code>
                 <p className="text-xs text-blue-700">
-                  Basta digitar o <strong>código da comanda</strong> (ex: CMD-001) para acessar novamente.
+                  Basta digitar o <strong>código da comanda</strong> mostrado no card. Hoje o código aceito é o ID completo da comanda, salvo quando houver código amigável.
                 </p>
               </div>
             </div>
@@ -281,73 +276,97 @@ export default function QRCodeComandaPage() {
         {comandasFiltradas.length === 0 ? (
           <Card>
             <CardContent className="pt-6 text-center text-muted-foreground">
-              <p>Nenhuma comanda ativa encontrada</p>
+              <p>Nenhuma comanda encontrada</p>
             </CardContent>
           </Card>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {comandasFiltradas.map((comanda) => (
-              <Card key={comanda.id} className="hover:shadow-lg transition-shadow">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-lg">
-                      {comanda.cliente?.nome || 'Cliente'}
-                    </CardTitle>
-                    <Badge>{comanda.status}</Badge>
-                  </div>
-                  <div className="text-sm text-muted-foreground space-y-1">
-                    <p>ID: {comanda.id.slice(0, 8)}...</p>
-                    {comanda.mesa && <p>Mesa: {comanda.mesa.numero}</p>}
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {/* QR Code */}
-                  <div id={`qr-container-${comanda.id}`} className="flex flex-col items-center p-4 bg-white rounded-lg border">
-                    <h3 className="text-sm font-semibold mb-2">Acompanhe seu Pedido</h3>
-                    <QRCodeSVG
-                      id={`qr-${comanda.id}`}
-                      value={getUrlAcompanhamento(comanda.id)}
-                      size={150}
-                      level="H"
-                      includeMargin
-                    />
-                    <p className="text-xs text-muted-foreground mt-2 text-center">
-                      Escaneie com seu celular
-                    </p>
-                  </div>
+            {comandasFiltradas.map((comanda) => {
+              const clienteNome = getClienteNomeComanda(comanda);
+              const codigo = getComandaCodigo(comanda);
+              const codigoCurto = getComandaCodigoCurto(comanda);
+              const local = getLocalComanda(comanda);
 
-                  {/* Ações */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => downloadQRCode(comanda.id, comanda.cliente?.nome || 'Cliente')}
-                    >
-                      <Download className="h-4 w-4 mr-1" />
-                      Baixar
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => printQRCode(comanda.id)}
-                    >
-                      <Printer className="h-4 w-4 mr-1" />
-                      Imprimir
-                    </Button>
-                  </div>
+              return (
+                <Card key={comanda.id} className="hover:shadow-lg transition-shadow">
+                  <CardHeader>
+                    <div className="flex items-start justify-between gap-3">
+                      <CardTitle className="text-lg leading-tight">
+                        {clienteNome}
+                      </CardTitle>
+                      <Badge>{comanda.status}</Badge>
+                    </div>
+                    <div className="text-sm text-muted-foreground space-y-1">
+                      <p>
+                        Comanda: <span className="font-medium text-foreground">{codigoCurto}</span>
+                      </p>
+                      <p>{local}</p>
+                      <p className="break-all">
+                        Código de recuperação:{' '}
+                        <span className="font-mono text-xs text-foreground">{codigo}</span>
+                      </p>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {/* QR Code */}
+                    <div id={`qr-container-${comanda.id}`} className="flex flex-col items-center p-4 bg-white rounded-lg border">
+                      <h3 className="text-sm font-semibold mb-2">Acompanhe seu Pedido</h3>
+                      <QRCodeSVG
+                        id={`qr-${comanda.id}`}
+                        value={getUrlAcompanhamento(comanda.id)}
+                        size={150}
+                        level="H"
+                        includeMargin
+                      />
+                      <p className="text-xs text-muted-foreground mt-2 text-center">
+                        Escaneie com seu celular
+                      </p>
+                    </div>
 
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => copiarLink(comanda.id)}
-                    className="w-full"
-                  >
-                    <ExternalLink className="h-4 w-4 mr-2" />
-                    Copiar Link
-                  </Button>
-                </CardContent>
-              </Card>
-            ))}
+                    {/* Ações */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => downloadQRCode(comanda.id, clienteNome)}
+                      >
+                        <Download className="h-4 w-4 mr-1" />
+                        Baixar
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => printQRCode(comanda.id)}
+                      >
+                        <Printer className="h-4 w-4 mr-1" />
+                        Imprimir
+                      </Button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => copiarLink(comanda.id)}
+                        className="w-full"
+                      >
+                        <ExternalLink className="h-4 w-4 mr-2" />
+                        Copiar Link Público
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => copiarCodigo(codigo)}
+                        className="w-full"
+                      >
+                        <Copy className="h-4 w-4 mr-2" />
+                        Copiar Código
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
           </div>
         )}
       </div>

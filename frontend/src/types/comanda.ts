@@ -47,6 +47,8 @@ export interface Cliente {
 // A comanda agora tem uma lista de Pedidos, e não de Itens
 export interface Comanda {
   id: string;
+  codigo?: string;
+  numero?: string;
   status: ComandaStatus;
   mesa?: Mesa;
   pontoEntrega?: PontoEntrega;
@@ -58,6 +60,7 @@ export interface Comanda {
   dataFechamento?: string;
   criadoEm?: string;
   atualizadoEm?: string;
+  total?: number;
 }
 
 export interface AbrirComandaDto {

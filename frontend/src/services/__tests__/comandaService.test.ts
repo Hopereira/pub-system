@@ -55,7 +55,13 @@ describe('comandaService', () => {
 
       const result = await getAllComandas();
 
-      expect(api.get).toHaveBeenCalledWith('/comandas');
+      expect(api.get).toHaveBeenCalledWith('/comandas', {
+        params: {
+          limit: 100,
+          sortBy: 'dataAbertura',
+          sortOrder: 'DESC',
+        },
+      });
       expect(result).toHaveLength(1);
     });
   });

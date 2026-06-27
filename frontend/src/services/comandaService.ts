@@ -8,8 +8,15 @@ import { logger } from "@/lib/logger";
 // Buscar todas as comandas
 export const getAllComandas = async (): Promise<Comanda[]> => {
     try {
-        const response = await api.get<Comanda[]>('/comandas');
-        return response.data;
+        const response = await api.get<Comanda[] | { data?: Comanda[] }>('/comandas', {
+            params: {
+                limit: 100,
+                sortBy: 'dataAbertura',
+                sortOrder: 'DESC',
+            },
+        });
+        const payload = response.data;
+        return Array.isArray(payload) ? payload : (payload.data ?? []);
     } catch (error) {
         logger.error('Erro ao buscar todas as comandas', { module: 'ComandaService', error: error as Error });
         throw error;
