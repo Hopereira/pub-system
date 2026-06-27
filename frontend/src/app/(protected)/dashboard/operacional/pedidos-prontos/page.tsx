@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { RefreshCw, Package, Filter, WifiOff, Wifi, Clock } from 'lucide-react';
-import { getPedidosProntos, marcarComoEntregue, retirarItem } from '@/services/pedidoService';
+import { getPedidos, getPedidosProntos, marcarComoEntregue, retirarItem } from '@/services/pedidoService';
 import { getAmbientes } from '@/services/ambienteService';
 import { useAuth } from '@/context/AuthContext';
 import { useTurno } from '@/context/TurnoContext';
@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
 import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
+import { Pedido, ItemPedido, PedidoStatus } from '@/types/pedido';
 
 interface PedidoPronto {
   pedidoId: string;
@@ -39,6 +40,14 @@ interface PedidoPronto {
     quantidade: number;
     observacao?: string;
     status?: string;
+    prontoEm?: string | Date;
+    retiradoEm?: string | Date | null;
+    entregueEm?: string | Date | null;
+    retiradoPorGarcom?: { id: string; nome: string } | null;
+    garcomEntrega?: { id: string; nome: string } | null;
+    tempoReacaoMinutos?: number | null;
+    tempoEntregaFinalMinutos?: number | null;
+    ambienteRetirada?: { id: string; nome: string } | null;
   }>;
   tempoEspera: string;
   data: Date;
@@ -55,6 +64,7 @@ const PedidosProntosPage = () => {
   const [comandasDestacadas, setComandasDestacadas] = useState<Set<string>>(new Set());
   const timeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
   const [entregandoIds, setEntregandoIds] = useState<Set<string>>(new Set());
+  const [retirandoIds, setRetirandoIds] = useState<Set<string>>(new Set());
 
   // ✅ CORREÇÃO: Usa SocketContext autenticado (com JWT) ao invés de io() manual sem auth
   const { pedidoAtualizado, novoPedido, isConnected } = usePedidosSubscription();
@@ -67,13 +77,86 @@ const PedidosProntosPage = () => {
     localEntrega: string;
   } | null>(null);
 
+  const normalizePedidoOperacional = (
+    pedido: Pedido,
+    status: PedidoStatus,
+    ambienteId?: string,
+  ): PedidoPronto | null => {
+    const itens = (pedido.itens || []).filter((item) => {
+      if (item.status !== status) return false;
+      if (!ambienteId) return true;
+      return item.produto?.ambiente?.id === ambienteId;
+    });
+    if (itens.length === 0) return null;
+
+    const comanda = pedido.comanda;
+    const mesa = comanda?.mesa;
+    const pontoEntrega = comanda?.pontoEntrega;
+    const primeiraDataStatus =
+      itens
+        .map((item) => item.prontoEm || item.retiradoEm || pedido.data)
+        .filter(Boolean)
+        .map((data) => new Date(data as string).getTime())
+        .filter((time) => !Number.isNaN(time))
+        .sort((a, b) => a - b)[0] || new Date(pedido.data).getTime();
+    const tempoEspera = Math.max(0, Math.floor((Date.now() - primeiraDataStatus) / 60000));
+
+    return {
+      pedidoId: pedido.id,
+      comandaId: comanda?.id || pedido.id,
+      cliente: comanda?.cliente?.nome || 'Cliente Avulso',
+      local: mesa
+        ? {
+            tipo: 'MESA',
+            mesa: {
+              numero: mesa.numero,
+              ambiente: mesa.ambiente?.nome || 'N/A',
+            },
+          }
+        : {
+            tipo: 'PONTO_ENTREGA',
+            pontoEntrega: {
+              nome: pontoEntrega?.nome || 'Balcão',
+              ambientePreparo: 'N/A',
+            },
+          },
+      itens: itens.map((item: ItemPedido) => ({
+        id: item.id,
+        produto: { nome: item.produto?.nome || 'Item' },
+        quantidade: item.quantidade,
+        observacao: item.observacao || undefined,
+        status: item.status,
+        prontoEm: item.prontoEm || undefined,
+        retiradoEm: item.retiradoEm,
+        entregueEm: item.entregueEm,
+        retiradoPorGarcom: item.retiradoPorGarcom,
+        garcomEntrega: item.garcomEntrega,
+        tempoReacaoMinutos: item.tempoReacaoMinutos,
+        tempoEntregaFinalMinutos: item.tempoEntregaFinalMinutos,
+        ambienteRetirada: item.ambienteRetirada,
+      })),
+      tempoEspera: `${tempoEspera} min`,
+      data: new Date(pedido.data),
+    };
+  };
+
   const loadPedidos = useCallback(async () => {
     try {
       setIsRefreshing(true);
       const ambienteId = ambienteSelecionado === 'todos' ? undefined : ambienteSelecionado;
-      const data = await getPedidosProntos(ambienteId);
-      setPedidos((data as unknown as PedidoPronto[]) || []);
-      logger.log(`✅ ${data.length} pedidos prontos carregados`, {
+      const [prontosData, retiradosData] = await Promise.all([
+        getPedidosProntos(ambienteId),
+        getPedidos({ status: PedidoStatus.RETIRADO }),
+      ]);
+      const retiradosNormalizados = (retiradosData as Pedido[])
+        .map((pedido) => normalizePedidoOperacional(pedido, PedidoStatus.RETIRADO, ambienteId))
+        .filter(Boolean) as PedidoPronto[];
+      const data = [
+        ...((prontosData as unknown as PedidoPronto[]) || []),
+        ...retiradosNormalizados,
+      ];
+      setPedidos(data);
+      logger.log(`✅ ${data.length} pedidos prontos/a caminho carregados`, {
         module: 'PedidosProntosPage',
       });
     } catch (error) {
@@ -115,11 +198,18 @@ const PedidosProntosPage = () => {
   const loadInitialData = async () => {
     try {
       setIsLoading(true);
-      const [pedidosData, ambientesData] = await Promise.all([
+      const [pedidosData, retiradosData, ambientesData] = await Promise.all([
         getPedidosProntos(),
+        getPedidos({ status: PedidoStatus.RETIRADO }),
         getAmbientes(),
       ]);
-      setPedidos((pedidosData as unknown as PedidoPronto[]) || []);
+      const retiradosNormalizados = (retiradosData as Pedido[])
+        .map((pedido) => normalizePedidoOperacional(pedido, PedidoStatus.RETIRADO))
+        .filter(Boolean) as PedidoPronto[];
+      setPedidos([
+        ...((pedidosData as unknown as PedidoPronto[]) || []),
+        ...retiradosNormalizados,
+      ]);
       // Filtrar apenas ambientes de preparo
       const ambientesPreparo = ambientesData?.filter((amb) => amb.tipo === 'PREPARO') || [];
       setAmbientes(ambientesPreparo);
@@ -158,77 +248,77 @@ const PedidosProntosPage = () => {
     loadPedidos(); // Recarregar lista após sucesso
   };
 
+  const handleRetirarItem = async (itemId: string) => {
+    if (!user?.id) {
+      toast.error('Usuário não autenticado');
+      return;
+    }
+
+    if (user.cargo !== 'GARCOM') {
+      toast.error('Apenas garçons podem retirar pedidos');
+      return;
+    }
+
+    if (retirandoIds.has(itemId)) return;
+    setRetirandoIds(prev => new Set(prev).add(itemId));
+
+    try {
+      logger.log('🛍️ Retirando item da cozinha...', {
+        module: 'PedidosProntosPage',
+        data: { itemId }
+      });
+      await retirarItem(itemId);
+      toast.success('Item retirado da cozinha. Agora entregue ao cliente ou registre cliente não encontrado.');
+      await loadPedidos();
+    } catch (error: any) {
+      const mensagem = error.response?.data?.message || '';
+      const errorCode = error.response?.data?.errorCode || error.response?.data?.cause || '';
+      logger.error('Erro ao retirar item', {
+        module: 'PedidosProntosPage',
+        data: {
+          itemId,
+          status: error.response?.status,
+          message: mensagem,
+          errorCode,
+          cause: error.response?.data?.cause || '',
+          responseData: error.response?.data,
+        },
+        error: error as Error,
+      });
+
+      if (
+        mensagem.toLowerCase().includes('turno') ||
+        mensagem.toLowerCase().includes('check-in') ||
+        errorCode === 'NO_ACTIVE_SHIFT'
+      ) {
+        toast.error(mensagem || 'Faça check-in antes de retirar pedidos.');
+      } else {
+        toast.error(mensagem || 'Erro ao retirar item');
+      }
+    } finally {
+      setRetirandoIds(prev => {
+        const next = new Set(prev);
+        next.delete(itemId);
+        return next;
+      });
+    }
+  };
+
   const handleMarcarEntregue = async (itemId: string) => {
     if (!user?.id) {
       toast.error('Usuário não autenticado');
       return;
     }
 
-    // Verifica se é garçom
     if (user.cargo !== 'GARCOM') {
       toast.error('Apenas garçons podem entregar pedidos');
       return;
     }
 
-    // Anti-duplo-clique
     if (entregandoIds.has(itemId)) return;
     setEntregandoIds(prev => new Set(prev).add(itemId));
 
     try {
-      // 1º Passo: RETIRAR (PRONTO → RETIRADO)
-      logger.log('🛍️ Retirando item...', {
-        module: 'PedidosProntosPage',
-        data: { itemId }
-      });
-      
-      try {
-        await retirarItem(itemId);
-      } catch (retirarError: any) {
-        const mensagem = retirarError.response?.data?.message || '';
-        const cause = retirarError.response?.data?.cause || '';
-        const errorCode = retirarError.response?.data?.errorCode || cause || '';
-        const lower = mensagem.toLowerCase();
-        const porOutroGarcom =
-          lower.includes('por outro garçom') ||
-          cause === 'POSSE_VIOLADA' ||
-          errorCode === 'ITEM_ALREADY_TAKEN';
-        const jaRetirado = lower.includes('já retirado') || mensagem.includes('Status atual: RETIRADO');
-
-        logger.error('Erro ao retirar item antes da entrega', {
-          module: 'PedidosProntosPage',
-          data: {
-            itemId,
-            status: retirarError.response?.status,
-            message: mensagem,
-            errorCode,
-            cause,
-            responseData: retirarError.response?.data,
-          },
-          error: retirarError as Error,
-        });
-
-        if (jaRetirado && !porOutroGarcom) {
-          // Item já retirado pelo mesmo garçom: segue para entrega
-          logger.log('⏭️ Item já retirado, seguindo para entrega', {
-            module: 'PedidosProntosPage',
-            data: { itemId }
-          });
-        } else if (porOutroGarcom) {
-          toast.error(mensagem || 'Item retirado por outro garçom. Apenas quem retirou pode marcar como entregue.');
-          return;
-        } else if (
-          lower.includes('turno') ||
-          lower.includes('check-in') ||
-          errorCode === 'NO_ACTIVE_SHIFT'
-        ) {
-          toast.error(mensagem || 'Faça check-in antes de retirar pedidos.');
-          return;
-        } else {
-          throw retirarError;
-        }
-      }
-      
-      // 2º Passo: ENTREGAR (RETIRADO → ENTREGUE)
       logger.log('📦 Marcando como entregue...', {
         module: 'PedidosProntosPage',
         data: { itemId }
@@ -263,8 +353,7 @@ const PedidosProntosPage = () => {
       }
       
       toast.success('✅ Item entregue com sucesso!');
-      // Remove o pedido que contém o item otimisticamente (WS confirma depois)
-      setPedidos(prev => prev.filter(p => !p.itens.some(i => i.id === itemId)));
+      await loadPedidos();
     } catch (error: any) {
       logger.error('Erro ao entregar item', {
         module: 'PedidosProntosPage',
@@ -388,10 +477,12 @@ const PedidosProntosPage = () => {
                 itens={pedido.itens}
                 tempoEspera={pedido.tempoEspera}
                 data={pedido.data}
+                onRetirar={handleRetirarItem}
                 onDeixarNoAmbiente={(itemId) => handleDeixarNoAmbiente(itemId, pedido)}
                 onMarcarEntregue={handleMarcarEntregue}
                 isDestacado={comandasDestacadas.has(pedido.comandaId)}
                 entregandoIds={entregandoIds}
+                retirandoIds={retirandoIds}
               />
             </div>
           ))}

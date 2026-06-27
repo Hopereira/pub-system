@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { RefreshCw, Package, Filter, Clock, Flame, CheckCircle, AlertCircle, Ban, MapPin, ShoppingBag, CheckCheck, WifiOff, Truck } from 'lucide-react';
+import { RefreshCw, Package, Filter, Clock, Flame, CheckCircle, AlertCircle, Ban, MapPin, ShoppingBag, CheckCheck, WifiOff, Truck, PackageX } from 'lucide-react';
 import { getPedidos, retirarItem, marcarComoEntregue } from '@/services/pedidoService';
 import { getAmbientes } from '@/services/ambienteService';
 import { Ambiente } from '@/types/ambiente';
@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
 import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
+import { DeixarNoAmbienteModal } from '@/components/pedidos/DeixarNoAmbienteModal';
 
 /**
  * Componente de Supervisão de Pedidos para ADMIN/GERENTE
@@ -43,6 +44,12 @@ export default function MapaPedidos() {
   const isAdmin = user?.cargo === 'ADMIN' || user?.cargo === 'GERENTE';
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pedidosProntosAnteriores, setPedidosProntosAnteriores] = useState<Set<string>>(new Set());
+  const [modalOpen, setModalOpen] = useState(false);
+  const [itemSelecionado, setItemSelecionado] = useState<{
+    id: string;
+    produtoNome: string;
+    localEntrega: string;
+  } | null>(null);
 
   // Hook de WebSocket para atualizações em tempo real
   const { novoPedido, pedidoAtualizado, isConnected } = usePedidosSubscription();
@@ -242,6 +249,27 @@ export default function MapaPedidos() {
         toast.error(errorMessage || 'Erro ao marcar como entregue');
       }
     }
+  };
+
+  const handleDeixarNoAmbiente = (itemId: string, pedido: Pedido) => {
+    const item = pedido.itens.find((i) => i.id === itemId);
+    if (!item) return;
+
+    if (item.status !== PedidoStatus.RETIRADO) {
+      toast.error('Retire o item antes de registrar cliente não encontrado.');
+      return;
+    }
+
+    const localEntrega = pedido.comanda?.mesa
+      ? `Mesa ${pedido.comanda.mesa.numero}`
+      : pedido.comanda?.pontoEntrega?.nome || 'Balcão';
+
+    setItemSelecionado({
+      id: itemId,
+      produtoNome: item.produto?.nome || 'Item',
+      localEntrega,
+    });
+    setModalOpen(true);
   };
 
   // ✅ OTIMIZADO: useMemo para filtros (só recalcula quando dependências mudam)
@@ -679,15 +707,26 @@ export default function MapaPedidos() {
                       )}
                       
                       {item.produto && item.status === PedidoStatus.RETIRADO && (
-                        <Button
-                          size="sm"
-                          variant="default"
-                          className="flex-1 bg-blue-600 hover:bg-blue-700"
-                          onClick={() => handleMarcarEntregue(item.id)}
-                        >
-                          <CheckCheck className="h-3 w-3 mr-1" />
-                          Entregar
-                        </Button>
+                        <>
+                          <Button
+                            size="sm"
+                            variant="default"
+                            className="flex-1 bg-blue-600 hover:bg-blue-700"
+                            onClick={() => handleMarcarEntregue(item.id)}
+                          >
+                            <CheckCheck className="h-3 w-3 mr-1" />
+                            Entregar
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="flex-1 border-orange-300 text-orange-700 hover:bg-orange-50"
+                            onClick={() => handleDeixarNoAmbiente(item.id, pedido)}
+                          >
+                            <PackageX className="h-3 w-3 mr-1" />
+                            Cliente não encontrado
+                          </Button>
+                        </>
                       )}
                       {/* Aviso se produto foi removido */}
                       {!item.produto && (
@@ -702,6 +741,14 @@ export default function MapaPedidos() {
           ))}
         </div>
       )}
+      <DeixarNoAmbienteModal
+        itemId={itemSelecionado?.id || null}
+        produtoNome={itemSelecionado?.produtoNome}
+        localEntrega={itemSelecionado?.localEntrega}
+        open={modalOpen}
+        onOpenChange={setModalOpen}
+        onSuccess={loadPedidos}
+      />
     </div>
   );
 }

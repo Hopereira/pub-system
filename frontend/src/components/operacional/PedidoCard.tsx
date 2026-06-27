@@ -66,7 +66,10 @@ export function PedidoCard({ pedido, onUpdateStatus, onCancel, filtroStatus }: P
                 <Button size="sm" className="bg-orange-600 hover:bg-orange-700" onClick={() => onUpdateStatus(item.id, PedidoStatus.PRONTO)}>✅ Finalizar</Button>
               )}
               {item.status === PedidoStatus.PRONTO && (
-                <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" onClick={() => onUpdateStatus(item.id, PedidoStatus.ENTREGUE)}>Entregar</Button>
+                <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" onClick={() => onUpdateStatus(item.id, PedidoStatus.RETIRADO)}>Retirar</Button>
+              )}
+              {item.status === PedidoStatus.RETIRADO && (
+                <Button size="sm" className="bg-blue-600 hover:bg-blue-700" onClick={() => onUpdateStatus(item.id, PedidoStatus.ENTREGUE)}>Entregar</Button>
               )}
               {item.status === PedidoStatus.DEIXADO_NO_AMBIENTE && (
                 <Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => onUpdateStatus(item.id, PedidoStatus.ENTREGUE)}>✅ Cliente Retirou</Button>

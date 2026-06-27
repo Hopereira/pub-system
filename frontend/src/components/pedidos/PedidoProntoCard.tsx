@@ -1,10 +1,11 @@
 'use client';
 
-import { Clock, MapPin, Table, Users, PackageX, CheckCircle } from 'lucide-react';
+import { Clock, MapPin, Table, Users, PackageX, CheckCircle, ShoppingBag, Truck } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { PedidoStatus } from '@/types/pedido-status.enum';
 
 interface ItemPedido {
   id: string;
@@ -14,6 +15,14 @@ interface ItemPedido {
   quantidade: number;
   observacao?: string;
   prontoEm?: string | Date;
+  status?: PedidoStatus | string;
+  retiradoEm?: string | Date | null;
+  entregueEm?: string | Date | null;
+  retiradoPorGarcom?: { id: string; nome: string } | null;
+  garcomEntrega?: { id: string; nome: string } | null;
+  tempoReacaoMinutos?: number | null;
+  tempoEntregaFinalMinutos?: number | null;
+  ambienteRetirada?: { id: string; nome: string } | null;
 }
 
 interface LocalInfo {
@@ -37,20 +46,31 @@ interface PedidoProntoCardProps {
   itens: ItemPedido[];
   tempoEspera: string;
   data: Date;
+  onRetirar: (itemId: string) => void;
   onDeixarNoAmbiente: (itemId: string) => void;
   onMarcarEntregue: (itemId: string) => void;
   isDestacado?: boolean;
   entregandoIds?: Set<string>;
+  retirandoIds?: Set<string>;
 }
 
-function formatarProntoEm(prontoEm?: string | Date): string {
-  if (!prontoEm) return '';
-  const data = new Date(prontoEm);
+function formatarHorario(valor?: string | Date | null): string {
+  if (!valor) return '';
+  const data = new Date(valor);
   if (Number.isNaN(data.getTime())) return '';
   return data.toLocaleTimeString('pt-BR', {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function formatarMinutos(minutos?: number | null): string {
+  if (minutos == null || minutos < 0) return '';
+  if (minutos === 0) return 'Agora mesmo';
+  if (minutos < 60) return `${Math.round(minutos)} min`;
+  const horas = Math.floor(minutos / 60);
+  const resto = Math.round(minutos % 60);
+  return resto > 0 ? `${horas}h ${resto}min` : `${horas}h`;
 }
 
 function minutosDesdePronto(prontoEm?: string | Date): number | null {
@@ -68,16 +88,21 @@ export const PedidoProntoCard = ({
   itens,
   tempoEspera,
   data,
+  onRetirar,
   onDeixarNoAmbiente,
   onMarcarEntregue,
   isDestacado = false,
   entregandoIds = new Set(),
+  retirandoIds = new Set(),
 }: PedidoProntoCardProps) => {
   const isMesa = local.tipo === 'MESA';
   const isPontoEntrega = local.tipo === 'PONTO_ENTREGA';
+  const statusResumo = itens.some((item) => item.status === PedidoStatus.RETIRADO)
+    ? PedidoStatus.RETIRADO
+    : PedidoStatus.PRONTO;
 
   return (
-    <Card className={`overflow-hidden border-l-4 ${isDestacado ? 'border-l-blue-500 bg-blue-50' : 'border-l-green-500'}`}>
+    <Card className={`overflow-hidden border-l-4 ${isDestacado ? 'border-l-blue-500 bg-blue-50' : statusResumo === PedidoStatus.RETIRADO ? 'border-l-purple-500' : 'border-l-green-500'}`}>
       <CardHeader className="pb-3">
         {isDestacado && (
           <Badge className="mb-2 bg-blue-500 animate-pulse">
@@ -106,8 +131,8 @@ export const PedidoProntoCard = ({
             </div>
           </div>
           <div className="flex flex-col items-end gap-2">
-            <Badge variant="default" className="bg-green-600">
-              PRONTO
+            <Badge variant="default" className={statusResumo === PedidoStatus.RETIRADO ? 'bg-purple-600' : 'bg-green-600'}>
+              {statusResumo === PedidoStatus.RETIRADO ? 'A CAMINHO' : 'PRONTO'}
             </Badge>
             <div className="flex items-center gap-1 text-xs text-muted-foreground">
               <Clock className="w-3 h-3" />
@@ -146,56 +171,115 @@ export const PedidoProntoCard = ({
           <p className="text-sm font-medium">Itens do Pedido ({itens.length}):</p>
           <div className="space-y-2">
             {itens.map((item) => {
-              const horaPronto = formatarProntoEm(item.prontoEm);
+              const status = item.status || PedidoStatus.PRONTO;
+              const horaPronto = formatarHorario(item.prontoEm);
+              const horaRetirado = formatarHorario(item.retiradoEm);
+              const horaEntregue = formatarHorario(item.entregueEm);
               const minutosPronto = minutosDesdePronto(item.prontoEm);
+              const tempoReacao = formatarMinutos(item.tempoReacaoMinutos);
+              const tempoEntregaFinal = formatarMinutos(item.tempoEntregaFinalMinutos);
               return (
               <div
                 key={item.id}
-                className="flex items-start justify-between p-2 bg-background border rounded"
+                className="flex flex-col gap-3 p-2 bg-background border rounded"
               >
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="text-xs">
-                      {item.quantidade}x
-                    </Badge>
-                    <span className="text-sm font-medium">{item.produto.nome}</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 ml-10">
-                    {horaPronto && (
-                      <span>Pronto às {horaPronto}</span>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline" className="text-xs">
+                        {item.quantidade}x
+                      </Badge>
+                      <span className="text-sm font-medium">{item.produto.nome}</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-0.5 text-xs text-muted-foreground mt-1 ml-10">
+                      {horaPronto && <span>Pronto: {horaPronto}</span>}
+                      {status === PedidoStatus.PRONTO && minutosPronto !== null && (
+                        <span className={minutosPronto > 5 ? 'text-red-500 font-medium' : ''}>
+                          {minutosPronto} min aguardando retirada
+                        </span>
+                      )}
+                      {horaRetirado && <span>Retirado: {horaRetirado}</span>}
+                      {item.retiradoPorGarcom?.nome && (
+                        <span>Retirado por: {item.retiradoPorGarcom.nome}</span>
+                      )}
+                      {tempoReacao && <span>Tempo de reação: {tempoReacao}</span>}
+                      {horaEntregue && <span>Entregue: {horaEntregue}</span>}
+                      {item.garcomEntrega?.nome && <span>Entregue por: {item.garcomEntrega.nome}</span>}
+                      {tempoEntregaFinal && <span>Tempo final de entrega: {tempoEntregaFinal}</span>}
+                    </div>
+                    {item.observacao && (
+                      <p className="text-xs text-muted-foreground mt-1 ml-10">
+                        Obs: {item.observacao}
+                      </p>
                     )}
-                    {minutosPronto !== null && (
-                      <span className={minutosPronto > 5 ? 'text-red-500 font-medium' : ''}>
-                        {minutosPronto} min parado
-                      </span>
-                    )}
                   </div>
-                  {item.observacao && (
-                    <p className="text-xs text-muted-foreground mt-1 ml-10">
-                      Obs: {item.observacao}
-                    </p>
-                  )}
-                </div>
-                <div className="flex gap-2 flex-shrink-0">
-                  <Button
-                    variant="default"
-                    size="sm"
-                    onClick={() => onMarcarEntregue(item.id)}
-                    disabled={entregandoIds.has(item.id)}
-                    className="bg-green-600 hover:bg-green-700 min-w-[40px] disabled:opacity-50"
-                    title={entregandoIds.has(item.id) ? 'Entregando...' : 'Marcar como entregue'}
-                  >
-                    <CheckCircle className="w-4 h-4" />
-                  </Button>
-                  <Button
+                  <Badge
                     variant="outline"
-                    size="sm"
-                    onClick={() => onDeixarNoAmbiente(item.id)}
-                    className="text-orange-600 hover:text-orange-700 hover:bg-orange-50 border-orange-300 min-w-[40px]"
-                    title="Deixar no ambiente (cliente não encontrado)"
+                    className={`text-xs ${
+                      status === PedidoStatus.RETIRADO
+                        ? 'border-purple-300 bg-purple-50 text-purple-700'
+                        : status === PedidoStatus.ENTREGUE
+                        ? 'border-blue-300 bg-blue-50 text-blue-700'
+                        : status === PedidoStatus.DEIXADO_NO_AMBIENTE
+                        ? 'border-orange-300 bg-orange-50 text-orange-700'
+                        : 'border-green-300 bg-green-50 text-green-700'
+                    }`}
                   >
-                    <PackageX className="w-4 h-4" />
-                  </Button>
+                    {String(status).replace(/_/g, ' ')}
+                  </Badge>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  {status === PedidoStatus.PRONTO && (
+                    <Button
+                      variant="default"
+                      size="sm"
+                      onClick={() => onRetirar(item.id)}
+                      disabled={retirandoIds.has(item.id)}
+                      className="bg-green-600 hover:bg-green-700 disabled:opacity-50"
+                    >
+                      <ShoppingBag className="w-4 h-4 mr-2" />
+                      {retirandoIds.has(item.id) ? 'Retirando...' : 'Retirar da cozinha'}
+                    </Button>
+                  )}
+
+                  {status === PedidoStatus.RETIRADO && (
+                    <>
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={() => onMarcarEntregue(item.id)}
+                        disabled={entregandoIds.has(item.id)}
+                        className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        <CheckCircle className="w-4 h-4 mr-2" />
+                        {entregandoIds.has(item.id) ? 'Entregando...' : 'Entregar ao cliente'}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onDeixarNoAmbiente(item.id)}
+                        className="text-orange-600 hover:text-orange-700 hover:bg-orange-50 border-orange-300"
+                      >
+                        <PackageX className="w-4 h-4 mr-2" />
+                        Cliente não encontrado
+                      </Button>
+                    </>
+                  )}
+
+                  {status === PedidoStatus.ENTREGUE && (
+                    <div className="flex items-center gap-2 text-sm text-blue-700">
+                      <CheckCircle className="w-4 h-4" />
+                      Finalizado
+                    </div>
+                  )}
+
+                  {status === PedidoStatus.DEIXADO_NO_AMBIENTE && (
+                    <div className="flex items-center gap-2 text-sm text-orange-700">
+                      <Truck className="w-4 h-4" />
+                      Aguardando retirada pelo cliente
+                    </div>
+                  )}
                 </div>
               </div>
             );
