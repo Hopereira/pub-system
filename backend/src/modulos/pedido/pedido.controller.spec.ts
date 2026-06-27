@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PedidoController } from './pedido.controller';
 import { PedidoService } from './pedido.service';
@@ -7,6 +8,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { ROLES_KEY } from '../../auth/decorators/roles.decorator';
+import { RetirarItemDto } from './dto/retirar-item.dto';
 
 const mockPedidoService = {
   create: jest.fn().mockResolvedValue({ id: 'ped-1' }),
@@ -230,6 +232,20 @@ describe('PedidoController', () => {
   // ─── PATCH /pedidos/item/:id/retirar ───────────────────────────────────────
   describe('PATCH /pedidos/item/:id/retirar — @Roles(ADMIN,GARCOM)', () => {
     const handler = PedidoController.prototype.retirarItem;
+    const validationPipe = new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      forbidUnknownValues: true,
+      disableErrorMessages: true,
+    });
+
+    const validateRetirarItemBody = (value: unknown) =>
+      validationPipe.transform(value, {
+        type: 'body',
+        metatype: RetirarItemDto,
+        data: '',
+      });
 
     it('deve ter apenas ADMIN e GARCOM nas roles de retirar item', () => {
       const roles = reflector.get<Cargo[]>(ROLES_KEY, handler);
@@ -256,6 +272,48 @@ describe('PedidoController', () => {
     it('retirarItem → delega para pedidoService.retirarItem com executorId do JWT', async () => {
       await controller.retirarItem('item-1', {} as any, mockCurrentUser as any);
       expect(mockPedidoService.retirarItem).toHaveBeenCalledWith('item-1', mockCurrentUser.id, {});
+    });
+
+    it('ValidationPipe aceita body vazio {} e permite chegar ao controller/service', async () => {
+      const dto = await validateRetirarItemBody({});
+
+      await controller.retirarItem('item-1', dto as RetirarItemDto, mockCurrentUser as any);
+
+      expect(dto).toBeInstanceOf(RetirarItemDto);
+      expect(mockPedidoService.retirarItem).toHaveBeenCalledWith(
+        'item-1',
+        mockCurrentUser.id,
+        dto,
+      );
+    });
+
+    it('ValidationPipe aceita observacao string e permite chegar ao controller/service', async () => {
+      const dto = await validateRetirarItemBody({ observacao: 'ok' });
+
+      await controller.retirarItem('item-1', dto as RetirarItemDto, mockCurrentUser as any);
+
+      expect(dto).toMatchObject({ observacao: 'ok' });
+      expect(mockPedidoService.retirarItem).toHaveBeenCalledWith(
+        'item-1',
+        mockCurrentUser.id,
+        dto,
+      );
+    });
+
+    it('ValidationPipe rejeita observacao não string antes do service', async () => {
+      await expect(validateRetirarItemBody({ observacao: 123 })).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(mockPedidoService.retirarItem).not.toHaveBeenCalled();
+    });
+
+    it('ValidationPipe rejeita campoInvalido antes do service', async () => {
+      await expect(validateRetirarItemBody({ campoInvalido: 'x' })).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(mockPedidoService.retirarItem).not.toHaveBeenCalled();
     });
   });
 

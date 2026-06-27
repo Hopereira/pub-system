@@ -294,6 +294,7 @@ export const retirarItem = async (
         message: response?.data?.message,
         errorCode: response?.data?.errorCode,
         cause: response?.data?.cause,
+        responseData: response?.data,
       },
       error: error as Error
     });
@@ -329,6 +330,7 @@ export const marcarComoEntregue = async (
         message: response?.data?.message,
         errorCode: response?.data?.errorCode,
         cause: response?.data?.cause,
+        responseData: response?.data,
       },
       error: error as Error
     });

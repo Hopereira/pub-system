@@ -202,6 +202,7 @@ const PedidosProntosPage = () => {
             message: mensagem,
             errorCode,
             cause,
+            responseData: retirarError.response?.data,
           },
           error: retirarError as Error,
         });
@@ -245,6 +246,8 @@ const PedidosProntosPage = () => {
             status: entregarError.response?.status,
             message: mensagem,
             errorCode,
+            cause: entregarError.response?.data?.cause || '',
+            responseData: entregarError.response?.data,
           },
           error: entregarError as Error,
         });
