@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -39,6 +39,8 @@ export default function NovoPedidoPage() {
   const [clientesEncontrados, setClientesEncontrados] = useState<Cliente[]>([]);
   const [clienteSelecionado, setClienteSelecionado] = useState<Cliente | null>(null);
   const [buscando, setBuscando] = useState(false);
+  const [buscaConcluida, setBuscaConcluida] = useState(false);
+  const buscaSeqRef = useRef(0);
 
   // Estados de cliente rápido
   const [mostrarFormRapido, setMostrarFormRapido] = useState(false);
@@ -116,24 +118,38 @@ export default function NovoPedidoPage() {
 
   // Busca clientes com debounce
   useEffect(() => {
-    if (termoBusca.length < 3) {
+    const termo = termoBusca.trim();
+    if (termo.length < 3) {
       setClientesEncontrados([]);
+      setBuscaConcluida(false);
+      setBuscando(false);
       return;
     }
 
+    const seq = ++buscaSeqRef.current;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setBuscando(true);
+      setBuscaConcluida(false);
       try {
-        const clientes = await buscarClientes(termoBusca);
+        const clientes = await buscarClientes(termo, controller.signal);
+        if (seq !== buscaSeqRef.current) return;
         setClientesEncontrados(clientes);
       } catch (error) {
+        if (controller.signal.aborted || seq !== buscaSeqRef.current) return;
         logger.error('Erro ao buscar clientes', { module: 'NovoPedido', error: error as Error });
       } finally {
-        setBuscando(false);
+        if (seq === buscaSeqRef.current) {
+          setBuscando(false);
+          setBuscaConcluida(true);
+        }
       }
-    }, 300);
+    }, 180);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [termoBusca]);
 
   const selecionarCliente = (cliente: Cliente) => {
@@ -141,6 +157,10 @@ export default function NovoPedidoPage() {
     setClientesEncontrados([]);
     setTermoBusca('');
     setMostrarFormRapido(false);
+    const comandaAberta = cliente.comandas?.find((comanda) => comanda.status === 'ABERTA');
+    if (comandaAberta?.mesa?.id) {
+      setMesaSelecionada(comandaAberta.mesa.id);
+    }
   };
 
   const formatarCPF = (valor: string) => formatCpf(valor);
@@ -297,6 +317,12 @@ export default function NovoPedidoPage() {
                     <p className="text-sm text-muted-foreground">Buscando...</p>
                   )}
 
+                  {!buscando && buscaConcluida && clientesEncontrados.length === 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      Nenhum cliente encontrado para "{termoBusca.trim()}".
+                    </p>
+                  )}
+
                   {clientesEncontrados.length > 0 && (
                     <div className="space-y-2">
                       {clientesEncontrados.map((cliente) => (
@@ -307,6 +333,17 @@ export default function NovoPedidoPage() {
                         >
                           <p className="font-medium">{cliente.nome}</p>
                           <p className="text-sm text-muted-foreground">{cliente.cpf}</p>
+                          {cliente.comandas?.find((comanda) => comanda.status === 'ABERTA') && (
+                            <p className="text-xs text-primary mt-1">
+                              Comanda aberta:{' '}
+                              {(() => {
+                                const comanda = cliente.comandas?.find((c) => c.status === 'ABERTA');
+                                if (comanda?.mesa?.numero) return `Mesa ${comanda.mesa.numero}`;
+                                if (comanda?.pontoEntrega?.nome) return comanda.pontoEntrega.nome;
+                                return comanda?.id.slice(0, 8);
+                              })()}
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>

@@ -26,6 +26,7 @@ describe('ClienteService', () => {
     findByCpf: jest.fn(),
     findByCpfPublic: jest.fn(),
     findByTelefone: jest.fn(),
+    getCurrentTenantId: jest.fn().mockReturnValue('tenant-uuid'),
     rawRepository: mockRawRepository,
   };
 
@@ -224,68 +225,121 @@ describe('ClienteService', () => {
   // TESTES: buscar()
   // ============================================
   describe('buscar', () => {
-    it('deve buscar por CPF (11 dígitos)', async () => {
-      mockClienteRepository.findOne.mockResolvedValue(mockCliente);
-
-      const result = await service.buscar('12345678901');
-
-      expect(result).toHaveLength(1);
-      expect(result[0]).toBe(mockCliente);
+    const createBuscarQueryBuilder = (result: any[] = [mockCliente]) => ({
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(result),
     });
 
-    it('deve retornar array vazio se CPF não encontrado', async () => {
-      mockClienteRepository.findOne.mockResolvedValue(null);
-
-      const result = await service.buscar('00000000000');
-
-      expect(result).toHaveLength(0);
-    });
-
-    it('deve buscar por nome (menos de 11 dígitos)', async () => {
+    it('deve buscar por nome dentro do tenant', async () => {
       const mockQueryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
         orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
         limit: jest.fn().mockReturnThis(),
         getMany: jest.fn().mockResolvedValue([mockCliente, mockCliente2]),
       };
-      mockClienteRepository.createQueryBuilder.mockReturnValue(
+      mockRawRepository.createQueryBuilder.mockReturnValue(
         mockQueryBuilder as any,
       );
 
       const result = await service.buscar('Maria');
 
       expect(result).toHaveLength(2);
+      expect(mockQueryBuilder.where).toHaveBeenCalledWith(
+        '(cliente.tenantId = :tenantId OR comanda.id IS NOT NULL)',
+        { tenantId: 'tenant-uuid' },
+      );
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        'LOWER(cliente.nome) LIKE LOWER(:termo)',
-        { termo: '%Maria%' },
+        expect.any(Object),
       );
     });
 
     it('deve limitar resultados a 10', async () => {
-      const mockQueryBuilder = {
-        andWhere: jest.fn().mockReturnThis(),
-        orderBy: jest.fn().mockReturnThis(),
-        limit: jest.fn().mockReturnThis(),
-        getMany: jest.fn().mockResolvedValue([]),
-      };
-      mockClienteRepository.createQueryBuilder.mockReturnValue(
-        mockQueryBuilder as any,
-      );
+      const mockQueryBuilder = createBuscarQueryBuilder([]);
+      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       await service.buscar('teste');
 
       expect(mockQueryBuilder.limit).toHaveBeenCalledWith(10);
     });
 
-    it('deve remover formatação do CPF antes de buscar (com filtro de tenant)', async () => {
-      mockClienteRepository.findOne.mockResolvedValue(mockCliente);
+    it('deve buscar por CPF com máscara usando termo numérico normalizado', async () => {
+      const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
+      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       const result = await service.buscar('123.456.789-01');
 
       expect(result).toHaveLength(1);
-      expect(mockClienteRepository.findOne).toHaveBeenCalledWith({
-        where: { cpf: '12345678901' },
-      });
+      expect(mockQueryBuilder.getMany).toHaveBeenCalled();
+    });
+
+    it('deve buscar por CPF sem máscara usando a mesma query tenant-safe', async () => {
+      const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
+      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+
+      const result = await service.buscar('12345678901');
+
+      expect(result).toEqual([mockCliente]);
+      expect(mockQueryBuilder.where).toHaveBeenCalledWith(
+        '(cliente.tenantId = :tenantId OR comanda.id IS NOT NULL)',
+        { tenantId: 'tenant-uuid' },
+      );
+    });
+
+    it('deve buscar por telefone com máscara', async () => {
+      const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
+      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+
+      const result = await service.buscar('(11) 99999-9999');
+
+      expect(result).toEqual([mockCliente]);
+    });
+
+    it('deve buscar por telefone sem máscara', async () => {
+      const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
+      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+
+      const result = await service.buscar('11999999999');
+
+      expect(result).toEqual([mockCliente]);
+    });
+
+    it('deve permitir busca por id de comanda aberta sem remover tenant', async () => {
+      const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
+      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+
+      const result = await service.buscar('abc123-comanda');
+
+      expect(result).toEqual([mockCliente]);
+      expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith(
+        'cliente.comandas',
+        'comanda',
+        'comanda.tenantId = :tenantId AND comanda.status = :statusAberta',
+        { tenantId: 'tenant-uuid', statusAberta: 'ABERTA' },
+      );
+    });
+
+    it('deve retornar lista vazia sem erro quando não houver resultado', async () => {
+      const mockQueryBuilder = createBuscarQueryBuilder([]);
+      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+
+      const result = await service.buscar('sem resultado');
+
+      expect(result).toEqual([]);
+    });
+
+    it('deve retornar lista vazia para termo vazio', async () => {
+      const result = await service.buscar('   ');
+
+      expect(result).toEqual([]);
+      expect(mockRawRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
   });
 

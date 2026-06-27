@@ -77,10 +77,11 @@ export const getAllClientes = async (): Promise<Cliente[]> => {
  * Busca clientes por nome ou CPF — filtrado por tenant (requer autenticação)
  * Rota: GET /clientes/buscar?q=termo
  */
-export const buscarClientes = async (termo: string): Promise<Cliente[]> => {
+export const buscarClientes = async (termo: string, signal?: AbortSignal): Promise<Cliente[]> => {
   try {
     const response = await api.get<Cliente[]>('/clientes/buscar', {
-      params: { q: termo }
+      params: { q: termo },
+      signal,
     });
     return response.data;
   } catch (error) {

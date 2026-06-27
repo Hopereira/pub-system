@@ -135,6 +135,7 @@ describe('clienteService', () => {
 
       expect(api.get).toHaveBeenCalledWith('/clientes/buscar', {
         params: { q: 'João' },
+        signal: undefined,
       });
       expect(result).toHaveLength(1);
     });

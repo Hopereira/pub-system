@@ -5,11 +5,13 @@ import {
   // ✅ Importar BadRequestException para o erro de validação (futuro)
   BadRequestException,
 } from '@nestjs/common';
+import { Brackets } from 'typeorm';
 import { CreateClienteDto } from './dto/create-cliente.dto';
 import { CreateClienteRapidoDto } from './dto/create-cliente-rapido.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { Cliente } from './entities/cliente.entity';
 import { ClienteRepository } from './cliente.repository';
+import { ComandaStatus } from '../comanda/entities/comanda.entity';
 
 /**
  * ClienteService - Gerenciamento de clientes
@@ -130,28 +132,54 @@ export class ClienteService {
 
   // Busca flexível por nome ou CPF — filtrada por tenant
   async buscar(termo: string): Promise<Cliente[]> {
-    // Remove formatação do CPF se for número
-    const termoLimpo = termo.replace(/[^\d]/g, '');
+    const termoOriginal = (termo || '').trim();
+    if (!termoOriginal) return [];
 
-    // Se for um CPF (11 dígitos), busca por CPF com filtro de tenant
-    if (termoLimpo.length === 11) {
-      const cliente = await this.clienteRepository.findOne({
-        where: { cpf: termoLimpo } as any,
-      });
-      return cliente ? [cliente] : [];
-    }
+    const termoNormalizado = termoOriginal.replace(/[.\-\s()]/g, '');
+    const termoNumerico = termoOriginal.replace(/\D/g, '');
+    const tenantId = this.clienteRepository.getCurrentTenantId();
+    const termoLike = `%${termoOriginal}%`;
+    const termoNormalizadoLike = `%${termoNormalizado}%`;
+    const termoNumericoLike = `%${termoNumerico}%`;
 
-    // Caso contrário, busca por nome com filtro de tenant via QueryBuilder
-    const clientes = await this.clienteRepository
+    const queryBuilder = this.clienteRepository.rawRepository
       .createQueryBuilder('cliente')
-      .andWhere('LOWER(cliente.nome) LIKE LOWER(:termo)', {
-        termo: `%${termo}%`,
-      })
-      .orderBy('cliente.nome', 'ASC')
-      .limit(10)
-      .getMany();
+      .leftJoinAndSelect(
+        'cliente.comandas',
+        'comanda',
+        'comanda.tenantId = :tenantId AND comanda.status = :statusAberta',
+        { tenantId, statusAberta: ComandaStatus.ABERTA },
+      )
+      .leftJoinAndSelect('comanda.mesa', 'mesa')
+      .leftJoinAndSelect('mesa.ambiente', 'mesaAmbiente')
+      .leftJoinAndSelect('comanda.pontoEntrega', 'pontoEntrega')
+      .leftJoinAndSelect('cliente.ambiente', 'ambiente')
+      .leftJoinAndSelect('cliente.pontoEntrega', 'clientePontoEntrega')
+      .where('(cliente.tenantId = :tenantId OR comanda.id IS NOT NULL)', { tenantId })
+      .andWhere(
+        new Brackets((qb) => {
+          qb.where('LOWER(cliente.nome) LIKE LOWER(:termoLike)', { termoLike })
+            .orWhere('LOWER(cliente.email) LIKE LOWER(:termoLike)', { termoLike })
+            .orWhere('CAST(comanda.id AS text) ILIKE :termoNormalizadoLike', {
+              termoNormalizadoLike,
+            });
 
-    return clientes;
+          if (termoNumerico) {
+            qb.orWhere(
+              "regexp_replace(COALESCE(cliente.cpf, ''), '[^0-9]', '', 'g') LIKE :termoNumericoLike",
+              { termoNumericoLike },
+            ).orWhere(
+              "regexp_replace(COALESCE(cliente.celular, ''), '[^0-9]', '', 'g') LIKE :termoNumericoLike",
+              { termoNumericoLike },
+            );
+          }
+        }),
+      )
+      .orderBy('cliente.nome', 'ASC')
+      .addOrderBy('comanda.dataAbertura', 'DESC')
+      .limit(10);
+
+    return queryBuilder.getMany();
   }
 
   async findOne(id: string): Promise<Cliente> {
