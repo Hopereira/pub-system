@@ -150,8 +150,12 @@ export const getComandasByPontoEntrega = async (pontoEntregaId: string): Promise
 
     const response = await api.get<Comanda[]>(`/comandas/ponto-entrega/${pontoEntregaId}`);
 
-    logger.log(`✅ ${response.data.length} comandas encontradas no ponto`, { module: 'ComandaService' });
-    return response.data;
+    const comandas = response.data.filter(
+      (comanda) => comanda.pontoEntrega?.id === pontoEntregaId,
+    );
+
+    logger.log(`✅ ${comandas.length} comandas encontradas no ponto`, { module: 'ComandaService' });
+    return comandas;
   } catch (error) {
     logger.error('❌ Erro ao buscar comandas do ponto de entrega', {
       module: 'ComandaService',

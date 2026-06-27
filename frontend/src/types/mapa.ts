@@ -35,6 +35,15 @@ export interface PontoEntregaMapa {
   posicao?: Posicao;
   tamanho?: Tamanho;
   pedidosProntos?: number;
+  comandasAbertas?: number;
+  ambienteAtendimento?: {
+    id: string;
+    nome: string;
+  } | null;
+  ambientePreparo?: {
+    id: string;
+    nome: string;
+  } | null;
 }
 
 export interface LayoutEstabelecimento {

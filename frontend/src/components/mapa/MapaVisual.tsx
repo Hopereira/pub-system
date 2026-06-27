@@ -1,12 +1,14 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { RefreshCw, Filter, ZoomIn, ZoomOut, Move } from 'lucide-react';
 import { MapaCompleto, MesaMapa, PontoEntregaMapa } from '@/types/mapa';
 import mapaService from '@/services/mapaService';
+import { getPontosByAmbiente } from '@/services/pontoEntregaService';
+import { useSocket } from '@/context/SocketContext';
 import { toast } from 'sonner';
 
 interface MapaVisualProps {
@@ -20,31 +22,92 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
   const [loading, setLoading] = useState(true);
   const [filtro, setFiltro] = useState<'todos' | 'prontos'>('todos');
   const [zoom, setZoom] = useState(1);
+  const { subscribe, unsubscribe } = useSocket();
+  const reloadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   // Estado para Pan (arrastar o mapa)
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
 
-  useEffect(() => {
-    carregarMapa();
-    // Atualizar a cada 30 segundos
-    const interval = setInterval(carregarMapa, 30000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ambienteId]);
-
-  const carregarMapa = async () => {
+  const carregarMapa = useCallback(async () => {
     try {
       const dados = await mapaService.getMapa(ambienteId);
-      setMapa(dados);
+      let pontos: PontoEntregaMapa[] = dados.pontosEntrega || [];
+
+      try {
+        const pontosAmbiente = await getPontosByAmbiente(ambienteId);
+        const pontosMapa = new Map((dados.pontosEntrega || []).map((ponto) => [ponto.id, ponto]));
+        pontos = pontosAmbiente.map((ponto) => {
+          const pontoMapa = pontosMapa.get(ponto.id);
+          return {
+            ...pontoMapa,
+            id: ponto.id,
+            nome: ponto.nome,
+            descricao: ponto.descricao,
+            ativo: ponto.ativo,
+            posicao: ponto.posicao || pontoMapa?.posicao || { x: 200, y: 200 },
+            tamanho: ponto.tamanho || pontoMapa?.tamanho || { width: 100, height: 60 },
+            pedidosProntos: pontoMapa?.pedidosProntos ?? 0,
+            comandasAbertas: pontoMapa?.comandasAbertas ?? 0,
+            ambienteAtendimento: ponto.ambienteAtendimento
+              ? { id: ponto.ambienteAtendimento.id, nome: ponto.ambienteAtendimento.nome }
+              : null,
+            ambientePreparo: ponto.ambientePreparo
+              ? { id: ponto.ambientePreparo.id, nome: ponto.ambientePreparo.nome }
+              : null,
+          };
+        });
+      } catch {
+        // A mesma tela deve continuar funcionando em tenants sem pontos de entrega no plano.
+      }
+
+      setMapa({
+        ...dados,
+        pontosEntrega: pontos,
+      });
     } catch (error) {
       console.error('Erro ao carregar mapa:', error);
       toast.error('Erro ao carregar mapa');
     } finally {
       setLoading(false);
     }
-  };
+  }, [ambienteId]);
+
+  const scheduleReload = useCallback(() => {
+    if (reloadTimeoutRef.current) {
+      clearTimeout(reloadTimeoutRef.current);
+    }
+    reloadTimeoutRef.current = setTimeout(() => {
+      carregarMapa();
+    }, 800);
+  }, [carregarMapa]);
+
+  useEffect(() => {
+    setLoading(true);
+    carregarMapa();
+    const interval = setInterval(carregarMapa, 30000);
+    return () => {
+      clearInterval(interval);
+      if (reloadTimeoutRef.current) {
+        clearTimeout(reloadTimeoutRef.current);
+      }
+    };
+  }, [carregarMapa]);
+
+  useEffect(() => {
+    subscribe('novo_pedido', scheduleReload);
+    subscribe('status_atualizado', scheduleReload);
+    subscribe('pedido_item_status_atualizado', scheduleReload);
+    subscribe('comanda_atualizada', scheduleReload);
+
+    return () => {
+      unsubscribe('novo_pedido', scheduleReload);
+      unsubscribe('status_atualizado', scheduleReload);
+      unsubscribe('pedido_item_status_atualizado', scheduleReload);
+      unsubscribe('comanda_atualizada', scheduleReload);
+    };
+  }, [subscribe, unsubscribe, scheduleReload]);
 
   const getCorMesa = (mesa: MesaMapa): string => {
     if (mesa.status === 'LIVRE') return 'bg-green-500';
@@ -230,7 +293,11 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
               return (
                 <div
                   key={mesa.id}
-                  onClick={() => onMesaClick?.(mesa)}
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onMesaClick?.(mesa);
+                  }}
                   className={`absolute cursor-pointer hover:ring-2 hover:ring-primary transition-all ${getCorMesa(mesa)} rounded-lg flex flex-col items-center justify-center text-white font-bold shadow-md`}
                   style={{
                     left: posicao.x,
@@ -258,7 +325,11 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
               return (
                 <div
                   key={ponto.id}
-                  onClick={() => onPontoClick?.(ponto)}
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onPontoClick?.(ponto);
+                  }}
                   className={`absolute cursor-pointer hover:ring-2 hover:ring-primary transition-all ${getCorPonto(ponto)} rounded-lg flex flex-col items-center justify-center text-white font-semibold shadow-md`}
                   style={{
                     left: posicao.x,
