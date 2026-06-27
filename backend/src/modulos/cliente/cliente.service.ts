@@ -142,7 +142,7 @@ export class ClienteService {
     const termoNormalizadoLike = `%${termoNormalizado}%`;
     const termoNumericoLike = `%${termoNumerico}%`;
 
-    const queryBuilder = this.clienteRepository.rawRepository
+    const queryBuilder = this.clienteRepository
       .createQueryBuilder('cliente')
       .leftJoinAndSelect(
         'cliente.comandas',

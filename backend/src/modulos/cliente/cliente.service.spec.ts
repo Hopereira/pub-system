@@ -65,7 +65,7 @@ describe('ClienteService', () => {
   afterEach(() => {
     jest.clearAllMocks();
     mockRawRepository.findOne.mockReset();
-    mockRawRepository.createQueryBuilder.mockReset();
+    mockClienteRepository.createQueryBuilder.mockReset();
   });
 
   it('deve estar definido', () => {
@@ -245,7 +245,7 @@ describe('ClienteService', () => {
         limit: jest.fn().mockReturnThis(),
         getMany: jest.fn().mockResolvedValue([mockCliente, mockCliente2]),
       };
-      mockRawRepository.createQueryBuilder.mockReturnValue(
+      mockClienteRepository.createQueryBuilder.mockReturnValue(
         mockQueryBuilder as any,
       );
 
@@ -263,7 +263,7 @@ describe('ClienteService', () => {
 
     it('deve limitar resultados a 10', async () => {
       const mockQueryBuilder = createBuscarQueryBuilder([]);
-      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+      mockClienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       await service.buscar('teste');
 
@@ -272,7 +272,7 @@ describe('ClienteService', () => {
 
     it('deve buscar por CPF com máscara usando termo numérico normalizado', async () => {
       const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
-      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+      mockClienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       const result = await service.buscar('123.456.789-01');
 
@@ -282,7 +282,7 @@ describe('ClienteService', () => {
 
     it('deve buscar por CPF sem máscara usando a mesma query tenant-safe', async () => {
       const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
-      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+      mockClienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       const result = await service.buscar('12345678901');
 
@@ -295,7 +295,7 @@ describe('ClienteService', () => {
 
     it('deve buscar por telefone com máscara', async () => {
       const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
-      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+      mockClienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       const result = await service.buscar('(11) 99999-9999');
 
@@ -304,7 +304,7 @@ describe('ClienteService', () => {
 
     it('deve buscar por telefone sem máscara', async () => {
       const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
-      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+      mockClienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       const result = await service.buscar('11999999999');
 
@@ -313,7 +313,7 @@ describe('ClienteService', () => {
 
     it('deve permitir busca por id de comanda aberta sem remover tenant', async () => {
       const mockQueryBuilder = createBuscarQueryBuilder([mockCliente]);
-      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+      mockClienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       const result = await service.buscar('abc123-comanda');
 
@@ -328,7 +328,7 @@ describe('ClienteService', () => {
 
     it('deve retornar lista vazia sem erro quando não houver resultado', async () => {
       const mockQueryBuilder = createBuscarQueryBuilder([]);
-      mockRawRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
+      mockClienteRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder as any);
 
       const result = await service.buscar('sem resultado');
 
@@ -339,7 +339,7 @@ describe('ClienteService', () => {
       const result = await service.buscar('   ');
 
       expect(result).toEqual([]);
-      expect(mockRawRepository.createQueryBuilder).not.toHaveBeenCalled();
+      expect(mockClienteRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
   });
 

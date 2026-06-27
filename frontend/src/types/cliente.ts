@@ -3,6 +3,7 @@
 
 import { Ambiente } from './ambiente';
 import { PontoEntrega } from './ponto-entrega';
+import { Mesa } from './mesa';
 
 export interface Cliente {
   id: string;
@@ -15,6 +16,12 @@ export interface Cliente {
   ambiente?: Ambiente;
   pontoEntregaId?: string;
   pontoEntrega?: PontoEntrega;
+  comandas?: Array<{
+    id: string;
+    status: string;
+    mesa?: Mesa | null;
+    pontoEntrega?: PontoEntrega | null;
+  }>;
   criadoEm?: string;
   atualizadoEm?: string;
 }
