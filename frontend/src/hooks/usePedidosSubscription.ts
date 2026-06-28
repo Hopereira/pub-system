@@ -87,12 +87,14 @@ export const usePedidosSubscription = (): UsePedidosSubscriptionReturn => {
     subscribe('novo_pedido', handleNovoPedido);
     subscribe('status_atualizado', handlePedidoAtualizado);
     subscribe('pedido_item_status_atualizado', handleItemStatusAtualizado);
+    subscribe('item_entregue', handleItemStatusAtualizado);
 
     // Cleanup ao desmontar
     return () => {
       unsubscribe('novo_pedido', handleNovoPedido);
       unsubscribe('status_atualizado', handlePedidoAtualizado);
       unsubscribe('pedido_item_status_atualizado', handleItemStatusAtualizado);
+      unsubscribe('item_entregue', handleItemStatusAtualizado);
     };
   }, [subscribe, unsubscribe, handleNovoPedido, handlePedidoAtualizado, handleItemStatusAtualizado]);
 

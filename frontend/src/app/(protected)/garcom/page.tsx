@@ -271,7 +271,25 @@ export default function GarcomPage() {
       setItensDeixados((prev) =>
         prev.filter((item) => item.itemId !== itemStatusAtualizado.itemPedidoId),
       );
-      setMinhasEntregas((prev) => removePedido(prev, itemStatusAtualizado.pedidoId));
+      // Remove apenas o item entregue; mantém o pedido se ainda houver itens pendentes
+      setMinhasEntregas((prev) =>
+        prev
+          .map((pedido) => {
+            if (pedido.id !== itemStatusAtualizado.pedidoId) {
+              return pedido;
+            }
+
+            const itensRestantes = (pedido.itens || []).filter(
+              (item) => item.id !== itemStatusAtualizado.itemPedidoId,
+            );
+
+            return {
+              ...pedido,
+              itens: itensRestantes,
+            };
+          })
+          .filter((pedido) => (pedido.itens || []).length > 0),
+      );
     }
   }, [itemStatusAtualizado, user?.id]);
 

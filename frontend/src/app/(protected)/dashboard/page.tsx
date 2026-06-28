@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BentoGrid, BentoGridItem } from "@/components/dashboard/BentoGrid";
 import { MetricCard, LockedCard } from "@/components/dashboard/MetricCard";
@@ -30,7 +30,8 @@ import { Comanda, ComandaStatus } from "@/types/comanda";
 import { Mesa } from "@/types/mesa";
 import { Pedido } from "@/types/pedido";
 import { logger } from "@/lib/logger";
-import { socket } from "@/lib/socket";
+import { useSocket } from "@/context/SocketContext";
+import { PedidoItemStatusAtualizado } from "@/types/pedido-realtime";
 import { toast } from "sonner";
 import usePlanFeatures, { Feature } from "@/hooks/usePlanFeatures";
 import { HowToUseButton } from "@/components/help/HowToUseButton";
@@ -40,6 +41,7 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const router = useRouter();
   const { hasFeature, loading: planLoading } = usePlanFeatures();
+  const { subscribe, unsubscribe } = useSocket();
   // Redirecionar SUPER_ADMIN para /super-admin
   useEffect(() => {
     if (user?.cargo === 'SUPER_ADMIN') {
@@ -89,155 +91,194 @@ export default function DashboardPage() {
   const [produtosMaisVendidos, setProdutosMaisVendidos] = useState<Array<{label: string, value: number, color: string}>>([]);
   const [produtosFinanceiros, setProdutosFinanceiros] = useState<Array<{label: string, value: number, color: string}>>([]);
 
-  // Carrega dados reais da API
-  useEffect(() => {
-    // Não carregar dados se o usuário será redirecionado
-    const cargosRedirecionados = ['COZINHEIRO', 'COZINHA', 'BARTENDER', 'GARCOM', 'CAIXA', 'SUPER_ADMIN'];
-    if (!user || cargosRedirecionados.includes(user.cargo)) return;
+  const loadDashboardData = useCallback(async () => {
+    try {
+      // Busca dados do dia atual
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
 
-    const loadDashboardData = async () => {
-      try {
-        // Busca dados do dia atual
-        const hoje = new Date();
-        hoje.setHours(0, 0, 0, 0);
-        
-        // Carrega dados financeiros (V2 - MovimentacaoCaixa)
-        setCarregandoFinanceiro(true);
-        const financeiroPromise = hasFeature(Feature.ANALYTICS)
-          ? caixaService.getRelatorioFinanceiro({ periodo: 'hoje', limit: 5 }).catch((err) => {
-              logger.warn('Erro ao carregar dados financeiros', { module: 'Dashboard', error: err });
-              return null;
-            })
-          : Promise.resolve(null);
-        
-        const relatorioFallback = { resumo: { valorTotal: 0, tempoMedioPreparo: 0 }, produtosMaisVendidos: [] };
-        const [relatorio, comandas, mesas, pedidos, estatisticasSatisfacao, financeiro] = await Promise.all([
-          hasFeature(Feature.ANALYTICS)
-            ? getRelatorioGeral({ dataInicio: hoje, dataFim: new Date(), limite: 5 }).catch(() => relatorioFallback)
-            : Promise.resolve(relatorioFallback),
-          getComandasAbertas(),
-          getMesas(),
-          getPedidos(),
-          hasFeature(Feature.AVALIACOES)
-            ? getEstatisticasDoDia().catch(() => ({
-                mediaSatisfacao: 0,
-                totalAvaliacoes: 0,
-                taxaSatisfacao: 0,
-                distribuicao: { nota1: 0, nota2: 0, nota3: 0, nota4: 0, nota5: 0 },
-                tempoMedioEstadia: 0,
-                valorMedioGasto: 0,
-              }))
-            : Promise.resolve({
-                mediaSatisfacao: 0,
-                totalAvaliacoes: 0,
-                taxaSatisfacao: 0,
-                distribuicao: { nota1: 0, nota2: 0, nota3: 0, nota4: 0, nota5: 0 },
-                tempoMedioEstadia: 0,
-                valorMedioGasto: 0,
-              }),
-          financeiroPromise,
-        ]);
-        setCarregandoFinanceiro(false);
+      // Carrega dados financeiros (V2 - MovimentacaoCaixa)
+      setCarregandoFinanceiro(true);
 
-        // Conta mesas ocupadas (com comanda aberta)
-        const mesasOcupadas = mesas.filter((m: Mesa) => 
-          comandas.some((c: Comanda) => c.mesa?.id === m.id && c.status === ComandaStatus.ABERTA)
-        ).length;
+      const financeiroPromise = hasFeature(Feature.ANALYTICS)
+        ? caixaService.getRelatorioFinanceiro({ periodo: 'hoje', limit: 5 }).catch((err) => {
+            logger.warn('Erro ao carregar dados financeiros', { module: 'Dashboard', error: err });
+            return null;
+          })
+        : Promise.resolve(null);
 
-        // Conta pedidos pendentes (FEITO ou EM_PREPARO)
-        const pedidosPendentes = pedidos.filter((p: Pedido) => 
-          p.itens.some((i) => i.status === 'FEITO' || i.status === 'EM_PREPARO')
-        ).length;
+      const relatorioFallback = { resumo: { valorTotal: 0, tempoMedioPreparo: 0 }, produtosMaisVendidos: [] };
 
-        // Atualiza métricas com dados reais
-        // vendasDia: prefere fonte financeira (MovimentacaoCaixa) sobre operacional (Pedido)
-        const vendasRecebidasHoje = financeiro?.financeiro?.totalVendas ?? relatorio.resumo.valorTotal;
-        setMetricas(prev => ({
-          ...prev,
-          vendasDia: hasFeature(Feature.ANALYTICS) ? vendasRecebidasHoje : relatorio.resumo.valorTotal,
-          tempoMedioPreparo: relatorio.resumo.tempoMedioPreparo,
-          mesasOcupadas,
-          totalMesas: mesas.length,
-          pedidosPendentes,
-          comandasAbertas: comandas.length,
-          taxaSatisfacao: estatisticasSatisfacao.taxaSatisfacao,
-          mediaSatisfacao: estatisticasSatisfacao.mediaSatisfacao,
-          totalAvaliacoes: estatisticasSatisfacao.totalAvaliacoes,
-        }));
+      const relatorioPromise = hasFeature(Feature.ANALYTICS)
+        ? getRelatorioGeral({ dataInicio: hoje, dataFim: new Date(), limite: 5 }).catch((err) => {
+            logger.warn('Erro ao carregar relatório geral', { module: 'Dashboard', error: err });
+            return relatorioFallback;
+          })
+        : Promise.resolve(relatorioFallback);
 
-        // Atualiza produtos mais vendidos (operacional)
-        if (relatorio.produtosMaisVendidos.length > 0) {
+      const comandasPromise = getComandasAbertas().catch((err) => {
+        logger.warn('Erro ao carregar comandas abertas', { module: 'Dashboard', error: err });
+        return [] as Comanda[];
+      });
+
+      const mesasPromise = getMesas().catch((err) => {
+        logger.warn('Erro ao carregar mesas', { module: 'Dashboard', error: err });
+        return [] as Mesa[];
+      });
+
+      const pedidosPromise = getPedidos().catch((err) => {
+        logger.warn('Erro ao carregar pedidos', { module: 'Dashboard', error: err });
+        return [] as Pedido[];
+      });
+
+      const estatisticasFallback = {
+        mediaSatisfacao: 0,
+        totalAvaliacoes: 0,
+        taxaSatisfacao: 0,
+        distribuicao: { nota1: 0, nota2: 0, nota3: 0, nota4: 0, nota5: 0 },
+        tempoMedioEstadia: 0,
+        valorMedioGasto: 0,
+      };
+
+      const estatisticasPromise = hasFeature(Feature.AVALIACOES)
+        ? getEstatisticasDoDia().catch((err) => {
+            logger.warn('Erro ao carregar estatísticas de satisfação', { module: 'Dashboard', error: err });
+            return estatisticasFallback;
+          })
+        : Promise.resolve(estatisticasFallback);
+
+      const [relatorio, comandas, mesas, pedidos, estatisticasSatisfacao, financeiro] = await Promise.all([
+        relatorioPromise,
+        comandasPromise,
+        mesasPromise,
+        pedidosPromise,
+        estatisticasPromise,
+        financeiroPromise,
+      ]);
+      setCarregandoFinanceiro(false);
+
+      // Conta mesas ocupadas (com comanda aberta)
+      const mesasOcupadas = mesas.filter((m: Mesa) =>
+        comandas.some((c: Comanda) => c.mesa?.id === m.id && c.status === ComandaStatus.ABERTA)
+      ).length;
+
+      // Conta pedidos pendentes (FEITO ou EM_PREPARO)
+      const pedidosPendentes = pedidos.filter((p: Pedido) =>
+        p.itens.some((i) => i.status === 'FEITO' || i.status === 'EM_PREPARO')
+      ).length;
+
+      // Atualiza métricas com dados reais
+      // vendasDia: prefere fonte financeira (MovimentacaoCaixa) sobre operacional (Pedido)
+      const vendasRecebidasHoje = financeiro?.financeiro?.totalVendas ?? relatorio.resumo.valorTotal;
+      setMetricas(prev => ({
+        ...prev,
+        vendasDia: hasFeature(Feature.ANALYTICS) ? vendasRecebidasHoje : relatorio.resumo.valorTotal,
+        tempoMedioPreparo: relatorio.resumo.tempoMedioPreparo,
+        mesasOcupadas,
+        totalMesas: mesas.length,
+        pedidosPendentes,
+        comandasAbertas: comandas.length,
+        taxaSatisfacao: estatisticasSatisfacao.taxaSatisfacao,
+        mediaSatisfacao: estatisticasSatisfacao.mediaSatisfacao,
+        totalAvaliacoes: estatisticasSatisfacao.totalAvaliacoes,
+      }));
+
+      // Atualiza produtos mais vendidos (operacional)
+      if (relatorio.produtosMaisVendidos.length > 0) {
+        const cores = ['bg-emerald-500', 'bg-blue-500', 'bg-amber-500', 'bg-orange-500', 'bg-purple-500'];
+        setProdutosMaisVendidos(
+          relatorio.produtosMaisVendidos.slice(0, 5).map((p: any, i: number) => ({
+            label: p.produtoNome,
+            value: p.quantidadeVendida,
+            color: cores[i] || 'bg-gray-500',
+          }))
+        );
+      }
+
+      // Atualiza dados financeiros (V2)
+      if (financeiro) {
+        setDadosFinanceiros(financeiro);
+
+        // Produtos mais vendidos financeiramente
+        if (financeiro.produtosMaisVendidos?.length > 0) {
           const cores = ['bg-emerald-500', 'bg-blue-500', 'bg-amber-500', 'bg-orange-500', 'bg-purple-500'];
-          setProdutosMaisVendidos(
-            relatorio.produtosMaisVendidos.slice(0, 5).map((p: any, i: number) => ({
-              label: p.produtoNome,
+          setProdutosFinanceiros(
+            financeiro.produtosMaisVendidos.slice(0, 5).map((p, i) => ({
+              label: p.nome,
               value: p.quantidadeVendida,
               color: cores[i] || 'bg-gray-500',
             }))
           );
         }
-
-        // Atualiza dados financeiros (V2)
-        if (financeiro) {
-          setDadosFinanceiros(financeiro);
-          
-          // Produtos mais vendidos financeiramente
-          if (financeiro.produtosMaisVendidos?.length > 0) {
-            const cores = ['bg-emerald-500', 'bg-blue-500', 'bg-amber-500', 'bg-orange-500', 'bg-purple-500'];
-            setProdutosFinanceiros(
-              financeiro.produtosMaisVendidos.slice(0, 5).map((p, i) => ({
-                label: p.nome,
-                value: p.quantidadeVendida,
-                color: cores[i] || 'bg-gray-500',
-              }))
-            );
-          }
-        }
-
-        logger.log('✅ Dados do dashboard carregados', { module: 'Dashboard' });
-      } catch (error) {
-        logger.error('❌ Erro ao carregar dados do dashboard', {
-          module: 'Dashboard',
-          error: error as Error,
-        });
-        toast.error('Erro ao carregar dados do dashboard');
       }
-    };
+
+      logger.log('✅ Dados do dashboard carregados', { module: 'Dashboard' });
+    } catch (error) {
+      logger.error('❌ Erro inesperado ao carregar dados do dashboard', {
+        module: 'Dashboard',
+        error: error as Error,
+      });
+      toast.error('Erro ao carregar dados do dashboard');
+      setCarregandoFinanceiro(false);
+    }
+  }, [hasFeature]);
+
+  useEffect(() => {
+    // Não carregar dados se o usuário será redirecionado
+    const cargosRedirecionados = ['COZINHEIRO', 'COZINHA', 'BARTENDER', 'GARCOM', 'CAIXA', 'SUPER_ADMIN'];
+    if (!user || cargosRedirecionados.includes(user.cargo)) return;
 
     if (!planLoading) loadDashboardData();
 
     // Atualiza a cada 30 segundos
     const interval = setInterval(loadDashboardData, 30000);
 
-    // WebSocket - atualiza em tempo real
-    socket.on('novo_pedido', () => {
+    return () => clearInterval(interval);
+  }, [planLoading, user, loadDashboardData]);
+
+  useEffect(() => {
+    const handleNovoPedido = () => {
       logger.debug('Novo pedido recebido, atualizando dashboard', { module: 'Dashboard' });
       loadDashboardData();
-    });
+    };
 
-    socket.on('status_atualizado', () => {
+    const handleStatusAtualizado = () => {
       logger.debug('Status atualizado, atualizando dashboard', { module: 'Dashboard' });
       loadDashboardData();
-    });
+    };
 
-    socket.on('comanda_aberta', () => {
+    const handleComandaAberta = () => {
       logger.debug('Comanda aberta, atualizando dashboard', { module: 'Dashboard' });
       loadDashboardData();
-    });
+    };
 
-    socket.on('comanda_fechada', () => {
+    const handleComandaFechada = () => {
       logger.debug('Comanda fechada, atualizando dashboard', { module: 'Dashboard' });
       loadDashboardData();
-    });
+    };
+
+    const handleItemStatusAtualizado = (evento: PedidoItemStatusAtualizado) => {
+      logger.debug('Status de item atualizado, atualizando dashboard', {
+        module: 'Dashboard',
+        data: { pedidoId: evento.pedidoId, itemPedidoId: evento.itemPedidoId },
+      });
+      loadDashboardData();
+    };
+
+    subscribe('novo_pedido', handleNovoPedido);
+    subscribe('status_atualizado', handleStatusAtualizado);
+    subscribe('comanda_aberta', handleComandaAberta);
+    subscribe('comanda_fechada', handleComandaFechada);
+    subscribe('pedido_item_status_atualizado', handleItemStatusAtualizado);
 
     return () => {
-      clearInterval(interval);
-      socket.off('novo_pedido');
-      socket.off('status_atualizado');
-      socket.off('comanda_aberta');
-      socket.off('comanda_fechada');
+      unsubscribe('novo_pedido', handleNovoPedido);
+      unsubscribe('status_atualizado', handleStatusAtualizado);
+      unsubscribe('comanda_aberta', handleComandaAberta);
+      unsubscribe('comanda_fechada', handleComandaFechada);
+      unsubscribe('pedido_item_status_atualizado', handleItemStatusAtualizado);
     };
-  }, [planLoading, hasFeature, user]);
+  }, [subscribe, unsubscribe, loadDashboardData]);
 
   const mesasPercentual = ((metricas.mesasOcupadas / metricas.totalMesas) * 100).toFixed(0);
   const mesasStatus = 
