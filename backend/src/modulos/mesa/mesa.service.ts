@@ -28,6 +28,7 @@ import {
 } from './dto/mapa.dto';
 import { PontoEntrega } from '../ponto-entrega/entities/ponto-entrega.entity';
 import { PontoEntregaRepository } from '../ponto-entrega/ponto-entrega.repository';
+import { ComandaStatus } from '../comanda/entities/comanda.entity';
 import { Pedido } from '../pedido/entities/pedido.entity';
 import { PedidoStatus } from '../pedido/enums/pedido-status.enum';
 import { PlanFeaturesService } from '../../common/tenant/services/plan-features.service';
@@ -438,7 +439,7 @@ export class MesaService {
     // Mapear pontos de entrega
     const pontosEntregaMapa = pontosEntrega.map((ponto) => {
       const comandasAtivas =
-        ponto.comandas?.filter((c) => c.status === 'ABERTA') || [];
+        ponto.comandas?.filter((c) => c.status === ComandaStatus.ABERTA) || [];
 
       let pedidosProntos = 0;
       comandasAtivas.forEach((comanda) => {
@@ -454,6 +455,7 @@ export class MesaService {
         posicao: ponto.posicao,
         tamanho: ponto.tamanho || { width: 100, height: 60 },
         pedidosProntos,
+        comandasAbertas: comandasAtivas.length,
       };
     });
 

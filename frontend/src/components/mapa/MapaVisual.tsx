@@ -99,12 +99,14 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
     subscribe('novo_pedido', scheduleReload);
     subscribe('status_atualizado', scheduleReload);
     subscribe('pedido_item_status_atualizado', scheduleReload);
+    subscribe('item_entregue', scheduleReload);
     subscribe('comanda_atualizada', scheduleReload);
 
     return () => {
       unsubscribe('novo_pedido', scheduleReload);
       unsubscribe('status_atualizado', scheduleReload);
       unsubscribe('pedido_item_status_atualizado', scheduleReload);
+      unsubscribe('item_entregue', scheduleReload);
       unsubscribe('comanda_atualizada', scheduleReload);
     };
   }, [subscribe, unsubscribe, scheduleReload]);
@@ -339,9 +341,9 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
                   }}
                 >
                   <span className="text-sm text-center px-2">{ponto.nome}</span>
-                  {ponto.pedidosProntos && ponto.pedidosProntos > 0 && (
+                  {ponto.comandasAbertas && ponto.comandasAbertas > 0 && (
                     <Badge variant="destructive" className="mt-1">
-                      {ponto.pedidosProntos}
+                      {ponto.comandasAbertas ?? 0}
                     </Badge>
                   )}
                 </div>

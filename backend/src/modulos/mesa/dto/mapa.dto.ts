@@ -108,6 +108,9 @@ export class PontoEntregaMapaDto {
 
   @ApiPropertyOptional()
   pedidosProntos?: number;
+
+  @ApiPropertyOptional({ description: 'Quantidade de comandas com status ABERTA neste ponto de entrega' })
+  comandasAbertas?: number;
 }
 
 export class LayoutEstabelecimentoDto {
