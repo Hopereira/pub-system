@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { PedidoCard } from '@/components/operacional/PedidoCard';
 import { Pedido } from '@/types/pedido';
 import { PedidoStatus } from '@/types/pedido-status.enum';
-import { getPedidosPorAmbiente, updateItemStatus } from '@/services/pedidoService';
+import { getPedidosPorAmbiente, updateItemStatus, clienteRetirouItem } from '@/services/pedidoService';
 import { getAmbienteById, getAmbientes } from '@/services/ambienteService';
 import { Ambiente } from '@/types/ambiente';
 import { useAmbienteNotification } from '@/hooks/useAmbienteNotification';
@@ -142,6 +142,16 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
     }
   };
 
+  const handleClienteRetirou = async (itemPedidoId: string): Promise<void> => {
+    try {
+      await clienteRetirouItem(itemPedidoId);
+      toast.success('Retirada pelo cliente registrada!');
+      await fetchDados();
+    } catch (err: any) {
+      toast.error(err.message || 'Falha ao registrar retirada pelo cliente.');
+    }
+  };
+
   if (loading) return <p className="mt-8 text-center">Carregando painel...</p>;
   if (error) return <p className="mt-8 text-center text-red-500">Erro: {error}</p>;
 
@@ -261,6 +271,7 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
                       onUpdateStatus={handleUpdateStatus}
                       onCancel={handleCancelItem}
                       filtroStatus={status}
+                      onClienteRetirou={handleClienteRetirou}
                     />
                   </div>
                 ))}

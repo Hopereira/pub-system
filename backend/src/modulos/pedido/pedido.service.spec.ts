@@ -1,4 +1,4 @@
-import { Test, TestingModule } from '@nestjs/testing';
+﻿import { Test, TestingModule } from '@nestjs/testing';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { REQUEST } from '@nestjs/core';
 import { PedidoService } from './pedido.service';
@@ -27,6 +27,7 @@ describe('PedidoService', () => {
   let funcionarioRepository: any;
   let turnoRepository: any;
   let pedidosGateway: any;
+  let cacheInvalidationService: any;
 
   const mockPedidoRepository = {
     create: jest.fn(),
@@ -142,6 +143,7 @@ describe('PedidoService', () => {
     id: '123e4567-e89b-12d3-a456-426614174004',
     nome: 'Garçom Teste',
     role: 'GARCOM',
+    cargo: 'GARCOM',
   };
 
   const mockTurno = {
@@ -220,6 +222,7 @@ describe('PedidoService', () => {
     funcionarioRepository = module.get(FuncionarioRepository);
     turnoRepository = module.get(TurnoRepository);
     pedidosGateway = module.get(PedidosGateway);
+    cacheInvalidationService = module.get(CacheInvalidationService);
   });
 
   afterEach(() => {
@@ -881,9 +884,9 @@ describe('PedidoService', () => {
       expect(result.tempoEntregaFinalMinutos).toBeDefined();
     });
 
-    it('deve lançar BadRequestException se item não estiver DEIXADO_NO_AMBIENTE', async () => {
-      const itemPronto = { ...mockItemPedido, status: PedidoStatus.PRONTO };
-      mockItemPedidoRepository.findOne.mockResolvedValue(itemPronto);
+    it('deve lançar BadRequestException se item não estiver DEIXADO_NO_AMBIENTE ou PRONTO', async () => {
+      const itemEmPreparo = { ...mockItemPedido, status: PedidoStatus.EM_PREPARO };
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemEmPreparo);
 
       await expect(
         service.marcarComoRetiradoPeloCliente(
@@ -904,6 +907,62 @@ describe('PedidoService', () => {
           marcarEntregueDto,
         ),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('Fluxo C: deve marcar item PRONTO como ENTREGUE via cliente-retirou', async () => {
+      const itemPronto = {
+        ...mockItemPedido,
+        status: PedidoStatus.PRONTO,
+        prontoEm: new Date(Date.now() - 300000),
+        pedido: { ...mockPedido, comanda: mockComanda },
+      };
+
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemPronto);
+      mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
+      mockItemPedidoRepository.save.mockImplementation((item) => Promise.resolve(item));
+
+      const result = await service.marcarComoRetiradoPeloCliente(
+        mockItemPedido.id,
+        executorId,
+        marcarEntregueDto,
+      );
+
+      expect(result.status).toBe(PedidoStatus.ENTREGUE);
+      expect(result.entregueEm).toBeDefined();
+      expect(result.garcomEntregaId).toBe(mockFuncionario.id);
+      expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
+    });
+
+    it('Fluxo B/C: funcionario de preparo (BARTENDER) NAO contamina garcomEntregaId', async () => {
+      const mockBartender = {
+        id: 'bartender-uuid-001',
+        nome: 'Bartender Teste',
+        cargo: 'BARTENDER',
+      };
+      const itemDeixado = {
+        ...mockItemPedido,
+        status: PedidoStatus.DEIXADO_NO_AMBIENTE,
+        prontoEm: new Date(Date.now() - 300000),
+        deixadoNoAmbienteEm: new Date(Date.now() - 60000),
+        deixadoPorGarcomId: mockFuncionario.id,
+        pedido: { ...mockPedido, comanda: mockComanda },
+      };
+
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemDeixado);
+      mockFuncionarioRepository.findOne.mockResolvedValue(mockBartender);
+      mockTurnoRepository.findOne.mockResolvedValue({ ...mockTurno, funcionarioId: mockBartender.id });
+      mockItemPedidoRepository.save.mockImplementation((item) => Promise.resolve(item));
+
+      const result = await service.marcarComoRetiradoPeloCliente(
+        mockItemPedido.id,
+        mockBartender.id,
+        marcarEntregueDto,
+      );
+
+      expect(result.status).toBe(PedidoStatus.ENTREGUE);
+      expect(result.garcomEntregaId).toBeUndefined();
+      expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
     });
   });
 
