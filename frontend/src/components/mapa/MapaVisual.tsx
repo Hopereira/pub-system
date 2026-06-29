@@ -6,7 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { RefreshCw, Filter, ZoomIn, ZoomOut, Move } from 'lucide-react';
 import { MapaCompleto, MesaMapa, PontoEntregaMapa } from '@/types/mapa';
+import { PedidoStatus } from '@/types/pedido';
 import mapaService from '@/services/mapaService';
+import { getComandasByPontoEntrega } from '@/services/comandaService';
 import { getPontosByAmbiente } from '@/services/pontoEntregaService';
 import { useSocket } from '@/context/SocketContext';
 import { toast } from 'sonner';
@@ -16,6 +18,17 @@ interface MapaVisualProps {
   onMesaClick?: (mesa: MesaMapa) => void;
   onPontoClick?: (ponto: PontoEntregaMapa) => void;
 }
+
+const MAX_PONTOS_DETALHE_CONCORRENTES = 4;
+
+const contarPedidosProntos = (comandas: Awaited<ReturnType<typeof getComandasByPontoEntrega>>): number => {
+  return comandas.reduce((total, comanda) => {
+    return total + (comanda.pedidos || []).filter((pedido) => {
+      if (pedido.status === PedidoStatus.PRONTO) return true;
+      return (pedido.itens || []).some((item) => item.status === PedidoStatus.PRONTO);
+    }).length;
+  }, 0);
+};
 
 export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisualProps) {
   const [mapa, setMapa] = useState<MapaCompleto | null>(null);
@@ -38,26 +51,46 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
       try {
         const pontosAmbiente = await getPontosByAmbiente(ambienteId);
         const pontosMapa = new Map((dados.pontosEntrega || []).map((ponto) => [ponto.id, ponto]));
-        pontos = pontosAmbiente.map((ponto) => {
-          const pontoMapa = pontosMapa.get(ponto.id);
-          return {
-            ...pontoMapa,
-            id: ponto.id,
-            nome: ponto.nome,
-            descricao: ponto.descricao,
-            ativo: ponto.ativo,
-            posicao: ponto.posicao || pontoMapa?.posicao || { x: 200, y: 200 },
-            tamanho: ponto.tamanho || pontoMapa?.tamanho || { width: 100, height: 60 },
-            pedidosProntos: pontoMapa?.pedidosProntos ?? 0,
-            comandasAbertas: pontoMapa?.comandasAbertas ?? 0,
-            ambienteAtendimento: ponto.ambienteAtendimento
-              ? { id: ponto.ambienteAtendimento.id, nome: ponto.ambienteAtendimento.nome }
-              : null,
-            ambientePreparo: ponto.ambientePreparo
-              ? { id: ponto.ambientePreparo.id, nome: ponto.ambientePreparo.nome }
-              : null,
-          };
-        });
+        const pontosComDetalhes: PontoEntregaMapa[] = [];
+
+        for (let i = 0; i < pontosAmbiente.length; i += MAX_PONTOS_DETALHE_CONCORRENTES) {
+          const lote = pontosAmbiente.slice(i, i + MAX_PONTOS_DETALHE_CONCORRENTES);
+          const pontosDoLote = await Promise.all(lote.map(async (ponto) => {
+            const pontoMapa = pontosMapa.get(ponto.id);
+            let comandasAbertas = pontoMapa?.comandasAbertas ?? 0;
+            let pedidosProntos = pontoMapa?.pedidosProntos ?? 0;
+
+            try {
+              const comandas = await getComandasByPontoEntrega(ponto.id);
+              comandasAbertas = comandas.length;
+              pedidosProntos = contarPedidosProntos(comandas);
+            } catch {
+              // Mantem o contador vindo do mapa se o detalhamento do ponto falhar.
+            }
+
+            return {
+              ...pontoMapa,
+              id: ponto.id,
+              nome: ponto.nome,
+              descricao: ponto.descricao,
+              ativo: ponto.ativo,
+              posicao: ponto.posicao || pontoMapa?.posicao || { x: 200, y: 200 },
+              tamanho: ponto.tamanho || pontoMapa?.tamanho || { width: 100, height: 60 },
+              pedidosProntos,
+              comandasAbertas,
+              ambienteAtendimento: ponto.ambienteAtendimento
+                ? { id: ponto.ambienteAtendimento.id, nome: ponto.ambienteAtendimento.nome }
+                : null,
+              ambientePreparo: ponto.ambientePreparo
+                ? { id: ponto.ambientePreparo.id, nome: ponto.ambientePreparo.nome }
+                : null,
+            };
+          }));
+
+          pontosComDetalhes.push(...pontosDoLote);
+        }
+
+        pontos = pontosComDetalhes;
       } catch {
         // A mesma tela deve continuar funcionando em tenants sem pontos de entrega no plano.
       }
