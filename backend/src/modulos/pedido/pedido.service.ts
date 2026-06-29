@@ -1,4 +1,4 @@
-﻿import {
+import {
   BadRequestException,
   Injectable,
   Logger,
@@ -119,6 +119,15 @@ export class PedidoService {
     const tenantId = this.getTenantId();
     if (!tenantId) return null;
     return `pedidos:${tenantId}:${params}`;
+  }
+
+  private async invalidarCachePedidos(tenantId?: string): Promise<void> {
+    const effectiveTenantId = tenantId || this.getTenantId();
+    if (!effectiveTenantId) {
+      this.logger.warn('PedidoService: nao foi possivel invalidar cache de pedidos sem tenant');
+      return;
+    }
+    await this.cacheInvalidationService.invalidatePattern(`pedidos:${effectiveTenantId}:*`);
   }
 
   /**
@@ -1141,6 +1150,8 @@ export class PedidoService {
 
     await this.itemPedidoRepository.save(item);
 
+    await this.invalidarCachePedidos(item.tenantId);
+
     // Registra em retiradas_itens para histórico de auditoria completo
     const retirada = this.retiradaItemRepository.create({
       itemPedidoId: item.id,
@@ -1605,6 +1616,8 @@ export class PedidoService {
       item.ambienteRetiradaId = ambientePreparo.id;
     }
 
+    await this.invalidarCachePedidos(item.tenantId);
+
     // ✅ SOLUÇÃO 3: Registra na tabela de histórico de retiradas
     if (ambientePreparo) {
       const retirada = this.retiradaItemRepository.create({
@@ -1868,6 +1881,8 @@ export class PedidoService {
     item.tempoEntregaFinalMinutos = tempoEntregaFinalMinutos; // Última milha (RETIRADO -> ENTREGUE)
 
     await this.itemPedidoRepository.save(item);
+
+    await this.invalidarCachePedidos(item.tenantId);
 
     // Atualiza o pedido quando todos os itens estiverem finalizados
     const pedidoAtualizado = await this.pedidoRepository.findOne({
@@ -2161,11 +2176,7 @@ export class PedidoService {
 
     await this.itemPedidoRepository.save(item);
 
-    // Invalida cache de pedidos do tenant após mudança de status
-    const tenantParaInvalidar = item.tenantId || this.getTenantId();
-    if (tenantParaInvalidar) {
-      await this.cacheInvalidationService.invalidatePattern(`pedidos:${tenantParaInvalidar}:*`);
-    }
+    await this.invalidarCachePedidos(item.tenantId);
 
     // Atualiza o pedido
     const pedidoAtualizado = await this.pedidoRepository.findOne({
