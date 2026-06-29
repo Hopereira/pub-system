@@ -341,11 +341,9 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
                   }}
                 >
                   <span className="text-sm text-center px-2">{ponto.nome}</span>
-                  {ponto.comandasAbertas && ponto.comandasAbertas > 0 && (
-                    <Badge variant="destructive" className="mt-1">
-                      {ponto.comandasAbertas ?? 0}
-                    </Badge>
-                  )}
+                  <Badge variant="destructive" className="mt-1">
+                    {ponto.comandasAbertas ?? 0}
+                  </Badge>
                 </div>
               );
             })}
