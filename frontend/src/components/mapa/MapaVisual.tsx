@@ -121,8 +121,8 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
 
   const getCorPonto = (ponto: PontoEntregaMapa): string => {
     if (!ponto.ativo) return 'bg-gray-300';
-    if (ponto.pedidosProntos && ponto.pedidosProntos > 0) return 'bg-red-500';
-    return 'bg-blue-500';
+    if ((ponto.comandasAbertas ?? 0) > 0) return 'bg-blue-500';
+    return 'bg-green-500';
   };
 
   const mesasFiltradas = mapa?.mesas.filter((mesa) => {
@@ -323,6 +323,7 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
             {pontosFiltrados.map((ponto) => {
               const posicao = ponto.posicao || { x: 0, y: 0 };
               const tamanho = ponto.tamanho || { width: 100, height: 60 };
+              const temPedidosProntos = (ponto.pedidosProntos ?? 0) > 0;
 
               return (
                 <div
@@ -339,11 +340,16 @@ export function MapaVisual({ ambienteId, onMesaClick, onPontoClick }: MapaVisual
                     width: tamanho.width,
                     height: tamanho.height,
                   }}
+                  data-ocupado={(ponto.comandasAbertas ?? 0) > 0}
+                  data-pedidos-prontos={temPedidosProntos}
                 >
                   <span className="text-sm text-center px-2">{ponto.nome}</span>
-                  <Badge variant="destructive" className="mt-1">
+                  <Badge variant="secondary" className="mt-1">
                     {ponto.comandasAbertas ?? 0}
                   </Badge>
+                  {temPedidosProntos && (
+                    <span className="absolute -top-1 -right-1 h-3 w-3 rounded-full bg-red-500 ring-2 ring-white" />
+                  )}
                 </div>
               );
             })}
