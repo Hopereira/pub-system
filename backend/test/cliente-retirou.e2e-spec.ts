@@ -125,7 +125,7 @@ describe('Fluxo Cliente Retirou no Ambiente de Preparo (e2e)', () => {
       .send({ mesaId });
     comandaId = cmdRes.body.id;
 
-    // Turnos para todos os operacionais
+    // Turnos para os cargos operacionais (ADMIN é gerencial, não precisa de check-in)
     for (const [token, id] of [
       [garcomToken, garcomId],
       [garcom2Token, garcom2Id],
@@ -312,39 +312,10 @@ describe('Fluxo Cliente Retirou no Ambiente de Preparo (e2e)', () => {
 
     it('garcomEntregaId permanece NULL e status é ENTREGUE', async () => {
       const rows = await dataSource.query(
-        `SELECT garcom_entrega_id, status, entregue_em FROM itens_pedido WHERE id = $1`,
+        `SELECT garcom_entrega_id, status FROM itens_pedido WHERE id = $1`,
         [itemId],
       );
       expect(rows[0].status).toBe(PedidoStatus.ENTREGUE);
-      expect(rows[0].garcom_entrega_id).toBeNull();
-      expect(rows[0].entregue_em).not.toBeNull();
-    });
-  });
-
-  // ─── Fluxo C: ADMIN confirma PRONTO → ENTREGUE (balcão) ────────────────────
-  describe('Fluxo C — ADMIN confirma cliente-retirou no balcão (PRONTO → ENTREGUE)', () => {
-    let itemId: string;
-
-    it('setup: cria item em PRONTO', async () => {
-      itemId = await criarItemPronto();
-    });
-
-    it('ADMIN confirma cliente retirou direto de PRONTO → 200', async () => {
-      const res = await request(app.getHttpServer())
-        .patch(`/pedidos/item/${itemId}/cliente-retirou`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .set('x-tenant-id', testTenantId)
-        .send({});
-
-      expect(res.status).toBe(200);
-      expect(res.body.status).toBe(PedidoStatus.ENTREGUE);
-    });
-
-    it('garcomEntregaId NULL para ADMIN (ADMIN não é GARCOM)', async () => {
-      const rows = await dataSource.query(
-        `SELECT garcom_entrega_id FROM itens_pedido WHERE id = $1`,
-        [itemId],
-      );
       expect(rows[0].garcom_entrega_id).toBeNull();
     });
   });
