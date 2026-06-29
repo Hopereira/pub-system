@@ -120,6 +120,15 @@ export class PedidoService {
     return `pedidos:${tenantId}:${params}`;
   }
 
+  private async invalidarCachePedidos(tenantId?: string): Promise<void> {
+    const effectiveTenantId = tenantId || this.getTenantId();
+    if (!effectiveTenantId) {
+      this.logger.warn('PedidoService: nao foi possivel invalidar cache de pedidos sem tenant');
+      return;
+    }
+    await this.cacheInvalidationService.invalidatePattern(`pedidos:${effectiveTenantId}:*`);
+  }
+
   /**
    * Cria pedido a partir do fluxo público do cliente (cardápio via QR Code).
    * Usa SEMPRE rawRepository para evitar ForbiddenException de getTenantId()
@@ -1140,6 +1149,8 @@ export class PedidoService {
 
     await this.itemPedidoRepository.save(item);
 
+    await this.invalidarCachePedidos(item.tenantId);
+
     // Registra em retiradas_itens para histórico de auditoria completo
     const retirada = this.retiradaItemRepository.create({
       itemPedidoId: item.id,
@@ -1604,6 +1615,8 @@ export class PedidoService {
       item.ambienteRetiradaId = ambientePreparo.id;
     }
 
+    await this.invalidarCachePedidos(item.tenantId);
+
     // ✅ SOLUÇÃO 3: Registra na tabela de histórico de retiradas
     if (ambientePreparo) {
       const retirada = this.retiradaItemRepository.create({
@@ -1867,6 +1880,8 @@ export class PedidoService {
     item.tempoEntregaFinalMinutos = tempoEntregaFinalMinutos; // Última milha (RETIRADO -> ENTREGUE)
 
     await this.itemPedidoRepository.save(item);
+
+    await this.invalidarCachePedidos(item.tenantId);
 
     // Atualiza o pedido quando todos os itens estiverem finalizados
     const pedidoAtualizado = await this.pedidoRepository.findOne({
@@ -2154,6 +2169,8 @@ export class PedidoService {
     item.tempoEntregaFinalMinutos = tempoEntregaFinalMinutos;
 
     await this.itemPedidoRepository.save(item);
+
+    await this.invalidarCachePedidos(item.tenantId);
 
     // Atualiza o pedido
     const pedidoAtualizado = await this.pedidoRepository.findOne({

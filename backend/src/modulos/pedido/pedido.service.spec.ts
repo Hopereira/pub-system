@@ -1,4 +1,4 @@
-import { Test, TestingModule } from '@nestjs/testing';
+﻿import { Test, TestingModule } from '@nestjs/testing';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { REQUEST } from '@nestjs/core';
 import { PedidoService } from './pedido.service';
@@ -27,6 +27,7 @@ describe('PedidoService', () => {
   let funcionarioRepository: any;
   let turnoRepository: any;
   let pedidosGateway: any;
+  let cacheInvalidationService: any;
 
   const mockPedidoRepository = {
     create: jest.fn(),
@@ -220,6 +221,7 @@ describe('PedidoService', () => {
     funcionarioRepository = module.get(FuncionarioRepository);
     turnoRepository = module.get(TurnoRepository);
     pedidosGateway = module.get(PedidosGateway);
+    cacheInvalidationService = module.get(CacheInvalidationService);
   });
 
   afterEach(() => {
@@ -561,6 +563,7 @@ describe('PedidoService', () => {
       expect(result.retiradoEm).toBeDefined();
       expect(result.retiradoPorGarcomId).toBe(mockFuncionario.id);
       expect(result.tempoReacaoMinutos).toBeDefined();
+      expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
     });
 
     it('deve lançar BadRequestException se item não estiver PRONTO', async () => {
@@ -706,6 +709,7 @@ describe('PedidoService', () => {
       expect(result.garcomEntregaId).toBe(mockFuncionario.id);
       expect(result.tempoEntregaMinutos).toBeDefined();
       expect(result.tempoEntregaFinalMinutos).toBeDefined();
+      expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
     });
 
     it('deve lançar BadRequestException se item não estiver RETIRADO', async () => {
@@ -773,6 +777,7 @@ describe('PedidoService', () => {
 
       expect(result.status).toBe(PedidoStatus.DEIXADO_NO_AMBIENTE);
       expect(result.ambienteRetiradaId).toBe(mockAmbiente.id);
+      expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
     });
 
     it('deve lançar BadRequestException se item não estiver RETIRADO', async () => {
@@ -879,6 +884,7 @@ describe('PedidoService', () => {
       expect(result.garcomEntregaId).toBe(mockFuncionario.id);
       expect(result.tempoEntregaMinutos).toBeDefined();
       expect(result.tempoEntregaFinalMinutos).toBeDefined();
+      expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
     });
 
     it('deve lançar BadRequestException se item não estiver DEIXADO_NO_AMBIENTE', async () => {
