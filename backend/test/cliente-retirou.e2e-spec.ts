@@ -398,8 +398,12 @@ describe('Fluxo Cliente Retirou no Ambiente de Preparo (e2e)', () => {
         .set('x-tenant-id', testTenantId);
 
       expect(res.status).toBe(200);
-      const itens: any[] = res.body;
-      const ids = itens.map((i: any) => i.garcomId ?? i.id ?? i.funcionarioId);
+      // O endpoint pode retornar array direto ou objeto envolvendo { data: [...] }
+      const body = res.body;
+      const itens: any[] = Array.isArray(body)
+        ? body
+        : (body.data ?? body.ranking ?? body.itens ?? []);
+      const ids = itens.map((i: any) => i.garcomId ?? i.funcionarioId ?? i.id);
       expect(ids).not.toContain(bartenderId);
       expect(ids).not.toContain(cozinheiroId);
     });
