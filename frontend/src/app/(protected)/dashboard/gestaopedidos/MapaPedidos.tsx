@@ -666,9 +666,14 @@ export default function MapaPedidos() {
                           </p>
                         )}
                         {/* Quem entregou (ENTREGUE) */}
-                        {item.status === PedidoStatus.ENTREGUE && (
+                        {item.status === PedidoStatus.ENTREGUE && item.garcomEntrega?.nome && (
                           <p className="text-xs text-blue-600 font-medium mt-1">
-                            ✅ Entregue por: {item.garcomEntrega?.nome || 'Garçom'}
+                            ✅ Entregue por: {item.garcomEntrega.nome}
+                          </p>
+                        )}
+                        {item.status === PedidoStatus.ENTREGUE && !item.garcomEntrega?.nome && (
+                          <p className="text-xs text-green-600 font-medium mt-1">
+                            ✅ Cliente retirou
                           </p>
                         )}
                         {/* Tempos de preparo e entrega */}
