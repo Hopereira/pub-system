@@ -1,4 +1,4 @@
-import {
+﻿import {
   Controller,
   Get,
   Post,
@@ -372,7 +372,7 @@ export class PedidoController {
   // ✅ NOVO: Marca item deixado no ambiente como entregue pelo cliente
   @Patch('item/:id/cliente-retirou')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN, Cargo.GARCOM)
+  @Roles(Cargo.ADMIN, Cargo.GARCOM, Cargo.COZINHEIRO, Cargo.COZINHA, Cargo.BARTENDER)
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Marca item deixado no ambiente como entregue pelo cliente',

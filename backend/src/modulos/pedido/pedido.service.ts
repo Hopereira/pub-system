@@ -1,4 +1,4 @@
-﻿import {
+import {
   BadRequestException,
   Injectable,
   Logger,
@@ -37,6 +37,7 @@ import { FuncionarioRepository } from '../funcionario/funcionario.repository';
 import { TurnoRepository } from '../turno/turno.repository';
 import { In, IsNull } from 'typeorm';
 import { isEmployeeSessionExpired } from '../../auth/helpers/employee-session.helper';
+import { Cargo } from '../funcionario/enums/cargo.enum';
 
 const DEBUG_ITEM_PRESO_ID = '49d6dab0-0264-4a1f-aa81-53e96c834df0';
 
@@ -1910,7 +1911,6 @@ export class PedidoService {
               : null;
 
           pedidoAtualizado.entreguePorId = executorId;
-          pedidoAtualizado.entregueEm = agora;
           if (tempoTotal !== null) {
             pedidoAtualizado.tempoTotalMinutos = tempoTotal;
           }
@@ -2100,10 +2100,11 @@ export class PedidoService {
       return item;
     }
 
-    // Verifica se o item está DEIXADO_NO_AMBIENTE
-    if (item.status !== PedidoStatus.DEIXADO_NO_AMBIENTE) {
+    // Verifica se o item está em status válido para retirada pelo cliente (Fluxo B ou C)
+    const statusesPermitidosClienteRetirou = [PedidoStatus.DEIXADO_NO_AMBIENTE, PedidoStatus.PRONTO];
+    if (!statusesPermitidosClienteRetirou.includes(item.status)) {
       throw new BadRequestException(
-        'Apenas itens com status DEIXADO_NO_AMBIENTE podem ser marcados como retirados pelo cliente.',
+        'Apenas itens com status DEIXADO_NO_AMBIENTE ou PRONTO podem ser marcados como retirados pelo cliente.',
       );
     }
 
@@ -2117,6 +2118,8 @@ export class PedidoService {
         `Garçom com ID "${executorId}" não encontrado.`,
       );
     }
+
+    const isGarcom = garcom.cargo === Cargo.GARCOM;
 
     // Valida se o garçom está em turno ativo
     const turnoAtivo = await this.turnoRepository.findOne({
@@ -2135,8 +2138,8 @@ export class PedidoService {
       );
     }
 
-    // Valida posse: apenas o garçom que deixou no ambiente pode registrar retirada pelo cliente
-    if (item.deixadoPorGarcomId && item.deixadoPorGarcomId !== executorId) {
+    // Valida posse: somente para GARCOM no Fluxo B (DEIXADO_NO_AMBIENTE)
+    if (isGarcom && item.status === PedidoStatus.DEIXADO_NO_AMBIENTE && item.deixadoPorGarcomId && item.deixadoPorGarcomId !== executorId) {
       throw new BadRequestException(
         'Apenas o garçom que deixou o item no ambiente pode registrar a retirada pelo cliente.',
         { cause: 'POSSE_VIOLADA' },
@@ -2162,9 +2165,12 @@ export class PedidoService {
     }
 
     // Atualiza o item
+    const statusAnteriorItem = item.status;
     item.status = PedidoStatus.ENTREGUE;
     item.entregueEm = agora;
-    item.garcomEntregaId = executorId;
+    if (isGarcom) {
+      item.garcomEntregaId = executorId;
+    }
     item.tempoEntregaMinutos = tempoEntregaMinutos;
     item.tempoEntregaFinalMinutos = tempoEntregaFinalMinutos;
 
@@ -2198,7 +2204,9 @@ export class PedidoService {
               ? Math.round((maxEntregue - minPronto) / 60000)
               : null;
 
-          pedidoAtualizado.entreguePorId = executorId;
+          if (isGarcom) {
+            pedidoAtualizado.entreguePorId = executorId;
+          }
           pedidoAtualizado.entregueEm = agora;
           if (tempoTotal !== null) {
             pedidoAtualizado.tempoTotalMinutos = tempoTotal;
@@ -2300,7 +2308,7 @@ export class PedidoService {
             retiradoEm: item.retiradoEm,
             entregueEm: agora,
           },
-          statusAnterior: PedidoStatus.DEIXADO_NO_AMBIENTE,
+          statusAnterior: statusAnteriorItem,
           statusNovo: PedidoStatus.ENTREGUE,
           statusAtual: PedidoStatus.ENTREGUE,
           tempoEntregaFinalMinutos,
