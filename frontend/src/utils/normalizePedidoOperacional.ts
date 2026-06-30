@@ -103,7 +103,7 @@ export function getModoEntrega(pedido: Pedido): 'garcom' | 'retirada' | 'desconh
 
 /**
  * Retorna o nome do garçom que entregou o pedido.
- * Prioridade: item.garcomEntrega > pedido.entreguePor > pedido.criadoPor
+ * Prioridade: item.garcomEntrega > pedido.entreguePor
  */
 export function getGarcomEntregaLabel(pedido: Pedido): string {
   // 1. campo item-level (mais específico — garçom que clicou em entregar)
@@ -115,8 +115,8 @@ export function getGarcomEntregaLabel(pedido: Pedido): string {
   }
   // 2. campo pedido-level (entreguePor)
   if ((pedido as any).entreguePor?.nome) return (pedido as any).entreguePor.nome;
-  // 3. fallback: quem criou o pedido (garçom responsável pelo lançamento)
-  if (pedido.criadoPor?.nome) return pedido.criadoPor.nome;
+  // Sem fallback para criadoPor — quem criou o pedido não é necessariamente quem entregou.
+  // Fluxo cliente-retirou não tem garçom de entrega.
   return 'Não registrado';
 }
 

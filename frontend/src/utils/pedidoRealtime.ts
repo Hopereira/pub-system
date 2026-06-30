@@ -95,7 +95,11 @@ function aplicarStatusNoItem(
   item: ItemPedido,
   evento: PedidoItemStatusAtualizado,
 ): ItemPedido {
-  const garcom = evento.garcom ?? garcomCompat(evento);
+  // Para RETIRADO: usa garcom do evento (sempre há garcom nesse fluxo)
+  const garcomRetirou = evento.garcom ?? garcomCompat(evento);
+  // Para ENTREGUE: só usa garcom se o payload trouxer explicitamente (não faz compat)
+  // Fluxo cliente-retirou manda garcom: null → garcomEntrega fica null (correto)
+  const garcomEntregou = evento.garcom ?? null;
   const timestamps = evento.timestamps ?? {};
 
   return {
@@ -108,13 +112,13 @@ function aplicarStatusNoItem(
       evento.tempoEntregaFinalMinutos ?? item.tempoEntregaFinalMinutos,
     tempoEntregaMinutos: evento.tempoEntregaMinutos ?? item.tempoEntregaMinutos,
     retiradoPorGarcomId:
-      evento.statusNovo === PedidoStatus.RETIRADO ? garcom?.id ?? item.retiradoPorGarcomId : item.retiradoPorGarcomId,
+      evento.statusNovo === PedidoStatus.RETIRADO ? garcomRetirou?.id ?? item.retiradoPorGarcomId : item.retiradoPorGarcomId,
     retiradoPorGarcom:
-      evento.statusNovo === PedidoStatus.RETIRADO ? garcom ?? item.retiradoPorGarcom : item.retiradoPorGarcom,
+      evento.statusNovo === PedidoStatus.RETIRADO ? garcomRetirou ?? item.retiradoPorGarcom : item.retiradoPorGarcom,
     garcomEntregaId:
-      evento.statusNovo === PedidoStatus.ENTREGUE ? garcom?.id ?? item.garcomEntregaId : item.garcomEntregaId,
+      evento.statusNovo === PedidoStatus.ENTREGUE ? (garcomEntregou?.id ?? null) : item.garcomEntregaId,
     garcomEntrega:
-      evento.statusNovo === PedidoStatus.ENTREGUE ? garcom ?? item.garcomEntrega : item.garcomEntrega,
+      evento.statusNovo === PedidoStatus.ENTREGUE ? garcomEntregou : item.garcomEntrega,
     ambienteRetirada: ambienteRetiradaFromEvento(evento) ?? item.ambienteRetirada,
   };
 }
