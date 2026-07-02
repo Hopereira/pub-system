@@ -5,7 +5,18 @@ import RelatoriosPage from './page';
 import { caixaService } from '@/services/caixaService';
 import { getRelatorioGeral } from '@/services/analyticsService';
 
-let mockFeatures = new Set<string>(['analytics']);
+let mockFeatures = new Set(['analytics']);
+let mockUser = {
+  id: 'admin-1',
+  cargo: 'ADMIN',
+  nome: 'Admin Teste',
+};
+
+jest.mock('@/context/AuthContext', () => ({
+  useAuth: () => ({
+    user: mockUser,
+  }),
+}));
 
 jest.mock('@/hooks/usePlanFeatures', () => {
   const Feature = {
@@ -17,10 +28,10 @@ jest.mock('@/hooks/usePlanFeatures', () => {
     __esModule: true,
     Feature,
     default: jest.fn(() => ({
-      hasFeature: (feature: string) => mockFeatures.has(feature),
+      hasFeature: (feature) => mockFeatures.has(feature),
       loading: false,
     })),
-    FeatureGate: ({ feature, children }: { feature: string; children: React.ReactNode }) =>
+    FeatureGate: ({ feature, children }) =>
       mockFeatures.has(feature) ? <>{children}</> : <div data-testid="feature-bloqueada" />,
   };
 });
@@ -84,7 +95,8 @@ jest.mock('@/services/caixaService', () => ({
 describe('Dashboard RelatoriosPage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockFeatures = new Set<string>(['analytics']);
+    mockFeatures = new Set(['analytics']);
+    mockUser = { id: 'admin-1', cargo: 'ADMIN', nome: 'Admin Teste' };
   });
 
   it('tenant sem caixa_avancado nao chama endpoints financeiros avancados', async () => {
@@ -102,7 +114,7 @@ describe('Dashboard RelatoriosPage', () => {
   });
 
   it('tenant com caixa_avancado ve abas financeiras e chama endpoints avancados', async () => {
-    mockFeatures = new Set<string>(['analytics', 'caixa_avancado']);
+    mockFeatures = new Set(['analytics', 'caixa_avancado']);
 
     render(<RelatoriosPage />);
 
@@ -115,5 +127,48 @@ describe('Dashboard RelatoriosPage', () => {
     expect(screen.getByText('Financeiro')).toBeInTheDocument();
     expect(screen.getByText('Produtos')).toBeInTheDocument();
     expect(screen.getByText('Auditoria')).toBeInTheDocument();
+  });
+
+  it('ADMIN com analytics ve CTA Ver ranking completo apontando para /garcom/ranking', async () => {
+    render(<RelatoriosPage />);
+
+    const cta = await screen.findByRole('link', { name: 'Ver ranking completo' });
+
+    expect(cta).toHaveAttribute('href', '/garcom/ranking');
+  });
+
+  it('GERENTE com analytics ve CTA Ver ranking completo', async () => {
+    mockUser = { id: 'gerente-1', cargo: 'GERENTE', nome: 'Gerente Teste' };
+
+    render(<RelatoriosPage />);
+
+    expect(await screen.findByRole('link', { name: 'Ver ranking completo' })).toBeInTheDocument();
+  });
+
+  it('GARCOM nao ve CTA Ver ranking completo', async () => {
+    mockUser = { id: 'garcom-1', cargo: 'GARCOM', nome: 'Garcom Teste' };
+
+    render(<RelatoriosPage />);
+
+    await screen.findByText('Performance de Garçons');
+    expect(screen.queryByRole('link', { name: 'Ver ranking completo' })).not.toBeInTheDocument();
+  });
+
+  it('CAIXA nao ve CTA Ver ranking completo', async () => {
+    mockUser = { id: 'caixa-1', cargo: 'CAIXA', nome: 'Caixa Teste' };
+
+    render(<RelatoriosPage />);
+
+    await screen.findByText('Performance de Garçons');
+    expect(screen.queryByRole('link', { name: 'Ver ranking completo' })).not.toBeInTheDocument();
+  });
+
+  it('tenant sem analytics nao ve CTA Ver ranking completo', async () => {
+    mockFeatures = new Set<string>();
+
+    render(<RelatoriosPage />);
+
+    await screen.findByTestId('feature-bloqueada');
+    expect(screen.queryByRole('link', { name: 'Ver ranking completo' })).not.toBeInTheDocument();
   });
 });

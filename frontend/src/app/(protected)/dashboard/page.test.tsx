@@ -3,20 +3,20 @@ import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import DashboardPage from './page';
 
-let mockFeatures = new Set<string>(['analytics']);
-let mockUser: { id: string; cargo: string; nome: string } | null = {
+let mockFeatures = new Set(['analytics']);
+let mockUser = {
   id: 'func-1',
   cargo: 'ADMIN',
   nome: 'Admin Teste',
 };
 
-const pushMock = jest.fn();
-const replaceMock = jest.fn();
+const mockPush = jest.fn();
+const mockReplace = jest.fn();
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({
-    push: pushMock,
-    replace: replaceMock,
+    push: mockPush,
+    replace: mockReplace,
   }),
 }));
 
@@ -127,10 +127,10 @@ jest.mock('@/components/help/TenantSetupChecklist', () => ({
 
 describe('DashboardPage Ranking Card', () => {
   beforeEach(() => {
-    mockFeatures = new Set<string>(['analytics']);
+    mockFeatures = new Set(['analytics']);
     mockUser = { id: 'func-1', cargo: 'ADMIN', nome: 'Admin Teste' };
-    pushMock.mockClear();
-    replaceMock.mockClear();
+    mockPush.mockClear();
+    mockReplace.mockClear();
     jest.clearAllMocks();
   });
 
@@ -155,20 +155,52 @@ describe('DashboardPage Ranking Card', () => {
     });
   });
 
+  it('ADMIN com role preenchido e cargo ausente vê o card Ranking de Garçons', async () => {
+    mockUser = { id: 'func-4', role: 'ADMIN', nome: 'Admin Role' };
+
+    render(<DashboardPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Ranking de Garçons')).toBeInTheDocument();
+    });
+  });
+
+  it('GERENTE com role preenchido e cargo ausente vê o card Ranking de Garçons', async () => {
+    mockUser = { id: 'func-5', role: 'GERENTE', nome: 'Gerente Role' };
+
+    render(<DashboardPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Ranking de Garçons')).toBeInTheDocument();
+    });
+  });
+
   it('GARCOM não vê card Ranking de Garçons', async () => {
     mockUser = { id: 'func-3', cargo: 'GARCOM', nome: 'Garçom Teste' };
 
     render(<DashboardPage />);
 
     await waitFor(() => {
-      expect(replaceMock).toHaveBeenCalledWith('/garcom');
+      expect(mockReplace).toHaveBeenCalledWith('/garcom');
+    });
+
+    expect(screen.queryByText('Ranking de Garçons')).not.toBeInTheDocument();
+  });
+
+  it('CAIXA não vê card Ranking de Garçons', async () => {
+    mockUser = { id: 'func-6', cargo: 'CAIXA', nome: 'Caixa Teste' };
+
+    render(<DashboardPage />);
+
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith('/caixa');
     });
 
     expect(screen.queryByText('Ranking de Garçons')).not.toBeInTheDocument();
   });
 
   it('tenant sem analytics não vê card Ranking de Garçons', async () => {
-    mockFeatures = new Set<string>();
+    mockFeatures = new Set();
 
     render(<DashboardPage />);
 

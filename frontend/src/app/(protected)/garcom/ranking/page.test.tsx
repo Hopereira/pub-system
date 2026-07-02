@@ -9,8 +9,8 @@ import {
   getProgressoMedalhas,
 } from '@/services/rankingService';
 
-let mockFeatures = new Set<string>(['analytics', 'medalhas']);
-let mockUser: { id: string; cargo: string; nome: string } | null = {
+let mockFeatures = new Set(['analytics', 'medalhas']);
+let mockUser = {
   id: 'func-1',
   cargo: 'ADMIN',
   nome: 'Admin Teste',
@@ -32,7 +32,7 @@ jest.mock('@/hooks/usePlanFeatures', () => {
     __esModule: true,
     Feature,
     usePlanFeatures: () => ({
-      hasFeature: (feature: string) => mockFeatures.has(feature),
+      hasFeature: (feature) => mockFeatures.has(feature),
       loading: false,
     }),
   };
@@ -136,13 +136,13 @@ jest.mock('sonner', () => ({
 
 describe('RankingPage', () => {
   beforeEach(() => {
-    mockFeatures = new Set<string>(['analytics', 'medalhas']);
+    mockFeatures = new Set(['analytics', 'medalhas']);
     mockUser = { id: 'func-1', cargo: 'ADMIN', nome: 'Admin Teste' };
     jest.clearAllMocks();
   });
 
   it('bloqueia ranking quando analytics não existe', async () => {
-    mockFeatures = new Set<string>();
+    mockFeatures = new Set();
 
     render(<RankingPage />);
 
@@ -172,7 +172,7 @@ describe('RankingPage', () => {
 
   it('GARCOM com analytics sem medalhas vê só estatísticas próprias e não chama ranking geral', async () => {
     mockUser = { id: 'garcom-1', cargo: 'GARCOM', nome: 'Garçom Teste' };
-    mockFeatures = new Set<string>(['analytics']);
+    mockFeatures = new Set(['analytics']);
 
     render(<RankingPage />);
 

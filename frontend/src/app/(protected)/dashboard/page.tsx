@@ -304,7 +304,9 @@ export default function DashboardPage() {
     metricas.taxaSatisfacao >= 60 ? 'warning' :
     metricas.taxaSatisfacao > 0 ? 'danger' :
     'neutral';
-  const canSeeRankingCard = !!user && ['ADMIN', 'GERENTE'].includes(user.cargo) && hasFeature(Feature.ANALYTICS);
+  const normalizedRole = String(user?.cargo || user?.role || '').toUpperCase();
+  const isManagerialUser = ['ADMIN', 'GERENTE'].includes(normalizedRole);
+  const canSeeRankingCard = isManagerialUser && hasFeature(Feature.ANALYTICS);
 
   return (
     <RoleGuard allowedRoles={['ADMIN', 'GERENTE', 'CAIXA']}>
