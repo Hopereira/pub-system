@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { getRanking, getEstatisticas, getMedalhas, getProgressoMedalhas } from '@/services/rankingService';
+import { Feature, usePlanFeatures } from '@/hooks/usePlanFeatures';
 import { RankingGarcom, EstatisticasGarcom, Medalha } from '@/types/ranking';
 import PodiumCard from '@/components/ranking/PodiumCard';
 import RankingTable from '@/components/ranking/RankingTable';
@@ -11,6 +12,7 @@ import { ProgressoMedalhaCard } from '@/components/ranking/ProgressoMedalha';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Trophy, TrendingUp, Clock, Zap, Target, RefreshCw, Award } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -24,33 +26,68 @@ interface ProgressoMedalhas {
 
 export default function RankingPage() {
   const { user } = useAuth();
+  const { hasFeature, loading: loadingFeatures } = usePlanFeatures();
+  const hasAnalytics = hasFeature(Feature.ANALYTICS);
+  const hasMedalhas = hasFeature(Feature.MEDALHAS);
+  const normalizedRole = String(user?.cargo || user?.role || '').toUpperCase();
+  const isGarcom = normalizedRole === 'GARCOM';
+  const canViewRankingGeral = ['ADMIN', 'GERENTE'].includes(normalizedRole);
   const [periodo, setPeriodo] = useState<Periodo>('hoje');
   const [ranking, setRanking] = useState<RankingGarcom[]>([]);
+  const [selectedGarcomId, setSelectedGarcomId] = useState<string | null>(null);
   const [estatisticas, setEstatisticas] = useState<EstatisticasGarcom | null>(null);
   const [medalhas, setMedalhas] = useState<Medalha[]>([]);
   const [progresso, setProgresso] = useState<ProgressoMedalhas | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const carregarDados = async () => {
+  const carregarDados = useCallback(async () => {
+    if (loadingFeatures) return;
+
+    if (!hasAnalytics) {
+      setRanking([]);
+      setEstatisticas(null);
+      setMedalhas([]);
+      setProgresso(null);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
     try {
       setRefreshing(true);
 
-      // Buscar ranking
-      const rankingData = await getRanking(periodo);
-      setRanking(rankingData.ranking);
+      if (canViewRankingGeral) {
+        const rankingData = await getRanking(periodo);
+        setRanking(rankingData.ranking);
+      } else {
+        setRanking([]);
+      }
 
-      // Buscar estatísticas e medalhas do garçom logado
-      if (user?.id) {
-        const [estatisticasData, medalhasData, progressoData] = await Promise.all([
-          getEstatisticas(user.id, periodo),
-          getMedalhas(user.id),
-          getProgressoMedalhas(user.id),
-        ]);
-        
+      const targetGarcomId = isGarcom ? user?.id : selectedGarcomId ?? user?.id;
+
+      if (targetGarcomId) {
+        const estatisticasData = await getEstatisticas(targetGarcomId, periodo);
         setEstatisticas(estatisticasData);
-        setMedalhas(medalhasData);
-        setProgresso(progressoData);
+
+        if (hasMedalhas) {
+          try {
+            const [medalhasData, progressoData] = await Promise.all([
+              getMedalhas(targetGarcomId),
+              getProgressoMedalhas(targetGarcomId),
+            ]);
+
+            setMedalhas(medalhasData);
+            setProgresso(progressoData);
+          } catch (error) {
+            console.error('Erro ao carregar medalhas:', error);
+            setMedalhas([]);
+            setProgresso(null);
+          }
+        } else {
+          setMedalhas([]);
+          setProgresso(null);
+        }
       }
     } catch (error) {
       console.error('Erro ao carregar ranking:', error);
@@ -61,18 +98,53 @@ export default function RankingPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [canViewRankingGeral, hasAnalytics, hasMedalhas, isGarcom, loadingFeatures, periodo, selectedGarcomId, user?.id]);
 
   useEffect(() => {
     carregarDados();
-  }, [periodo]);
+  }, [carregarDados]);
 
-  const minhasPosicao = ranking.find(r => r.funcionarioId === user?.id);
+  useEffect(() => {
+    if (!canViewRankingGeral || ranking.length === 0) {
+      return;
+    }
 
-  if (loading) {
+    const selectedIsValid = selectedGarcomId && ranking.some((r) => r.funcionarioId === selectedGarcomId);
+    if (!selectedIsValid) {
+      const fallbackId = ranking[0]?.funcionarioId ?? null;
+      if (fallbackId !== selectedGarcomId) {
+        setSelectedGarcomId(fallbackId);
+      }
+    }
+  }, [canViewRankingGeral, ranking, selectedGarcomId]);
+
+  const garcomReferenciaId = isGarcom ? user?.id : selectedGarcomId ?? user?.id;
+  const minhasPosicao = ranking.find(r => r.funcionarioId === garcomReferenciaId);
+
+  if (loading || loadingFeatures) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (!hasAnalytics) {
+    return (
+      <div className="container mx-auto p-4 md:p-6 space-y-6">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Trophy className="h-5 w-5 text-yellow-500" />
+              Ranking indisponível no plano atual
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm text-muted-foreground">
+              O ranking de garçons depende do recurso de analytics. Verifique a configuração do plano para liberar esta funcionalidade.
+            </p>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -84,9 +156,9 @@ export default function RankingPage() {
         <div className="flex items-center gap-3">
           <Trophy className="h-8 w-8 text-yellow-500" />
           <div>
-            <h1 className="text-3xl font-bold">Ranking de Garçons</h1>
+            <h1 className="text-3xl font-bold">{isGarcom ? 'Meu Desempenho' : 'Ranking de Garçons'}</h1>
             <p className="text-muted-foreground">
-              Acompanhe sua performance e compare com a equipe
+              {isGarcom ? 'Acompanhe sua pontuação e performance' : 'Acompanhe sua performance e compare com a equipe'}
             </p>
           </div>
         </div>
@@ -128,27 +200,48 @@ export default function RankingPage() {
       </div>
 
       {/* Pódio */}
-      <PodiumCard ranking={ranking} />
+      {canViewRankingGeral && <PodiumCard ranking={ranking} />}
+
+      {canViewRankingGeral && ranking.length > 0 && (
+        <div className="flex justify-end">
+          <div className="w-full max-w-xs">
+            <Select value={selectedGarcomId ?? ''} onValueChange={setSelectedGarcomId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Selecionar garçom" />
+              </SelectTrigger>
+              <SelectContent>
+                {ranking.map((garcom) => (
+                  <SelectItem key={garcom.funcionarioId} value={garcom.funcionarioId}>
+                    #{garcom.posicao} - {garcom.funcionarioNome}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      )}
 
       {/* Suas Estatísticas */}
-      {estatisticas && minhasPosicao && (
+      {estatisticas && (isGarcom || minhasPosicao) && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center justify-between">
               <span className="flex items-center gap-2">
                 <Target className="h-5 w-5" />
-                Suas Estatísticas
+                {canViewRankingGeral && minhasPosicao ? `Estatísticas de ${minhasPosicao.funcionarioNome}` : 'Suas Estatísticas'}
               </span>
-              <Badge variant="outline" className="text-lg">
-                #{minhasPosicao.posicao}
-              </Badge>
+              {minhasPosicao && (
+                <Badge variant="outline" className="text-lg">
+                  #{minhasPosicao.posicao}
+                </Badge>
+              )}
             </CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="flex flex-col items-center p-4 bg-primary/5 rounded-lg">
                 <Trophy className="h-8 w-8 text-primary mb-2" />
-                <span className="text-2xl font-bold">{minhasPosicao.pontos}</span>
+                <span className="text-2xl font-bold">{minhasPosicao?.pontos ?? estatisticas.evolucaoDiaria.reduce((total, dia) => total + dia.pontos, 0)}</span>
                 <span className="text-sm text-muted-foreground">Pontos</span>
               </div>
 
@@ -174,7 +267,7 @@ export default function RankingPage() {
             </div>
 
             {/* Comparação com o próximo */}
-            {minhasPosicao.posicao > 1 && ranking[minhasPosicao.posicao - 2] && (
+            {minhasPosicao && minhasPosicao.posicao > 1 && ranking[minhasPosicao.posicao - 2] && (
               <div className="mt-4 p-4 bg-muted/50 rounded-lg">
                 <p className="text-sm text-center text-muted-foreground">
                   Você está{' '}
@@ -193,7 +286,7 @@ export default function RankingPage() {
       )}
 
       {/* Medalhas */}
-      {medalhas.length > 0 && (
+      {hasMedalhas && medalhas.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -208,8 +301,24 @@ export default function RankingPage() {
         </Card>
       )}
 
+      {!hasMedalhas && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Award className="h-5 w-5 text-muted-foreground" />
+              Medalhas indisponíveis no plano atual
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm text-muted-foreground">
+              O ranking continua disponível, mas medalhas dependem de uma feature separada do plano.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Progresso de Medalhas */}
-      {progresso && progresso.proximasConquistas.length > 0 && (
+      {hasMedalhas && progresso && progresso.proximasConquistas.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -231,7 +340,7 @@ export default function RankingPage() {
       )}
 
       {/* Tabela Completa */}
-      <RankingTable ranking={ranking} garcomLogadoId={user?.id} />
+      {canViewRankingGeral && <RankingTable ranking={ranking} garcomLogadoId={user?.id} />}
     </div>
   );
 }

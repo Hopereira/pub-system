@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -40,6 +41,7 @@ import {
 import { toast } from 'sonner';
 import { logger } from '@/lib/logger';
 import usePlanFeatures, { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
+import { useAuth } from '@/context/AuthContext';
 
 // Types
 type PeriodoRelatorio = 'hoje' | 'ontem' | '7d' | '15d' | '30d' | '90d' | 'mes_atual' | 'mes_anterior' | 'ano_atual' | 'personalizado';
@@ -137,8 +139,11 @@ function formatPercent(value: number): string {
 }
 
 function RelatoriosPageContent() {
+  const { user } = useAuth();
   const { hasFeature, loading: planLoading } = usePlanFeatures();
   const canUseCaixaAvancado = hasFeature(Feature.CAIXA_AVANCADO);
+  const normalizedRole = String(user?.cargo || user?.role || '').toUpperCase();
+  const canSeeRankingCta = ['ADMIN', 'GERENTE'].includes(normalizedRole) && hasFeature(Feature.ANALYTICS);
   const [relatorioFinanceiro, setRelatorioFinanceiro] = useState<RelatorioFinanceiroCompleto | null>(null);
   const [relatorioOperacional, setRelatorioOperacional] = useState<RelatorioGeral | null>(null);
   const [auditoria, setAuditoria] = useState<AuditoriaVendasDashboard | null>(null);
@@ -695,7 +700,14 @@ function RelatoriosPageContent() {
 
                 <Card>
                   <CardHeader>
-                    <CardTitle className="text-lg">Performance de Garçons</CardTitle>
+                    <div className="flex items-center justify-between gap-3">
+                      <CardTitle className="text-lg">Performance de Garçons</CardTitle>
+                      {canSeeRankingCta && (
+                        <Button asChild variant="outline" size="sm">
+                          <Link href="/garcom/ranking">Ver ranking completo</Link>
+                        </Button>
+                      )}
+                    </div>
                   </CardHeader>
                   <CardContent>
                     {relatorioOperacional.garcons.length === 0 ? (

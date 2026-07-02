@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Param, Query, Request, UseGuards } from '@nestjs/common';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -25,6 +25,23 @@ import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 @Controller('analytics')
 export class AnalyticsController {
   constructor(private readonly analyticsService: AnalyticsService) {}
+
+  private getNormalizedRole(user: any): string {
+    return String(user?.cargo || user?.role || '').toUpperCase();
+  }
+
+  private assertCanAccessRankingGeral(user: any) {
+    const role = this.getNormalizedRole(user);
+    if (role !== Cargo.ADMIN && role !== Cargo.GERENTE) {
+      throw new ForbiddenException('Apenas administradores e gerentes podem consultar o ranking geral.');
+    }
+  }
+
+  private assertGarcomCanAccessFuncionario(user: any, funcionarioId: string) {
+    if (this.getNormalizedRole(user) === Cargo.GARCOM && user?.id !== funcionarioId) {
+      throw new ForbiddenException('Garçom só pode consultar os próprios dados.');
+    }
+  }
 
   @Get('garcons/performance')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
@@ -84,7 +101,7 @@ export class AnalyticsController {
   }
 
   @Get('garcons/ranking')
-  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.GARCOM)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({ summary: 'Ranking de garçons com pontuação e métricas' })
   @ApiResponse({ status: 200, description: 'Ranking gerado com sucesso' })
   @ApiQuery({
@@ -109,7 +126,10 @@ export class AnalyticsController {
     @Query('periodo') periodo?: 'hoje' | 'semana' | 'mes',
     @Query('ambienteId') ambienteId?: string,
     @Query('limite') limite?: string,
+    @Request() req?: any,
   ) {
+    this.assertCanAccessRankingGeral(req?.user);
+
     return this.analyticsService.getRankingGarcons({
       periodo: periodo || 'hoje',
       ambienteId,
@@ -131,9 +151,12 @@ export class AnalyticsController {
     description: 'Período das estatísticas',
   })
   async getEstatisticasGarcom(
-    @Query('id') garcomId: string,
+    @Param('id') garcomId: string,
     @Query('periodo') periodo?: 'hoje' | 'semana' | 'mes',
+    @Request() req?: any,
   ) {
+    this.assertGarcomCanAccessFuncionario(req?.user, garcomId);
+
     return this.analyticsService.getEstatisticasGarcom(garcomId, {
       periodo: periodo || 'hoje',
     });
