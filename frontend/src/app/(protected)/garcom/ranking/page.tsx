@@ -12,6 +12,7 @@ import { ProgressoMedalhaCard } from '@/components/ranking/ProgressoMedalha';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Trophy, TrendingUp, Clock, Zap, Target, RefreshCw, Award } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -28,8 +29,11 @@ export default function RankingPage() {
   const { hasFeature, loading: loadingFeatures } = usePlanFeatures();
   const hasAnalytics = hasFeature(Feature.ANALYTICS);
   const hasMedalhas = hasFeature(Feature.MEDALHAS);
+  const isGarcom = user?.cargo === 'GARCOM';
+  const canViewRankingGeral = user?.cargo === 'ADMIN' || user?.cargo === 'GERENTE';
   const [periodo, setPeriodo] = useState<Periodo>('hoje');
   const [ranking, setRanking] = useState<RankingGarcom[]>([]);
+  const [selectedGarcomId, setSelectedGarcomId] = useState<string | null>(null);
   const [estatisticas, setEstatisticas] = useState<EstatisticasGarcom | null>(null);
   const [medalhas, setMedalhas] = useState<Medalha[]>([]);
   const [progresso, setProgresso] = useState<ProgressoMedalhas | null>(null);
@@ -52,18 +56,24 @@ export default function RankingPage() {
     try {
       setRefreshing(true);
 
-      const rankingData = await getRanking(periodo);
-      setRanking(rankingData.ranking);
+      if (canViewRankingGeral) {
+        const rankingData = await getRanking(periodo);
+        setRanking(rankingData.ranking);
+      } else {
+        setRanking([]);
+      }
 
-      if (user?.id) {
-        const estatisticasData = await getEstatisticas(user.id, periodo);
+      const targetGarcomId = isGarcom ? user?.id : selectedGarcomId ?? user?.id;
+
+      if (targetGarcomId) {
+        const estatisticasData = await getEstatisticas(targetGarcomId, periodo);
         setEstatisticas(estatisticasData);
 
         if (hasMedalhas) {
           try {
             const [medalhasData, progressoData] = await Promise.all([
-              getMedalhas(user.id),
-              getProgressoMedalhas(user.id),
+              getMedalhas(targetGarcomId),
+              getProgressoMedalhas(targetGarcomId),
             ]);
 
             setMedalhas(medalhasData);
@@ -87,13 +97,28 @@ export default function RankingPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [hasAnalytics, hasMedalhas, loadingFeatures, periodo, user?.id]);
+  }, [canViewRankingGeral, hasAnalytics, hasMedalhas, isGarcom, loadingFeatures, periodo, selectedGarcomId, user?.id]);
 
   useEffect(() => {
     carregarDados();
   }, [carregarDados]);
 
-  const minhasPosicao = ranking.find(r => r.funcionarioId === user?.id);
+  useEffect(() => {
+    if (!canViewRankingGeral || ranking.length === 0) {
+      return;
+    }
+
+    const selectedIsValid = selectedGarcomId && ranking.some((r) => r.funcionarioId === selectedGarcomId);
+    if (!selectedIsValid) {
+      const fallbackId = ranking[0]?.funcionarioId ?? null;
+      if (fallbackId !== selectedGarcomId) {
+        setSelectedGarcomId(fallbackId);
+      }
+    }
+  }, [canViewRankingGeral, ranking, selectedGarcomId]);
+
+  const garcomReferenciaId = isGarcom ? user?.id : selectedGarcomId ?? user?.id;
+  const minhasPosicao = ranking.find(r => r.funcionarioId === garcomReferenciaId);
 
   if (loading || loadingFeatures) {
     return (
@@ -130,9 +155,9 @@ export default function RankingPage() {
         <div className="flex items-center gap-3">
           <Trophy className="h-8 w-8 text-yellow-500" />
           <div>
-            <h1 className="text-3xl font-bold">Ranking de Garçons</h1>
+            <h1 className="text-3xl font-bold">{isGarcom ? 'Meu Desempenho' : 'Ranking de Garçons'}</h1>
             <p className="text-muted-foreground">
-              Acompanhe sua performance e compare com a equipe
+              {isGarcom ? 'Acompanhe sua pontuação e performance' : 'Acompanhe sua performance e compare com a equipe'}
             </p>
           </div>
         </div>
@@ -174,27 +199,48 @@ export default function RankingPage() {
       </div>
 
       {/* Pódio */}
-      <PodiumCard ranking={ranking} />
+      {canViewRankingGeral && <PodiumCard ranking={ranking} />}
+
+      {canViewRankingGeral && ranking.length > 0 && (
+        <div className="flex justify-end">
+          <div className="w-full max-w-xs">
+            <Select value={selectedGarcomId ?? ''} onValueChange={setSelectedGarcomId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Selecionar garçom" />
+              </SelectTrigger>
+              <SelectContent>
+                {ranking.map((garcom) => (
+                  <SelectItem key={garcom.funcionarioId} value={garcom.funcionarioId}>
+                    #{garcom.posicao} - {garcom.funcionarioNome}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      )}
 
       {/* Suas Estatísticas */}
-      {estatisticas && minhasPosicao && (
+      {estatisticas && (isGarcom || minhasPosicao) && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center justify-between">
               <span className="flex items-center gap-2">
                 <Target className="h-5 w-5" />
-                Suas Estatísticas
+                {canViewRankingGeral && minhasPosicao ? `Estatísticas de ${minhasPosicao.funcionarioNome}` : 'Suas Estatísticas'}
               </span>
-              <Badge variant="outline" className="text-lg">
-                #{minhasPosicao.posicao}
-              </Badge>
+              {minhasPosicao && (
+                <Badge variant="outline" className="text-lg">
+                  #{minhasPosicao.posicao}
+                </Badge>
+              )}
             </CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="flex flex-col items-center p-4 bg-primary/5 rounded-lg">
                 <Trophy className="h-8 w-8 text-primary mb-2" />
-                <span className="text-2xl font-bold">{minhasPosicao.pontos}</span>
+                <span className="text-2xl font-bold">{minhasPosicao?.pontos ?? estatisticas.evolucaoDiaria.reduce((total, dia) => total + dia.pontos, 0)}</span>
                 <span className="text-sm text-muted-foreground">Pontos</span>
               </div>
 
@@ -220,7 +266,7 @@ export default function RankingPage() {
             </div>
 
             {/* Comparação com o próximo */}
-            {minhasPosicao.posicao > 1 && ranking[minhasPosicao.posicao - 2] && (
+            {minhasPosicao && minhasPosicao.posicao > 1 && ranking[minhasPosicao.posicao - 2] && (
               <div className="mt-4 p-4 bg-muted/50 rounded-lg">
                 <p className="text-sm text-center text-muted-foreground">
                   Você está{' '}
@@ -293,7 +339,7 @@ export default function RankingPage() {
       )}
 
       {/* Tabela Completa */}
-      <RankingTable ranking={ranking} garcomLogadoId={user?.id} />
+      {canViewRankingGeral && <RankingTable ranking={ranking} garcomLogadoId={user?.id} />}
     </div>
   );
 }

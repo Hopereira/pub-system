@@ -1,4 +1,4 @@
-import { Controller, Get, Param, UseGuards } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Param, Request, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
@@ -20,36 +20,45 @@ import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 export class MedalhaController {
   constructor(private readonly medalhaService: MedalhaService) {}
 
+  private assertGarcomCanAccessFuncionario(user: any, funcionarioId: string) {
+    if (user?.cargo === Cargo.GARCOM && user?.id !== funcionarioId) {
+      throw new ForbiddenException('Garçom só pode consultar as próprias medalhas.');
+    }
+  }
+
   // ✅ CORREÇÃO DE SEGURANÇA: Adicionado @Roles
   @Get('garcom/:garcomId')
-  @Roles(Cargo.ADMIN, Cargo.GARCOM)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.GARCOM)
   @ApiOperation({ summary: 'Listar medalhas conquistadas por um garçom' })
   @ApiResponse({ status: 200, description: 'Lista de medalhas retornada' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
   @ApiResponse({ status: 403, description: 'Sem permissão' })
-  async getMedalhasGarcom(@Param('garcomId') garcomId: string) {
+  async getMedalhasGarcom(@Param('garcomId') garcomId: string, @Request() req?: any) {
+    this.assertGarcomCanAccessFuncionario(req?.user, garcomId);
     return this.medalhaService.getMedalhasGarcom(garcomId);
   }
 
   // ✅ CORREÇÃO DE SEGURANÇA: Adicionado @Roles
   @Get('garcom/:garcomId/progresso')
-  @Roles(Cargo.ADMIN, Cargo.GARCOM)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.GARCOM)
   @ApiOperation({ summary: 'Ver progresso das medalhas de um garçom' })
   @ApiResponse({ status: 200, description: 'Progresso retornado' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
   @ApiResponse({ status: 403, description: 'Sem permissão' })
-  async getProgressoMedalhas(@Param('garcomId') garcomId: string) {
+  async getProgressoMedalhas(@Param('garcomId') garcomId: string, @Request() req?: any) {
+    this.assertGarcomCanAccessFuncionario(req?.user, garcomId);
     return this.medalhaService.getProgressoMedalhas(garcomId);
   }
 
   // ✅ CORREÇÃO DE SEGURANÇA: Adicionado @Roles
   @Get('garcom/:garcomId/verificar')
-  @Roles(Cargo.ADMIN, Cargo.GARCOM)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.GARCOM)
   @ApiOperation({ summary: 'Verificar e conceder novas medalhas' })
   @ApiResponse({ status: 200, description: 'Verificação concluída' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
   @ApiResponse({ status: 403, description: 'Sem permissão' })
-  async verificarNovasMedalhas(@Param('garcomId') garcomId: string) {
+  async verificarNovasMedalhas(@Param('garcomId') garcomId: string, @Request() req?: any) {
+    this.assertGarcomCanAccessFuncionario(req?.user, garcomId);
     return this.medalhaService.verificarNovasMedalhas(garcomId);
   }
 }

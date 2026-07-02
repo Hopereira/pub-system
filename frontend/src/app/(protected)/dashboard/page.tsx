@@ -18,6 +18,7 @@ import {
   TrendingUp,
   CreditCard,
   Receipt,
+  Trophy,
 } from "lucide-react";
 import { getRelatorioGeral } from "@/services/analyticsService";
 import { caixaService } from "@/services/caixaService";
@@ -303,6 +304,7 @@ export default function DashboardPage() {
     metricas.taxaSatisfacao >= 60 ? 'warning' :
     metricas.taxaSatisfacao > 0 ? 'danger' :
     'neutral';
+  const canSeeRankingCard = !!user && ['ADMIN', 'GERENTE'].includes(user.cargo) && hasFeature(Feature.ANALYTICS);
 
   return (
     <RoleGuard allowedRoles={['ADMIN', 'GERENTE', 'CAIXA']}>
@@ -418,6 +420,19 @@ export default function DashboardPage() {
             />
           )}
         </BentoGridItem>
+
+        {canSeeRankingCard && (
+          <BentoGridItem>
+            <MetricCard
+              title="Ranking de Garçons"
+              value="Equipe"
+              subtitle="Acompanhe desempenho, pontuação e medalhas da equipe."
+              icon={Trophy}
+              status="neutral"
+              href="/garcom/ranking"
+            />
+          </BentoGridItem>
+        )}
       </BentoGrid>
       </div>
 
