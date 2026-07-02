@@ -2,6 +2,7 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  ForbiddenException,
   Logger,
   Scope,
 } from '@nestjs/common';
@@ -510,7 +511,10 @@ export class CaixaService {
   /**
    * Busca resumo do caixa
    */
-  async getResumoCaixa(aberturaCaixaId: string) {
+  async getResumoCaixa(
+    aberturaCaixaId: string,
+    currentUser?: { id: string; cargo: string },
+  ) {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuidRegex.test(aberturaCaixaId)) {
       throw new NotFoundException('Caixa não encontrado');
@@ -522,6 +526,10 @@ export class CaixaService {
 
     if (!abertura) {
       throw new NotFoundException('Caixa não encontrado');
+    }
+
+    if (currentUser?.cargo === 'CAIXA' && abertura.funcionarioId !== currentUser.id) {
+      throw new ForbiddenException('CAIXA só pode acessar o próprio caixa');
     }
 
     const movimentacoes = await this.movimentacaoRepository.find({

@@ -93,6 +93,8 @@ export default function DashboardPage() {
 
   const loadDashboardData = useCallback(async () => {
     try {
+      const hasAnalytics = hasFeature(Feature.ANALYTICS);
+      const hasCaixaAvancado = hasFeature(Feature.CAIXA_AVANCADO);
       // Busca dados do dia atual
       const hoje = new Date();
       hoje.setHours(0, 0, 0, 0);
@@ -100,7 +102,7 @@ export default function DashboardPage() {
       // Carrega dados financeiros (V2 - MovimentacaoCaixa)
       setCarregandoFinanceiro(true);
 
-      const financeiroPromise = hasFeature(Feature.ANALYTICS)
+      const financeiroPromise = hasCaixaAvancado
         ? caixaService.getRelatorioFinanceiro({ periodo: 'hoje', limit: 5 }).catch((err) => {
             logger.warn('Erro ao carregar dados financeiros', { module: 'Dashboard', error: err });
             return null;
@@ -109,7 +111,7 @@ export default function DashboardPage() {
 
       const relatorioFallback = { resumo: { valorTotal: 0, tempoMedioPreparo: 0 }, produtosMaisVendidos: [] };
 
-      const relatorioPromise = hasFeature(Feature.ANALYTICS)
+      const relatorioPromise = hasAnalytics
         ? getRelatorioGeral({ dataInicio: hoje, dataFim: new Date(), limite: 5 }).catch((err) => {
             logger.warn('Erro ao carregar relatório geral', { module: 'Dashboard', error: err });
             return relatorioFallback;
@@ -169,10 +171,12 @@ export default function DashboardPage() {
 
       // Atualiza métricas com dados reais
       // vendasDia: prefere fonte financeira (MovimentacaoCaixa) sobre operacional (Pedido)
-      const vendasRecebidasHoje = financeiro?.financeiro?.totalVendas ?? relatorio.resumo.valorTotal;
+      const vendasRecebidasHoje = hasCaixaAvancado && financeiro
+        ? financeiro.financeiro.totalVendas
+        : relatorio.resumo.valorTotal;
       setMetricas(prev => ({
         ...prev,
-        vendasDia: hasFeature(Feature.ANALYTICS) ? vendasRecebidasHoje : relatorio.resumo.valorTotal,
+        vendasDia: hasAnalytics || hasCaixaAvancado ? vendasRecebidasHoje : relatorio.resumo.valorTotal,
         tempoMedioPreparo: relatorio.resumo.tempoMedioPreparo,
         mesasOcupadas,
         totalMesas: mesas.length,
@@ -210,6 +214,9 @@ export default function DashboardPage() {
             }))
           );
         }
+      } else {
+        setDadosFinanceiros(null);
+        setProdutosFinanceiros([]);
       }
 
       logger.log('✅ Dados do dashboard carregados', { module: 'Dashboard' });
@@ -323,7 +330,7 @@ export default function DashboardPage() {
           <MetricCard
             title="Vendas do Dia"
             value={`R$ ${metricas.vendasDia.toFixed(2)}`}
-            subtitle={hasFeature(Feature.ANALYTICS) ? "Receitas recebidas no caixa" : "Atualizado em tempo real"}
+            subtitle={hasFeature(Feature.CAIXA_AVANCADO) ? "Receitas recebidas no caixa" : "Atualizado em tempo real"}
             icon={DollarSign}
             status="success"
             trend={{
@@ -399,9 +406,9 @@ export default function DashboardPage() {
           {hasFeature(Feature.ANALYTICS) ? (
             <ChartCard
               title="Produtos Mais Vendidos"
-              description={produtosFinanceiros.length > 0 ? "Baseado em vendas recebidas no caixa" : "Top 5 do dia"}
+              description={hasFeature(Feature.CAIXA_AVANCADO) && produtosFinanceiros.length > 0 ? "Baseado em vendas recebidas no caixa" : "Top 5 do dia"}
             >
-              <MiniBarChart data={produtosFinanceiros.length > 0 ? produtosFinanceiros : produtosMaisVendidos} />
+              <MiniBarChart data={hasFeature(Feature.CAIXA_AVANCADO) && produtosFinanceiros.length > 0 ? produtosFinanceiros : produtosMaisVendidos} />
             </ChartCard>
           ) : (
             <LockedChartCard
@@ -415,7 +422,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Seção Financeira V2 - Vendas Recebidas vs Pedidos Lançados */}
-      {hasFeature(Feature.ANALYTICS) && (
+      {hasFeature(Feature.CAIXA_AVANCADO) && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-semibold flex items-center gap-2">

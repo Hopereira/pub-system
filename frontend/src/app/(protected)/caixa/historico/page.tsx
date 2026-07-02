@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { ArrowLeft, Clock, Calendar, DollarSign, Receipt, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
+import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 
 interface Fechamento {
   id: string;
@@ -17,7 +18,7 @@ interface Fechamento {
   status: 'ABERTO' | 'FECHADO' | 'CONFERIDO';
 }
 
-export default function CaixaHistoricoPage() {
+function CaixaHistoricoContent() {
   const [loading, setLoading] = useState(false);
   const [historico, setHistorico] = useState<Fechamento[]>([]);
 
@@ -217,5 +218,13 @@ export default function CaixaHistoricoPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export default function CaixaHistoricoPage() {
+  return (
+    <FeatureGate feature={Feature.CAIXA_AVANCADO}>
+      <CaixaHistoricoContent />
+    </FeatureGate>
   );
 }

@@ -20,10 +20,11 @@ import {
 import Link from 'next/link';
 import caixaService, { RelatorioVendasPorCaixa, CaixaVendas } from '@/services/caixaService';
 import { useAuth } from '@/context/AuthContext';
+import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 
 type Periodo = 'hoje' | 'semana' | 'mes';
 
-export default function CaixaRelatoriosPage() {
+function CaixaRelatoriosContent() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [periodo, setPeriodo] = useState<Periodo>('hoje');
@@ -383,5 +384,13 @@ export default function CaixaRelatoriosPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function CaixaRelatoriosPage() {
+  return (
+    <FeatureGate feature={Feature.CAIXA_AVANCADO}>
+      <CaixaRelatoriosContent />
+    </FeatureGate>
   );
 }

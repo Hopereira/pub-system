@@ -8,7 +8,7 @@ import { TurnoRepository } from '../turno/turno.repository';
 import { PedidosGateway } from '../pedido/pedidos.gateway';
 import { ComandaRepository } from '../comanda/comanda.repository';
 import { DataSource } from 'typeorm';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 
 describe('CaixaService', () => {
   let service: CaixaService;
@@ -477,6 +477,45 @@ describe('CaixaService', () => {
       expect(result.movimentacoes).toHaveLength(2);
       expect(result.sangrias).toHaveLength(1);
       expect(result.totalSangrias).toBe(200);
+    });
+
+    it('deve impedir CAIXA de acessar resumo de outro operador', async () => {
+      const aberturaCaixaId = '123e4567-e89b-12d3-a456-426614174000';
+
+      mockAberturaCaixaRepository.findOne.mockResolvedValue({
+        id: aberturaCaixaId,
+        funcionarioId: 'outro-caixa',
+        status: 'ABERTO',
+      });
+
+      await expect(
+        service.getResumoCaixa(aberturaCaixaId, { id: 'caixa-1', cargo: 'CAIXA' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(mockMovimentacaoCaixaRepository.find).not.toHaveBeenCalled();
+      expect(mockSangriaRepository.find).not.toHaveBeenCalled();
+    });
+
+    it('deve permitir ADMIN acessar resumo de qualquer operador', async () => {
+      const aberturaCaixaId = '123e4567-e89b-12d3-a456-426614174000';
+
+      mockAberturaCaixaRepository.findOne.mockResolvedValue({
+        id: aberturaCaixaId,
+        funcionarioId: 'caixa-2',
+        valorInicial: 100,
+        status: 'ABERTO',
+      });
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([]);
+      mockSangriaRepository.find.mockResolvedValue([]);
+      mockFechamentoCaixaRepository.findOne.mockResolvedValue(null);
+
+      const result = await service.getResumoCaixa(aberturaCaixaId, {
+        id: 'admin-1',
+        cargo: 'ADMIN',
+      });
+
+      expect(result).toBeDefined();
+      expect(result.abertura.funcionarioId).toBe('caixa-2');
     });
   });
 

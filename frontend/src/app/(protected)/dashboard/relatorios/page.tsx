@@ -39,7 +39,7 @@ import {
 } from '@/types/analytics-financeiro';
 import { toast } from 'sonner';
 import { logger } from '@/lib/logger';
-import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
+import usePlanFeatures, { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 
 // Types
 type PeriodoRelatorio = 'hoje' | 'ontem' | '7d' | '15d' | '30d' | '90d' | 'mes_atual' | 'mes_anterior' | 'ano_atual' | 'personalizado';
@@ -137,10 +137,12 @@ function formatPercent(value: number): string {
 }
 
 function RelatoriosPageContent() {
+  const { hasFeature, loading: planLoading } = usePlanFeatures();
+  const canUseCaixaAvancado = hasFeature(Feature.CAIXA_AVANCADO);
   const [relatorioFinanceiro, setRelatorioFinanceiro] = useState<RelatorioFinanceiroCompleto | null>(null);
   const [relatorioOperacional, setRelatorioOperacional] = useState<RelatorioGeral | null>(null);
   const [auditoria, setAuditoria] = useState<AuditoriaVendasDashboard | null>(null);
-  const [activeTab, setActiveTab] = useState<TabAtiva>('financeiro');
+  const [activeTab, setActiveTab] = useState<TabAtiva>('operacional');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [erroFinanceiro, setErroFinanceiro] = useState<string | null>(null);
@@ -158,10 +160,12 @@ function RelatoriosPageContent() {
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   const carregarRelatorios = useCallback(async () => {
+    if (planLoading) return;
+
     setIsLoading(true);
-    setErroFinanceiro(null);
+    setErroFinanceiro(canUseCaixaAvancado ? null : 'Relatórios financeiros exigem caixa_avancado no plano');
     setErroOperacional(null);
-    setErroAuditoria(null);
+    setErroAuditoria(canUseCaixaAvancado ? null : null);
     
     const { dataInicio, dataFim } = getPeriodoDates(periodo);
     const dataInicioFinal = periodo === 'personalizado' && dataInicioCustom ? dataInicioCustom : dataInicio;
@@ -183,11 +187,13 @@ function RelatoriosPageContent() {
       };
       
       const [financeiroData, operacionalData, auditoriaData] = await Promise.all([
-        caixaService.getRelatorioFinanceiro(filtrosFinanceiro).catch((err) => {
-          setErroFinanceiro('Erro ao carregar dados financeiros');
-          logger.error('Erro financeiro', { error: err });
-          return null;
-        }),
+        canUseCaixaAvancado
+          ? caixaService.getRelatorioFinanceiro(filtrosFinanceiro).catch((err) => {
+              setErroFinanceiro('Erro ao carregar dados financeiros');
+              logger.error('Erro financeiro', { error: err });
+              return null;
+            })
+          : Promise.resolve(null),
         getRelatorioGeral({
           dataInicio: new Date(dataInicioFinal),
           dataFim: new Date(dataFimFinal),
@@ -197,17 +203,19 @@ function RelatoriosPageContent() {
           logger.error('Erro operacional', { error: err });
           return null;
         }),
-        caixaService.getAuditoriaVendasDashboard({
-          periodo,
-          dataInicio: dataInicioFinal,
-          dataFim: dataFimFinal,
-          horaInicio: horaInicio || undefined,
-          horaFim: horaFim || undefined,
-        }).catch((err) => {
-          setErroAuditoria('Erro ao carregar auditoria');
-          logger.error('Erro auditoria', { error: err });
-          return null;
-        }),
+        canUseCaixaAvancado
+          ? caixaService.getAuditoriaVendasDashboard({
+              periodo,
+              dataInicio: dataInicioFinal,
+              dataFim: dataFimFinal,
+              horaInicio: horaInicio || undefined,
+              horaFim: horaFim || undefined,
+            }).catch((err) => {
+              setErroAuditoria('Erro ao carregar auditoria');
+              logger.error('Erro auditoria', { error: err });
+              return null;
+            })
+          : Promise.resolve(null),
       ]);
       
       setRelatorioFinanceiro(financeiroData);
@@ -225,11 +233,29 @@ function RelatoriosPageContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [periodo, dataInicioCustom, dataFimCustom, horaInicio, horaFim, formaPagamento, valorMinimo, valorMaximo, agruparPor]);
+  }, [
+    periodo,
+    dataInicioCustom,
+    dataFimCustom,
+    horaInicio,
+    horaFim,
+    formaPagamento,
+    valorMinimo,
+    valorMaximo,
+    agruparPor,
+    canUseCaixaAvancado,
+    planLoading,
+  ]);
 
   useEffect(() => {
     carregarRelatorios();
   }, [carregarRelatorios]);
+
+  useEffect(() => {
+    if (!canUseCaixaAvancado && activeTab !== 'operacional') {
+      setActiveTab('operacional');
+    }
+  }, [activeTab, canUseCaixaAvancado]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -429,32 +455,38 @@ function RelatoriosPageContent() {
         </CardContent>
       </Card>
 
-      {(erroFinanceiro || erroOperacional || erroAuditoria) && (
+      {(canUseCaixaAvancado && (erroFinanceiro || erroAuditoria) || erroOperacional) && (
         <div className="space-y-2">
-          {erroFinanceiro && <div className="p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">{erroFinanceiro}</div>}
+          {canUseCaixaAvancado && erroFinanceiro && <div className="p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">{erroFinanceiro}</div>}
           {erroOperacional && <div className="p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">{erroOperacional}</div>}
-          {erroAuditoria && <div className="p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">{erroAuditoria}</div>}
+          {canUseCaixaAvancado && erroAuditoria && <div className="p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">{erroAuditoria}</div>}
         </div>
       )}
 
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TabAtiva)}>
-        <TabsList className="grid w-full grid-cols-4 lg:w-auto">
-          <TabsTrigger value="financeiro" className="flex items-center gap-2">
-            <DollarSign className="h-4 w-4" />
-            <span className="hidden sm:inline">Financeiro</span>
-          </TabsTrigger>
+        <TabsList className={`grid w-full ${canUseCaixaAvancado ? 'grid-cols-4' : 'grid-cols-1'} lg:w-auto`}>
+          {canUseCaixaAvancado && (
+            <TabsTrigger value="financeiro" className="flex items-center gap-2">
+              <DollarSign className="h-4 w-4" />
+              <span className="hidden sm:inline">Financeiro</span>
+            </TabsTrigger>
+          )}
           <TabsTrigger value="operacional" className="flex items-center gap-2">
             <Package className="h-4 w-4" />
             <span className="hidden sm:inline">Operacional</span>
           </TabsTrigger>
-          <TabsTrigger value="produtos" className="flex items-center gap-2">
-            <BarChart2 className="h-4 w-4" />
-            <span className="hidden sm:inline">Produtos</span>
-          </TabsTrigger>
-          <TabsTrigger value="auditoria" className="flex items-center gap-2">
-            <Search className="h-4 w-4" />
-            <span className="hidden sm:inline">Auditoria</span>
-          </TabsTrigger>
+          {canUseCaixaAvancado && (
+            <>
+              <TabsTrigger value="produtos" className="flex items-center gap-2">
+                <BarChart2 className="h-4 w-4" />
+                <span className="hidden sm:inline">Produtos</span>
+              </TabsTrigger>
+              <TabsTrigger value="auditoria" className="flex items-center gap-2">
+                <Search className="h-4 w-4" />
+                <span className="hidden sm:inline">Auditoria</span>
+              </TabsTrigger>
+            </>
+          )}
         </TabsList>
 
         {/* Financeiro Tab */}

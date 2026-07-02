@@ -7,6 +7,7 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { ROLES_KEY } from '../../auth/decorators/roles.decorator';
+import { Feature, FeatureGuard, REQUIRE_FEATURE_KEY } from '../../common/tenant';
 
 const mockRelatorioVazio = {
   periodo: { inicio: '2026-06-12T00:00:00.000Z', fim: '2026-06-12T23:59:59.000Z', timezone: 'America/Sao_Paulo' },
@@ -55,6 +56,8 @@ describe('CaixaController', () => {
       .overrideGuard(RolesGuard)
       .useValue(mockGuard)
       .overrideGuard(EmployeeSessionGuard)
+      .useValue(mockGuard)
+      .overrideGuard(FeatureGuard)
       .useValue(mockGuard)
       .compile();
 
@@ -161,15 +164,26 @@ describe('CaixaController', () => {
 
       await controller.getResumoCaixa(uuid);
 
-      expect(mockCaixaService.getResumoCaixa).toHaveBeenCalledWith(uuid);
+      expect(mockCaixaService.getResumoCaixa).toHaveBeenCalledWith(uuid, undefined);
       expect(mockCaixaService.getRelatorioFinanceiroCompleto).not.toHaveBeenCalled();
     });
 
     it('string "analytics" não deve chamar getRelatorioFinanceiroCompleto via :id route', async () => {
       await controller.getResumoCaixa('analytics');
 
-      expect(mockCaixaService.getResumoCaixa).toHaveBeenCalledWith('analytics');
+      expect(mockCaixaService.getResumoCaixa).toHaveBeenCalledWith('analytics', undefined);
       expect(mockCaixaService.getRelatorioFinanceiroCompleto).not.toHaveBeenCalled();
+    });
+
+    it('deve repassar usuário atual para restringir CAIXA ao próprio caixa', async () => {
+      const user = { id: 'caixa-1', cargo: Cargo.CAIXA };
+
+      await controller.getResumoCaixa('048fd170-4fe8-4a3f-8a0a-b88bc71d8161', user);
+
+      expect(mockCaixaService.getResumoCaixa).toHaveBeenCalledWith(
+        '048fd170-4fe8-4a3f-8a0a-b88bc71d8161',
+        user,
+      );
     });
   });
 
@@ -179,6 +193,72 @@ describe('CaixaController', () => {
 
       expect(mockCaixaService.auditoriaVendasDashboard).toHaveBeenCalledTimes(1);
       expect(mockCaixaService.getResumoCaixa).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('contrato caixa_avancado', () => {
+    let reflector: Reflector;
+
+    beforeEach(() => {
+      reflector = new Reflector();
+    });
+
+    it('deve exigir Feature.CAIXA_AVANCADO nos endpoints financeiros avançados', () => {
+      const handlers = [
+        CaixaController.prototype.getAnalyticsResumo,
+        CaixaController.prototype.auditoriaVendasDashboard,
+        CaixaController.prototype.getRelatorioVendasPorCaixa,
+        CaixaController.prototype.getHistoricoFechamentos,
+        CaixaController.prototype.getTodosCaixasAbertos,
+      ];
+
+      for (const handler of handlers) {
+        expect(reflector.get<Feature[]>(REQUIRE_FEATURE_KEY, handler)).toContain(
+          Feature.CAIXA_AVANCADO,
+        );
+      }
+    });
+
+    it('deve remover CAIXA dos consolidados gerais de caixas abertos e histórico', () => {
+      const rolesCaixasAbertos = reflector.get<Cargo[]>(
+        ROLES_KEY,
+        CaixaController.prototype.getTodosCaixasAbertos,
+      );
+      const rolesHistorico = reflector.get<Cargo[]>(
+        ROLES_KEY,
+        CaixaController.prototype.getHistoricoFechamentos,
+      );
+
+      expect(rolesCaixasAbertos).toEqual([Cargo.ADMIN, Cargo.GERENTE]);
+      expect(rolesHistorico).toEqual([Cargo.ADMIN, Cargo.GERENTE]);
+    });
+
+    it('CAIXA deve consultar vendas por caixa apenas com o próprio funcionarioId', async () => {
+      await controller.getRelatorioVendasPorCaixa(
+        'hoje',
+        undefined,
+        undefined,
+        'outro-funcionario',
+        { id: 'caixa-1', cargo: Cargo.CAIXA },
+      );
+
+      expect(mockCaixaService.getRelatorioVendasPorCaixa).toHaveBeenCalledWith(
+        expect.objectContaining({ funcionarioId: 'caixa-1' }),
+      );
+    });
+
+    it('ADMIN deve preservar filtro funcionarioId em vendas por caixa', async () => {
+      await controller.getRelatorioVendasPorCaixa(
+        'hoje',
+        undefined,
+        undefined,
+        'caixa-2',
+        { id: 'admin-1', cargo: Cargo.ADMIN },
+      );
+
+      expect(mockCaixaService.getRelatorioVendasPorCaixa).toHaveBeenCalledWith(
+        expect.objectContaining({ funcionarioId: 'caixa-2' }),
+      );
     });
   });
 
@@ -209,6 +289,7 @@ describe('CaixaController', () => {
       })
         .overrideGuard(JwtAuthGuard).useValue({ canActivate: () => true })
         .overrideGuard(EmployeeSessionGuard).useValue({ canActivate: () => true })
+        .overrideGuard(FeatureGuard).useValue({ canActivate: () => true })
         .compile();
 
       rolesGuard = module.get<RolesGuard>(RolesGuard);

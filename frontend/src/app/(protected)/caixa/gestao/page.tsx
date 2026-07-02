@@ -26,13 +26,14 @@ import {
 import caixaService from '@/services/caixaService';
 import { AberturaCaixa, ResumoCaixa } from '@/types/caixa';
 import { formatCurrency } from '@/lib/format';
+import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 
 interface CaixaComResumo {
   abertura: AberturaCaixa;
   resumo: ResumoCaixa | null;
 }
 
-export default function GestaoTodosCaixas() {
+function GestaoTodosCaixasContent() {
   const [caixasComResumo, setCaixasComResumo] = useState<CaixaComResumo[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [caixaSelecionado, setCaixaSelecionado] = useState<CaixaComResumo | null>(null);
@@ -477,5 +478,13 @@ export default function GestaoTodosCaixas() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+export default function GestaoTodosCaixas() {
+  return (
+    <FeatureGate feature={Feature.CAIXA_AVANCADO}>
+      <GestaoTodosCaixasContent />
+    </FeatureGate>
   );
 }

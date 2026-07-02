@@ -17,10 +17,13 @@ function makeContext(): ExecutionContext {
   } as ExecutionContext;
 }
 
-function makeGuard(featuresMock: jest.Mock<Promise<Feature[]>, [string]>) {
+function makeGuard(
+  featuresMock: jest.Mock<Promise<Feature[]>, [string]>,
+  requiredFeatures: Feature[] = [Feature.ANALYTICS],
+) {
   const reflector = {
     getAllAndOverride: jest.fn((key: string) => {
-      if (key === REQUIRE_FEATURE_KEY) return [Feature.ANALYTICS];
+      if (key === REQUIRE_FEATURE_KEY) return requiredFeatures;
       return false;
     }),
   } as unknown as Reflector;
@@ -94,6 +97,24 @@ describe('FeatureGuard — cache dinamico de features', () => {
 
     await expect(guard.canActivate(makeContext())).resolves.toBe(true);
     expect(getFeaturesFromDb).toHaveBeenCalledTimes(2);
+  });
+
+  it('deve bloquear endpoint financeiro quando tenant nao tem caixa_avancado', async () => {
+    const getFeaturesFromDb = jest
+      .fn<Promise<Feature[]>, [string]>()
+      .mockResolvedValue([Feature.ANALYTICS]);
+    const { guard } = makeGuard(getFeaturesFromDb, [Feature.CAIXA_AVANCADO]);
+
+    await expect(guard.canActivate(makeContext())).rejects.toThrow(ForbiddenException);
+  });
+
+  it('deve permitir endpoint financeiro quando tenant tem caixa_avancado', async () => {
+    const getFeaturesFromDb = jest
+      .fn<Promise<Feature[]>, [string]>()
+      .mockResolvedValue([Feature.CAIXA_AVANCADO]);
+    const { guard } = makeGuard(getFeaturesFromDb, [Feature.CAIXA_AVANCADO]);
+
+    await expect(guard.canActivate(makeContext())).resolves.toBe(true);
   });
 });
 

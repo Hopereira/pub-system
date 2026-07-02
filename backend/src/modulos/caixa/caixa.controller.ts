@@ -9,6 +9,7 @@ import {
   HttpCode,
   HttpStatus,
   NotFoundException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { CaixaService } from './caixa.service';
@@ -24,11 +25,12 @@ import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { Cargo } from '../funcionario/enums/cargo.enum';
+import { FeatureGuard, RequireFeature, Feature } from '../../common/tenant';
 
 @ApiTags('Caixa')
 @ApiBearerAuth()
 @Controller('caixa')
-@UseGuards(JwtAuthGuard, RolesGuard, EmployeeSessionGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, EmployeeSessionGuard, FeatureGuard)
 @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA)
 export class CaixaController {
   constructor(private readonly caixaService: CaixaService) {}
@@ -125,8 +127,14 @@ export class CaixaController {
       // Busca por turno específico
       const caixa = await this.caixaService.getCaixaAberto(turnoId);
       if (!caixa) throw new NotFoundException('Caixa não encontrado');
+      if (user?.cargo === Cargo.CAIXA && caixa.funcionarioId !== user.id) {
+        throw new ForbiddenException('CAIXA só pode acessar o próprio caixa');
+      }
       return caixa;
     } else if (funcionarioId) {
+      if (user?.cargo === Cargo.CAIXA && funcionarioId !== user.id) {
+        throw new ForbiddenException('CAIXA só pode acessar o próprio caixa');
+      }
       // Busca por funcionário específico (isolamento de caixas)
       return await this.caixaService.getCaixaAbertoPorFuncionario(
         funcionarioId,
@@ -145,6 +153,8 @@ export class CaixaController {
    * NOTA: rota estática - deve ficar antes de :aberturaCaixaId
    */
   @Get('aberto/todos')
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CAIXA_AVANCADO)
   @ApiOperation({ summary: 'Listar todos os caixas abertos', description: 'Lista todos os caixas abertos (apenas admin/gestor)' })
   @ApiResponse({ status: 200, description: 'Lista de caixas abertos' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
@@ -158,6 +168,8 @@ export class CaixaController {
    * NOTA: rota estática - deve ficar antes de :aberturaCaixaId
    */
   @Get('historico')
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CAIXA_AVANCADO)
   @ApiOperation({ summary: 'Histórico de fechamentos', description: 'Busca histórico de fechamentos de caixa com filtros' })
   @ApiQuery({ name: 'funcionarioId', required: false, description: 'Filtrar por funcionário' })
   @ApiQuery({ name: 'dataInicio', required: false, description: 'Data inicial (YYYY-MM-DD)' })
@@ -184,6 +196,7 @@ export class CaixaController {
    */
   @Get('relatorio/vendas-por-caixa')
   @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA)
+  @RequireFeature(Feature.CAIXA_AVANCADO)
   @ApiOperation({ 
     summary: 'Relatório de vendas por caixa', 
     description: 'Relatório consolidado de vendas agrupado por funcionário (caixa) com filtros de período. ADMIN vê todos, CAIXA vê apenas o próprio.' 
@@ -204,12 +217,15 @@ export class CaixaController {
     @Query('dataInicio') dataInicio?: string,
     @Query('dataFim') dataFim?: string,
     @Query('funcionarioId') funcionarioId?: string,
+    @CurrentUser() user?: { id: string; cargo: string },
   ) {
+    const funcionarioIdPermitido = user?.cargo === Cargo.CAIXA ? user.id : funcionarioId;
+
     return await this.caixaService.getRelatorioVendasPorCaixa({
       periodo,
       dataInicio: dataInicio ? new Date(dataInicio) : undefined,
       dataFim: dataFim ? new Date(dataFim) : undefined,
-      funcionarioId,
+      funcionarioId: funcionarioIdPermitido,
     });
   }
 
@@ -221,6 +237,7 @@ export class CaixaController {
    */
   @Get('auditoria/vendas-dashboard')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CAIXA_AVANCADO)
   // NOTA: rota estática - declarada antes de :aberturaCaixaId
   @ApiOperation({
     summary: 'Auditoria V2: Caixa Financeiro vs Pedidos Operacionais',
@@ -265,6 +282,7 @@ export class CaixaController {
    */
   @Get('analytics/resumo')
   @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CAIXA_AVANCADO)
   @ApiOperation({
     summary: 'Relatório Financeiro - Vendas Recebidas',
     description: 'Gera relatório financeiro completo baseado em movimentações de caixa do tipo VENDA. Esta é a fonte de verdade para "Vendas Recebidas" (dinheiro que entrou no caixa), diferente de pedidos lançados.',
@@ -316,8 +334,11 @@ export class CaixaController {
   @ApiResponse({ status: 200, description: 'Resumo do caixa' })
   @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
-  async getResumoCaixa(@Param('aberturaCaixaId') aberturaCaixaId: string) {
-    return await this.caixaService.getResumoCaixa(aberturaCaixaId);
+  async getResumoCaixa(
+    @Param('aberturaCaixaId') aberturaCaixaId: string,
+    @CurrentUser() user?: { id: string; cargo: string },
+  ) {
+    return await this.caixaService.getResumoCaixa(aberturaCaixaId, user);
   }
 
   /**
@@ -330,8 +351,11 @@ export class CaixaController {
   @ApiResponse({ status: 200, description: 'Lista de movimentações' })
   @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
-  async getMovimentacoes(@Param('aberturaCaixaId') aberturaCaixaId: string) {
-    const resumo = await this.caixaService.getResumoCaixa(aberturaCaixaId);
+  async getMovimentacoes(
+    @Param('aberturaCaixaId') aberturaCaixaId: string,
+    @CurrentUser() user?: { id: string; cargo: string },
+  ) {
+    const resumo = await this.caixaService.getResumoCaixa(aberturaCaixaId, user);
     return resumo.movimentacoes;
   }
 
@@ -345,8 +369,11 @@ export class CaixaController {
   @ApiResponse({ status: 200, description: 'Lista de sangrias' })
   @ApiResponse({ status: 404, description: 'Caixa não encontrado' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
-  async getSangrias(@Param('aberturaCaixaId') aberturaCaixaId: string) {
-    const resumo = await this.caixaService.getResumoCaixa(aberturaCaixaId);
+  async getSangrias(
+    @Param('aberturaCaixaId') aberturaCaixaId: string,
+    @CurrentUser() user?: { id: string; cargo: string },
+  ) {
+    const resumo = await this.caixaService.getResumoCaixa(aberturaCaixaId, user);
     return resumo.sangrias;
   }
 }
