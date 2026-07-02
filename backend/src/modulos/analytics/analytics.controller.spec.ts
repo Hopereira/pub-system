@@ -58,6 +58,32 @@ describe('AnalyticsController', () => {
     expect(roles).not.toContain(Cargo.GARCOM);
   });
 
+  it('GARCOM recebe 403 em GET /analytics/garcons/ranking mesmo se o guard falhar', async () => {
+    const controller = new AnalyticsController(analyticsService as any);
+
+    await expect(
+      controller.getRankingGarcons('hoje', undefined, undefined, {
+        user: { id: 'garcom-123', cargo: Cargo.GARCOM },
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(analyticsService.getRankingGarcons).not.toHaveBeenCalled();
+  });
+
+  it('ADMIN e GERENTE recebem ranking geral', async () => {
+    analyticsService.getRankingGarcons.mockResolvedValue({ ranking: [] });
+    const controller = new AnalyticsController(analyticsService as any);
+
+    await controller.getRankingGarcons('hoje', undefined, undefined, {
+      user: { id: 'admin-1', cargo: Cargo.ADMIN },
+    });
+    await controller.getRankingGarcons('semana', undefined, undefined, {
+      user: { id: 'gerente-1', role: Cargo.GERENTE },
+    });
+
+    expect(analyticsService.getRankingGarcons).toHaveBeenCalledTimes(2);
+  });
+
   it('ADMIN pode consultar estatísticas de qualquer garçom e GARCOM só as próprias', async () => {
     analyticsService.getEstatisticasGarcom.mockResolvedValue({ totalEntregas: 1 });
     const controller = new AnalyticsController(analyticsService as any);
@@ -73,6 +99,21 @@ describe('AnalyticsController', () => {
     await expect(
       controller.getEstatisticasGarcom('garcom-999', 'hoje', {
         user: { id: 'garcom-123', cargo: Cargo.GARCOM },
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('GARCOM com role preenchido e cargo ausente só consulta as próprias estatísticas', async () => {
+    analyticsService.getEstatisticasGarcom.mockResolvedValue({ totalEntregas: 1 });
+    const controller = new AnalyticsController(analyticsService as any);
+
+    await controller.getEstatisticasGarcom('garcom-123', 'hoje', {
+      user: { id: 'garcom-123', role: Cargo.GARCOM },
+    });
+
+    await expect(
+      controller.getEstatisticasGarcom('garcom-999', 'hoje', {
+        user: { id: 'garcom-123', role: Cargo.GARCOM },
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });

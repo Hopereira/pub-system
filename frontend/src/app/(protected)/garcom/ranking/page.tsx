@@ -29,8 +29,9 @@ export default function RankingPage() {
   const { hasFeature, loading: loadingFeatures } = usePlanFeatures();
   const hasAnalytics = hasFeature(Feature.ANALYTICS);
   const hasMedalhas = hasFeature(Feature.MEDALHAS);
-  const isGarcom = user?.cargo === 'GARCOM';
-  const canViewRankingGeral = user?.cargo === 'ADMIN' || user?.cargo === 'GERENTE';
+  const normalizedRole = String(user?.cargo || user?.role || '').toUpperCase();
+  const isGarcom = normalizedRole === 'GARCOM';
+  const canViewRankingGeral = ['ADMIN', 'GERENTE'].includes(normalizedRole);
   const [periodo, setPeriodo] = useState<Periodo>('hoje');
   const [ranking, setRanking] = useState<RankingGarcom[]>([]);
   const [selectedGarcomId, setSelectedGarcomId] = useState<string | null>(null);

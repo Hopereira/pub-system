@@ -20,8 +20,12 @@ import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 export class MedalhaController {
   constructor(private readonly medalhaService: MedalhaService) {}
 
+  private getNormalizedRole(user: any): string {
+    return String(user?.cargo || user?.role || '').toUpperCase();
+  }
+
   private assertGarcomCanAccessFuncionario(user: any, funcionarioId: string) {
-    if (user?.cargo === Cargo.GARCOM && user?.id !== funcionarioId) {
+    if (this.getNormalizedRole(user) === Cargo.GARCOM && user?.id !== funcionarioId) {
       throw new ForbiddenException('Garçom só pode consultar as próprias medalhas.');
     }
   }

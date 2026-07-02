@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, Wifi, WifiOff, HandHeart, Truck } from 'lucide-react';
+import { Clock, Bell, Package, Plus, ClipboardList, CheckCircle, Wifi, WifiOff, HandHeart, Truck, Trophy } from 'lucide-react';
 import * as pedidoService from '@/services/pedidoService';
 import { ItemDeixadoNoAmbiente } from '@/services/pedidoService';
 import { Pedido, ItemPedido } from '@/types/pedido';
@@ -13,6 +13,7 @@ import { PedidoStatus } from '@/types/pedido-status.enum';
 import { useAuth } from '@/context/AuthContext';
 import { useTurno } from '@/context/TurnoContext';
 import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
+import { Feature, usePlanFeatures } from '@/hooks/usePlanFeatures';
 import { PedidoProntoCard } from '@/components/pedidos/PedidoProntoCard';
 import { DeixarNoAmbienteModal } from '@/components/pedidos/DeixarNoAmbienteModal';
 import {
@@ -142,6 +143,7 @@ function getPedidoCardGarcom(pedido: Pedido, itens: ItemPedido[]): PedidoCardGar
 export default function GarcomPage() {
   const { user } = useAuth();
   const { temCheckIn, verificando: verificandoTurno } = useTurno();
+  const { hasFeature } = usePlanFeatures();
   const [pedidosProntos, setPedidosProntos] = useState<Pedido[]>([]);
   const [minhasEntregas, setMinhasEntregas] = useState<Pedido[]>([]);
   const [pedidosEntregues, setPedidosEntregues] = useState<Pedido[]>([]);
@@ -153,6 +155,7 @@ export default function GarcomPage() {
   const [horaAtual, setHoraAtual] = useState<string>('');
   const [dataAtual, setDataAtual] = useState<string>('');
   const fallbackRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const canSeeMeuDesempenho = hasFeature(Feature.ANALYTICS);
 
   // ✅ Usa SocketContext autenticado (com JWT → entra no room do tenant)
   const { pedidoAtualizado, novoPedido, itemStatusAtualizado, isConnected } = usePedidosSubscription();
@@ -678,6 +681,19 @@ export default function GarcomPage() {
                 Organizar entregas
               </p>
             </a>
+
+            {canSeeMeuDesempenho && (
+              <a
+                href="/garcom/ranking"
+                className="p-4 border-2 rounded-lg hover:border-primary hover:shadow-md transition-all text-center group"
+              >
+                <Trophy className="h-8 w-8 mx-auto mb-2 text-muted-foreground group-hover:text-primary" />
+                <h3 className="font-semibold">Meu Desempenho</h3>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Ver minha pontuação e medalhas
+                </p>
+              </a>
+            )}
           </div>
         </CardContent>
       </Card>

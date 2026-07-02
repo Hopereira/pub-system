@@ -14,7 +14,7 @@ let mockUser = {
   id: 'func-1',
   cargo: 'ADMIN',
   nome: 'Admin Teste',
-};
+} as { id: string; cargo?: string; role?: string; nome: string };
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
@@ -32,7 +32,7 @@ jest.mock('@/hooks/usePlanFeatures', () => {
     __esModule: true,
     Feature,
     usePlanFeatures: () => ({
-      hasFeature: (feature) => mockFeatures.has(feature),
+      hasFeature: (feature: string) => mockFeatures.has(feature),
       loading: false,
     }),
   };
@@ -40,12 +40,12 @@ jest.mock('@/hooks/usePlanFeatures', () => {
 
 jest.mock('@/components/ranking/PodiumCard', () => ({
   __esModule: true,
-  default: () => <div data-testid="podium-card" />,
+  default: () => <div data-testid="podium-card">Pódio do Dia</div>,
 }));
 
 jest.mock('@/components/ranking/RankingTable', () => ({
   __esModule: true,
-  default: () => <div data-testid="ranking-table" />,
+  default: () => <div data-testid="ranking-table">Ranking Completo</div>,
 }));
 
 jest.mock('@/components/ranking/MedalhasBadge', () => ({
@@ -185,7 +185,37 @@ describe('RankingPage', () => {
     expect(getProgressoMedalhas).not.toHaveBeenCalled();
     expect(screen.queryByTestId('podium-card')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ranking-table')).not.toBeInTheDocument();
+    expect(screen.queryByText('Pódio do Dia')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ranking Completo')).not.toBeInTheDocument();
     expect(screen.getByText('Meu Desempenho')).toBeInTheDocument();
     expect(screen.getByText('Medalhas indisponíveis no plano atual')).toBeInTheDocument();
+  });
+
+  it('GARCOM com role preenchido e cargo ausente não chama ranking geral', async () => {
+    mockUser = { id: 'garcom-1', role: 'GARCOM', nome: 'Garçom Role' };
+
+    render(<RankingPage />);
+
+    await waitFor(() => {
+      expect(getEstatisticas).toHaveBeenCalledWith('garcom-1', 'hoje');
+    });
+
+    expect(getRanking).not.toHaveBeenCalled();
+    expect(screen.queryByText('Pódio do Dia')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ranking Completo')).not.toBeInTheDocument();
+    expect(screen.getByText('Meu Desempenho')).toBeInTheDocument();
+  });
+
+  it('GERENTE com analytics vê ranking geral', async () => {
+    mockUser = { id: 'gerente-1', cargo: 'GERENTE', nome: 'Gerente Teste' };
+
+    render(<RankingPage />);
+
+    await waitFor(() => {
+      expect(getRanking).toHaveBeenCalledWith('hoje');
+    });
+
+    expect(screen.getByText('Pódio do Dia')).toBeInTheDocument();
+    expect(screen.getByText('Ranking Completo')).toBeInTheDocument();
   });
 });

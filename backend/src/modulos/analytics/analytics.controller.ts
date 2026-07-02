@@ -26,8 +26,19 @@ import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 export class AnalyticsController {
   constructor(private readonly analyticsService: AnalyticsService) {}
 
+  private getNormalizedRole(user: any): string {
+    return String(user?.cargo || user?.role || '').toUpperCase();
+  }
+
+  private assertCanAccessRankingGeral(user: any) {
+    const role = this.getNormalizedRole(user);
+    if (role !== Cargo.ADMIN && role !== Cargo.GERENTE) {
+      throw new ForbiddenException('Apenas administradores e gerentes podem consultar o ranking geral.');
+    }
+  }
+
   private assertGarcomCanAccessFuncionario(user: any, funcionarioId: string) {
-    if (user?.cargo === Cargo.GARCOM && user?.id !== funcionarioId) {
+    if (this.getNormalizedRole(user) === Cargo.GARCOM && user?.id !== funcionarioId) {
       throw new ForbiddenException('Garçom só pode consultar os próprios dados.');
     }
   }
@@ -115,7 +126,10 @@ export class AnalyticsController {
     @Query('periodo') periodo?: 'hoje' | 'semana' | 'mes',
     @Query('ambienteId') ambienteId?: string,
     @Query('limite') limite?: string,
+    @Request() req?: any,
   ) {
+    this.assertCanAccessRankingGeral(req?.user);
+
     return this.analyticsService.getRankingGarcons({
       periodo: periodo || 'hoje',
       ambienteId,

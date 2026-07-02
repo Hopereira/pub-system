@@ -3,8 +3,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import DashboardPage from './page';
 
-let mockFeatures = new Set(['analytics']);
-let mockUser = {
+let mockFeatures = new Set<string>(['analytics']);
+let mockUser: { id: string; cargo?: string; role?: string; nome: string } | null = {
   id: 'func-1',
   cargo: 'ADMIN',
   nome: 'Admin Teste',
@@ -127,7 +127,7 @@ jest.mock('@/components/help/TenantSetupChecklist', () => ({
 
 describe('DashboardPage Ranking Card', () => {
   beforeEach(() => {
-    mockFeatures = new Set(['analytics']);
+    mockFeatures = new Set<string>(['analytics']);
     mockUser = { id: 'func-1', cargo: 'ADMIN', nome: 'Admin Teste' };
     mockPush.mockClear();
     mockReplace.mockClear();

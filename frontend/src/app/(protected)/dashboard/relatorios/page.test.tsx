@@ -5,8 +5,8 @@ import RelatoriosPage from './page';
 import { caixaService } from '@/services/caixaService';
 import { getRelatorioGeral } from '@/services/analyticsService';
 
-let mockFeatures = new Set(['analytics']);
-let mockUser = {
+let mockFeatures = new Set<string>(['analytics']);
+let mockUser: { id: string; cargo?: string; role?: string; nome: string } | null = {
   id: 'admin-1',
   cargo: 'ADMIN',
   nome: 'Admin Teste',
@@ -28,10 +28,10 @@ jest.mock('@/hooks/usePlanFeatures', () => {
     __esModule: true,
     Feature,
     default: jest.fn(() => ({
-      hasFeature: (feature) => mockFeatures.has(feature),
+      hasFeature: (feature: string) => mockFeatures.has(feature),
       loading: false,
     })),
-    FeatureGate: ({ feature, children }) =>
+    FeatureGate: ({ feature, children }: { feature: string; children: React.ReactNode }) =>
       mockFeatures.has(feature) ? <>{children}</> : <div data-testid="feature-bloqueada" />,
   };
 });
@@ -95,7 +95,7 @@ jest.mock('@/services/caixaService', () => ({
 describe('Dashboard RelatoriosPage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockFeatures = new Set(['analytics']);
+    mockFeatures = new Set<string>(['analytics']);
     mockUser = { id: 'admin-1', cargo: 'ADMIN', nome: 'Admin Teste' };
   });
 

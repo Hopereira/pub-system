@@ -45,6 +45,12 @@ describe('MedalhaController', () => {
         user: { id: 'garcom-123', cargo: Cargo.GARCOM },
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
+
+    await expect(
+      controller.getMedalhasGarcom('garcom-999', {
+        user: { id: 'garcom-123', role: Cargo.GARCOM },
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('GARCOM só pode consultar o próprio progresso e a própria verificação', async () => {
