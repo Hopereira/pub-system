@@ -10,12 +10,11 @@ import {
     Home, Users, UtensilsCrossed, BookOpen, ClipboardList, BarChart2,
     Settings, Building2, DoorOpen, ChefHat, Landmark, Presentation,
     Calendar, MapPin, Package, Map, QrCode, Search, Receipt, Calculator, User,
-    Crown, Lock, Link2, Download, ImageIcon, LifeBuoy, Bug, ShieldCheck, AlertTriangle, Database, TrendingUp // Ícones para Super Admin e features premium
+    Crown, Lock, Link2, Download, ImageIcon, LifeBuoy, Bug, ShieldCheck, AlertTriangle, Database, TrendingUp
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { getAmbientes } from '@/services/ambienteService';
-import { Ambiente } from '@/types/ambiente';
 import { usePlanFeatures, Feature } from '@/hooks/usePlanFeatures';
 import supportService from '@/services/supportService';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -26,38 +25,29 @@ interface NavLink {
     icon: React.ElementType;
     roles: string[];
     feature?: Feature | string; // Feature requerida para mostrar o link
+    hideWhenLocked?: boolean;
     moduleHelpId?: string; // data-help-id para o Tour Geral de Módulos
 }
 
 /**
- * Mapa: feature → plano mínimo + texto de trial
- * Espelha PLAN_FEATURES do backend (plan-features.service.ts)
+ * Texto neutro para features dinâmicas configuráveis pela Gestão de Planos.
  */
-const FEATURE_PLAN_INFO: Record<string, { minPlan: string; trialDias: number }> = {
-  [Feature.CLIENTES]:             { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.AVALIACOES]:           { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.EVENTOS]:              { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.PONTOS_ENTREGA]:       { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.ANALYTICS]:            { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.RELATORIOS_AVANCADOS]: { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.MEDALHAS]:             { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.TURNOS]:               { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.CAIXA_AVANCADO]:       { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.API_EXTERNA]:          { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.WEBHOOKS]:             { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.WHITE_LABEL]:          { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.MULTI_UNIDADE]:        { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.SUPORTE_PRIORITARIO]:  { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.SLUG_URL]:             { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.BACKUP_EXPORT]:        { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.MEDIA_MANAGER]:        { minPlan: 'Pro',        trialDias: 7  },
+const FEATURE_ACCESS_INFO: Record<string, { title: string; description: string }> = {
+  default: {
+    title: 'Disponível conforme configuração do plano',
+    description: 'A liberação deste recurso depende da Gestão de Planos pelo Super Admin.',
+  },
+  [Feature.CAIXA_AVANCADO]: {
+    title: 'Caixa avançado indisponível',
+    description: 'Relatórios financeiros avançados dependem da configuração do plano pelo Super Admin.',
+  },
 };
 
 /** Componente para links bloqueados pelo plano — opaco + tooltip de upgrade */
 function LockedNavLink({ link }: { link: NavLink }) {
-  const planInfo = link.feature ? FEATURE_PLAN_INFO[link.feature] : null;
-  const minPlan = planInfo?.minPlan ?? 'superior';
-  const trialDias = planInfo?.trialDias ?? 0;
+  const accessInfo = link.feature
+    ? FEATURE_ACCESS_INFO[link.feature] ?? FEATURE_ACCESS_INFO.default
+    : FEATURE_ACCESS_INFO.default;
 
   return (
     <Tooltip delayDuration={200}>
@@ -74,20 +64,16 @@ function LockedNavLink({ link }: { link: NavLink }) {
       <TooltipContent side="right" className="bg-gray-900 text-white border-gray-700 max-w-[240px] p-3">
         <div className="space-y-2">
           <p className="font-semibold text-xs flex items-center gap-1">
-            🔒 Plano {minPlan} ou superior
+            {accessInfo.title}
           </p>
           <p className="text-xs text-gray-300 leading-relaxed">
-            <strong>{link.label}</strong> requer o plano {minPlan}.
-            {trialDias > 0 && (
-              <> Teste grátis por <strong>{trialDias} dias</strong> disponível.</>
-            )}
-            {trialDias === 0 && <> Entre em contato para acesso.</>}
+            <strong>{link.label}</strong>: {accessInfo.description}
           </p>
           <a
             href="/dashboard/configuracoes/plano"
             className="inline-block text-xs text-purple-300 hover:text-purple-200 underline underline-offset-2"
           >
-            Ver planos e fazer upgrade →
+            Ver configuração do plano →
           </a>
         </div>
       </TooltipContent>
@@ -120,7 +106,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/caixa', label: 'Área do Caixa', icon: Landmark, roles: ['CAIXA', 'ADMIN', 'GERENTE'], moduleHelpId: 'module-caixa' },
   { href: '/caixa/terminal', label: 'Terminal de Caixa', icon: Search, roles: ['CAIXA', 'ADMIN', 'GERENTE'] },
   { href: '/caixa/comandas-abertas', label: 'Comandas Abertas', icon: Receipt, roles: ['CAIXA', 'ADMIN', 'GERENTE'] },
-  { href: '/caixa/gestao', label: 'Gestão de Caixas', icon: Calculator, roles: ['ADMIN', 'GERENTE'] },
+  { href: '/caixa/gestao', label: 'Gestão de Caixas', icon: Calculator, roles: ['ADMIN', 'GERENTE'], feature: Feature.CAIXA_AVANCADO, hideWhenLocked: true },
   
   // --- Área de Preparo (Cozinha/Bar) ---
   { href: '/cozinha', label: 'Área de Preparo', icon: ChefHat, roles: ['COZINHA', 'COZINHEIRO', 'BARTENDER'] },
@@ -165,7 +151,7 @@ export function Sidebar() {
   const { temCheckIn } = useTurno();
   const pathname = usePathname();
   const [operationalLinks, setOperationalLinks] = useState<NavLink[]>([]);
-  const { hasFeature, loading: planLoading } = usePlanFeatures();
+  const { hasFeature } = usePlanFeatures();
   const [supportUnread, setSupportUnread] = useState(0);
 
   useEffect(() => {
@@ -231,7 +217,7 @@ export function Sidebar() {
   // Links visíveis para o cargo do usuário (role filter — não muda)
   const roleLinks = allLinks.filter(link =>
     user?.cargo && link.roles.includes(user.cargo)
-  );
+  ).filter(link => !(link.hideWhenLocked && link.feature && !hasFeature(link.feature)));
 
   return (
     <aside data-help-id="admin-sidebar" className="hidden w-64 flex-shrink-0 border-r bg-white p-4 dark:bg-gray-800 md:block">

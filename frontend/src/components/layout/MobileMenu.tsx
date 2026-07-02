@@ -32,27 +32,18 @@ interface NavLink {
   icon: React.ElementType;
   roles: string[];
   feature?: Feature | string;
+  hideWhenLocked?: boolean;
 }
 
-/** Espelha PLAN_FEATURES do backend */
-const FEATURE_PLAN_INFO: Record<string, { minPlan: string; trialDias: number }> = {
-  [Feature.CLIENTES]:             { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.AVALIACOES]:           { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.EVENTOS]:              { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.PONTOS_ENTREGA]:       { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.ANALYTICS]:            { minPlan: 'Básico',     trialDias: 14 },
-  [Feature.RELATORIOS_AVANCADOS]: { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.MEDALHAS]:             { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.TURNOS]:               { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.CAIXA_AVANCADO]:       { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.API_EXTERNA]:          { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.WEBHOOKS]:             { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.WHITE_LABEL]:          { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.MULTI_UNIDADE]:        { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.SUPORTE_PRIORITARIO]:  { minPlan: 'Enterprise', trialDias: 0  },
-  [Feature.SLUG_URL]:             { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.BACKUP_EXPORT]:        { minPlan: 'Pro',        trialDias: 7  },
-  [Feature.MEDIA_MANAGER]:        { minPlan: 'Pro',        trialDias: 7  },
+const FEATURE_ACCESS_INFO: Record<string, { title: string; description: string }> = {
+  default: {
+    title: 'Disponível conforme configuração do plano',
+    description: 'A liberação deste recurso depende da Gestão de Planos pelo Super Admin.',
+  },
+  [Feature.CAIXA_AVANCADO]: {
+    title: 'Caixa avançado indisponível',
+    description: 'Relatórios financeiros avançados dependem da configuração do plano pelo Super Admin.',
+  },
 };
 
 const baseNavLinks: NavLink[] = [
@@ -80,7 +71,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/caixa', label: 'Área do Caixa', icon: Landmark, roles: ['CAIXA', 'ADMIN', 'GERENTE'] },
   { href: '/caixa/terminal', label: 'Terminal de Caixa', icon: Search, roles: ['CAIXA', 'ADMIN', 'GERENTE'] },
   { href: '/caixa/comandas-abertas', label: 'Comandas Abertas', icon: Receipt, roles: ['CAIXA', 'ADMIN', 'GERENTE'] },
-  { href: '/caixa/gestao', label: 'Gestão de Caixas', icon: Calculator, roles: ['ADMIN', 'GERENTE'] },
+  { href: '/caixa/gestao', label: 'Gestão de Caixas', icon: Calculator, roles: ['ADMIN', 'GERENTE'], feature: Feature.CAIXA_AVANCADO, hideWhenLocked: true },
   
   // --- Área de Preparo (Cozinha/Bar) ---
   { href: '/cozinha', label: 'Área de Preparo', icon: ChefHat, roles: ['COZINHEIRO', 'COZINHA', 'BARTENDER'] },
@@ -117,7 +108,7 @@ export function MobileMenu() {
   const pathname = usePathname();
   const [operationalLinks, setOperationalLinks] = useState<NavLink[]>([]);
   const [open, setOpen] = useState(false);
-  const [lockedInfo, setLockedInfo] = useState<{ label: string; minPlan: string; trialDias: number } | null>(null);
+  const [lockedInfo, setLockedInfo] = useState<{ label: string; title: string; description: string } | null>(null);
   const { hasFeature } = usePlanFeatures();
 
   useEffect(() => {
@@ -172,7 +163,7 @@ export function MobileMenu() {
   // Links visíveis para o cargo do usuário (role filter)
   const roleLinks = allLinks.filter(link =>
     user?.cargo && link.roles.includes(user.cargo)
-  );
+  ).filter(link => !(link.hideWhenLocked && link.feature && !hasFeature(link.feature)));
 
   const handleLinkClick = () => {
     setLockedInfo(null);
@@ -180,11 +171,13 @@ export function MobileMenu() {
   };
 
   const handleLockedClick = (link: NavLink) => {
-    const info = link.feature ? FEATURE_PLAN_INFO[link.feature] : null;
+    const info = link.feature
+      ? FEATURE_ACCESS_INFO[link.feature] ?? FEATURE_ACCESS_INFO.default
+      : FEATURE_ACCESS_INFO.default;
     setLockedInfo({
       label: link.label,
-      minPlan: info?.minPlan ?? 'superior',
-      trialDias: info?.trialDias ?? 0,
+      title: info.title,
+      description: info.description,
     });
   };
 
@@ -212,20 +205,17 @@ export function MobileMenu() {
                 <X className="h-3 w-3" />
               </button>
               <p className="font-semibold flex items-center gap-1">
-                🔒 Plano {lockedInfo.minPlan} ou superior
+                {lockedInfo.title}
               </p>
               <p className="text-gray-300 leading-relaxed">
-                <strong>{lockedInfo.label}</strong> requer o plano {lockedInfo.minPlan}.
-                {lockedInfo.trialDias > 0 && (
-                  <> Teste grátis por <strong>{lockedInfo.trialDias} dias</strong> disponível.</>
-                )}
+                <strong>{lockedInfo.label}</strong>: {lockedInfo.description}
               </p>
               <a
                 href="/dashboard/configuracoes/plano"
                 className="inline-block text-purple-300 hover:text-purple-200 underline underline-offset-2"
                 onClick={() => setOpen(false)}
               >
-                Ver planos e fazer upgrade →
+                Ver configuração do plano →
               </a>
             </div>
           )}

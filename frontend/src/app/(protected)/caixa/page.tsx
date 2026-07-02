@@ -28,6 +28,7 @@ import { ResumoCaixaCard } from '@/components/caixa/ResumoCaixaCard';
 import { AberturaCaixaModal } from '@/components/caixa/AberturaCaixaModal';
 import { FechamentoCaixaModal } from '@/components/caixa/FechamentoCaixaModal';
 import { SangriaModal } from '@/components/caixa/SangriaModal';
+import usePlanFeatures, { Feature } from '@/hooks/usePlanFeatures';
 
 const CARGOS_SEM_TURNO = ['ADMIN', 'GERENTE', 'SUPER_ADMIN'];
 
@@ -36,6 +37,8 @@ export default function CaixaPage() {
   const { temCheckIn } = useTurno();
   const isAdminOuGerente = user?.cargo ? CARGOS_SEM_TURNO.includes(user.cargo) : false;
   const temAcessoCaixa = isAdminOuGerente || temCheckIn;
+  const { hasFeature } = usePlanFeatures();
+  const temCaixaAvancado = hasFeature(Feature.CAIXA_AVANCADO);
   const { 
     temCaixaAberto, 
     resumoCaixa, 
@@ -374,31 +377,33 @@ export default function CaixaPage() {
           </Link>
 
           {/* Relatório de Vendas */}
-          <Link href={temAcessoCaixa ? "/caixa/relatorios" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
-            <Card className={`transition-all border-2 ${
-              temAcessoCaixa
-                ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
-                : 'opacity-50 cursor-not-allowed grayscale'
-            }`}>
-              <CardHeader>
-                <div className="flex items-center gap-3">
-                  <div className="p-3 bg-blue-500/10 rounded-lg">
-                    <TrendingUp className="h-6 w-6 text-blue-600" />
+          {temCaixaAvancado && (
+            <Link href={temAcessoCaixa ? "/caixa/relatorios" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
+              <Card className={`transition-all border-2 ${
+                temAcessoCaixa
+                  ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
+                  : 'opacity-50 cursor-not-allowed grayscale'
+              }`}>
+                <CardHeader>
+                  <div className="flex items-center gap-3">
+                    <div className="p-3 bg-blue-500/10 rounded-lg">
+                      <TrendingUp className="h-6 w-6 text-blue-600" />
+                    </div>
+                    <div>
+                      <CardTitle className="text-lg flex items-center gap-2">
+                        Relatórios
+                        {!temAcessoCaixa && <Lock className="h-4 w-4" />}
+                      </CardTitle>
+                      <CardDescription>Visualizar vendas do dia</CardDescription>
+                    </div>
                   </div>
-                  <div>
-                    <CardTitle className="text-lg flex items-center gap-2">
-                      Relatórios
-                      {!temAcessoCaixa && <Lock className="h-4 w-4" />}
-                    </CardTitle>
-                    <CardDescription>Visualizar vendas do dia</CardDescription>
-                  </div>
-                </div>
-              </CardHeader>
-            </Card>
-          </Link>
+                </CardHeader>
+              </Card>
+            </Link>
+          )}
 
           {/* Gestão de Caixas (Admin/Gerente) */}
-          {(user?.cargo === 'ADMIN' || user?.cargo === 'GERENTE') && (
+          {temCaixaAvancado && (user?.cargo === 'ADMIN' || user?.cargo === 'GERENTE') && (
             <Link href="/caixa/gestao">
               <Card className="transition-all border-2 hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary border-yellow-500/50 bg-yellow-500/5">
                 <CardHeader>
@@ -479,30 +484,32 @@ export default function CaixaPage() {
           </Card>
 
           {/* Histórico de Fechamentos */}
-          <Link href={temAcessoCaixa ? "/caixa/historico" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
-            <Card className={`transition-all border-2 ${
-              temAcessoCaixa
-                ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
-                : 'opacity-50 cursor-not-allowed grayscale'
-            }`}>
-              <CardHeader>
-                <div className="flex items-center gap-3">
-                  <div className="p-3 bg-gray-500/10 rounded-lg">
-                    <Clock className="h-6 w-6 text-gray-600" />
+          {temCaixaAvancado && (
+            <Link href={temAcessoCaixa ? "/caixa/historico" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
+              <Card className={`transition-all border-2 ${
+                temAcessoCaixa
+                  ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
+                  : 'opacity-50 cursor-not-allowed grayscale'
+              }`}>
+                <CardHeader>
+                  <div className="flex items-center gap-3">
+                    <div className="p-3 bg-gray-500/10 rounded-lg">
+                      <Clock className="h-6 w-6 text-gray-600" />
+                    </div>
+                    <div>
+                      <CardTitle className="text-lg flex items-center gap-2">
+                        Histórico
+                        {!temAcessoCaixa && <Lock className="h-4 w-4" />}
+                      </CardTitle>
+                      <CardDescription>
+                        <Badge variant="outline" className="text-xs">Em desenvolvimento</Badge>
+                      </CardDescription>
+                    </div>
                   </div>
-                  <div>
-                    <CardTitle className="text-lg flex items-center gap-2">
-                      Histórico
-                      {!temAcessoCaixa && <Lock className="h-4 w-4" />}
-                    </CardTitle>
-                    <CardDescription>
-                      <Badge variant="outline" className="text-xs">Em breve</Badge>
-                    </CardDescription>
-                  </div>
-                </div>
-              </CardHeader>
-            </Card>
-          </Link>
+                </CardHeader>
+              </Card>
+            </Link>
+          )}
         </div>
       </div>
 

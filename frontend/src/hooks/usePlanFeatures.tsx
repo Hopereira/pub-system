@@ -21,14 +21,14 @@ export enum Feature {
   EVENTOS = 'eventos',
   PONTOS_ENTREGA = 'pontos_entrega',
   
-  // Avançadas (PRO+)
+  // Avançadas configuráveis pela Gestão de Planos
   ANALYTICS = 'analytics',
   RELATORIOS_AVANCADOS = 'relatorios_avancados',
   MEDALHAS = 'medalhas',
   TURNOS = 'turnos',
   CAIXA_AVANCADO = 'caixa_avancado',
   
-  // Premium (ENTERPRISE)
+  // Recursos corporativos configuráveis pela Gestão de Planos
   API_EXTERNA = 'api_externa',
   WEBHOOKS = 'webhooks',
   WHITE_LABEL = 'white_label',
@@ -58,6 +58,16 @@ export interface PlanInfo {
   tenantId?: string;
   tenantNome?: string;
 }
+
+const FEATURE_LABELS: Record<string, string> = {
+  [Feature.CAIXA_AVANCADO]: 'Relatórios financeiros avançados',
+  [Feature.ANALYTICS]: 'Relatórios e analytics',
+  [Feature.EVENTOS]: 'Eventos',
+  [Feature.PONTOS_ENTREGA]: 'Pontos de entrega',
+  [Feature.MEDIA_MANAGER]: 'Mídias e fotos',
+  [Feature.BACKUP_EXPORT]: 'Backup e exportação',
+  [Feature.SLUG_URL]: 'Slug e URL pública',
+};
 
 // Cache de módulo: evita que Sidebar + MobileMenu façam 2 chamadas simultâneas
 let _planFeaturesCache: { data: PlanInfo; timestamp: number } | null = null;
@@ -105,7 +115,7 @@ async function fetchPlanFeatures(): Promise<PlanInfo> {
  * const { hasFeature, isLoading } = usePlanFeatures();
  * 
  * if (!hasFeature(Feature.ANALYTICS)) {
- *   return <UpgradePrompt feature="Analytics" />;
+ *   return <FeatureGate feature={Feature.ANALYTICS}>...</FeatureGate>;
  * }
  */
 export function usePlanFeatures() {
@@ -220,7 +230,9 @@ export function FeatureGate({
   children: React.ReactNode;
   fallback?: React.ReactNode;
 }) {
-  const { hasFeature, loading, currentPlan } = usePlanFeatures();
+  const { hasFeature, loading } = usePlanFeatures();
+  const featureLabel = FEATURE_LABELS[String(feature)] ?? String(feature);
+  const isCaixaAvancado = feature === Feature.CAIXA_AVANCADO;
 
   if (loading) {
     return null;
@@ -232,21 +244,27 @@ export function FeatureGate({
     }
     
     return (
-      <div className="p-6 bg-gradient-to-r from-purple-50 to-blue-50 rounded-xl border border-purple-200">
-        <div className="text-center">
-          <div className="text-4xl mb-4">🔒</div>
+      <div className="p-6 rounded-lg border border-amber-200 bg-amber-50">
+        <div className="text-center max-w-xl mx-auto">
           <h3 className="text-lg font-semibold text-gray-900 mb-2">
-            Funcionalidade Premium
+            {isCaixaAvancado
+              ? 'Relatórios financeiros avançados não estão disponíveis para este plano.'
+              : 'Recurso indisponível no plano atual.'}
           </h3>
           <p className="text-gray-600 mb-4">
-            A funcionalidade <strong>{feature}</strong> não está disponível no
-            plano {currentPlan}.
+            {isCaixaAvancado
+              ? 'A liberação deste recurso depende da configuração do plano pelo Super Admin.'
+              : (
+                <>
+                  <strong>{featureLabel}</strong> está sujeito à configuração do plano atual pela Gestão de Planos.
+                </>
+              )}
           </p>
           <button
             onClick={() => window.location.href = '/dashboard/configuracoes/plano'}
-            className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition"
+            className="px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition"
           >
-            Fazer Upgrade
+            Ver configuração do plano
           </button>
         </div>
       </div>
