@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -131,7 +131,7 @@ export class AnalyticsController {
     description: 'Período das estatísticas',
   })
   async getEstatisticasGarcom(
-    @Query('id') garcomId: string,
+    @Param('id') garcomId: string,
     @Query('periodo') periodo?: 'hoje' | 'semana' | 'mes',
   ) {
     return this.analyticsService.getEstatisticasGarcom(garcomId, {

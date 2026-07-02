@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { getRanking, getEstatisticas, getMedalhas, getProgressoMedalhas } from '@/services/rankingService';
+import { Feature, usePlanFeatures } from '@/hooks/usePlanFeatures';
 import { RankingGarcom, EstatisticasGarcom, Medalha } from '@/types/ranking';
 import PodiumCard from '@/components/ranking/PodiumCard';
 import RankingTable from '@/components/ranking/RankingTable';
@@ -24,6 +25,9 @@ interface ProgressoMedalhas {
 
 export default function RankingPage() {
   const { user } = useAuth();
+  const { hasFeature, loading: loadingFeatures } = usePlanFeatures();
+  const hasAnalytics = hasFeature(Feature.ANALYTICS);
+  const hasMedalhas = hasFeature(Feature.MEDALHAS);
   const [periodo, setPeriodo] = useState<Periodo>('hoje');
   const [ranking, setRanking] = useState<RankingGarcom[]>([]);
   const [estatisticas, setEstatisticas] = useState<EstatisticasGarcom | null>(null);
@@ -32,25 +36,47 @@ export default function RankingPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const carregarDados = async () => {
+  const carregarDados = useCallback(async () => {
+    if (loadingFeatures) return;
+
+    if (!hasAnalytics) {
+      setRanking([]);
+      setEstatisticas(null);
+      setMedalhas([]);
+      setProgresso(null);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
     try {
       setRefreshing(true);
 
-      // Buscar ranking
       const rankingData = await getRanking(periodo);
       setRanking(rankingData.ranking);
 
-      // Buscar estatísticas e medalhas do garçom logado
       if (user?.id) {
-        const [estatisticasData, medalhasData, progressoData] = await Promise.all([
-          getEstatisticas(user.id, periodo),
-          getMedalhas(user.id),
-          getProgressoMedalhas(user.id),
-        ]);
-        
+        const estatisticasData = await getEstatisticas(user.id, periodo);
         setEstatisticas(estatisticasData);
-        setMedalhas(medalhasData);
-        setProgresso(progressoData);
+
+        if (hasMedalhas) {
+          try {
+            const [medalhasData, progressoData] = await Promise.all([
+              getMedalhas(user.id),
+              getProgressoMedalhas(user.id),
+            ]);
+
+            setMedalhas(medalhasData);
+            setProgresso(progressoData);
+          } catch (error) {
+            console.error('Erro ao carregar medalhas:', error);
+            setMedalhas([]);
+            setProgresso(null);
+          }
+        } else {
+          setMedalhas([]);
+          setProgresso(null);
+        }
       }
     } catch (error) {
       console.error('Erro ao carregar ranking:', error);
@@ -61,18 +87,38 @@ export default function RankingPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [hasAnalytics, hasMedalhas, loadingFeatures, periodo, user?.id]);
 
   useEffect(() => {
     carregarDados();
-  }, [periodo]);
+  }, [carregarDados]);
 
   const minhasPosicao = ranking.find(r => r.funcionarioId === user?.id);
 
-  if (loading) {
+  if (loading || loadingFeatures) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (!hasAnalytics) {
+    return (
+      <div className="container mx-auto p-4 md:p-6 space-y-6">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Trophy className="h-5 w-5 text-yellow-500" />
+              Ranking indisponível no plano atual
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm text-muted-foreground">
+              O ranking de garçons depende do recurso de analytics. Verifique a configuração do plano para liberar esta funcionalidade.
+            </p>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -193,7 +239,7 @@ export default function RankingPage() {
       )}
 
       {/* Medalhas */}
-      {medalhas.length > 0 && (
+      {hasMedalhas && medalhas.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -208,8 +254,24 @@ export default function RankingPage() {
         </Card>
       )}
 
+      {!hasMedalhas && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Award className="h-5 w-5 text-muted-foreground" />
+              Medalhas indisponíveis no plano atual
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm text-muted-foreground">
+              O ranking continua disponível, mas medalhas dependem de uma feature separada do plano.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Progresso de Medalhas */}
-      {progresso && progresso.proximasConquistas.length > 0 && (
+      {hasMedalhas && progresso && progresso.proximasConquistas.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
