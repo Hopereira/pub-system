@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Plan, ALL_FEATURES } from './entities/plan.entity';
 import { CreatePlanDto, UpdatePlanDto } from './dto/create-plan.dto';
+import { FeatureGuard } from '../../common/tenant/guards/feature.guard';
 
 @Injectable()
 export class PlanService implements OnModuleInit {
@@ -18,16 +19,22 @@ export class PlanService implements OnModuleInit {
   }
 
   /**
-   * Garante que os planos padrão existem e que cada plano contém
-   * as features canônicas definidas em ALL_FEATURES.
+   * Cria os planos padrão apenas no seed inicial.
    *
    * Regras:
-   * - Se o plano não existe → cria com valores padrão.
-   * - Se o plano já existe → APENAS adiciona features que faltam
-   *   (nunca remove features adicionadas manualmente pelo Super Admin).
-   * - Preços, limites e outros campos não são sobrescritos.
+   * - Se a tabela está vazia → cria os planos padrão.
+   * - Se já existe qualquer plano → não altera features, limites, preços ou flags.
+   *
+   * Sem uma coluna de origem/versão de seed não há como distinguir plano ausente
+   * de edição manual do Super Admin, então o sync não corrige dados existentes.
    */
   private async syncDefaultPlans() {
+    const existingPlansCount = await this.planRepository.count();
+    if (existingPlansCount > 0) {
+      this.logger.log('✅ Sync de planos padrão ignorado: tabela plans já possui dados');
+      return;
+    }
+
     const allFeatureKeys = ALL_FEATURES.map(f => f.key);
 
     const canonicalFeatures: Record<string, string[]> = {
@@ -89,25 +96,8 @@ export class PlanService implements OnModuleInit {
     ];
 
     for (const planData of defaultPlans) {
-      const existing = await this.planRepository.findOne({
-        where: { code: planData.code },
-      });
-
-      if (!existing) {
-        await this.planRepository.save(this.planRepository.create(planData));
-        this.logger.log(`➕ Plano ${planData.code} criado`);
-        continue;
-      }
-
-      const canonical = canonicalFeatures[planData.code] ?? [];
-      const current   = existing.features ?? [];
-      const missing   = canonical.filter(f => !current.includes(f));
-
-      if (missing.length > 0) {
-        existing.features = [...current, ...missing];
-        await this.planRepository.save(existing);
-        this.logger.log(`✅ Plano ${planData.code}: +${missing.length} features adicionadas → ${missing.join(', ')}`);
-      }
+      await this.planRepository.save(this.planRepository.create(planData));
+      this.logger.log(`➕ Plano ${planData.code} criado`);
     }
 
     this.logger.log('✅ Sync de planos padrão concluído');
@@ -161,6 +151,7 @@ export class PlanService implements OnModuleInit {
     });
 
     const saved = await this.planRepository.save(plan);
+    FeatureGuard.invalidateCache();
     this.logger.log(`✅ Plano ${saved.name} criado`);
     return saved;
   }
@@ -172,6 +163,7 @@ export class PlanService implements OnModuleInit {
     const plan = await this.findOne(id);
     Object.assign(plan, dto);
     const saved = await this.planRepository.save(plan);
+    FeatureGuard.invalidateCache();
     this.logger.log(`✅ Plano ${saved.name} atualizado`);
     return saved;
   }
@@ -183,6 +175,7 @@ export class PlanService implements OnModuleInit {
     const plan = await this.findOne(id);
     plan.isActive = false;
     await this.planRepository.save(plan);
+    FeatureGuard.invalidateCache();
     this.logger.log(`✅ Plano ${plan.name} desativado`);
   }
 

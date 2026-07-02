@@ -17,6 +17,7 @@ import {
   WebhookData,
 } from './interfaces/payment-gateway.interface';
 import { SentryService } from '../../common/monitoring/sentry.service';
+import { FeatureGuard } from '../../common/tenant/guards/feature.guard';
 
 /**
  * Preços dos planos
@@ -495,6 +496,7 @@ export class PaymentService {
     if (tenant) {
       tenant.plano = plano;
       await this.tenantRepository.save(tenant);
+      FeatureGuard.invalidateCache(tenantId);
       this.logger.log(`✅ Plano ${plano} ativado para tenant ${tenant.nome}`);
     }
   }

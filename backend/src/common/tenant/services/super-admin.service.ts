@@ -17,6 +17,7 @@ import { AuditService } from '../../../modulos/audit/audit.service';
 import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-timeline.service';
 import { Subscription, SubscriptionStatus, BillingCycle } from '../../../modulos/payment/entities/subscription.entity';
+import { FeatureGuard } from '../guards/feature.guard';
 
 /**
  * Métricas globais da plataforma
@@ -618,6 +619,7 @@ export class SuperAdminService {
     const oldPlano = tenant.plano;
     tenant.plano = novoPlano as any;
     await this.tenantRepository.save(tenant);
+    FeatureGuard.invalidateCache(tenantId);
 
     await this.auditService.log({
       action: AuditAction.TENANT_PLAN_CHANGED,

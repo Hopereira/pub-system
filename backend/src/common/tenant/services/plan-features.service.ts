@@ -280,7 +280,8 @@ export class PlanFeaturesService {
 
   /**
    * Busca as features do plano a partir do banco (tabela plans).
-   * Fallback para PLAN_FEATURES hardcoded se o plano não existir no banco.
+   * Fail-closed: se a tabela plans falhar ou o plano ativo não existir,
+   * não libera features hardcoded que possam divergir da Gestão de Planos.
    */
   async getFeaturesFromDb(planoCode: string): Promise<Feature[]> {
     try {
@@ -294,12 +295,13 @@ export class PlanFeaturesService {
     } catch (err) {
       this.logger.warn(`Falha ao buscar features do banco para plano ${planoCode}: ${err.message}`);
     }
-    return PLAN_FEATURES[planoCode as TenantPlano] || PLAN_FEATURES[TenantPlano.FREE];
+    this.logger.warn(`Plano ${planoCode} indisponível em plans; features negadas por fail-closed`);
+    return [];
   }
 
   /**
    * Verifica se o plano tem acesso a uma feature usando dados do banco.
-   * Fallback para PLAN_FEATURES hardcoded se o plano não existir no banco.
+   * Fail-closed se o plano não existir no banco.
    */
   async hasFeatureFromDb(planoCode: string, feature: Feature): Promise<boolean> {
     const features = await this.getFeaturesFromDb(planoCode);
