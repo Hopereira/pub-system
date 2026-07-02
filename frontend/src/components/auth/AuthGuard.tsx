@@ -9,6 +9,8 @@ const CAIXA_ALLOWED_PATHS = [
   '/dashboard/operacional/caixa',  // Terminal de caixa
   '/dashboard/comandas',           // Lista e detalhes de comandas
   '/dashboard/pedidos',            // Gestão de pedidos
+  '/dashboard/suporte',            // Suporte comum do usuario
+  '/dashboard/perfil',             // Perfil comum do usuario
 ];
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
