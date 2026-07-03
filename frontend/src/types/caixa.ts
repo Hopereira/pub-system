@@ -42,9 +42,15 @@ export interface AberturaCaixa {
 export interface FechamentoCaixa {
   id: string;
   aberturaCaixaId: string;
+  aberturaCaixa?: AberturaCaixa;
   turnoFuncionarioId: string;
   funcionarioId: string;
   funcionarioNome: string;
+  funcionario?: {
+    id: string;
+    nome: string;
+    cargo?: string;
+  };
   dataFechamento: string;
   horaFechamento: string;
   
