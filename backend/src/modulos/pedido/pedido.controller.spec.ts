@@ -157,6 +157,14 @@ describe('PedidoController', () => {
       expect(roles).toContain(Cargo.BARTENDER);
     });
 
+    it('ADMIN → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.ADMIN, handler) as any)).toBe(true);
+    });
+
+    it('GERENTE → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.GERENTE, handler) as any)).toBe(true);
+    });
+
     it('COZINHEIRO → canActivate true (cozinha precisa ver pedidos)', () => {
       expect(rolesGuard.canActivate(makeContext(Cargo.COZINHEIRO, handler) as any)).toBe(true);
     });
@@ -179,6 +187,14 @@ describe('PedidoController', () => {
   describe('GET /pedidos/prontos — @Roles(ADMIN,GERENTE,GARCOM,COZINHA,COZINHEIRO,BARTENDER)', () => {
     const handler = PedidoController.prototype.getPedidosProntos;
 
+    it('ADMIN → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.ADMIN, handler) as any)).toBe(true);
+    });
+
+    it('GERENTE → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.GERENTE, handler) as any)).toBe(true);
+    });
+
     it('GARCOM → canActivate true (garçom pega pedidos prontos)', () => {
       expect(rolesGuard.canActivate(makeContext(Cargo.GARCOM, handler) as any)).toBe(true);
     });
@@ -194,6 +210,24 @@ describe('PedidoController', () => {
     it('getPedidosProntos → delega para pedidoService.findProntos', async () => {
       await controller.getPedidosProntos();
       expect(mockPedidoService.findProntos).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ─── GET /pedidos/:id ──────────────────────────────────────────────────────
+  describe('GET /pedidos/:id — @Roles(ADMIN,GERENTE,...)', () => {
+    const handler = PedidoController.prototype.findOne;
+
+    it('ADMIN → canActivate true para detalhes do pedido', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.ADMIN, handler) as any)).toBe(true);
+    });
+
+    it('GERENTE → canActivate true para detalhes do pedido', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.GERENTE, handler) as any)).toBe(true);
+    });
+
+    it('findOne → delega para pedidoService.findOne', async () => {
+      await controller.findOne('ped-1');
+      expect(mockPedidoService.findOne).toHaveBeenCalledWith('ped-1');
     });
   });
 

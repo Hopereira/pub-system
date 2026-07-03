@@ -34,6 +34,7 @@ import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
 import { Pedido, ItemPedido, PedidoStatus } from '@/types/pedido';
 import { itemDeixadoFromEvento } from '@/utils/pedidoRealtime';
 import { getAbaInicialPedidosProntos } from '@/utils/normalizePedidoOperacional';
+import { shouldBlockPedidoOperationalRead } from '@/utils/operationalPedidoAccess';
 
 interface PedidoPronto {
   pedidoId: string;
@@ -99,6 +100,7 @@ const PedidosProntosPage = () => {
   const [retirandoIds, setRetirandoIds] = useState<Set<string>>(new Set());
   const didInitialLoadRef = useRef(false);
   const fallbackRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shouldBlockRead = shouldBlockPedidoOperationalRead({ user, verificandoTurno, temCheckIn });
 
   // ✅ CORREÇÃO: Usa SocketContext autenticado (com JWT) ao invés de io() manual sem auth
   const { pedidoAtualizado, novoPedido, itemStatusAtualizado, isConnected } = usePedidosSubscription();
@@ -678,7 +680,7 @@ const PedidosProntosPage = () => {
     );
   }
 
-  if (!verificandoTurno && !temCheckIn) {
+  if (shouldBlockRead) {
     return (
       <div className="p-6">
         {user && <div className="mb-4"><CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} /></div>}
