@@ -1,11 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RefreshCw, Package, Filter, Clock, Flame, CheckCircle, AlertCircle, Ban } from 'lucide-react';
 import { useTurno } from '@/context/TurnoContext';
 import { useAuth } from '@/context/AuthContext';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
-import { getPedidosPorAmbiente } from '@/services/pedidoService';
 import { getAmbientes } from '@/services/ambienteService';
 import { Ambiente } from '@/types/ambiente';
 import { Pedido } from '@/types/pedido';
@@ -25,22 +24,25 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
 import Link from 'next/link';
+import { carregarPedidosPorFiltro, TODOS_AMBIENTES_VALUE } from './pedidoFilter';
 
 const TodosPedidosPage = () => {
   const { user } = useAuth();
   const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [ambientes, setAmbientes] = useState<Ambiente[]>([]);
-  const [ambienteSelecionado, setAmbienteSelecionado] = useState<string>('todos');
+  const [ambienteSelecionado, setAmbienteSelecionado] = useState<string>(TODOS_AMBIENTES_VALUE);
   const [statusFiltro, setStatusFiltro] = useState<PedidoStatus | 'todos'>('todos');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const didInitialLoadRef = useRef(false);
 
   useEffect(() => {
     loadInitialData();
   }, []);
 
   useEffect(() => {
+    if (!didInitialLoadRef.current) return;
     loadPedidos();
   }, [ambienteSelecionado]);
 
@@ -59,14 +61,14 @@ const TodosPedidosPage = () => {
       toast.error('Erro ao carregar pedidos');
     } finally {
       setIsLoading(false);
+      didInitialLoadRef.current = true;
     }
   };
 
   const loadPedidos = async () => {
     try {
       setIsRefreshing(true);
-      const ambienteId = ambienteSelecionado === 'todos' ? undefined : ambienteSelecionado;
-      const data = await getPedidosPorAmbiente(ambienteId || '');
+      const data = await carregarPedidosPorFiltro(ambienteSelecionado);
       setPedidos(Array.isArray(data) ? data : []);
       logger.log(`✅ ${data?.length || 0} pedidos carregados`, {
         module: 'TodosPedidosPage',
