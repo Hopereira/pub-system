@@ -1,222 +1,186 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { ArrowLeft, Clock, Calendar, DollarSign, Receipt, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { ArrowLeft, AlertCircle, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
-
-interface Fechamento {
-  id: string;
-  data: string;
-  hora: string;
-  comandasTotal: number;
-  valorTotal: number;
-  operador: string;
-  status: 'ABERTO' | 'FECHADO' | 'CONFERIDO';
-}
+import caixaService from '@/services/caixaService';
+import { FechamentoCaixa } from '@/types/caixa';
 
 function CaixaHistoricoContent() {
-  const [loading, setLoading] = useState(false);
-  const [historico, setHistorico] = useState<Fechamento[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+  const [historico, setHistorico] = useState<FechamentoCaixa[]>([]);
 
-  useEffect(() => {
-    carregarHistorico();
-  }, []);
-
-  const carregarHistorico = async () => {
+  const carregarHistorico = useCallback(async () => {
     setLoading(true);
+    setErro(null);
+
     try {
-      setHistorico([]);
+      const dados = await caixaService.getHistoricoFechamentos();
+      setHistorico(dados);
     } catch (error) {
-      console.error('Erro ao carregar histórico:', error);
+      console.error('Erro ao carregar histórico de caixas:', error);
+      setHistorico([]);
+      setErro('Não foi possível carregar o histórico de caixas.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const formatCurrency = (value: number) => {
+  useEffect(() => {
+    carregarHistorico();
+  }, [carregarHistorico]);
+
+  const formatCurrency = (value?: number | null) => {
+    if (value === null || value === undefined) return '-';
     return new Intl.NumberFormat('pt-BR', {
       style: 'currency',
       currency: 'BRL',
     }).format(value);
   };
 
-  const formatData = (data: string) => {
-    return new Date(data + 'T00:00:00').toLocaleDateString('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric'
-    });
+  const formatDateTime = (data?: string | null, hora?: string | null) => {
+    if (!data) return '-';
+
+    const dateOnly = data.includes('T') ? data.split('T')[0] : data;
+    const timeOnly = hora ? hora.slice(0, 5) : '';
+    const formattedDate = new Date(`${dateOnly}T00:00:00`).toLocaleDateString('pt-BR');
+
+    return timeOnly ? `${formattedDate} ${timeOnly}` : formattedDate;
   };
+
+  const getOperador = (fechamento: FechamentoCaixa) =>
+    fechamento.funcionario?.nome ||
+    fechamento.funcionarioNome ||
+    fechamento.aberturaCaixa?.funcionario?.nome ||
+    fechamento.aberturaCaixa?.funcionarioNome ||
+    '-';
 
   const getStatusBadge = (status: string) => {
     const variants = {
-      'ABERTO': 'default',
-      'FECHADO': 'secondary',
-      'CONFERIDO': 'outline'
+      ABERTO: 'default',
+      FECHADO: 'secondary',
+      CONFERENCIA: 'outline',
     } as const;
-    
-    return (
-      <Badge variant={variants[status as keyof typeof variants] || 'default'}>
-        {status}
-      </Badge>
-    );
+
+    return <Badge variant={variants[status as keyof typeof variants] || 'secondary'}>{status}</Badge>;
   };
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      {/* Cabeçalho */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <div className="flex items-center gap-3">
             <Link href="/caixa">
-              <Button variant="outline" size="icon">
+              <Button variant="outline" size="icon" aria-label="Voltar para caixa">
                 <ArrowLeft className="h-4 w-4" />
               </Button>
             </Link>
-            <h1 className="text-3xl font-bold">Histórico de Fechamentos</h1>
+            <h1 className="text-3xl font-bold">Histórico de Caixas</h1>
           </div>
           <p className="text-muted-foreground mt-2">
-            Acompanhe os fechamentos realizados
+            Consulte caixas fechados e movimentações consolidadas.
           </p>
         </div>
+
         <Button onClick={carregarHistorico} disabled={loading} variant="outline">
           <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
           Atualizar
         </Button>
       </div>
 
-      {/* Lista de Fechamentos */}
       {loading ? (
         <Card>
           <CardContent className="py-8 text-center">
             <p className="text-muted-foreground">Carregando histórico...</p>
           </CardContent>
         </Card>
+      ) : erro ? (
+        <Card className="border-destructive/40">
+          <CardContent className="py-8 text-center">
+            <AlertCircle className="h-10 w-10 mx-auto text-destructive mb-3" />
+            <p className="font-medium">{erro}</p>
+            <Button className="mt-4" variant="outline" onClick={carregarHistorico}>
+              Tentar novamente
+            </Button>
+          </CardContent>
+        </Card>
       ) : historico.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center">
-            <Clock className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-            <p className="text-lg font-semibold mb-2">Nenhum fechamento encontrado</p>
+            <p className="text-lg font-semibold mb-2">Nenhum caixa fechado encontrado.</p>
             <p className="text-sm text-muted-foreground">
-              O histórico de fechamentos aparecerá aqui
+              Os fechamentos reais aparecerão aqui quando existirem caixas encerrados.
             </p>
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-4">
-          {historico.map((fechamento) => (
-            <Card key={fechamento.id} className="hover:shadow-lg transition-shadow">
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="p-3 bg-primary/10 rounded-lg">
-                      <Receipt className="h-6 w-6 text-primary" />
-                    </div>
-                    <div>
-                      <CardTitle className="text-lg">
-                        Fechamento #{fechamento.id.padStart(5, '0')}
-                      </CardTitle>
-                      <CardDescription className="flex items-center gap-2 mt-1">
-                        <Calendar className="h-3 w-3" />
-                        {formatData(fechamento.data)} às {fechamento.hora}
-                      </CardDescription>
-                    </div>
-                  </div>
-                  {getStatusBadge(fechamento.status)}
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {/* Valor Total */}
-                  <div className="flex items-center gap-3 p-3 bg-green-50 dark:bg-green-950 rounded-lg">
-                    <DollarSign className="h-8 w-8 text-green-600" />
-                    <div>
-                      <p className="text-sm text-muted-foreground">Valor Total</p>
-                      <p className="text-xl font-bold text-green-600">
-                        {formatCurrency(fechamento.valorTotal)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Comandas */}
-                  <div className="flex items-center gap-3 p-3 bg-blue-50 dark:bg-blue-950 rounded-lg">
-                    <Receipt className="h-8 w-8 text-blue-600" />
-                    <div>
-                      <p className="text-sm text-muted-foreground">Comandas</p>
-                      <p className="text-xl font-bold text-blue-600">
-                        {fechamento.comandasTotal}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Operador */}
-                  <div className="flex items-center gap-3 p-3 bg-purple-50 dark:bg-purple-950 rounded-lg">
-                    <Clock className="h-8 w-8 text-purple-600" />
-                    <div>
-                      <p className="text-sm text-muted-foreground">Operador</p>
-                      <p className="text-base font-semibold text-purple-600">
-                        {fechamento.operador}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Ticket Médio */}
-                <div className="mt-4 pt-4 border-t flex justify-between items-center">
-                  <span className="text-sm text-muted-foreground">Ticket médio:</span>
-                  <span className="font-semibold">
-                    {formatCurrency(fechamento.valorTotal / fechamento.comandasTotal)}
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      {/* Resumo Geral */}
-      {historico.length > 0 && (
-        <Card className="bg-slate-50 dark:bg-slate-950">
+        <Card>
           <CardHeader>
-            <CardTitle>Resumo Geral</CardTitle>
+            <CardTitle>Caixas fechados</CardTitle>
+            <CardDescription>{historico.length} fechamento(s) encontrado(s)</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="flex justify-between items-center py-2 border-b">
-              <span className="text-muted-foreground">Total de fechamentos:</span>
-              <span className="font-semibold">{historico.length}</span>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b">
-              <span className="text-muted-foreground">Total geral em vendas:</span>
-              <span className="font-semibold text-green-600">
-                {formatCurrency(historico.reduce((acc, f) => acc + f.valorTotal, 0))}
-              </span>
-            </div>
-            <div className="flex justify-between items-center py-2">
-              <span className="text-muted-foreground">Total de comandas:</span>
-              <span className="font-semibold">
-                {historico.reduce((acc, f) => acc + f.comandasTotal, 0)}
-              </span>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[920px] text-sm">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th className="py-3 pr-4 font-medium">Operador</th>
+                    <th className="py-3 pr-4 font-medium">Abertura</th>
+                    <th className="py-3 pr-4 font-medium">Fechamento</th>
+                    <th className="py-3 pr-4 font-medium text-right">Valor inicial</th>
+                    <th className="py-3 pr-4 font-medium text-right">Vendas</th>
+                    <th className="py-3 pr-4 font-medium text-right">Sangrias</th>
+                    <th className="py-3 pr-4 font-medium text-right">Suprimentos</th>
+                    <th className="py-3 pr-4 font-medium text-right">Total final</th>
+                    <th className="py-3 pr-4 font-medium text-right">Diferença</th>
+                    <th className="py-3 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historico.map((fechamento) => (
+                    <tr key={fechamento.id} className="border-b last:border-0">
+                      <td className="py-3 pr-4 font-medium">{getOperador(fechamento)}</td>
+                      <td className="py-3 pr-4">
+                        {formatDateTime(
+                          fechamento.aberturaCaixa?.dataAbertura,
+                          fechamento.aberturaCaixa?.horaAbertura,
+                        )}
+                      </td>
+                      <td className="py-3 pr-4">
+                        {formatDateTime(fechamento.dataFechamento, fechamento.horaFechamento)}
+                      </td>
+                      <td className="py-3 pr-4 text-right">
+                        {formatCurrency(fechamento.aberturaCaixa?.valorInicial)}
+                      </td>
+                      <td className="py-3 pr-4 text-right">
+                        {formatCurrency(fechamento.valorEsperadoTotal)}
+                      </td>
+                      <td className="py-3 pr-4 text-right">
+                        {formatCurrency(fechamento.totalSangrias)}
+                      </td>
+                      <td className="py-3 pr-4 text-right">
+                        -
+                      </td>
+                      <td className="py-3 pr-4 text-right">
+                        {formatCurrency(fechamento.valorInformadoTotal)}
+                      </td>
+                      <td className="py-3 pr-4 text-right">
+                        {formatCurrency(fechamento.diferencaTotal)}
+                      </td>
+                      <td className="py-3">{getStatusBadge(fechamento.status)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </CardContent>
         </Card>
       )}
-
-      {/* Observação */}
-      <Card className="bg-orange-50 dark:bg-orange-950 border-orange-200 dark:border-orange-800">
-        <CardHeader>
-          <CardTitle className="text-base">⚠️ Observação</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm">
-          <p>
-            Esta funcionalidade está em desenvolvimento. Em breve você poderá visualizar
-            relatórios detalhados, exportar dados e conferir fechamentos de caixa.
-          </p>
-        </CardContent>
-      </Card>
     </div>
   );
 }
