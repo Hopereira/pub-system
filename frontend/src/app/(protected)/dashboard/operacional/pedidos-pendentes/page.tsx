@@ -14,6 +14,7 @@ import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { socket } from '@/lib/socket';
+import { shouldBlockPedidoOperationalRead } from '@/utils/operationalPedidoAccess';
 
 interface ItemPendente {
   id: string;
@@ -32,6 +33,7 @@ export default function PedidosPendentesPage() {
   const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const [itensPendentes, setItensPendentes] = useState<ItemPendente[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const shouldBlockRead = shouldBlockPedidoOperationalRead({ user, verificandoTurno, temCheckIn });
 
   const loadPedidosPendentes = async () => {
     try {
@@ -110,7 +112,7 @@ export default function PedidosPendentesPage() {
     };
   }, []);
 
-  if (!verificandoTurno && !temCheckIn) {
+  if (shouldBlockRead) {
     return (
       <div className="p-6">
         {user && <div className="mb-4"><CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} /></div>}

@@ -25,6 +25,7 @@ import { logger } from '@/lib/logger';
 import { toast } from 'sonner';
 import Link from 'next/link';
 import { carregarPedidosPorFiltro, TODOS_AMBIENTES_VALUE } from './pedidoFilter';
+import { shouldBlockPedidoOperationalRead } from '@/utils/operationalPedidoAccess';
 
 const TodosPedidosPage = () => {
   const { user } = useAuth();
@@ -36,6 +37,7 @@ const TodosPedidosPage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const didInitialLoadRef = useRef(false);
+  const shouldBlockRead = shouldBlockPedidoOperationalRead({ user, verificandoTurno, temCheckIn });
 
   useEffect(() => {
     loadInitialData();
@@ -139,7 +141,7 @@ const TodosPedidosPage = () => {
     );
   }
 
-  if (!verificandoTurno && !temCheckIn) {
+  if (shouldBlockRead) {
     return (
       <div className="p-6">
         {user && <div className="mb-4"><CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} /></div>}

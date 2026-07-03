@@ -16,6 +16,10 @@ import { useRouter } from 'next/navigation';
 import { CardCheckIn } from '@/components/turno/CardCheckIn';
 import { useAuth } from '@/context/AuthContext';
 import { useTurno } from '@/context/TurnoContext';
+import {
+  canBypassPedidoOperationalCheckIn,
+  shouldBlockPedidoOperationalRead,
+} from '@/utils/operationalPedidoAccess';
 
 export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
   const { user } = useAuth();
@@ -26,6 +30,9 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
   const [ambientes, setAmbientes] = useState<Ambiente[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const canBypassCheckIn = canBypassPedidoOperationalCheckIn(user);
+  const shouldBlockRead = shouldBlockPedidoOperationalRead({ user, verificandoTurno, temCheckIn });
+  const canViewPedidos = !shouldBlockRead;
   
   // Hook de notificação com som para novos pedidos
   const { 
@@ -185,14 +192,14 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
       </div>
 
       {/* Card de Check-In/Check-Out */}
-      {user && (
+      {user && !canBypassCheckIn && (
         <div className="mb-4">
           <CardCheckIn funcionarioId={user.id} funcionarioNome={user.nome} />
         </div>
       )}
 
       {/* Bloqueio: sem check-in ativo, não permite operar o painel */}
-      {!verificandoTurno && !temCheckIn && (
+      {shouldBlockRead && (
         <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
           <Clock className="h-16 w-16 text-amber-400" />
           <h2 className="text-2xl font-bold text-gray-700 dark:text-gray-200">Check-in obrigatório</h2>
@@ -203,7 +210,7 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
       )}
 
       {/* Painel operacional — visível apenas com check-in ativo */}
-      {temCheckIn && (<>
+      {canViewPedidos && (<>
 
       {/* Cards de Ambientes de Preparo */}
       <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 mb-4">
