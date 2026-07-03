@@ -35,7 +35,8 @@ const CARGOS_SEM_TURNO = ['ADMIN', 'GERENTE', 'SUPER_ADMIN'];
 export default function CaixaPage() {
   const { user } = useAuth();
   const { temCheckIn } = useTurno();
-  const isAdminOuGerente = user?.cargo ? CARGOS_SEM_TURNO.includes(user.cargo) : false;
+  const normalizedRole = String(user?.cargo || user?.role || '').toUpperCase();
+  const isAdminOuGerente = CARGOS_SEM_TURNO.includes(normalizedRole);
   const temAcessoCaixa = isAdminOuGerente || temCheckIn;
   const { hasFeature } = usePlanFeatures();
   const temCaixaAvancado = hasFeature(Feature.CAIXA_AVANCADO);
@@ -484,13 +485,9 @@ export default function CaixaPage() {
           </Card>
 
           {/* Histórico de Fechamentos */}
-          {temCaixaAvancado && (
-            <Link href={temAcessoCaixa ? "/caixa/historico" : "#"} onClick={(e) => !temAcessoCaixa && e.preventDefault()}>
-              <Card className={`transition-all border-2 ${
-                temAcessoCaixa
-                  ? 'hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary' 
-                  : 'opacity-50 cursor-not-allowed grayscale'
-              }`}>
+          {temCaixaAvancado && isAdminOuGerente && (
+            <Link href="/caixa/historico">
+              <Card className="transition-all border-2 hover:shadow-lg hover:scale-[1.02] cursor-pointer hover:border-primary">
                 <CardHeader>
                   <div className="flex items-center gap-3">
                     <div className="p-3 bg-gray-500/10 rounded-lg">
@@ -499,10 +496,9 @@ export default function CaixaPage() {
                     <div>
                       <CardTitle className="text-lg flex items-center gap-2">
                         Histórico
-                        {!temAcessoCaixa && <Lock className="h-4 w-4" />}
                       </CardTitle>
                       <CardDescription>
-                        <Badge variant="outline" className="text-xs">Em desenvolvimento</Badge>
+                        Consulte caixas fechados
                       </CardDescription>
                     </div>
                   </div>

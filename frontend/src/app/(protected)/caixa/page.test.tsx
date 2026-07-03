@@ -4,10 +4,11 @@ import '@testing-library/jest-dom';
 import CaixaPage from './page';
 
 let mockFeatures = new Set<string>();
+let mockUser = { id: 'admin-1', cargo: 'ADMIN', nome: 'Admin Teste' };
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: 'admin-1', cargo: 'ADMIN', nome: 'Admin Teste' },
+    user: mockUser,
   }),
 }));
 
@@ -70,6 +71,7 @@ jest.mock('@/services/pedidoService', () => ({
 describe('CaixaPage caixa_avancado', () => {
   beforeEach(() => {
     mockFeatures = new Set<string>();
+    mockUser = { id: 'admin-1', cargo: 'ADMIN', nome: 'Admin Teste' };
     jest.clearAllMocks();
   });
 
@@ -92,5 +94,17 @@ describe('CaixaPage caixa_avancado', () => {
     expect(screen.getByText('Relatórios')).toBeInTheDocument();
     expect(screen.getByText('Gestão de Caixas')).toBeInTheDocument();
     expect(screen.getByText('Histórico')).toBeInTheDocument();
+    expect(screen.queryByText('Em desenvolvimento')).not.toBeInTheDocument();
+  });
+
+  it('esconde card Historico para CAIXA mesmo com caixa_avancado', () => {
+    mockFeatures = new Set<string>(['caixa_avancado']);
+    mockUser = { id: 'caixa-1', cargo: 'CAIXA', nome: 'Caixa Teste' };
+
+    render(<CaixaPage />);
+
+    expect(screen.getAllByText('Terminal de Caixa').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Histórico')).not.toBeInTheDocument();
+    expect(screen.queryByText('Em desenvolvimento')).not.toBeInTheDocument();
   });
 });

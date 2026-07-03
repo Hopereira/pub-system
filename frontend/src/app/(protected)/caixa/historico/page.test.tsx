@@ -5,6 +5,13 @@ import CaixaHistoricoPage from './page';
 import caixaService from '@/services/caixaService';
 
 let mockHasCaixaAvancado = true;
+let mockUser = { id: 'admin-1', cargo: 'ADMIN', nome: 'Admin Teste' };
+
+jest.mock('@/context/AuthContext', () => ({
+  useAuth: () => ({
+    user: mockUser,
+  }),
+}));
 
 jest.mock('@/hooks/usePlanFeatures', () => {
   const Feature = { CAIXA_AVANCADO: 'caixa_avancado' };
@@ -82,6 +89,7 @@ describe('CaixaHistoricoPage', () => {
     jest.clearAllMocks();
     jest.restoreAllMocks();
     mockHasCaixaAvancado = true;
+    mockUser = { id: 'admin-1', cargo: 'ADMIN', nome: 'Admin Teste' };
   });
 
   it('com caixa_avancado chama caixaService.getHistoricoFechamentos e renderiza dados reais', async () => {
@@ -103,6 +111,17 @@ describe('CaixaHistoricoPage', () => {
     expect(screen.getAllByText('R$ 700,00').length).toBeGreaterThan(0);
     expect(screen.getByText('R$ 80,00')).toBeInTheDocument();
     expect(screen.getByText('FECHADO')).toBeInTheDocument();
+  });
+
+  it('GERENTE com caixa_avancado chama caixaService.getHistoricoFechamentos', async () => {
+    mockUser = { id: 'gerente-1', cargo: 'GERENTE', nome: 'Gerente Teste' };
+    jest.mocked(caixaService.getHistoricoFechamentos).mockResolvedValue([]);
+
+    render(<CaixaHistoricoPage />);
+
+    await waitFor(() => {
+      expect(caixaService.getHistoricoFechamentos).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('mostra empty state quando API retorna lista vazia', async () => {
@@ -128,6 +147,18 @@ describe('CaixaHistoricoPage', () => {
     render(<CaixaHistoricoPage />);
 
     expect(screen.getByTestId('feature-bloqueada')).toBeInTheDocument();
+    expect(screen.queryByText('R$ 700,00')).not.toBeInTheDocument();
+    expect(caixaService.getHistoricoFechamentos).not.toHaveBeenCalled();
+  });
+
+  it('CAIXA com caixa_avancado nao chama endpoint e ve mensagem de acesso restrito', () => {
+    mockUser = { id: 'caixa-1', cargo: 'CAIXA', nome: 'Caixa Teste' };
+
+    render(<CaixaHistoricoPage />);
+
+    expect(
+      screen.getByText('Histórico de caixas disponível apenas para administradores e gerentes.'),
+    ).toBeInTheDocument();
     expect(screen.queryByText('R$ 700,00')).not.toBeInTheDocument();
     expect(caixaService.getHistoricoFechamentos).not.toHaveBeenCalled();
   });

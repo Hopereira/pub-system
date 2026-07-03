@@ -6,16 +6,27 @@ import { ArrowLeft, AlertCircle, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useAuth } from '@/context/AuthContext';
 import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 import caixaService from '@/services/caixaService';
 import { FechamentoCaixa } from '@/types/caixa';
 
 function CaixaHistoricoContent() {
+  const { user } = useAuth();
+  const normalizedRole = String(user?.cargo || user?.role || '').toUpperCase();
+  const canAccessHistorico = ['ADMIN', 'GERENTE'].includes(normalizedRole);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [historico, setHistorico] = useState<FechamentoCaixa[]>([]);
 
   const carregarHistorico = useCallback(async () => {
+    if (!canAccessHistorico) {
+      setLoading(false);
+      setErro(null);
+      setHistorico([]);
+      return;
+    }
+
     setLoading(true);
     setErro(null);
 
@@ -29,7 +40,7 @@ function CaixaHistoricoContent() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canAccessHistorico]);
 
   useEffect(() => {
     carregarHistorico();
@@ -87,13 +98,23 @@ function CaixaHistoricoContent() {
           </p>
         </div>
 
-        <Button onClick={carregarHistorico} disabled={loading} variant="outline">
-          <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
-          Atualizar
-        </Button>
+        {canAccessHistorico && (
+          <Button onClick={carregarHistorico} disabled={loading} variant="outline">
+            <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
+            Atualizar
+          </Button>
+        )}
       </div>
 
-      {loading ? (
+      {!canAccessHistorico ? (
+        <Card>
+          <CardContent className="py-12 text-center">
+            <p className="text-lg font-semibold">
+              Histórico de caixas disponível apenas para administradores e gerentes.
+            </p>
+          </CardContent>
+        </Card>
+      ) : loading ? (
         <Card>
           <CardContent className="py-8 text-center">
             <p className="text-muted-foreground">Carregando histórico...</p>
