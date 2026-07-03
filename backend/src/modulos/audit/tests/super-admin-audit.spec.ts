@@ -1,5 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../../common/guards/super-admin.guard';
+import { SuperAdminAuditController } from '../super-admin-audit.controller';
 import { AuditService } from '../audit.service';
 import { AuditLogRepository } from '../audit.repository';
 import { AuditLog, AuditAction } from '../entities/audit-log.entity';
@@ -67,6 +71,26 @@ const makeService = async (repoOverrides?: Partial<ReturnType<typeof makeRepo>>)
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('AuditService — Super Admin Panel', () => {
+  describe('SuperAdminAuditController authorization metadata', () => {
+    it('mantém JwtAuthGuard e adiciona SuperAdminGuard em defesa dupla', () => {
+      const guards = Reflect.getMetadata(GUARDS_METADATA, SuperAdminAuditController) ?? [];
+
+      expect(guards).toContain(JwtAuthGuard);
+      expect(guards).toContain(SuperAdminGuard);
+    });
+
+    it('mantém checkSA manual bloqueando usuário que não é SUPER_ADMIN', async () => {
+      const auditService = {
+        findAllForSuperAdmin: jest.fn(),
+        getAuditLogById: jest.fn(),
+      };
+      const controller = new SuperAdminAuditController(auditService as any);
+
+      await expect(controller.listAll({ cargo: 'ADMIN' }, {})).rejects.toBeInstanceOf(ForbiddenException);
+      expect(auditService.findAllForSuperAdmin).not.toHaveBeenCalled();
+    });
+  });
+
   describe('findAllForSuperAdmin', () => {
     it('retorna items + total + paginação padrão', async () => {
       const { service } = await makeService();

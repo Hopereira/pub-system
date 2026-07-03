@@ -10,6 +10,7 @@ import {
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { SkipRateLimit } from '../../common/tenant/guards/tenant-rate-limit.guard';
 import { SkipThrottle } from '@nestjs/throttler';
@@ -18,7 +19,7 @@ import { AuditService, AuditLogFilters } from './audit.service';
 @ApiTags('Super Admin — Auditoria')
 @ApiBearerAuth()
 @Controller('super-admin/audit-logs')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 @SkipRateLimit()
 @SkipThrottle()
