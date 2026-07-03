@@ -1,7 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { RunbooksController } from '../runbooks.controller';
 import { RunbooksService } from '../runbooks.service';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../../common/guards/super-admin.guard';
 
 const mockRunbook = {
   slug: 'p0-global-api-down',
@@ -20,6 +23,12 @@ describe('RunbooksController', () => {
 
   const superAdmin = { cargo: 'SUPER_ADMIN' };
   const nonSuperAdmin = { cargo: 'ADMIN' };
+
+  it('mantém defesa dupla com JwtAuthGuard e SuperAdminGuard no controller', () => {
+    const guards = Reflect.getMetadata(GUARDS_METADATA, RunbooksController) ?? [];
+    expect(guards).toContain(JwtAuthGuard);
+    expect(guards).toContain(SuperAdminGuard);
+  });
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({

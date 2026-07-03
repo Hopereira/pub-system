@@ -1,0 +1,209 @@
+import { CanActivate, ExecutionContext, INestApplication, UnauthorizedException } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import * as request from 'supertest';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { Cargo } from '../../../modulos/funcionario/enums/cargo.enum';
+import { SuperAdminController } from '../controllers/super-admin.controller';
+import { SuperAdminService } from '../services/super-admin.service';
+import { TenantProvisioningService } from '../services/tenant-provisioning.service';
+import { TenantDeletionService } from '../services/tenant-deletion.service';
+import { PasswordResetService } from '../../../auth/password-reset.service';
+import { EmailService } from '../../email/email.service';
+import { AuditService } from '../../../modulos/audit/audit.service';
+import { BackupMonitorController } from '../../../modulos/backup-monitor/backup-monitor.controller';
+import { BackupMonitorService } from '../../../modulos/backup-monitor/backup-monitor.service';
+import { BackupRestoreTestService } from '../../../modulos/backup-monitor/backup-restore-test.service';
+import { SuperAdminAuditController } from '../../../modulos/audit/super-admin-audit.controller';
+import { SuperAdminTenantAuditController } from '../../../modulos/audit/super-admin-tenant-audit.controller';
+import { IncidentsController } from '../../../modulos/incidents/incidents.controller';
+import { IncidentsService } from '../../../modulos/incidents/incidents.service';
+import { PublicStatusController } from '../../../modulos/incidents/public-status.controller';
+import { RunbooksController } from '../../../modulos/runbooks/runbooks.controller';
+import { RunbooksService } from '../../../modulos/runbooks/runbooks.service';
+
+class FakeJwtAuthGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const req = context.switchToHttp().getRequest();
+    const auth = req.headers.authorization;
+
+    if (!auth) throw new UnauthorizedException('missing token');
+    if (auth === 'Bearer invalid') throw new UnauthorizedException('invalid token');
+
+    const roleByToken: Record<string, Cargo> = {
+      'Bearer fake-super-admin': Cargo.SUPER_ADMIN,
+      'Bearer fake-admin': Cargo.ADMIN,
+      'Bearer fake-gerente': Cargo.GERENTE,
+      'Bearer fake-caixa': Cargo.CAIXA,
+      'Bearer fake-garcom': Cargo.GARCOM,
+    };
+
+    const cargo = roleByToken[auth];
+    if (!cargo) throw new UnauthorizedException('unknown token');
+
+    req.user = {
+      cargo,
+      id: `${cargo.toLowerCase()}-1`,
+      sub: `${cargo.toLowerCase()}-1`,
+      email: `${cargo.toLowerCase()}@example.com`,
+    };
+    return true;
+  }
+}
+
+describe('Super Admin HTTP authorization e2e minimal', () => {
+  let app: INestApplication;
+
+  const superAdminService = {
+    getBackupStatus: jest.fn().mockResolvedValue({
+      status: 'ok',
+      source: 'super-admin-controller',
+    }),
+  };
+  const provisioningService = {
+    isSlugAvailable: jest.fn(),
+    suggestSlugs: jest.fn(),
+    provisionTenant: jest.fn(),
+  };
+  const passwordResetService = { sendResetEmail: jest.fn() };
+  const emailService = { sendWelcomeEmail: jest.fn() };
+  const tenantDeletionService = { generateDeletionReport: jest.fn(), executeHardDelete: jest.fn() };
+  const auditService = {
+    log: jest.fn().mockResolvedValue(undefined),
+    findAllForSuperAdmin: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 50 }),
+    findByTenantForSuperAdmin: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 50 }),
+    getAuditLogById: jest.fn(),
+  };
+  const backupMonitorService = {
+    getCurrentStatus: jest.fn().mockResolvedValue({
+      status: 'ok',
+      source: 'backup-monitor-controller',
+      warnings: [],
+      lastBackup: null,
+    }),
+  };
+  const restoreTestService = { getLastResult: jest.fn(), runRestoreTest: jest.fn() };
+  const incidentsService = {
+    findAll: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 }),
+    getPublicStatus: jest.fn().mockResolvedValue({
+      overallStatus: 'operational',
+      activeIncidents: [],
+      recentIncidents: [],
+      components: [],
+      message: 'operando normalmente',
+    }),
+  };
+  const runbooksService = {
+    findAll: jest.fn().mockReturnValue([{ slug: 'p0-test', title: 'P0 Test' }]),
+    recommend: jest.fn(),
+    findBySlug: jest.fn(),
+  };
+
+  beforeAll(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [
+        SuperAdminController,
+        BackupMonitorController,
+        SuperAdminAuditController,
+        SuperAdminTenantAuditController,
+        IncidentsController,
+        PublicStatusController,
+        RunbooksController,
+      ],
+      providers: [
+        { provide: SuperAdminService, useValue: superAdminService },
+        { provide: TenantProvisioningService, useValue: provisioningService },
+        { provide: PasswordResetService, useValue: passwordResetService },
+        { provide: EmailService, useValue: emailService },
+        { provide: AuditService, useValue: auditService },
+        { provide: TenantDeletionService, useValue: tenantDeletionService },
+        { provide: BackupMonitorService, useValue: backupMonitorService },
+        { provide: BackupRestoreTestService, useValue: restoreTestService },
+        { provide: IncidentsService, useValue: incidentsService },
+        { provide: RunbooksService, useValue: runbooksService },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useClass(FakeJwtAuthGuard)
+      .compile();
+
+    app = module.createNestApplication();
+    await app.init();
+  }, 30000);
+
+  afterAll(async () => {
+    if (app) await app.close();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe('private Super Admin routes', () => {
+    const privateRoutes: Array<[string, string, jest.Mock]> = [
+      ['/super-admin/runbooks', 'get', runbooksService.findAll],
+      ['/super-admin/audit-logs', 'get', auditService.findAllForSuperAdmin],
+      ['/super-admin/tenants/tenant-1/audit-logs', 'get', auditService.findByTenantForSuperAdmin],
+      ['/super-admin/backups/status', 'get', superAdminService.getBackupStatus],
+      ['/super-admin/incidents', 'get', incidentsService.findAll],
+    ];
+
+    it.each(privateRoutes)('%s returns 401 without JWT', async (path, method) => {
+      await (request(app.getHttpServer()) as any)[method](path).expect(401);
+    });
+
+    it.each(privateRoutes)('%s returns 401 with invalid JWT', async (path, method) => {
+      await (request(app.getHttpServer()) as any)[method](path)
+        .set('Authorization', 'Bearer invalid')
+        .expect(401);
+    });
+
+    it.each(['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom'])(
+      'GET /super-admin/runbooks returns 403 for %s',
+      async (token) => {
+        await request(app.getHttpServer())
+          .get('/super-admin/runbooks')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+        expect(runbooksService.findAll).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom'])(
+      'GET /super-admin/tenants/:tenantId/audit-logs returns 403 for %s',
+      async (token) => {
+        await request(app.getHttpServer())
+          .get('/super-admin/tenants/tenant-1/audit-logs')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+        expect(auditService.findByTenantForSuperAdmin).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(privateRoutes)('%s allows SUPER_ADMIN and calls mocked service', async (path, method, serviceMethod) => {
+      await (request(app.getHttpServer()) as any)[method](path)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+      expect(serviceMethod).toHaveBeenCalled();
+    });
+  });
+
+  it('GET /public/status remains anonymous and sanitized', async () => {
+    const res = await request(app.getHttpServer()).get('/public/status').expect(200);
+    const raw = JSON.stringify(res.body);
+
+    expect(res.body.overallStatus).toBe('operational');
+    expect(raw).not.toMatch(/stack|password|secret|token|tenantId|createdByEmail/i);
+    expect(incidentsService.getPublicStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('GET /super-admin/backups/status currently resolves to SuperAdminController in this test module order', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/super-admin/backups/status')
+      .set('Authorization', 'Bearer fake-super-admin')
+      .expect(200);
+
+    expect(res.body.source).toBe('super-admin-controller');
+    expect(superAdminService.getBackupStatus).toHaveBeenCalledTimes(1);
+    expect(backupMonitorService.getCurrentStatus).not.toHaveBeenCalled();
+  });
+});
