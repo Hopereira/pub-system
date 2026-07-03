@@ -7,23 +7,57 @@ import { Input } from '@/components/ui/input';
 import { ArrowLeft, Search, Users, Phone, Mail, CreditCard, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
+import { getComandasAbertas } from '@/services/comandaService';
+import { Comanda } from '@/types/comanda';
 
-interface Cliente {
+interface ClienteComanda {
   id: string;
   nome: string;
   cpf?: string;
   telefone?: string;
   email?: string;
-  comanda?: {
-    numero: number;
-    valor: number;
-  };
+  comandaId: string;
+  comandaNumero?: string;
+  comandaValor?: number;
+  mesaNumero?: number | string;
+  mesaNome?: string;
 }
+
+const normalizarTexto = (valor?: string | number | null) =>
+  String(valor ?? '').toLowerCase().trim();
+
+const somenteNumeros = (valor?: string | number | null) =>
+  String(valor ?? '').replace(/\D/g, '');
+
+const getComandaNumero = (comanda: Comanda) =>
+  comanda.codigo || comanda.numero || comanda.id;
+
+const mapearClientesComComanda = (comandas: unknown): ClienteComanda[] => {
+  if (!Array.isArray(comandas)) {
+    return [];
+  }
+
+  return comandas
+    .filter((comanda): comanda is Comanda => Boolean(comanda?.cliente))
+    .map((comanda) => ({
+      id: `${comanda.cliente!.id}-${comanda.id}`,
+      nome: comanda.cliente!.nome,
+      cpf: comanda.cliente!.cpf,
+      telefone: comanda.cliente!.telefone || comanda.cliente!.celular,
+      email: comanda.cliente!.email,
+      comandaId: comanda.id,
+      comandaNumero: getComandaNumero(comanda),
+      comandaValor: comanda.total,
+      mesaNumero: comanda.mesa?.numero,
+      mesaNome: (comanda.mesa as { nome?: string } | undefined)?.nome,
+    }));
+};
 
 export default function CaixaClientesPage() {
   const [busca, setBusca] = useState('');
   const [loading, setLoading] = useState(false);
-  const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [erro, setErro] = useState<string | null>(null);
+  const [clientes, setClientes] = useState<ClienteComanda[]>([]);
 
   useEffect(() => {
     carregarClientes();
@@ -31,8 +65,14 @@ export default function CaixaClientesPage() {
 
   const carregarClientes = async () => {
     setLoading(true);
+    setErro(null);
     try {
+      const comandas = await getComandasAbertas();
+      setClientes(mapearClientesComComanda(comandas));
+    } catch (error) {
+      console.error('Erro ao carregar clientes com comandas ativas:', error);
       setClientes([]);
+      setErro('Não foi possível carregar clientes com comandas ativas.');
     } finally {
       setLoading(false);
     }
@@ -46,14 +86,31 @@ export default function CaixaClientesPage() {
   };
 
   const formatCPF = (cpf: string) => {
-    return cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+    const numeros = somenteNumeros(cpf);
+    if (numeros.length !== 11) {
+      return cpf;
+    }
+
+    return numeros.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
   };
 
-  const clientesFiltrados = clientes.filter(cliente =>
-    cliente.nome.toLowerCase().includes(busca.toLowerCase()) ||
-    cliente.cpf?.includes(busca) ||
-    cliente.telefone?.includes(busca)
-  );
+  const termoTexto = normalizarTexto(busca);
+  const termoNumerico = somenteNumeros(busca);
+
+  const clientesFiltrados = clientes.filter((cliente) => {
+    if (!termoTexto && !termoNumerico) {
+      return true;
+    }
+
+    return (
+      normalizarTexto(cliente.nome).includes(termoTexto) ||
+      normalizarTexto(cliente.mesaNumero).includes(termoTexto) ||
+      normalizarTexto(cliente.mesaNome).includes(termoTexto) ||
+      normalizarTexto(cliente.comandaNumero).includes(termoTexto) ||
+      (termoNumerico.length > 0 && somenteNumeros(cliente.cpf).includes(termoNumerico)) ||
+      (termoNumerico.length > 0 && somenteNumeros(cliente.telefone).includes(termoNumerico))
+    );
+  });
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
@@ -87,7 +144,7 @@ export default function CaixaClientesPage() {
           <div className="relative">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Buscar por nome, CPF ou telefone..."
+              placeholder="Buscar por nome, CPF, mesa ou comanda..."
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               className="pl-10"
@@ -101,6 +158,14 @@ export default function CaixaClientesPage() {
         <Card>
           <CardContent className="py-8 text-center">
             <p className="text-muted-foreground">Carregando clientes...</p>
+          </CardContent>
+        </Card>
+      ) : erro ? (
+        <Card>
+          <CardContent className="py-12 text-center">
+            <Users className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
+            <p className="text-lg font-semibold mb-2">Erro ao carregar clientes</p>
+            <p className="text-sm text-muted-foreground">{erro}</p>
           </CardContent>
         </Card>
       ) : clientesFiltrados.length === 0 ? (
@@ -125,16 +190,15 @@ export default function CaixaClientesPage() {
                     </div>
                     <div>
                       <CardTitle className="text-lg">{cliente.nome}</CardTitle>
-                      {cliente.comanda && (
-                        <CardDescription>
-                          Comanda #{cliente.comanda.numero}
-                        </CardDescription>
-                      )}
+                      <CardDescription>
+                        Comanda #{cliente.comandaNumero}
+                        {cliente.mesaNumero ? ` - Mesa ${cliente.mesaNumero}` : ''}
+                      </CardDescription>
                     </div>
                   </div>
-                  {cliente.comanda && (
+                  {typeof cliente.comandaValor === 'number' && (
                     <Badge variant="default" className="text-base font-semibold">
-                      {formatCurrency(cliente.comanda.valor)}
+                      {formatCurrency(cliente.comandaValor)}
                     </Badge>
                   )}
                 </div>
@@ -161,15 +225,13 @@ export default function CaixaClientesPage() {
                     <span className="font-medium">{cliente.email}</span>
                   </div>
                 )}
-                {cliente.comanda && (
-                  <div className="mt-4 pt-4 border-t">
-                    <Link href={`/caixa/terminal`}>
-                      <Button variant="outline" size="sm" className="w-full">
-                        Ver no Terminal
-                      </Button>
-                    </Link>
-                  </div>
-                )}
+                <div className="mt-4 pt-4 border-t">
+                  <Link href={`/caixa/terminal`}>
+                    <Button variant="outline" size="sm" className="w-full">
+                      Ver no Terminal
+                    </Button>
+                  </Link>
+                </div>
               </CardContent>
             </Card>
           ))}
@@ -179,7 +241,7 @@ export default function CaixaClientesPage() {
       {/* Informação */}
       <Card className="bg-purple-50 dark:bg-purple-950 border-purple-200 dark:border-purple-800">
         <CardHeader>
-          <CardTitle className="text-base">ℹ️ Informação</CardTitle>
+          <CardTitle className="text-base">Informação</CardTitle>
         </CardHeader>
         <CardContent className="text-sm">
           <p>
