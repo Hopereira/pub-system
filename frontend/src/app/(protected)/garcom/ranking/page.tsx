@@ -120,6 +120,9 @@ export default function RankingPage() {
 
   const garcomReferenciaId = isGarcom ? user?.id : selectedGarcomId ?? user?.id;
   const minhasPosicao = ranking.find(r => r.funcionarioId === garcomReferenciaId);
+  const breakdownPontuacao = estatisticas?.breakdownPontuacao ?? minhasPosicao?.breakdownPontuacao;
+  const pontosBackend = estatisticas?.pontos ?? minhasPosicao?.pontos;
+  const periodoLabel = periodo === 'hoje' ? 'Hoje' : periodo === 'semana' ? 'Semana' : 'Mês';
 
   if (loading || loadingFeatures) {
     return (
@@ -200,7 +203,7 @@ export default function RankingPage() {
       </div>
 
       {/* Pódio */}
-      {canViewRankingGeral && <PodiumCard ranking={ranking} />}
+      {canViewRankingGeral && <PodiumCard ranking={ranking} periodo={periodoLabel} />}
 
       {canViewRankingGeral && ranking.length > 0 && (
         <div className="flex justify-end">
@@ -241,7 +244,7 @@ export default function RankingPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="flex flex-col items-center p-4 bg-primary/5 rounded-lg">
                 <Trophy className="h-8 w-8 text-primary mb-2" />
-                <span className="text-2xl font-bold">{minhasPosicao?.pontos ?? estatisticas.evolucaoDiaria.reduce((total, dia) => total + dia.pontos, 0)}</span>
+                <span className="text-2xl font-bold">{pontosBackend ?? 'Indisponível'}</span>
                 <span className="text-sm text-muted-foreground">Pontos</span>
               </div>
 
@@ -279,6 +282,58 @@ export default function RankingPage() {
                     {ranking[minhasPosicao.posicao - 2].funcionarioNome}
                   </span>
                 </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {estatisticas && (isGarcom || minhasPosicao) && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Award className="h-5 w-5" />
+              Como calculamos a pontuação?
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-1 text-sm text-muted-foreground">
+              <p>Sua pontuação considera apenas entregas válidas feitas por você no período selecionado.</p>
+              <p>Retiradas feitas pelo próprio cliente não contam como entrega do garçom.</p>
+              <p>Pedidos cancelados não pontuam.</p>
+              <p>Medalhas são reconhecimento visual e não alteram os pontos.</p>
+            </div>
+
+            {breakdownPontuacao ? (
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="flex items-center justify-between rounded-md border p-3">
+                  <span className="text-sm text-muted-foreground">Entregas válidas</span>
+                  <span className="font-semibold">
+                    {breakdownPontuacao.entregasValidas} x 10 = {breakdownPontuacao.pontosEntregas}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border p-3">
+                  <span className="text-sm text-muted-foreground">Dentro do SLA</span>
+                  <span className="font-semibold">
+                    {breakdownPontuacao.entregasDentroSLA} x 5 = {breakdownPontuacao.pontosSLA}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border p-3">
+                  <span className="text-sm text-muted-foreground">Bônus de rapidez</span>
+                  <span className="font-semibold">{breakdownPontuacao.pontosRapidez ?? 0}</span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border p-3">
+                  <span className="text-sm text-muted-foreground">Penalidades</span>
+                  <span className="font-semibold">{breakdownPontuacao.penalidadeAtraso ?? 0}</span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border bg-primary/5 p-3 md:col-span-2">
+                  <span className="font-medium">Total</span>
+                  <span className="text-lg font-bold">{breakdownPontuacao.total} pontos</span>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-md border p-3 text-sm text-muted-foreground">
+                Pontuação indisponível
               </div>
             )}
           </CardContent>

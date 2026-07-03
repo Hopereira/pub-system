@@ -7,9 +7,10 @@ import { Badge } from '@/components/ui/badge';
 
 interface PodiumCardProps {
   ranking: RankingGarcom[];
+  periodo?: string;
 }
 
-export default function PodiumCard({ ranking }: PodiumCardProps) {
+export default function PodiumCard({ ranking, periodo = 'período' }: PodiumCardProps) {
   const top3 = ranking.slice(0, 3);
 
   if (top3.length === 0) {
@@ -21,19 +22,6 @@ export default function PodiumCard({ ranking }: PodiumCardProps) {
       </Card>
     );
   }
-
-  const getMedalColor = (posicao: number) => {
-    switch (posicao) {
-      case 1:
-        return 'text-yellow-500'; // Ouro
-      case 2:
-        return 'text-gray-400'; // Prata
-      case 3:
-        return 'text-orange-600'; // Bronze
-      default:
-        return 'text-gray-500';
-    }
-  };
 
   const getMedalEmoji = (posicao: number) => {
     switch (posicao) {
@@ -54,7 +42,7 @@ export default function PodiumCard({ ranking }: PodiumCardProps) {
       <CardContent className="p-6">
         <div className="flex items-center justify-center gap-2 mb-6">
           <Trophy className="h-6 w-6 text-yellow-500" />
-          <h2 className="text-2xl font-bold">Pódio do Dia</h2>
+          <h2 className="text-2xl font-bold">Pódio de {periodo}</h2>
         </div>
 
         <div className="grid grid-cols-3 gap-4 items-end">

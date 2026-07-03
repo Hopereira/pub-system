@@ -6,6 +6,7 @@ export interface RankingGarcom {
   funcionarioNome: string;
   avatar?: string;
   pontos: number;
+  breakdownPontuacao?: BreakdownPontuacao;
   totalEntregas: number;
   tempoMedioReacaoMinutos: number;
   tempoMedioEntregaFinalMinutos: number;
@@ -46,7 +47,23 @@ export interface EstatisticasGarcom {
   tempoMedioEntregaFinalMinutos: number;
   percentualSLA: number;
   entregasRapidas: number;
+  pontos?: number;
+  breakdownPontuacao?: BreakdownPontuacao;
   evolucaoDiaria: EvolucaoDiaria[];
+}
+
+export interface BreakdownPontuacao {
+  entregasValidas: number;
+  pontosEntregas: number;
+  entregasDentroSLA: number;
+  pontosSLA: number;
+  entregasRapidas?: number;
+  pontosRapidez?: number;
+  bonusVolume?: number;
+  bonusSLA?: number;
+  penalidadeAtraso?: number;
+  total: number;
+  explicacao: string[];
 }
 
 export interface EvolucaoDiaria {
