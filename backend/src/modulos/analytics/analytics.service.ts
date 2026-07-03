@@ -1,8 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Between, MoreThanOrEqual, LessThanOrEqual } from 'typeorm';
-import { Pedido } from '../pedido/entities/pedido.entity';
 import { ItemPedido } from '../pedido/entities/item-pedido.entity';
-import { Comanda } from '../comanda/entities/comanda.entity';
 import { PedidoStatus } from '../pedido/enums/pedido-status.enum';
 import { PedidoRepository } from '../pedido/pedido.repository';
 import { ItemPedidoRepository } from '../pedido/item-pedido.repository';
@@ -16,6 +14,25 @@ interface FiltroRelatorio {
   limite?: number;
 }
 
+export interface BreakdownPontuacaoGarcom {
+  entregasValidas: number;
+  pontosEntregas: number;
+  entregasDentroSLA: number;
+  pontosSLA: number;
+  entregasRapidas: number;
+  pontosRapidez: number;
+  bonusVolume: number;
+  bonusSLA: number;
+  penalidadeAtraso: number;
+  total: number;
+  explicacao: string[];
+}
+
+export interface PontuacaoGarcom {
+  pontos: number;
+  breakdownPontuacao: BreakdownPontuacaoGarcom;
+}
+
 @Injectable()
 export class AnalyticsService {
   private readonly logger = new Logger(AnalyticsService.name);
@@ -25,6 +42,86 @@ export class AnalyticsService {
     private itemPedidoRepository: ItemPedidoRepository,
     private comandaRepository: ComandaRepository,
   ) {}
+
+  private getDataInicioPeriodo(periodo?: 'hoje' | 'semana' | 'mes') {
+    const agora = new Date();
+    let dataInicio: Date;
+
+    switch (periodo) {
+      case 'semana':
+        dataInicio = new Date(agora);
+        dataInicio.setDate(agora.getDate() - 7);
+        break;
+      case 'mes':
+        dataInicio = new Date(agora);
+        dataInicio.setDate(agora.getDate() - 30);
+        break;
+      case 'hoje':
+      default:
+        dataInicio = new Date(agora);
+        dataInicio.setHours(0, 0, 0, 0);
+        break;
+    }
+
+    return { agora, dataInicio };
+  }
+
+  private isEntregaValidaGarcom(item: ItemPedido, garcomId?: string): boolean {
+    if (item.status !== PedidoStatus.ENTREGUE) return false;
+    if (!item.garcomEntregaId) return false;
+    if (garcomId && item.garcomEntregaId !== garcomId) return false;
+    if (item.deixadoNoAmbienteEm || item.deixadoPorGarcomId) return false;
+    return item.retiradoPorGarcomId === item.garcomEntregaId;
+  }
+
+  private calcularPontuacaoGarcom(itens: ItemPedido[]): PontuacaoGarcom {
+    const entregasValidas = itens.filter((item) =>
+      this.isEntregaValidaGarcom(item),
+    );
+    const entregasDentroSLA = entregasValidas.filter(
+      (item) =>
+        item.tempoReacaoMinutos !== null &&
+        item.tempoReacaoMinutos !== undefined &&
+        item.tempoReacaoMinutos < 2,
+    ).length;
+
+    const pontosEntregas = entregasValidas.length * 10;
+    const pontosSLA = entregasDentroSLA * 5;
+    const pontosRapidez = 0;
+    const bonusVolume = 0;
+    const bonusSLA = 0;
+    const penalidadeAtraso = 0;
+    const total =
+      pontosEntregas +
+      pontosSLA +
+      pontosRapidez +
+      bonusVolume +
+      bonusSLA -
+      penalidadeAtraso;
+
+    return {
+      pontos: total,
+      breakdownPontuacao: {
+        entregasValidas: entregasValidas.length,
+        pontosEntregas,
+        entregasDentroSLA,
+        pontosSLA,
+        entregasRapidas: 0,
+        pontosRapidez,
+        bonusVolume,
+        bonusSLA,
+        penalidadeAtraso,
+        total,
+        explicacao: [
+          'Entrega valida feita pelo garcom: +10 pontos.',
+          'Entrega dentro do SLA de reacao menor que 2 minutos: +5 pontos.',
+          'Retirada feita pelo proprio cliente nao pontua para garcom.',
+          'Pedido ou item cancelado nao pontua.',
+          'Medalhas sao reconhecimento visual e nao alteram os pontos.',
+        ],
+      },
+    };
+  }
 
   async getRelatorioGeral(filtro: FiltroRelatorio) {
     this.logger.log(
@@ -383,7 +480,7 @@ export class AnalyticsService {
     return garcons;
   }
 
-  async getPerformanceAmbientes(filtro: FiltroRelatorio) {
+  async getPerformanceAmbientes(_filtro: FiltroRelatorio) {
     this.logger.log(`🍳 Buscando performance de ambientes`);
 
     const itens = await this.itemPedidoRepository.find({
@@ -470,25 +567,7 @@ export class AnalyticsService {
       `🏆 Gerando ranking de garçons | Período: ${filtro.periodo || 'hoje'}`,
     );
 
-    // Calcular datas baseado no período
-    const agora = new Date();
-    let dataInicio: Date;
-
-    switch (filtro.periodo) {
-      case 'semana':
-        dataInicio = new Date(agora);
-        dataInicio.setDate(agora.getDate() - 7);
-        break;
-      case 'mes':
-        dataInicio = new Date(agora);
-        dataInicio.setDate(agora.getDate() - 30);
-        break;
-      case 'hoje':
-      default:
-        dataInicio = new Date(agora);
-        dataInicio.setHours(0, 0, 0, 0);
-        break;
-    }
+    const { agora, dataInicio } = this.getDataInicioPeriodo(filtro.periodo);
 
     // Buscar itens entregues no período
     const whereClause: any = {
@@ -513,10 +592,10 @@ export class AnalyticsService {
     const garconsMap = new Map();
 
     itensFiltrados.forEach((item) => {
-      if (item.garcomEntrega) {
-        const key = item.garcomEntrega.id;
+      if (item.garcomEntregaId && item.garcomEntrega) {
+        const key = item.garcomEntregaId;
         const existing = garconsMap.get(key) || {
-          funcionarioId: item.garcomEntrega.id,
+          funcionarioId: item.garcomEntregaId,
           funcionarioNome: item.garcomEntrega.nome,
           totalEntregas: 0,
           somaReacoes: 0,
@@ -525,28 +604,32 @@ export class AnalyticsService {
           totalEntregasFinais: 0,
           totalReacoesDentroSLA: 0, // < 2min
           totalEntregasRapidas: 0, // reação < 2min
+          itens: [],
         };
 
-        existing.totalEntregas++;
+        if (this.isEntregaValidaGarcom(item, key)) {
+          existing.totalEntregas++;
+          existing.itens.push(item);
 
-        if (
-          item.tempoReacaoMinutos !== null &&
-          item.tempoReacaoMinutos !== undefined
-        ) {
-          existing.totalReacoes++;
-          existing.somaReacoes += item.tempoReacaoMinutos;
-          if (item.tempoReacaoMinutos < 2) {
-            existing.totalReacoesDentroSLA++;
-            existing.totalEntregasRapidas++;
+          if (
+            item.tempoReacaoMinutos !== null &&
+            item.tempoReacaoMinutos !== undefined
+          ) {
+            existing.totalReacoes++;
+            existing.somaReacoes += item.tempoReacaoMinutos;
+            if (item.tempoReacaoMinutos < 2) {
+              existing.totalReacoesDentroSLA++;
+              existing.totalEntregasRapidas++;
+            }
           }
-        }
 
-        if (
-          item.tempoEntregaFinalMinutos !== null &&
-          item.tempoEntregaFinalMinutos !== undefined
-        ) {
-          existing.totalEntregasFinais++;
-          existing.somaEntregasFinais += item.tempoEntregaFinalMinutos;
+          if (
+            item.tempoEntregaFinalMinutos !== null &&
+            item.tempoEntregaFinalMinutos !== undefined
+          ) {
+            existing.totalEntregasFinais++;
+            existing.somaEntregasFinais += item.tempoEntregaFinalMinutos;
+          }
         }
 
         garconsMap.set(key, existing);
@@ -554,7 +637,7 @@ export class AnalyticsService {
     });
 
     // Calcular pontuação e ranking
-    const garcons = Array.from(garconsMap.values()).map((g) => {
+    const garcons = Array.from(garconsMap.values()).filter((g) => g.totalEntregas > 0).map((g) => {
       const tempoMedioReacao =
         g.totalReacoes > 0 ? g.somaReacoes / g.totalReacoes : 0;
       const percentualSLA =
@@ -562,28 +645,7 @@ export class AnalyticsService {
           ? (g.totalReacoesDentroSLA / g.totalReacoes) * 100
           : 0;
 
-      // Fórmula de pontuação
-      let pontos = g.totalEntregas * 10; // Base: 10 pontos por entrega
-
-      // Bônus de velocidade (entrega rápida < 2min)
-      pontos += g.totalEntregasRapidas * 5;
-
-      // Bônus de volume
-      if (g.totalEntregas >= 20) pontos += 50;
-      if (g.totalEntregas >= 50) pontos += 100;
-      if (g.totalEntregas >= 100) pontos += 200;
-
-      // Bônus de SLA
-      if (percentualSLA >= 95) pontos += 100;
-      else if (percentualSLA >= 90) pontos += 50;
-
-      // Penalidade por atraso (tempo médio > 5min)
-      if (tempoMedioReacao > 5) {
-        pontos -= Math.floor(tempoMedioReacao - 5) * 10;
-      }
-
-      // Garantir não negativo
-      pontos = Math.max(pontos, 0);
+      const pontuacao = this.calcularPontuacaoGarcom(g.itens);
 
       return {
         funcionarioId: g.funcionarioId,
@@ -596,7 +658,8 @@ export class AnalyticsService {
               10
             : 0,
         percentualSLA: Math.round(percentualSLA),
-        pontos: Math.round(pontos),
+        pontos: pontuacao.pontos,
+        breakdownPontuacao: pontuacao.breakdownPontuacao,
         entregasRapidas: g.totalEntregasRapidas,
       };
     });
@@ -632,25 +695,7 @@ export class AnalyticsService {
   ) {
     this.logger.log(`📊 Buscando estatísticas do garçom ${garcomId}`);
 
-    // Calcular datas
-    const agora = new Date();
-    let dataInicio: Date;
-
-    switch (filtro.periodo) {
-      case 'semana':
-        dataInicio = new Date(agora);
-        dataInicio.setDate(agora.getDate() - 7);
-        break;
-      case 'mes':
-        dataInicio = new Date(agora);
-        dataInicio.setDate(agora.getDate() - 30);
-        break;
-      case 'hoje':
-      default:
-        dataInicio = new Date(agora);
-        dataInicio.setHours(0, 0, 0, 0);
-        break;
-    }
+    const { agora, dataInicio } = this.getDataInicioPeriodo(filtro.periodo);
 
     // Buscar itens entregues pelo garçom
     const itens = await this.itemPedidoRepository.find({
@@ -663,10 +708,17 @@ export class AnalyticsService {
       order: { entregueEm: 'ASC' },
     });
 
+    const itensValidos = itens.filter((i) =>
+      this.isEntregaValidaGarcom(i, garcomId),
+    );
+    const pontuacao = this.calcularPontuacaoGarcom(itensValidos);
+
     // Calcular estatísticas
-    const totalEntregas = itens.length;
-    const itensComReacao = itens.filter((i) => i.tempoReacaoMinutos !== null);
-    const itensComEntregaFinal = itens.filter(
+    const totalEntregas = itensValidos.length;
+    const itensComReacao = itensValidos.filter(
+      (i) => i.tempoReacaoMinutos !== null,
+    );
+    const itensComEntregaFinal = itensValidos.filter(
       (i) => i.tempoEntregaFinalMinutos !== null,
     );
 
@@ -702,17 +754,16 @@ export class AnalyticsService {
       const diaFim = new Date(dia);
       diaFim.setHours(23, 59, 59, 999);
 
-      const itensDoDia = itens.filter((item) => {
+      const itensDoDia = itensValidos.filter((item) => {
         const dataItem = new Date(item.entregueEm);
         return dataItem >= dia && dataItem <= diaFim;
       });
+      const pontuacaoDia = this.calcularPontuacaoGarcom(itensDoDia);
 
       evolucaoDiaria.push({
         data: dia.toISOString().split('T')[0],
         totalEntregas: itensDoDia.length,
-        pontos:
-          itensDoDia.length * 10 +
-          itensDoDia.filter((i) => i.tempoReacaoMinutos < 2).length * 5,
+        pontos: pontuacaoDia.pontos,
       });
     }
 
@@ -724,6 +775,8 @@ export class AnalyticsService {
         Math.round(tempoMedioEntregaFinal * 10) / 10,
       percentualSLA: Math.round(percentualSLA),
       entregasRapidas,
+      pontos: pontuacao.pontos,
+      breakdownPontuacao: pontuacao.breakdownPontuacao,
       evolucaoDiaria,
     };
   }

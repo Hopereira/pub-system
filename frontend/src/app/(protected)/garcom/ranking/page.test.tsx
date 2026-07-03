@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import RankingPage from './page';
 import {
@@ -40,7 +40,9 @@ jest.mock('@/hooks/usePlanFeatures', () => {
 
 jest.mock('@/components/ranking/PodiumCard', () => ({
   __esModule: true,
-  default: () => <div data-testid="podium-card">Pódio do Dia</div>,
+  default: ({ periodo }: { periodo: string }) => (
+    <div data-testid="podium-card">Pódio de {periodo}</div>
+  ),
 }));
 
 jest.mock('@/components/ranking/RankingTable', () => ({
@@ -64,6 +66,19 @@ jest.mock('@/services/rankingService', () => ({
         funcionarioNome: 'Admin Teste',
         posicao: 1,
         pontos: 120,
+        breakdownPontuacao: {
+          entregasValidas: 8,
+          pontosEntregas: 80,
+          entregasDentroSLA: 8,
+          pontosSLA: 40,
+          entregasRapidas: 0,
+          pontosRapidez: 0,
+          bonusVolume: 0,
+          bonusSLA: 0,
+          penalidadeAtraso: 0,
+          total: 120,
+          explicacao: [],
+        },
         totalEntregas: 12,
         tempoMedioReacaoMinutos: 1.2,
         tempoMedioEntregaFinalMinutos: 2.4,
@@ -76,6 +91,19 @@ jest.mock('@/services/rankingService', () => ({
         funcionarioNome: 'Outro',
         posicao: 2,
         pontos: 90,
+        breakdownPontuacao: {
+          entregasValidas: 6,
+          pontosEntregas: 60,
+          entregasDentroSLA: 6,
+          pontosSLA: 30,
+          entregasRapidas: 0,
+          pontosRapidez: 0,
+          bonusVolume: 0,
+          bonusSLA: 0,
+          penalidadeAtraso: 0,
+          total: 90,
+          explicacao: [],
+        },
         totalEntregas: 9,
         tempoMedioReacaoMinutos: 1.8,
         tempoMedioEntregaFinalMinutos: 3.1,
@@ -92,8 +120,22 @@ jest.mock('@/services/rankingService', () => ({
     tempoMedioEntregaFinalMinutos: 2.4,
     percentualSLA: 98,
     entregasRapidas: 10,
+    pontos: 150,
+    breakdownPontuacao: {
+      entregasValidas: 10,
+      pontosEntregas: 100,
+      entregasDentroSLA: 10,
+      pontosSLA: 50,
+      entregasRapidas: 0,
+      pontosRapidez: 0,
+      bonusVolume: 0,
+      bonusSLA: 0,
+      penalidadeAtraso: 0,
+      total: 150,
+      explicacao: [],
+    },
     evolucaoDiaria: [
-      { data: '2026-07-02', totalEntregas: 12, pontos: 120 },
+      { data: '2026-07-02', totalEntregas: 12, pontos: 999 },
     ],
   }),
   getMedalhas: jest.fn().mockResolvedValue([
@@ -168,6 +210,9 @@ describe('RankingPage', () => {
     expect(screen.getByTestId('medalhas-badge')).toBeInTheDocument();
     expect(screen.getByTestId('progresso-medalha')).toBeInTheDocument();
     expect(screen.getByText('Ranking de Garçons')).toBeInTheDocument();
+    expect(screen.getByText('Como calculamos a pontuação?')).toBeInTheDocument();
+    expect(screen.getByText('10 x 10 = 100')).toBeInTheDocument();
+    expect(screen.getByText('10 x 5 = 50')).toBeInTheDocument();
   });
 
   it('GARCOM com analytics sem medalhas vê só estatísticas próprias e não chama ranking geral', async () => {
@@ -188,6 +233,9 @@ describe('RankingPage', () => {
     expect(screen.queryByText('Pódio do Dia')).not.toBeInTheDocument();
     expect(screen.queryByText('Ranking Completo')).not.toBeInTheDocument();
     expect(screen.getByText('Meu Desempenho')).toBeInTheDocument();
+    expect(screen.getByText('Como calculamos a pontuação?')).toBeInTheDocument();
+    expect(screen.getByText('150')).toBeInTheDocument();
+    expect(screen.queryByText('999')).not.toBeInTheDocument();
     expect(screen.getByText('Medalhas indisponíveis no plano atual')).toBeInTheDocument();
   });
 
@@ -201,7 +249,7 @@ describe('RankingPage', () => {
     });
 
     expect(getRanking).not.toHaveBeenCalled();
-    expect(screen.queryByText('Pódio do Dia')).not.toBeInTheDocument();
+    expect(screen.queryByText('Pódio de Hoje')).not.toBeInTheDocument();
     expect(screen.queryByText('Ranking Completo')).not.toBeInTheDocument();
     expect(screen.getByText('Meu Desempenho')).toBeInTheDocument();
   });
@@ -215,7 +263,25 @@ describe('RankingPage', () => {
       expect(getRanking).toHaveBeenCalledWith('hoje');
     });
 
-    expect(screen.getByText('Pódio do Dia')).toBeInTheDocument();
+    expect(screen.getByText('Pódio de Hoje')).toBeInTheDocument();
     expect(screen.getByText('Ranking Completo')).toBeInTheDocument();
+  });
+
+  it('trocar período atualiza ranking, estatísticas e rótulo do pódio', async () => {
+    mockUser = { id: 'gerente-1', cargo: 'GERENTE', nome: 'Gerente Teste' };
+
+    render(<RankingPage />);
+
+    await waitFor(() => {
+      expect(getRanking).toHaveBeenCalledWith('hoje');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Semana' }));
+
+    await waitFor(() => {
+      expect(getRanking).toHaveBeenCalledWith('semana');
+      expect(getEstatisticas).toHaveBeenCalledWith('func-1', 'semana');
+    });
+    expect(screen.getByText('Pódio de Semana')).toBeInTheDocument();
   });
 });
