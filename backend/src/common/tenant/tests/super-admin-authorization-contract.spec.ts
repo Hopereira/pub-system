@@ -14,6 +14,7 @@ import {
 } from '../../../modulos/audit/super-admin-tenant-audit.controller';
 import {
   SuperAdminSupportController,
+  SuperAdminNotificationsController,
 } from '../../../modulos/support/support.controller';
 import {
   SuperAdminClientErrorsController,
@@ -93,6 +94,7 @@ describe('Super Admin authorization contract', () => {
       SuperAdminAuditController,
       SuperAdminTenantAuditController,
       SuperAdminSupportController,
+      SuperAdminNotificationsController,
       SuperAdminClientErrorsController,
       SuperAdminTenantClientErrorsController,
       IncidentsController,
@@ -112,6 +114,7 @@ describe('Super Admin authorization contract', () => {
       SuperAdminTenantAuditController,
       OperationsController,
       SuperAdminClientErrorsController,
+      SuperAdminNotificationsController,
     ])('%p keeps SuperAdminGuard at controller level', (controller) => {
       expectClassUsesSuperAdminGuard(controller);
     });
@@ -270,6 +273,35 @@ describe('Super Admin authorization contract', () => {
       await expectForbiddenForTenantRoles((user) => controller.listByTenant(user, validUuid, {} as any), service);
       await controller.listByTenant(superAdmin, validUuid, {} as any);
       expect(service.listByTenant).toHaveBeenCalled();
+    });
+  });
+
+  describe('SuperAdminNotificationsController', () => {
+    it.each([
+      ['list', (c: SuperAdminNotificationsController, u: any) => c.list(u), 'listAll'],
+      ['countUnread', (c: SuperAdminNotificationsController, u: any) => c.countUnread(u), 'countUnread'],
+      ['markRead', (c: SuperAdminNotificationsController, u: any) => c.markRead(u, validUuid), 'markRead'],
+      ['markAllRead', (c: SuperAdminNotificationsController, u: any) => c.markAllRead(u), 'markAllRead'],
+    ])('%s blocks tenant roles and allows SUPER_ADMIN', async (_name, call, expected) => {
+      const service = mockBag({ count: 0 });
+      const controller = new SuperAdminNotificationsController(service as any);
+      await expectForbiddenForTenantRoles((user) => call(controller, user), service);
+      await call(controller, superAdmin);
+      expect(service[expected]).toHaveBeenCalled();
+    });
+
+    it('list keeps current default pagination arguments for SUPER_ADMIN', async () => {
+      const service = mockBag();
+      const controller = new SuperAdminNotificationsController(service as any);
+      await controller.list(superAdmin);
+      expect(service.listAll).toHaveBeenCalledWith(1, 50);
+    });
+
+    it('markRead keeps current id argument for SUPER_ADMIN', async () => {
+      const service = mockBag();
+      const controller = new SuperAdminNotificationsController(service as any);
+      await controller.markRead(superAdmin, validUuid);
+      expect(service.markRead).toHaveBeenCalledWith(validUuid);
     });
   });
 
