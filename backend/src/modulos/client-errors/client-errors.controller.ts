@@ -17,6 +17,7 @@ import { ListClientErrorsQueryDto } from './dto/list-client-errors-query.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { SkipThrottle } from '@nestjs/throttler';
 
 // ─── Tenant route ─────────────────────────────────────────────────────────────
@@ -39,7 +40,7 @@ export class ClientErrorsController {
 }
 
 // ─── Super Admin routes ───────────────────────────────────────────────────────
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 @SkipThrottle()
 @Controller('super-admin/client-errors')

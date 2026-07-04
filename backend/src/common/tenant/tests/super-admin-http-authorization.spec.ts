@@ -22,6 +22,8 @@ import { RunbooksController } from '../../../modulos/runbooks/runbooks.controlle
 import { RunbooksService } from '../../../modulos/runbooks/runbooks.service';
 import { OperationsController } from '../../../modulos/operations/operations.controller';
 import { OperationsService } from '../../../modulos/operations/operations.service';
+import { SuperAdminClientErrorsController } from '../../../modulos/client-errors/client-errors.controller';
+import { ClientErrorsService } from '../../../modulos/client-errors/client-errors.service';
 
 class FakeJwtAuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
@@ -105,6 +107,14 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     getSmokeStatus: jest.fn().mockResolvedValue({ status: 'ok', checks: [], checkedAt: '2026-05-30T12:00:00Z' }),
     getOverview: jest.fn().mockResolvedValue({ deploy: {}, infra: {}, smoke: {}, checkedAt: '2026-05-30T12:00:00Z' }),
   };
+  const clientErrorsService = {
+    listAll: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, limit: 20 }),
+    getOne: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111' }),
+    linkToTicket: jest.fn().mockResolvedValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      supportTicketId: 'ticket-1',
+    }),
+  };
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -117,6 +127,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         PublicStatusController,
         RunbooksController,
         OperationsController,
+        SuperAdminClientErrorsController,
       ],
       providers: [
         { provide: SuperAdminService, useValue: superAdminService },
@@ -130,6 +141,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: IncidentsService, useValue: incidentsService },
         { provide: RunbooksService, useValue: runbooksService },
         { provide: OperationsService, useValue: operationsService },
+        { provide: ClientErrorsService, useValue: clientErrorsService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -159,6 +171,9 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       ['/super-admin/operations/infra-status', 'get', operationsService.getInfraStatus],
       ['/super-admin/operations/smoke-status', 'get', operationsService.getSmokeStatus],
       ['/super-admin/operations/overview', 'get', operationsService.getOverview],
+      ['/super-admin/client-errors', 'get', clientErrorsService.listAll],
+      ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111', 'get', clientErrorsService.getOne],
+      ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111/link-ticket', 'post', clientErrorsService.linkToTicket],
     ];
 
     it.each(privateRoutes)('%s returns 401 without JWT', async (path, method) => {
@@ -209,9 +224,38 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       }
     });
 
+    it.each([
+      ['/super-admin/client-errors', 'get', clientErrorsService.listAll],
+      ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111', 'get', clientErrorsService.getOne],
+      ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111/link-ticket', 'post', clientErrorsService.linkToTicket],
+    ])('%s returns 403 for tenant roles before client error service calls', async (path, method, serviceMethod) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        await (request(app.getHttpServer()) as any)[method](path)
+          .set('Authorization', `Bearer ${token}`)
+          .send(method === 'post' ? { ticketId: 'ticket-1' } : undefined)
+          .expect(403);
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it('POST /super-admin/client-errors/:id/link-ticket keeps the current service payload for SUPER_ADMIN', async () => {
+      const errorId = '11111111-1111-4111-8111-111111111111';
+
+      await request(app.getHttpServer())
+        .post(`/super-admin/client-errors/${errorId}/link-ticket`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ ticketId: 'ticket-1' })
+        .expect(200);
+
+      expect(clientErrorsService.linkToTicket).toHaveBeenCalledTimes(1);
+      expect(clientErrorsService.linkToTicket).toHaveBeenCalledWith(errorId, 'ticket-1', null);
+    });
+
     it.each(privateRoutes)('%s allows SUPER_ADMIN and calls mocked service', async (path, method, serviceMethod) => {
       await (request(app.getHttpServer()) as any)[method](path)
         .set('Authorization', 'Bearer fake-super-admin')
+        .send(method === 'post' ? { ticketId: 'ticket-1' } : undefined)
         .expect(200);
       expect(serviceMethod).toHaveBeenCalled();
     });
