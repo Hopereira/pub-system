@@ -3,9 +3,10 @@ import { OperationsService } from './operations.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 
 @Controller()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 export class OperationsController {
   constructor(private readonly operationsService: OperationsService) {}
