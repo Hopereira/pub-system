@@ -1,7 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { ForbiddenException } from '@nestjs/common';
 import { OperationsController } from '../operations.controller';
 import { OperationsService } from '../operations.service';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../../common/guards/super-admin.guard';
 
 const mockDeployStatus = {
   status: 'ok',
@@ -47,9 +50,21 @@ const mockOperationsService = {
 
 const superAdminUser = { cargo: 'SUPER_ADMIN', sub: 'u1', email: 'sa@test.com' };
 const regularUser = { cargo: 'ADMIN', sub: 'u2', email: 'a@test.com' };
+const forbiddenUsers = [
+  { cargo: 'ADMIN', sub: 'u-admin', email: 'admin@test.com' },
+  { cargo: 'GERENTE', sub: 'u-gerente', email: 'gerente@test.com' },
+  { cargo: 'CAIXA', sub: 'u-caixa', email: 'caixa@test.com' },
+  { cargo: 'GARCOM', sub: 'u-garcom', email: 'garcom@test.com' },
+];
 
 describe('OperationsController', () => {
   let controller: OperationsController;
+
+  it('mantém defesa dupla com JwtAuthGuard e SuperAdminGuard no controller', () => {
+    const guards = Reflect.getMetadata(GUARDS_METADATA, OperationsController) ?? [];
+    expect(guards).toContain(JwtAuthGuard);
+    expect(guards).toContain(SuperAdminGuard);
+  });
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -77,6 +92,19 @@ describe('OperationsController', () => {
 
     it('overview: bloqueia usuário não-SUPER_ADMIN', async () => {
       await expect(controller.getOverview(regularUser)).rejects.toThrow(ForbiddenException);
+    });
+
+    it.each([
+      ['deploy-status', (user: any) => controller.getDeployStatus(user), mockOperationsService.getDeployStatus],
+      ['infra-status', (user: any) => controller.getInfraStatus(user), mockOperationsService.getInfraStatus],
+      ['smoke-status', (user: any) => controller.getSmokeStatus(user), mockOperationsService.getSmokeStatus],
+      ['overview', (user: any) => controller.getOverview(user), mockOperationsService.getOverview],
+    ])('%s: bloqueia roles tenant antes de chamar service', async (_name, call, serviceMethod) => {
+      for (const user of forbiddenUsers) {
+        jest.clearAllMocks();
+        await expect(call(user)).rejects.toThrow(ForbiddenException);
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
     });
   });
 

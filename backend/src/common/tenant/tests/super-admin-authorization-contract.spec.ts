@@ -110,6 +110,7 @@ describe('Super Admin authorization contract', () => {
       RunbooksController,
       SuperAdminAuditController,
       SuperAdminTenantAuditController,
+      OperationsController,
     ])('%p keeps SuperAdminGuard at controller level', (controller) => {
       expectClassUsesSuperAdminGuard(controller);
     });

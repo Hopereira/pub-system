@@ -20,6 +20,8 @@ import { IncidentsService } from '../../../modulos/incidents/incidents.service';
 import { PublicStatusController } from '../../../modulos/incidents/public-status.controller';
 import { RunbooksController } from '../../../modulos/runbooks/runbooks.controller';
 import { RunbooksService } from '../../../modulos/runbooks/runbooks.service';
+import { OperationsController } from '../../../modulos/operations/operations.controller';
+import { OperationsService } from '../../../modulos/operations/operations.service';
 
 class FakeJwtAuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
@@ -97,6 +99,12 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     recommend: jest.fn(),
     findBySlug: jest.fn(),
   };
+  const operationsService = {
+    getDeployStatus: jest.fn().mockResolvedValue({ status: 'ok', checkedAt: '2026-05-30T12:00:00Z' }),
+    getInfraStatus: jest.fn().mockResolvedValue({ status: 'ok', checkedAt: '2026-05-30T12:00:00Z' }),
+    getSmokeStatus: jest.fn().mockResolvedValue({ status: 'ok', checks: [], checkedAt: '2026-05-30T12:00:00Z' }),
+    getOverview: jest.fn().mockResolvedValue({ deploy: {}, infra: {}, smoke: {}, checkedAt: '2026-05-30T12:00:00Z' }),
+  };
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -108,6 +116,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         IncidentsController,
         PublicStatusController,
         RunbooksController,
+        OperationsController,
       ],
       providers: [
         { provide: SuperAdminService, useValue: superAdminService },
@@ -120,6 +129,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: BackupRestoreTestService, useValue: restoreTestService },
         { provide: IncidentsService, useValue: incidentsService },
         { provide: RunbooksService, useValue: runbooksService },
+        { provide: OperationsService, useValue: operationsService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -145,6 +155,10 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       ['/super-admin/tenants/tenant-1/audit-logs', 'get', auditService.findByTenantForSuperAdmin],
       ['/super-admin/backups/status', 'get', superAdminService.getBackupStatus],
       ['/super-admin/incidents', 'get', incidentsService.findAll],
+      ['/super-admin/operations/deploy-status', 'get', operationsService.getDeployStatus],
+      ['/super-admin/operations/infra-status', 'get', operationsService.getInfraStatus],
+      ['/super-admin/operations/smoke-status', 'get', operationsService.getSmokeStatus],
+      ['/super-admin/operations/overview', 'get', operationsService.getOverview],
     ];
 
     it.each(privateRoutes)('%s returns 401 without JWT', async (path, method) => {
@@ -178,6 +192,22 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         expect(auditService.findByTenantForSuperAdmin).not.toHaveBeenCalled();
       },
     );
+
+    it.each([
+      ['/super-admin/operations/deploy-status', operationsService.getDeployStatus],
+      ['/super-admin/operations/infra-status', operationsService.getInfraStatus],
+      ['/super-admin/operations/smoke-status', operationsService.getSmokeStatus],
+      ['/super-admin/operations/overview', operationsService.getOverview],
+    ])('%s returns 403 for tenant roles before service calls', async (path, serviceMethod) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        await request(app.getHttpServer())
+          .get(path)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
 
     it.each(privateRoutes)('%s allows SUPER_ADMIN and calls mocked service', async (path, method, serviceMethod) => {
       await (request(app.getHttpServer()) as any)[method](path)
