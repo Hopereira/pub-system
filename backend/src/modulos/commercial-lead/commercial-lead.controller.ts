@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { SkipRateLimit } from '../../common/tenant/guards/tenant-rate-limit.guard';
 import { SkipThrottle } from '@nestjs/throttler';
@@ -28,7 +29,7 @@ import { ListLeadsQueryDto } from './dto/list-leads-query.dto';
 @ApiTags('Commercial Leads')
 @ApiBearerAuth()
 @Controller('super-admin/leads')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 @SkipRateLimit()
 @SkipThrottle()

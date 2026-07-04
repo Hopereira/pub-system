@@ -29,6 +29,8 @@ import {
 import { ClientErrorsService } from '../../../modulos/client-errors/client-errors.service';
 import { SuperAdminNotificationsController } from '../../../modulos/support/support.controller';
 import { SuperAdminNotificationService } from '../../../modulos/support/super-admin-notification.service';
+import { CommercialLeadController } from '../../../modulos/commercial-lead/commercial-lead.controller';
+import { CommercialLeadService } from '../../../modulos/commercial-lead/commercial-lead.service';
 
 class FakeJwtAuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
@@ -127,6 +129,16 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     markRead: jest.fn().mockResolvedValue(undefined),
     markAllRead: jest.fn().mockResolvedValue(undefined),
   };
+  const commercialLeadService = {
+    findAll: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, limit: 20 }),
+    getMetrics: jest.fn().mockResolvedValue({ total: 0, byStatus: {}, byPlanInterest: {} }),
+    findOne: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111' }),
+    updateStatus: jest.fn().mockResolvedValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      status: 'CONTACTED',
+      notes: 'Ligar amanhã',
+    }),
+  };
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -142,6 +154,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         SuperAdminClientErrorsController,
         SuperAdminTenantClientErrorsController,
         SuperAdminNotificationsController,
+        CommercialLeadController,
       ],
       providers: [
         { provide: SuperAdminService, useValue: superAdminService },
@@ -157,6 +170,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: OperationsService, useValue: operationsService },
         { provide: ClientErrorsService, useValue: clientErrorsService },
         { provide: SuperAdminNotificationService, useValue: notificationService },
+        { provide: CommercialLeadService, useValue: commercialLeadService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -194,6 +208,10 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       ['/super-admin/notifications/unread-count', 'get', notificationService.countUnread],
       ['/super-admin/notifications/11111111-1111-4111-8111-111111111111/read', 'post', notificationService.markRead],
       ['/super-admin/notifications/read-all', 'post', notificationService.markAllRead],
+      ['/super-admin/leads', 'get', commercialLeadService.findAll],
+      ['/super-admin/leads/metrics', 'get', commercialLeadService.getMetrics],
+      ['/super-admin/leads/11111111-1111-4111-8111-111111111111', 'get', commercialLeadService.findOne],
+      ['/super-admin/leads/11111111-1111-4111-8111-111111111111/status', 'patch', commercialLeadService.updateStatus],
     ];
 
     it.each(privateRoutes)('%s returns 401 without JWT', async (path, method) => {
@@ -333,10 +351,68 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       expect(notificationService.markAllRead).toHaveBeenCalledWith();
     });
 
+    it.each([
+      ['/super-admin/leads', 'get', commercialLeadService.findAll],
+      ['/super-admin/leads/metrics', 'get', commercialLeadService.getMetrics],
+      ['/super-admin/leads/11111111-1111-4111-8111-111111111111', 'get', commercialLeadService.findOne],
+      ['/super-admin/leads/11111111-1111-4111-8111-111111111111/status', 'patch', commercialLeadService.updateStatus],
+    ])('%s returns 403 for tenant roles before commercial lead service calls', async (path, method, serviceMethod) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        await (request(app.getHttpServer()) as any)[method](path)
+          .set('Authorization', `Bearer ${token}`)
+          .send(method === 'patch' ? { status: 'CONTACTED', notes: 'Ligar amanhã' } : undefined)
+          .expect(403);
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it('GET /super-admin/leads keeps query payload for SUPER_ADMIN', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/leads')
+        .query({ status: 'NEW', page: '2' })
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(commercialLeadService.findAll).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'NEW', page: '2' }),
+      );
+    });
+
+    it('GET /super-admin/leads/:id keeps id argument for SUPER_ADMIN', async () => {
+      const id = '11111111-1111-4111-8111-111111111111';
+
+      await request(app.getHttpServer())
+        .get(`/super-admin/leads/${id}`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(commercialLeadService.findOne).toHaveBeenCalledWith(id);
+    });
+
+    it('PATCH /super-admin/leads/:id/status keeps id and body payload for SUPER_ADMIN', async () => {
+      const id = '11111111-1111-4111-8111-111111111111';
+      const body = { status: 'CONTACTED', notes: 'Ligar amanhã' };
+
+      await request(app.getHttpServer())
+        .patch(`/super-admin/leads/${id}/status`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(200);
+
+      expect(commercialLeadService.updateStatus).toHaveBeenCalledWith(id, body);
+    });
+
     it.each(privateRoutes)('%s allows SUPER_ADMIN and calls mocked service', async (path, method, serviceMethod) => {
       await (request(app.getHttpServer()) as any)[method](path)
         .set('Authorization', 'Bearer fake-super-admin')
-        .send(method === 'post' ? { ticketId: 'ticket-1' } : undefined)
+        .send(
+          method === 'post'
+            ? { ticketId: 'ticket-1' }
+            : method === 'patch'
+              ? { status: 'CONTACTED', notes: 'Ligar amanhã' }
+              : undefined,
+        )
         .expect(200);
       expect(serviceMethod).toHaveBeenCalled();
     });

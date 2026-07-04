@@ -25,6 +25,7 @@ import { BackupMonitorController } from '../../../modulos/backup-monitor/backup-
 import { OperationsController } from '../../../modulos/operations/operations.controller';
 import { RunbooksController } from '../../../modulos/runbooks/runbooks.controller';
 import { SentryTestController } from '../../../modulos/sentry-test/sentry-test.controller';
+import { CommercialLeadController } from '../../../modulos/commercial-lead/commercial-lead.controller';
 
 const forbiddenRoles = ['ADMIN', 'GERENTE', 'CAIXA', 'GARCOM'];
 const superAdmin = { cargo: 'SUPER_ADMIN', id: 'sa-1', sub: 'sa-1', email: 'sa@example.com' };
@@ -102,6 +103,7 @@ describe('Super Admin authorization contract', () => {
       OperationsController,
       RunbooksController,
       SentryTestController,
+      CommercialLeadController,
     ])('%p keeps JwtAuthGuard at controller level', (controller) => {
       expectClassUsesJwtGuard(controller);
     });
@@ -116,6 +118,7 @@ describe('Super Admin authorization contract', () => {
       SuperAdminClientErrorsController,
       SuperAdminNotificationsController,
       SuperAdminTenantClientErrorsController,
+      CommercialLeadController,
     ])('%p keeps SuperAdminGuard at controller level', (controller) => {
       expectClassUsesSuperAdminGuard(controller);
     });
@@ -311,6 +314,39 @@ describe('Super Admin authorization contract', () => {
       const controller = new SuperAdminNotificationsController(service as any);
       await controller.markRead(superAdmin, validUuid);
       expect(service.markRead).toHaveBeenCalledWith(validUuid);
+    });
+  });
+
+  describe('CommercialLeadController', () => {
+    let leadService: MockBag;
+    let controller: CommercialLeadController;
+
+    beforeEach(() => {
+      leadService = mockBag({ id: validUuid });
+      controller = new CommercialLeadController(leadService as any);
+    });
+
+    it.each([
+      ['findAll', (u: any) => controller.findAll(u, {} as any), 'findAll'],
+      ['getMetrics', (u: any) => controller.getMetrics(u), 'getMetrics'],
+      ['findOne', (u: any) => controller.findOne(u, validUuid), 'findOne'],
+      ['updateStatus', (u: any) => controller.updateStatus(u, validUuid, {} as any), 'updateStatus'],
+    ])('%s blocks tenant roles and allows SUPER_ADMIN', async (_name, call, expected) => {
+      await expectForbiddenForTenantRoles(call, leadService);
+      await call(superAdmin);
+      expect(leadService[expected]).toHaveBeenCalled();
+    });
+
+    it('findAll keeps current query payload for SUPER_ADMIN', async () => {
+      const query = { status: 'new', page: 2 } as any;
+      await controller.findAll(superAdmin, query);
+      expect(leadService.findAll).toHaveBeenCalledWith(query);
+    });
+
+    it('updateStatus keeps current id and body payload for SUPER_ADMIN', async () => {
+      const dto = { status: 'contacted', notes: 'Ligar amanhã' } as any;
+      await controller.updateStatus(superAdmin, validUuid, dto);
+      expect(leadService.updateStatus).toHaveBeenCalledWith(validUuid, dto);
     });
   });
 
