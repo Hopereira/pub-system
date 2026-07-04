@@ -111,6 +111,7 @@ describe('Super Admin authorization contract', () => {
       SuperAdminAuditController,
       SuperAdminTenantAuditController,
       OperationsController,
+      SuperAdminClientErrorsController,
     ])('%p keeps SuperAdminGuard at controller level', (controller) => {
       expectClassUsesSuperAdminGuard(controller);
     });
@@ -254,6 +255,13 @@ describe('Super Admin authorization contract', () => {
       await expectForbiddenForTenantRoles((user) => call(controller, user), service);
       await call(controller, superAdmin);
       expect(service[expected]).toHaveBeenCalled();
+    });
+
+    it('linkTicket keeps the current service payload for SUPER_ADMIN', async () => {
+      const service = mockBag();
+      const controller = new SuperAdminClientErrorsController(service as any);
+      await controller.linkTicket(superAdmin, validUuid, 'ticket-1');
+      expect(service.linkToTicket).toHaveBeenCalledWith(validUuid, 'ticket-1', null);
     });
 
     it('listByTenant blocks tenant roles and allows SUPER_ADMIN', async () => {
