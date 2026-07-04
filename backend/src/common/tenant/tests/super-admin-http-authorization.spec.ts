@@ -24,6 +24,8 @@ import { OperationsController } from '../../../modulos/operations/operations.con
 import { OperationsService } from '../../../modulos/operations/operations.service';
 import { SuperAdminClientErrorsController } from '../../../modulos/client-errors/client-errors.controller';
 import { ClientErrorsService } from '../../../modulos/client-errors/client-errors.service';
+import { SuperAdminNotificationsController } from '../../../modulos/support/support.controller';
+import { SuperAdminNotificationService } from '../../../modulos/support/super-admin-notification.service';
 
 class FakeJwtAuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
@@ -115,6 +117,12 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       supportTicketId: 'ticket-1',
     }),
   };
+  const notificationService = {
+    listAll: jest.fn().mockResolvedValue({ data: [], total: 0, unread: 0 }),
+    countUnread: jest.fn().mockResolvedValue(0),
+    markRead: jest.fn().mockResolvedValue(undefined),
+    markAllRead: jest.fn().mockResolvedValue(undefined),
+  };
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -128,6 +136,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         RunbooksController,
         OperationsController,
         SuperAdminClientErrorsController,
+        SuperAdminNotificationsController,
       ],
       providers: [
         { provide: SuperAdminService, useValue: superAdminService },
@@ -142,6 +151,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: RunbooksService, useValue: runbooksService },
         { provide: OperationsService, useValue: operationsService },
         { provide: ClientErrorsService, useValue: clientErrorsService },
+        { provide: SuperAdminNotificationService, useValue: notificationService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -174,6 +184,10 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       ['/super-admin/client-errors', 'get', clientErrorsService.listAll],
       ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111', 'get', clientErrorsService.getOne],
       ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111/link-ticket', 'post', clientErrorsService.linkToTicket],
+      ['/super-admin/notifications', 'get', notificationService.listAll],
+      ['/super-admin/notifications/unread-count', 'get', notificationService.countUnread],
+      ['/super-admin/notifications/11111111-1111-4111-8111-111111111111/read', 'post', notificationService.markRead],
+      ['/super-admin/notifications/read-all', 'post', notificationService.markAllRead],
     ];
 
     it.each(privateRoutes)('%s returns 401 without JWT', async (path, method) => {
@@ -250,6 +264,50 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
 
       expect(clientErrorsService.linkToTicket).toHaveBeenCalledTimes(1);
       expect(clientErrorsService.linkToTicket).toHaveBeenCalledWith(errorId, 'ticket-1', null);
+    });
+
+    it.each([
+      ['/super-admin/notifications', 'get', notificationService.listAll],
+      ['/super-admin/notifications/unread-count', 'get', notificationService.countUnread],
+      ['/super-admin/notifications/11111111-1111-4111-8111-111111111111/read', 'post', notificationService.markRead],
+      ['/super-admin/notifications/read-all', 'post', notificationService.markAllRead],
+    ])('%s returns 403 for tenant roles before notification service calls', async (path, method, serviceMethod) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        await (request(app.getHttpServer()) as any)[method](path)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it('GET /super-admin/notifications keeps current default pagination arguments for SUPER_ADMIN', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/notifications')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(notificationService.listAll).toHaveBeenCalledWith(1, 50);
+    });
+
+    it('POST /super-admin/notifications/:id/read keeps current id argument for SUPER_ADMIN', async () => {
+      const id = '11111111-1111-4111-8111-111111111111';
+
+      await request(app.getHttpServer())
+        .post(`/super-admin/notifications/${id}/read`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(notificationService.markRead).toHaveBeenCalledWith(id);
+    });
+
+    it('POST /super-admin/notifications/read-all calls markAllRead without arguments for SUPER_ADMIN', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/notifications/read-all')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(notificationService.markAllRead).toHaveBeenCalledWith();
     });
 
     it.each(privateRoutes)('%s allows SUPER_ADMIN and calls mocked service', async (path, method, serviceMethod) => {

@@ -31,6 +31,7 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { SkipThrottle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 
 // ─── Tenant routes ────────────────────────────────────────────────────────────
 @UseGuards(JwtAuthGuard)
@@ -388,7 +389,7 @@ export class SuperAdminSupportController {
 }
 
 // ─── Super Admin Notifications ────────────────────────────────────────────────
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 @SkipThrottle()
 @Controller('super-admin/notifications')
