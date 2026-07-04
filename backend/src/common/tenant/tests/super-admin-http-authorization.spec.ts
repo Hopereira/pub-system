@@ -22,7 +22,10 @@ import { RunbooksController } from '../../../modulos/runbooks/runbooks.controlle
 import { RunbooksService } from '../../../modulos/runbooks/runbooks.service';
 import { OperationsController } from '../../../modulos/operations/operations.controller';
 import { OperationsService } from '../../../modulos/operations/operations.service';
-import { SuperAdminClientErrorsController } from '../../../modulos/client-errors/client-errors.controller';
+import {
+  SuperAdminClientErrorsController,
+  SuperAdminTenantClientErrorsController,
+} from '../../../modulos/client-errors/client-errors.controller';
 import { ClientErrorsService } from '../../../modulos/client-errors/client-errors.service';
 import { SuperAdminNotificationsController } from '../../../modulos/support/support.controller';
 import { SuperAdminNotificationService } from '../../../modulos/support/super-admin-notification.service';
@@ -112,6 +115,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
   const clientErrorsService = {
     listAll: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, limit: 20 }),
     getOne: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111' }),
+    listByTenant: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, limit: 20 }),
     linkToTicket: jest.fn().mockResolvedValue({
       id: '11111111-1111-4111-8111-111111111111',
       supportTicketId: 'ticket-1',
@@ -136,6 +140,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         RunbooksController,
         OperationsController,
         SuperAdminClientErrorsController,
+        SuperAdminTenantClientErrorsController,
         SuperAdminNotificationsController,
       ],
       providers: [
@@ -184,6 +189,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       ['/super-admin/client-errors', 'get', clientErrorsService.listAll],
       ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111', 'get', clientErrorsService.getOne],
       ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111/link-ticket', 'post', clientErrorsService.linkToTicket],
+      ['/super-admin/tenants/11111111-1111-4111-8111-111111111111/client-errors', 'get', clientErrorsService.listByTenant],
       ['/super-admin/notifications', 'get', notificationService.listAll],
       ['/super-admin/notifications/unread-count', 'get', notificationService.countUnread],
       ['/super-admin/notifications/11111111-1111-4111-8111-111111111111/read', 'post', notificationService.markRead],
@@ -242,6 +248,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       ['/super-admin/client-errors', 'get', clientErrorsService.listAll],
       ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111', 'get', clientErrorsService.getOne],
       ['/super-admin/client-errors/11111111-1111-4111-8111-111111111111/link-ticket', 'post', clientErrorsService.linkToTicket],
+      ['/super-admin/tenants/11111111-1111-4111-8111-111111111111/client-errors', 'get', clientErrorsService.listByTenant],
     ])('%s returns 403 for tenant roles before client error service calls', async (path, method, serviceMethod) => {
       for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
         jest.clearAllMocks();
@@ -264,6 +271,22 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
 
       expect(clientErrorsService.linkToTicket).toHaveBeenCalledTimes(1);
       expect(clientErrorsService.linkToTicket).toHaveBeenCalledWith(errorId, 'ticket-1', null);
+    });
+
+    it('GET /super-admin/tenants/:tenantId/client-errors keeps tenant id and query payload for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+
+      await request(app.getHttpServer())
+        .get(`/super-admin/tenants/${tenantId}/client-errors`)
+        .query({ severity: 'critical', page: '2' })
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(clientErrorsService.listByTenant).toHaveBeenCalledTimes(1);
+      expect(clientErrorsService.listByTenant).toHaveBeenCalledWith(
+        tenantId,
+        expect.objectContaining({ severity: 'critical', page: '2' }),
+      );
     });
 
     it.each([

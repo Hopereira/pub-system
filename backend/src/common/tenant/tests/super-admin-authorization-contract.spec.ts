@@ -115,6 +115,7 @@ describe('Super Admin authorization contract', () => {
       OperationsController,
       SuperAdminClientErrorsController,
       SuperAdminNotificationsController,
+      SuperAdminTenantClientErrorsController,
     ])('%p keeps SuperAdminGuard at controller level', (controller) => {
       expectClassUsesSuperAdminGuard(controller);
     });
@@ -273,6 +274,14 @@ describe('Super Admin authorization contract', () => {
       await expectForbiddenForTenantRoles((user) => controller.listByTenant(user, validUuid, {} as any), service);
       await controller.listByTenant(superAdmin, validUuid, {} as any);
       expect(service.listByTenant).toHaveBeenCalled();
+    });
+
+    it('listByTenant keeps tenant id and query payload for SUPER_ADMIN', async () => {
+      const service = mockBag();
+      const controller = new SuperAdminTenantClientErrorsController(service as any);
+      const query = { severity: 'critical', page: 2 } as any;
+      await controller.listByTenant(superAdmin, validUuid, query);
+      expect(service.listByTenant).toHaveBeenCalledWith(validUuid, query);
     });
   });
 
