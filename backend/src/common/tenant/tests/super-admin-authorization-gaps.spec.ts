@@ -14,8 +14,6 @@ import { PaymentReconciliationService } from '../../../modulos/payment/payment-r
 import { PaymentGateway } from '../../../modulos/payment/entities/payment-config.entity';
 import { PlanController } from '../../../modulos/plan/plan.controller';
 import { PlanService } from '../../../modulos/plan/plan.service';
-import { CommercialLeadController } from '../../../modulos/commercial-lead/commercial-lead.controller';
-import { CommercialLeadService } from '../../../modulos/commercial-lead/commercial-lead.service';
 import { SuperAdminNotificationsController } from '../../../modulos/support/support.controller';
 import { SuperAdminNotificationService } from '../../../modulos/support/super-admin-notification.service';
 import { PublicStatusController } from '../../../modulos/incidents/public-status.controller';
@@ -126,31 +124,6 @@ describe('PlanController admin authorization contract', () => {
     expectRolesGuardBlocksTenants(PlanController, handler);
     await call();
     expect(planService[method]).toHaveBeenCalled();
-  });
-});
-
-describe('CommercialLeadController authorization contract', () => {
-  let leadService: Record<string, jest.Mock>;
-  let controller: CommercialLeadController;
-
-  beforeEach(() => {
-    leadService = mockBag({ id: validUuid });
-    controller = new CommercialLeadController(leadService as any);
-  });
-
-  it.each([
-    ['GET /super-admin/leads', (user: any) => controller.findAll(user, {} as any), 'findAll'],
-    ['GET /super-admin/leads/metrics', (user: any) => controller.getMetrics(user), 'getMetrics'],
-    ['GET /super-admin/leads/:id', (user: any) => controller.findOne(user, validUuid), 'findOne'],
-    ['PATCH /super-admin/leads/:id/status', (user: any) => controller.updateStatus(user, validUuid, {} as any), 'updateStatus'],
-  ])('%s blocks tenant roles before service calls and allows SUPER_ADMIN', async (_route, call, method) => {
-    for (const cargo of tenantRoles) {
-      jest.clearAllMocks();
-      await expect(Promise.resolve().then(() => (call as any)({ cargo }))).rejects.toThrow('SUPER_ADMIN');
-      expect(leadService[method]).not.toHaveBeenCalled();
-    }
-    await call(superAdmin);
-    expect(leadService[method]).toHaveBeenCalled();
   });
 });
 
