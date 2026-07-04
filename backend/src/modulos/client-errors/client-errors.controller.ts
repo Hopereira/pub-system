@@ -76,7 +76,7 @@ export class SuperAdminClientErrorsController {
 }
 
 // ─── Super Admin: errors by tenant ────────────────────────────────────────────
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 @SkipThrottle()
 @Controller('super-admin/tenants')
