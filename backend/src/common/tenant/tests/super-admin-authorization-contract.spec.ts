@@ -122,6 +122,7 @@ describe('Super Admin authorization contract', () => {
       SuperAdminTenantClientErrorsController,
       CommercialLeadController,
       TenantTimelineController,
+      SentryTestController,
     ])('%p keeps SuperAdminGuard at controller level', (controller) => {
       expectClassUsesSuperAdminGuard(controller);
     });
@@ -534,6 +535,15 @@ describe('Super Admin authorization contract', () => {
       const controller = new SentryTestController(sentryService as any);
       expect(controller.triggerTestError(superAdmin).ok).toBe(true);
       expect(sentryService.captureJobException).toHaveBeenCalled();
+    });
+
+    it('keeps the endpoint disabled behavior for SUPER_ADMIN when the flag is off', () => {
+      process.env.SENTRY_TEST_ENDPOINT_ENABLED = 'false';
+      const sentryService = { isEnabled: true, captureJobException: jest.fn() };
+      const controller = new SentryTestController(sentryService as any);
+
+      expect(() => controller.triggerTestError(superAdmin)).toThrow(ForbiddenException);
+      expect(sentryService.captureJobException).not.toHaveBeenCalled();
     });
   });
 });
