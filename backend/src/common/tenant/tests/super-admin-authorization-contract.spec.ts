@@ -26,6 +26,7 @@ import { OperationsController } from '../../../modulos/operations/operations.con
 import { RunbooksController } from '../../../modulos/runbooks/runbooks.controller';
 import { SentryTestController } from '../../../modulos/sentry-test/sentry-test.controller';
 import { CommercialLeadController } from '../../../modulos/commercial-lead/commercial-lead.controller';
+import { TenantTimelineController } from '../../../modulos/tenant-timeline/tenant-timeline.controller';
 
 const forbiddenRoles = ['ADMIN', 'GERENTE', 'CAIXA', 'GARCOM'];
 const superAdmin = { cargo: 'SUPER_ADMIN', id: 'sa-1', sub: 'sa-1', email: 'sa@example.com' };
@@ -104,6 +105,7 @@ describe('Super Admin authorization contract', () => {
       RunbooksController,
       SentryTestController,
       CommercialLeadController,
+      TenantTimelineController,
     ])('%p keeps JwtAuthGuard at controller level', (controller) => {
       expectClassUsesJwtGuard(controller);
     });
@@ -119,6 +121,7 @@ describe('Super Admin authorization contract', () => {
       SuperAdminNotificationsController,
       SuperAdminTenantClientErrorsController,
       CommercialLeadController,
+      TenantTimelineController,
     ])('%p keeps SuperAdminGuard at controller level', (controller) => {
       expectClassUsesSuperAdminGuard(controller);
     });
@@ -347,6 +350,61 @@ describe('Super Admin authorization contract', () => {
       const dto = { status: 'contacted', notes: 'Ligar amanhã' } as any;
       await controller.updateStatus(superAdmin, validUuid, dto);
       expect(leadService.updateStatus).toHaveBeenCalledWith(validUuid, dto);
+    });
+  });
+
+  describe('TenantTimelineController', () => {
+    let timelineService: MockBag;
+    let auditService: MockBag;
+    let controller: TenantTimelineController;
+
+    beforeEach(() => {
+      timelineService = mockBag({ id: 'event-1', tenantId: validUuid, type: 'manual_note' });
+      auditService = mockBag();
+      controller = new TenantTimelineController(timelineService as any, auditService as any);
+    });
+
+    it.each([
+      ['list', (u: any) => controller.list(u, validUuid, {} as any), 'listByTenant'],
+      [
+        'addManualNote',
+        (u: any) => controller.addManualNote(u, validUuid, { title: 'Nota manual', severity: 'info' } as any),
+        'recordManualNote',
+      ],
+    ])('%s blocks tenant roles and allows SUPER_ADMIN', async (_name, call, expected) => {
+      await expectForbiddenForTenantRoles(call, timelineService, auditService);
+      await call(superAdmin);
+      expect(timelineService[expected]).toHaveBeenCalled();
+    });
+
+    it('list keeps tenant id and query payload for SUPER_ADMIN', async () => {
+      const query = { type: 'manual_note', page: 2 } as any;
+      await controller.list(superAdmin, validUuid, query);
+      expect(timelineService.listByTenant).toHaveBeenCalledWith(validUuid, query);
+    });
+
+    it('addManualNote keeps tenant id, body, actor payload and audit log for SUPER_ADMIN', async () => {
+      const dto = { title: 'Nota manual', description: 'Contato registrado', severity: 'warning' } as any;
+      const user = { ...superAdmin, nome: 'Super Admin' };
+
+      await controller.addManualNote(user, validUuid, dto);
+
+      expect(timelineService.recordManualNote).toHaveBeenCalledWith(validUuid, dto, {
+        id: user.id,
+        email: user.email,
+        name: user.nome,
+      });
+      expect(auditService.log).toHaveBeenCalledWith({
+        action: 'MANUAL_TIMELINE_NOTE',
+        entityName: 'TenantTimeline',
+        entityId: validUuid,
+        tenantId: validUuid,
+        funcionarioEmail: user.email,
+        actorId: user.id,
+        description: dto.title,
+        severity: dto.severity,
+        source: 'timeline',
+      });
     });
   });
 
