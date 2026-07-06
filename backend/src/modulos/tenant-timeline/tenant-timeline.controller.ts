@@ -10,24 +10,28 @@ import {
   HttpCode,
   HttpStatus,
   ForbiddenException,
+  Inject,
+  forwardRef,
 } from '@nestjs/common';
 import { TenantTimelineService } from './tenant-timeline.service';
 import { CreateManualTimelineNoteDto } from './dto/create-manual-timeline-note.dto';
 import { ListTenantTimelineQueryDto } from './dto/list-tenant-timeline-query.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { SkipThrottle } from '@nestjs/throttler';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 @SkipThrottle()
 @Controller('super-admin/tenants/:tenantId/timeline')
 export class TenantTimelineController {
   constructor(
     private readonly service: TenantTimelineService,
+    @Inject(forwardRef(() => AuditService))
     private readonly auditService: AuditService,
   ) {}
 

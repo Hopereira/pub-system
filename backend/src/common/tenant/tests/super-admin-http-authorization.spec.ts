@@ -31,6 +31,8 @@ import { SuperAdminNotificationsController } from '../../../modulos/support/supp
 import { SuperAdminNotificationService } from '../../../modulos/support/super-admin-notification.service';
 import { CommercialLeadController } from '../../../modulos/commercial-lead/commercial-lead.controller';
 import { CommercialLeadService } from '../../../modulos/commercial-lead/commercial-lead.service';
+import { TenantTimelineController } from '../../../modulos/tenant-timeline/tenant-timeline.controller';
+import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-timeline.service';
 
 class FakeJwtAuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
@@ -139,6 +141,15 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       notes: 'Ligar amanhã',
     }),
   };
+  const tenantTimelineService = {
+    listByTenant: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 50 }),
+    recordManualNote: jest.fn().mockResolvedValue({
+      id: 'event-1',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      type: 'manual_note',
+      title: 'Nota manual',
+    }),
+  };
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -155,6 +166,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         SuperAdminTenantClientErrorsController,
         SuperAdminNotificationsController,
         CommercialLeadController,
+        TenantTimelineController,
       ],
       providers: [
         { provide: SuperAdminService, useValue: superAdminService },
@@ -171,6 +183,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: ClientErrorsService, useValue: clientErrorsService },
         { provide: SuperAdminNotificationService, useValue: notificationService },
         { provide: CommercialLeadService, useValue: commercialLeadService },
+        { provide: TenantTimelineService, useValue: tenantTimelineService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -212,6 +225,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       ['/super-admin/leads/metrics', 'get', commercialLeadService.getMetrics],
       ['/super-admin/leads/11111111-1111-4111-8111-111111111111', 'get', commercialLeadService.findOne],
       ['/super-admin/leads/11111111-1111-4111-8111-111111111111/status', 'patch', commercialLeadService.updateStatus],
+      ['/super-admin/tenants/11111111-1111-4111-8111-111111111111/timeline', 'get', tenantTimelineService.listByTenant],
     ];
 
     it.each(privateRoutes)('%s returns 401 without JWT', async (path, method) => {
@@ -401,6 +415,102 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         .expect(200);
 
       expect(commercialLeadService.updateStatus).toHaveBeenCalledWith(id, body);
+    });
+
+    it.each([
+      ['fake-admin'],
+      ['fake-gerente'],
+      ['fake-caixa'],
+      ['fake-garcom'],
+    ])('GET /super-admin/tenants/:tenantId/timeline returns 403 for %s before service calls', async (token) => {
+      await request(app.getHttpServer())
+        .get('/super-admin/tenants/11111111-1111-4111-8111-111111111111/timeline')
+        .query({ type: 'manual_note', page: '2' })
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+
+      expect(tenantTimelineService.listByTenant).not.toHaveBeenCalled();
+    });
+
+    it('GET /super-admin/tenants/:tenantId/timeline keeps tenant id, query and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { items: [], total: 0, page: 1, limit: 50 };
+      tenantTimelineService.listByTenant.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/tenants/${tenantId}/timeline`)
+        .query({ type: 'manual_note', severity: 'warning', page: '2', limit: '10' })
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(tenantTimelineService.listByTenant).toHaveBeenCalledTimes(1);
+      expect(tenantTimelineService.listByTenant).toHaveBeenCalledWith(
+        tenantId,
+        expect.objectContaining({ type: 'manual_note', severity: 'warning', page: '2', limit: '10' }),
+      );
+    });
+
+    it('POST /super-admin/tenants/:tenantId/timeline/manual-note returns 401 without JWT', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/tenants/11111111-1111-4111-8111-111111111111/timeline/manual-note')
+        .send({ title: 'Nota manual' })
+        .expect(401);
+    });
+
+    it('POST /super-admin/tenants/:tenantId/timeline/manual-note returns 401 with invalid JWT', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/tenants/11111111-1111-4111-8111-111111111111/timeline/manual-note')
+        .set('Authorization', 'Bearer invalid')
+        .send({ title: 'Nota manual' })
+        .expect(401);
+    });
+
+    it.each(['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom'])(
+      'POST /super-admin/tenants/:tenantId/timeline/manual-note returns 403 for %s before service and audit calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/tenants/11111111-1111-4111-8111-111111111111/timeline/manual-note')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ title: 'Nota manual', description: 'Contato registrado', severity: 'warning' })
+          .expect(403);
+
+        expect(tenantTimelineService.recordManualNote).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/tenants/:tenantId/timeline/manual-note keeps tenant id, body, actor, audit log and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = { title: 'Nota manual', description: 'Contato registrado', severity: 'warning' };
+      const response = { id: 'event-1', tenantId, type: 'manual_note', title: body.title };
+      tenantTimelineService.recordManualNote.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/timeline/manual-note`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(tenantTimelineService.recordManualNote).toHaveBeenCalledTimes(1);
+      expect(tenantTimelineService.recordManualNote).toHaveBeenCalledWith(tenantId, body, {
+        id: 'super_admin-1',
+        email: 'super_admin@example.com',
+        name: 'super_admin@example.com',
+      });
+      expect(auditService.log).toHaveBeenCalledTimes(1);
+      expect(auditService.log).toHaveBeenCalledWith({
+        action: 'MANUAL_TIMELINE_NOTE',
+        entityName: 'TenantTimeline',
+        entityId: tenantId,
+        tenantId,
+        funcionarioEmail: 'super_admin@example.com',
+        actorId: 'super_admin-1',
+        description: body.title,
+        severity: body.severity,
+        source: 'timeline',
+      });
     });
 
     it.each(privateRoutes)('%s allows SUPER_ADMIN and calls mocked service', async (path, method, serviceMethod) => {
