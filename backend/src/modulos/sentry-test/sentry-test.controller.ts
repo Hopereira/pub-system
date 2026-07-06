@@ -9,6 +9,7 @@ import {
   Inject,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { SentryService } from '../../common/monitoring/sentry.service';
@@ -23,7 +24,7 @@ import { SentryService } from '../../common/monitoring/sentry.service';
  * - Nunca em produção com SENTRY_TEST_ENDPOINT_ENABLED=true permanente
  */
 @Controller()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 export class SentryTestController {
   private readonly logger = new Logger(SentryTestController.name);

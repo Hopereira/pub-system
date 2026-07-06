@@ -33,6 +33,8 @@ import { CommercialLeadController } from '../../../modulos/commercial-lead/comme
 import { CommercialLeadService } from '../../../modulos/commercial-lead/commercial-lead.service';
 import { TenantTimelineController } from '../../../modulos/tenant-timeline/tenant-timeline.controller';
 import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-timeline.service';
+import { SentryTestController } from '../../../modulos/sentry-test/sentry-test.controller';
+import { SentryService } from '../../monitoring/sentry.service';
 
 class FakeJwtAuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
@@ -150,6 +152,11 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       title: 'Nota manual',
     }),
   };
+  const sentryService = {
+    isEnabled: true,
+    captureJobException: jest.fn(),
+  };
+  const originalSentryTestFlag = process.env.SENTRY_TEST_ENDPOINT_ENABLED;
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -167,6 +174,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         SuperAdminNotificationsController,
         CommercialLeadController,
         TenantTimelineController,
+        SentryTestController,
       ],
       providers: [
         { provide: SuperAdminService, useValue: superAdminService },
@@ -184,6 +192,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: SuperAdminNotificationService, useValue: notificationService },
         { provide: CommercialLeadService, useValue: commercialLeadService },
         { provide: TenantTimelineService, useValue: tenantTimelineService },
+        { provide: SentryService, useValue: sentryService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -196,10 +205,12 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
 
   afterAll(async () => {
     if (app) await app.close();
+    process.env.SENTRY_TEST_ENDPOINT_ENABLED = originalSentryTestFlag;
   });
 
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.SENTRY_TEST_ENDPOINT_ENABLED = originalSentryTestFlag;
   });
 
   describe('private Super Admin routes', () => {
@@ -511,6 +522,70 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         severity: body.severity,
         source: 'timeline',
       });
+    });
+
+    it('POST /super-admin/sentry-test/backend-error returns 401 without JWT', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/sentry-test/backend-error')
+        .expect(401);
+
+      expect(sentryService.captureJobException).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/sentry-test/backend-error returns 401 with invalid JWT', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/sentry-test/backend-error')
+        .set('Authorization', 'Bearer invalid')
+        .expect(401);
+
+      expect(sentryService.captureJobException).not.toHaveBeenCalled();
+    });
+
+    it.each(['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom'])(
+      'POST /super-admin/sentry-test/backend-error returns 403 for %s before Sentry calls',
+      async (token) => {
+        process.env.SENTRY_TEST_ENDPOINT_ENABLED = 'true';
+
+        await request(app.getHttpServer())
+          .post('/super-admin/sentry-test/backend-error')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+
+        expect(sentryService.captureJobException).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/sentry-test/backend-error keeps disabled flag behavior for SUPER_ADMIN', async () => {
+      process.env.SENTRY_TEST_ENDPOINT_ENABLED = 'false';
+
+      await request(app.getHttpServer())
+        .post('/super-admin/sentry-test/backend-error')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(403);
+
+      expect(sentryService.captureJobException).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/sentry-test/backend-error keeps enabled flag behavior for SUPER_ADMIN without real Sentry', async () => {
+      process.env.SENTRY_TEST_ENDPOINT_ENABLED = 'true';
+
+      const res = await request(app.getHttpServer())
+        .post('/super-admin/sentry-test/backend-error')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual({
+        ok: true,
+        message: 'Erro de teste disparado. Verifique Sentry → Issues.',
+        sentryEnabled: false,
+        hint: 'Busque por "Teste Sentry backend Pub System" no painel Sentry.',
+      });
+      expect(sentryService.captureJobException).toHaveBeenCalledTimes(1);
+      expect(sentryService.captureJobException).toHaveBeenCalledWith(
+        expect.any(Error),
+        'SentryTestEndpoint',
+        { tenantId: undefined },
+      );
     });
 
     it.each(privateRoutes)('%s allows SUPER_ADMIN and calls mocked service', async (path, method, serviceMethod) => {
