@@ -104,6 +104,40 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
   const restoreTestService = { getLastResult: jest.fn(), runRestoreTest: jest.fn() };
   const incidentsService = {
     findAll: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 }),
+    getPlatformHealth: jest.fn().mockResolvedValue({
+      overallStatus: 'ok',
+      checkedAt: '2026-05-30T12:00:00Z',
+      services: [],
+      openIncidents: 0,
+      criticalClientErrorsLastHour: 0,
+      criticalTicketsOpen: 0,
+    }),
+    resolve: jest.fn().mockResolvedValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      status: 'resolved',
+    }),
+    publishIncident: jest.fn().mockResolvedValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      isPublic: true,
+      publicTitle: 'Instabilidade na API',
+      publicMessage: 'Estamos investigando.',
+    }),
+    bulkResolve: jest.fn().mockResolvedValue({
+      success: true,
+      action: 'resolve',
+      requested: 2,
+      affected: 2,
+      skipped: 0,
+      ids: [
+        '11111111-1111-4111-8111-111111111111',
+        '22222222-2222-4222-8222-222222222222',
+      ],
+      message: '2 incidente(s) resolvido(s) com sucesso.',
+    }),
+    createFromClientError: jest.fn().mockResolvedValue({
+      incident: { id: '33333333-3333-4333-8333-333333333333' },
+      created: true,
+    }),
     getPublicStatus: jest.fn().mockResolvedValue({
       overallStatus: 'operational',
       activeIncidents: [],
@@ -349,6 +383,272 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         tenantId,
         expect.objectContaining({ severity: 'critical', page: '2' }),
       );
+    });
+
+    it('GET /super-admin/incidents returns 401 without JWT before service calls', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/incidents')
+        .expect(401);
+
+      expect(incidentsService.findAll).not.toHaveBeenCalled();
+    });
+
+    it('GET /super-admin/incidents returns 401 with invalid JWT before service calls', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/incidents')
+        .set('Authorization', 'Bearer invalid')
+        .expect(401);
+
+      expect(incidentsService.findAll).not.toHaveBeenCalled();
+    });
+
+    it.each(['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom'])(
+      'GET /super-admin/incidents returns 403 for %s before service calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .get('/super-admin/incidents')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+
+        expect(incidentsService.findAll).not.toHaveBeenCalled();
+      },
+    );
+
+    it('GET /super-admin/incidents keeps query payload and response for SUPER_ADMIN', async () => {
+      const response = { items: [], total: 0, page: 1, limit: 20 };
+      incidentsService.findAll.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/incidents')
+        .query({ status: 'open', severity: 'critical', page: '2' })
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(incidentsService.findAll).toHaveBeenCalledTimes(1);
+      expect(incidentsService.findAll).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'open', severity: 'critical', page: '2' }),
+      );
+    });
+
+    it('POST /super-admin/incidents/:id/resolve returns 401 without JWT before service calls', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/incidents/11111111-1111-4111-8111-111111111111/resolve')
+        .send({ reason: 'corrigido' })
+        .expect(401);
+
+      expect(incidentsService.resolve).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/incidents/:id/resolve returns 401 with invalid JWT before service calls', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/incidents/11111111-1111-4111-8111-111111111111/resolve')
+        .set('Authorization', 'Bearer invalid')
+        .send({ reason: 'corrigido' })
+        .expect(401);
+
+      expect(incidentsService.resolve).not.toHaveBeenCalled();
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'POST /super-admin/incidents/:id/resolve returns 403 for %s before service calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/incidents/11111111-1111-4111-8111-111111111111/resolve')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ reason: 'corrigido' })
+          .expect(403);
+
+        expect(incidentsService.resolve).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/incidents/:id/resolve keeps id, reason, actor and response for SUPER_ADMIN', async () => {
+      const incidentId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: incidentId, status: 'resolved' };
+      incidentsService.resolve.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/incidents/${incidentId}/resolve`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'corrigido' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(incidentsService.resolve).toHaveBeenCalledTimes(1);
+      expect(incidentsService.resolve).toHaveBeenCalledWith(incidentId, 'corrigido', {
+        id: 'super_admin-1',
+        email: 'super_admin@example.com',
+      });
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'PATCH /super-admin/incidents/:id/publish returns 403 for %s before service calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .patch('/super-admin/incidents/11111111-1111-4111-8111-111111111111/publish')
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            isPublic: true,
+            publicTitle: 'Instabilidade na API',
+            publicMessage: 'Estamos investigando.',
+          })
+          .expect(403);
+
+        expect(incidentsService.publishIncident).not.toHaveBeenCalled();
+      },
+    );
+
+    it('PATCH /super-admin/incidents/:id/publish keeps id, body, actor and response for SUPER_ADMIN', async () => {
+      const incidentId = '11111111-1111-4111-8111-111111111111';
+      const body = {
+        isPublic: true,
+        publicTitle: 'Instabilidade na API',
+        publicMessage: 'Estamos investigando.',
+        publicStatus: 'investigating',
+      };
+      const response = { id: incidentId, ...body };
+      incidentsService.publishIncident.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .patch(`/super-admin/incidents/${incidentId}/publish`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(incidentsService.publishIncident).toHaveBeenCalledTimes(1);
+      expect(incidentsService.publishIncident).toHaveBeenCalledWith(incidentId, body, {
+        id: 'super_admin-1',
+        email: 'super_admin@example.com',
+      });
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'POST /super-admin/incidents/bulk/resolve returns 403 for %s before service calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/incidents/bulk/resolve')
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            ids: [
+              '11111111-1111-4111-8111-111111111111',
+              '22222222-2222-4222-8222-222222222222',
+            ],
+            reason: 'corrigido em lote',
+          })
+          .expect(403);
+
+        expect(incidentsService.bulkResolve).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/incidents/bulk/resolve keeps ids, reason, actor and response for SUPER_ADMIN', async () => {
+      const body = {
+        ids: [
+          '11111111-1111-4111-8111-111111111111',
+          '22222222-2222-4222-8222-222222222222',
+        ],
+        reason: 'corrigido em lote',
+      };
+      const response = {
+        success: true,
+        action: 'resolve',
+        requested: 2,
+        affected: 2,
+        skipped: 0,
+        ids: body.ids,
+        message: '2 incidente(s) resolvido(s) com sucesso.',
+      };
+      incidentsService.bulkResolve.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post('/super-admin/incidents/bulk/resolve')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(incidentsService.bulkResolve).toHaveBeenCalledTimes(1);
+      expect(incidentsService.bulkResolve).toHaveBeenCalledWith(body.ids, body.reason, {
+        id: 'super_admin-1',
+        email: 'super_admin@example.com',
+      });
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'POST /super-admin/incidents/from-client-error/:clientErrorId returns 403 for %s before service calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/incidents/from-client-error/33333333-3333-4333-8333-333333333333')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+
+        expect(incidentsService.createFromClientError).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/incidents/from-client-error/:clientErrorId keeps id, actor and response for SUPER_ADMIN', async () => {
+      const clientErrorId = '33333333-3333-4333-8333-333333333333';
+      const result = {
+        incident: { id: '44444444-4444-4444-8444-444444444444' },
+        created: true,
+      };
+      incidentsService.createFromClientError.mockResolvedValueOnce(result);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/incidents/from-client-error/${clientErrorId}`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(201);
+
+      expect(res.body).toEqual({
+        ...result,
+        message: 'Incidente criado com sucesso a partir do erro.',
+      });
+      expect(incidentsService.createFromClientError).toHaveBeenCalledTimes(1);
+      expect(incidentsService.createFromClientError).toHaveBeenCalledWith(clientErrorId, {
+        id: 'super_admin-1',
+        email: 'super_admin@example.com',
+      });
+    });
+
+    it('GET /super-admin/platform-health returns 403 for ADMIN before service calls', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/platform-health')
+        .set('Authorization', 'Bearer fake-admin')
+        .expect(403);
+
+      expect(backupMonitorService.getCurrentStatus).not.toHaveBeenCalled();
+      expect(incidentsService.getPlatformHealth).not.toHaveBeenCalled();
+    });
+
+    it('GET /super-admin/platform-health keeps backup projection and response for SUPER_ADMIN', async () => {
+      const response = {
+        overallStatus: 'ok',
+        checkedAt: '2026-05-30T12:00:00Z',
+        services: [{ service: 'backup', status: 'ok', message: 'Backup status: ok' }],
+        openIncidents: 0,
+        criticalClientErrorsLastHour: 0,
+        criticalTicketsOpen: 0,
+      };
+      incidentsService.getPlatformHealth.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/platform-health')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(backupMonitorService.getCurrentStatus).toHaveBeenCalledTimes(1);
+      expect(incidentsService.getPlatformHealth).toHaveBeenCalledTimes(1);
+      expect(incidentsService.getPlatformHealth).toHaveBeenCalledWith({
+        status: 'ok',
+        message: 'Backup status: ok',
+        lastBackupAt: undefined,
+        ageHours: undefined,
+        warnings: [],
+        restoreTestStatus: 'not_configured',
+      });
     });
 
     it('GET /super-admin/support/tickets returns 401 without JWT', async () => {
