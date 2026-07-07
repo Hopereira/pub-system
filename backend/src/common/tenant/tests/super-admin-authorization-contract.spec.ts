@@ -118,6 +118,7 @@ describe('Super Admin authorization contract', () => {
       SuperAdminTenantAuditController,
       OperationsController,
       SuperAdminSupportController,
+      IncidentsController,
       SuperAdminClientErrorsController,
       SuperAdminNotificationsController,
       SuperAdminTenantClientErrorsController,
