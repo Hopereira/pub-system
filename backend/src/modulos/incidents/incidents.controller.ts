@@ -19,6 +19,7 @@ import { ListIncidentsQueryDto } from './dto/list-incidents-query.dto';
 import { PublishIncidentDto } from './dto/publish-incident.dto';
 import { BulkIncidentActionDto } from './dto/bulk-incident-action.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { BackupMonitorService } from '../backup-monitor/backup-monitor.service';
@@ -52,7 +53,7 @@ class AddAffectedTenantDto {
 }
 
 @Controller()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 export class IncidentsController {
   constructor(
