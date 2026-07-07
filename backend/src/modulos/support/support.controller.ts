@@ -191,7 +191,7 @@ export class SupportController {
 }
 
 // ─── Super Admin routes ───────────────────────────────────────────────────────
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 @SkipThrottle()
 @Controller('super-admin/support')

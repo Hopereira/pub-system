@@ -27,7 +27,12 @@ import {
   SuperAdminTenantClientErrorsController,
 } from '../../../modulos/client-errors/client-errors.controller';
 import { ClientErrorsService } from '../../../modulos/client-errors/client-errors.service';
-import { SuperAdminNotificationsController } from '../../../modulos/support/support.controller';
+import {
+  SuperAdminNotificationsController,
+  SuperAdminSupportController,
+} from '../../../modulos/support/support.controller';
+import { SupportService } from '../../../modulos/support/support.service';
+import { SupportAttachmentService } from '../../../modulos/support/support-attachment.service';
 import { SuperAdminNotificationService } from '../../../modulos/support/super-admin-notification.service';
 import { CommercialLeadController } from '../../../modulos/commercial-lead/commercial-lead.controller';
 import { CommercialLeadService } from '../../../modulos/commercial-lead/commercial-lead.service';
@@ -127,6 +132,17 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       supportTicketId: 'ticket-1',
     }),
   };
+  const supportService = {
+    listAllTickets: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, limit: 20 }),
+    resolveTicket: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', status: 'resolved' }),
+  };
+  const supportAttachmentService = {
+    getDownloadUrl: jest.fn().mockResolvedValue({
+      signedUrl: 'https://signed-url.example.com/file',
+      originalFileName: 'screenshot.png',
+      mimeType: 'image/png',
+    }),
+  };
   const notificationService = {
     listAll: jest.fn().mockResolvedValue({ data: [], total: 0, unread: 0 }),
     countUnread: jest.fn().mockResolvedValue(0),
@@ -171,6 +187,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         OperationsController,
         SuperAdminClientErrorsController,
         SuperAdminTenantClientErrorsController,
+        SuperAdminSupportController,
         SuperAdminNotificationsController,
         CommercialLeadController,
         TenantTimelineController,
@@ -189,6 +206,8 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: RunbooksService, useValue: runbooksService },
         { provide: OperationsService, useValue: operationsService },
         { provide: ClientErrorsService, useValue: clientErrorsService },
+        { provide: SupportService, useValue: supportService },
+        { provide: SupportAttachmentService, useValue: supportAttachmentService },
         { provide: SuperAdminNotificationService, useValue: notificationService },
         { provide: CommercialLeadService, useValue: commercialLeadService },
         { provide: TenantTimelineService, useValue: tenantTimelineService },
@@ -330,6 +349,114 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         tenantId,
         expect.objectContaining({ severity: 'critical', page: '2' }),
       );
+    });
+
+    it('GET /super-admin/support/tickets returns 401 without JWT', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/support/tickets')
+        .expect(401);
+
+      expect(supportService.listAllTickets).not.toHaveBeenCalled();
+    });
+
+    it('GET /super-admin/support/tickets returns 403 for ADMIN before service calls', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/support/tickets')
+        .set('Authorization', 'Bearer fake-admin')
+        .expect(403);
+
+      expect(supportService.listAllTickets).not.toHaveBeenCalled();
+    });
+
+    it('GET /super-admin/support/tickets keeps query payload and response for SUPER_ADMIN', async () => {
+      const response = { data: [], total: 0, page: 1, limit: 20 };
+      supportService.listAllTickets.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/support/tickets')
+        .query({ status: 'open', page: '2' })
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(supportService.listAllTickets).toHaveBeenCalledTimes(1);
+      expect(supportService.listAllTickets).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'open', page: '2' }),
+      );
+    });
+
+    it('POST /super-admin/support/tickets/:id/resolve returns 401 without JWT', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/support/tickets/11111111-1111-4111-8111-111111111111/resolve')
+        .send({ reason: 'done' })
+        .expect(401);
+
+      expect(supportService.resolveTicket).not.toHaveBeenCalled();
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'POST /super-admin/support/tickets/:id/resolve returns 403 for %s before service calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/support/tickets/11111111-1111-4111-8111-111111111111/resolve')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ reason: 'done' })
+          .expect(403);
+
+        expect(supportService.resolveTicket).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/support/tickets/:id/resolve keeps arguments for SUPER_ADMIN', async () => {
+      const ticketId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: ticketId, status: 'resolved' };
+      supportService.resolveTicket.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/support/tickets/${ticketId}/resolve`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'done' })
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(supportService.resolveTicket).toHaveBeenCalledTimes(1);
+      expect(supportService.resolveTicket).toHaveBeenCalledWith(ticketId, 'done', {
+        adminId: 'super_admin-1',
+        email: 'super_admin@example.com',
+      });
+    });
+
+    it('GET /super-admin/support/tickets/:id/attachments/:attachmentId/download returns 403 for ADMIN before service calls', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/support/tickets/11111111-1111-4111-8111-111111111111/attachments/22222222-2222-4222-8222-222222222222/download')
+        .set('Authorization', 'Bearer fake-admin')
+        .expect(403);
+
+      expect(supportAttachmentService.getDownloadUrl).not.toHaveBeenCalled();
+    });
+
+    it('GET /super-admin/support/tickets/:id/attachments/:attachmentId/download keeps arguments for SUPER_ADMIN', async () => {
+      const ticketId = '11111111-1111-4111-8111-111111111111';
+      const attachmentId = '22222222-2222-4222-8222-222222222222';
+      const response = {
+        signedUrl: 'https://signed-url.example.com/file',
+        originalFileName: 'screenshot.png',
+        mimeType: 'image/png',
+      };
+      supportAttachmentService.getDownloadUrl.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/support/tickets/${ticketId}/attachments/${attachmentId}/download`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(supportAttachmentService.getDownloadUrl).toHaveBeenCalledTimes(1);
+      expect(supportAttachmentService.getDownloadUrl).toHaveBeenCalledWith(ticketId, attachmentId, {
+        id: 'super_admin-1',
+        email: 'super_admin@example.com',
+        role: 'SUPER_ADMIN',
+      });
     });
 
     it.each([
