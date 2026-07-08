@@ -97,6 +97,9 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     }),
     getDashboardSummary: jest.fn().mockResolvedValue({ tenants: { total: 2 }, backup: { status: 'ok' } }),
     getTrialMetrics: jest.fn().mockResolvedValue({ activeTrials: 1, expiredTrials: 0 }),
+    extendTrial: jest.fn().mockResolvedValue({ id: 'tenant-1', trialExtended: true }),
+    endTrial: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'INATIVO' }),
+    suspendByTrial: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'SUSPENSO' }),
     markAsDemo: jest.fn().mockResolvedValue({ id: 'tenant-1', tipo: 'DEMO_INTERNAL' }),
     unmarkAsDemo: jest.fn().mockResolvedValue({ id: 'tenant-1', tipo: 'NORMAL' }),
   };
@@ -932,6 +935,134 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         'Remocao operacional de demo',
         expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
       );
+    });
+
+    const trialLifecycleRoutes: Array<{
+      path: string;
+      body: Record<string, unknown>;
+      serviceMethod: jest.Mock;
+    }> = [
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/extend-trial',
+        body: { days: 7, reason: 'Extensao solicitada pelo cliente' },
+        serviceMethod: superAdminService.extendTrial,
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/end-trial',
+        body: { reason: 'Encerramento manual do trial' },
+        serviceMethod: superAdminService.endTrial,
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/suspend-by-trial',
+        body: { reason: 'Trial expirado confirmado' },
+        serviceMethod: superAdminService.suspendByTrial,
+      },
+    ];
+
+    const trialLifecycleSideEffectMocks = [
+      superAdminService.extendTrial,
+      superAdminService.endTrial,
+      superAdminService.suspendByTrial,
+      auditService.log,
+    ];
+
+    it.each(trialLifecycleRoutes)('POST $path returns 401 without JWT before service calls', async ({ path, body }) => {
+      await request(app.getHttpServer())
+        .post(path)
+        .send(body)
+        .expect(401);
+
+      for (const serviceMethod of trialLifecycleSideEffectMocks) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each(trialLifecycleRoutes)('POST $path returns 401 with invalid JWT before service calls', async ({ path, body }) => {
+      await request(app.getHttpServer())
+        .post(path)
+        .set('Authorization', 'Bearer invalid')
+        .send(body)
+        .expect(401);
+
+      for (const serviceMethod of trialLifecycleSideEffectMocks) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each(trialLifecycleRoutes)('POST $path returns 403 for tenant roles before service calls', async ({ path, body }) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        await request(app.getHttpServer())
+          .post(path)
+          .set('Authorization', `Bearer ${token}`)
+          .send(body)
+          .expect(403);
+
+        for (const serviceMethod of trialLifecycleSideEffectMocks) {
+          expect(serviceMethod).not.toHaveBeenCalled();
+        }
+      }
+    });
+
+    it('POST /super-admin/tenants/:id/extend-trial keeps id, days, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: tenantId, trialExtended: true, days: 7 };
+      superAdminService.extendTrial.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/extend-trial`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ days: 7, reason: 'Extensao solicitada pelo cliente' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.extendTrial).toHaveBeenCalledWith(
+        tenantId,
+        7,
+        'Extensao solicitada pelo cliente',
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(auditService.log).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/tenants/:id/end-trial keeps id, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: tenantId, status: 'INATIVO' };
+      superAdminService.endTrial.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/end-trial`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'Encerramento manual do trial' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.endTrial).toHaveBeenCalledWith(
+        tenantId,
+        'Encerramento manual do trial',
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(auditService.log).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/tenants/:id/suspend-by-trial keeps id, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: tenantId, status: 'SUSPENSO' };
+      superAdminService.suspendByTrial.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/suspend-by-trial`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'Trial expirado confirmado' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.suspendByTrial).toHaveBeenCalledWith(
+        tenantId,
+        'Trial expirado confirmado',
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(auditService.log).not.toHaveBeenCalled();
     });
 
     it.each([
