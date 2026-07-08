@@ -8,6 +8,7 @@ import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backup
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 import { IncidentsService } from '../incidents/incidents.service';
@@ -16,7 +17,7 @@ import { DeleteBackupDto, ExecuteCleanupDto, CleanupPolicyDto } from './dto/back
 import { SuperAdminAlertService, SuperAdminAlertType } from '../support/super-admin-alert.service';
 
 @Controller()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 export class BackupMonitorController {
   constructor(

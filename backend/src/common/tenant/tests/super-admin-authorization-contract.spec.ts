@@ -125,6 +125,7 @@ describe('Super Admin authorization contract', () => {
       CommercialLeadController,
       TenantTimelineController,
       SentryTestController,
+      BackupMonitorController,
     ])('%p keeps SuperAdminGuard at controller level', (controller) => {
       expectClassUsesSuperAdminGuard(controller);
     });
