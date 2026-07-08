@@ -75,19 +75,34 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
   let app: INestApplication;
 
   const superAdminService = {
+    getPlatformMetrics: jest.fn().mockResolvedValue({ totalTenants: 2, activeTenants: 1 }),
+    listTenants: jest.fn().mockResolvedValue([{ id: 'tenant-1', slug: 'tenant-one' }]),
+    getTenantDetails: jest.fn().mockResolvedValue({ id: 'tenant-1', slug: 'tenant-one' }),
+    listTenantFuncionarios: jest.fn().mockResolvedValue([{ id: 'func-1', nome: 'Admin' }]),
+    getEmpresaByTenantId: jest.fn().mockResolvedValue({ id: 'empresa-1', nomeFantasia: 'Tenant One' }),
+    getTenantHealth: jest.fn().mockResolvedValue({ score: 98, alerts: [] }),
     getBackupStatus: jest.fn().mockResolvedValue({
       status: 'ok',
       source: 'super-admin-controller',
     }),
+    getDashboardSummary: jest.fn().mockResolvedValue({ tenants: { total: 2 }, backup: { status: 'ok' } }),
+    getTrialMetrics: jest.fn().mockResolvedValue({ activeTrials: 1, expiredTrials: 0 }),
   };
   const provisioningService = {
-    isSlugAvailable: jest.fn(),
-    suggestSlugs: jest.fn(),
+    isSlugAvailable: jest.fn().mockResolvedValue(false),
+    suggestSlugs: jest.fn().mockResolvedValue(['tenant-one-1', 'tenant-one-2']),
     provisionTenant: jest.fn(),
   };
   const passwordResetService = { sendResetEmail: jest.fn() };
   const emailService = { sendWelcomeEmail: jest.fn() };
-  const tenantDeletionService = { generateDeletionReport: jest.fn(), executeHardDelete: jest.fn() };
+  const tenantDeletionService = {
+    generateDeletionReport: jest.fn().mockResolvedValue({
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      dryRun: true,
+      tables: [],
+    }),
+    executeHardDelete: jest.fn(),
+  };
   const auditService = {
     log: jest.fn().mockResolvedValue(undefined),
     findAllForSuperAdmin: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 50 }),
@@ -305,7 +320,17 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       ['/super-admin/runbooks', 'get', runbooksService.findAll],
       ['/super-admin/audit-logs', 'get', auditService.findAllForSuperAdmin],
       ['/super-admin/tenants/tenant-1/audit-logs', 'get', auditService.findByTenantForSuperAdmin],
+      ['/super-admin/metrics', 'get', superAdminService.getPlatformMetrics],
+      ['/super-admin/tenants', 'get', superAdminService.listTenants],
+      ['/super-admin/tenants/11111111-1111-4111-8111-111111111111', 'get', superAdminService.getTenantDetails],
+      ['/super-admin/slugs/tenant-one/available', 'get', provisioningService.isSlugAvailable],
+      ['/super-admin/tenants/11111111-1111-4111-8111-111111111111/funcionarios', 'get', superAdminService.listTenantFuncionarios],
+      ['/super-admin/tenants/11111111-1111-4111-8111-111111111111/empresa', 'get', superAdminService.getEmpresaByTenantId],
+      ['/super-admin/tenants/11111111-1111-4111-8111-111111111111/health', 'get', superAdminService.getTenantHealth],
       ['/super-admin/backups/status', 'get', superAdminService.getBackupStatus],
+      ['/super-admin/dashboard/summary', 'get', superAdminService.getDashboardSummary],
+      ['/super-admin/trial-metrics', 'get', superAdminService.getTrialMetrics],
+      ['/super-admin/tenants/11111111-1111-4111-8111-111111111111/deletion-report', 'get', tenantDeletionService.generateDeletionReport],
       ['/super-admin/incidents', 'get', incidentsService.findAll],
       ['/super-admin/operations/deploy-status', 'get', operationsService.getDeployStatus],
       ['/super-admin/operations/infra-status', 'get', operationsService.getInfraStatus],
@@ -357,6 +382,231 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         expect(auditService.findByTenantForSuperAdmin).not.toHaveBeenCalled();
       },
     );
+
+    const mainReadOnlyRoutes: Array<{
+      path: string;
+      serviceMethods: jest.Mock[];
+    }> = [
+      { path: '/super-admin/metrics', serviceMethods: [superAdminService.getPlatformMetrics] },
+      { path: '/super-admin/tenants', serviceMethods: [superAdminService.listTenants] },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111',
+        serviceMethods: [superAdminService.getTenantDetails],
+      },
+      {
+        path: '/super-admin/slugs/tenant-one/available',
+        serviceMethods: [provisioningService.isSlugAvailable, provisioningService.suggestSlugs],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/funcionarios',
+        serviceMethods: [superAdminService.listTenantFuncionarios],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/empresa',
+        serviceMethods: [superAdminService.getEmpresaByTenantId],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/health',
+        serviceMethods: [superAdminService.getTenantHealth],
+      },
+      { path: '/super-admin/dashboard/summary', serviceMethods: [superAdminService.getDashboardSummary] },
+      { path: '/super-admin/trial-metrics', serviceMethods: [superAdminService.getTrialMetrics] },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/deletion-report',
+        serviceMethods: [tenantDeletionService.generateDeletionReport],
+      },
+      { path: '/super-admin/backups/status', serviceMethods: [superAdminService.getBackupStatus] },
+    ];
+
+    it.each(mainReadOnlyRoutes)('$path returns 401 without JWT before service calls', async ({ path, serviceMethods }) => {
+      await request(app.getHttpServer()).get(path).expect(401);
+
+      for (const serviceMethod of serviceMethods) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+      expect(backupMonitorService.getCurrentStatus).not.toHaveBeenCalled();
+    });
+
+    it.each(mainReadOnlyRoutes)('$path returns 401 with invalid JWT before service calls', async ({ path, serviceMethods }) => {
+      await request(app.getHttpServer())
+        .get(path)
+        .set('Authorization', 'Bearer invalid')
+        .expect(401);
+
+      for (const serviceMethod of serviceMethods) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+      expect(backupMonitorService.getCurrentStatus).not.toHaveBeenCalled();
+    });
+
+    it.each(mainReadOnlyRoutes)('$path returns 403 for tenant roles before service calls', async ({ path, serviceMethods }) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        await request(app.getHttpServer())
+          .get(path)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+
+        for (const serviceMethod of serviceMethods) {
+          expect(serviceMethod).not.toHaveBeenCalled();
+        }
+        expect(backupMonitorService.getCurrentStatus).not.toHaveBeenCalled();
+      }
+    });
+
+    it('GET /super-admin/metrics keeps response for SUPER_ADMIN', async () => {
+      const response = { totalTenants: 7, activeTenants: 5 };
+      superAdminService.getPlatformMetrics.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/metrics')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.getPlatformMetrics).toHaveBeenCalledTimes(1);
+    });
+
+    it('GET /super-admin/tenants keeps response for SUPER_ADMIN', async () => {
+      const response = [{ id: 'tenant-1', slug: 'tenant-one' }];
+      superAdminService.listTenants.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/tenants')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.listTenants).toHaveBeenCalledTimes(1);
+    });
+
+    it('GET /super-admin/tenants/:id keeps tenant id and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: tenantId, slug: 'tenant-one' };
+      superAdminService.getTenantDetails.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/tenants/${tenantId}`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.getTenantDetails).toHaveBeenCalledWith(tenantId);
+    });
+
+    it('GET /super-admin/slugs/:slug/available keeps slug and response for SUPER_ADMIN', async () => {
+      provisioningService.isSlugAvailable.mockResolvedValueOnce(false);
+      provisioningService.suggestSlugs.mockResolvedValueOnce(['tenant-one-1']);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/slugs/tenant-one/available')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual({
+        slug: 'tenant-one',
+        available: false,
+        suggestions: ['tenant-one-1'],
+      });
+      expect(provisioningService.isSlugAvailable).toHaveBeenCalledWith('tenant-one');
+      expect(provisioningService.suggestSlugs).toHaveBeenCalledWith('tenant-one');
+    });
+
+    it('GET /super-admin/tenants/:id/funcionarios keeps tenant id and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = [{ id: 'func-1', nome: 'Admin' }];
+      superAdminService.listTenantFuncionarios.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/tenants/${tenantId}/funcionarios`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.listTenantFuncionarios).toHaveBeenCalledWith(tenantId);
+    });
+
+    it('GET /super-admin/tenants/:id/empresa keeps tenant id and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: 'empresa-1', nomeFantasia: 'Tenant One' };
+      superAdminService.getEmpresaByTenantId.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/tenants/${tenantId}/empresa`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.getEmpresaByTenantId).toHaveBeenCalledWith(tenantId);
+    });
+
+    it('GET /super-admin/tenants/:id/health keeps tenant id and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { score: 97, alerts: [] };
+      superAdminService.getTenantHealth.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/tenants/${tenantId}/health`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.getTenantHealth).toHaveBeenCalledWith(tenantId);
+    });
+
+    it('GET /super-admin/dashboard/summary keeps response for SUPER_ADMIN', async () => {
+      const response = { tenants: { total: 7 }, backup: { status: 'ok' } };
+      superAdminService.getDashboardSummary.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/dashboard/summary')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.getDashboardSummary).toHaveBeenCalledTimes(1);
+    });
+
+    it('GET /super-admin/trial-metrics keeps response for SUPER_ADMIN', async () => {
+      const response = { activeTrials: 3, expiredTrials: 1 };
+      superAdminService.getTrialMetrics.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/trial-metrics')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.getTrialMetrics).toHaveBeenCalledTimes(1);
+    });
+
+    it('GET /super-admin/tenants/:id/deletion-report keeps tenant id and dry-run flag for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { tenantId, dryRun: true, tables: [] };
+      tenantDeletionService.generateDeletionReport.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/tenants/${tenantId}/deletion-report`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(tenantDeletionService.generateDeletionReport).toHaveBeenCalledWith(tenantId, true);
+    });
+
+    it('GET /super-admin/backups/status keeps duplicate route resolution on SuperAdminController', async () => {
+      const response = { status: 'ok', source: 'super-admin-controller' };
+      superAdminService.getBackupStatus.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/backups/status')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.getBackupStatus).toHaveBeenCalledTimes(1);
+      expect(backupMonitorService.getCurrentStatus).not.toHaveBeenCalled();
+    });
 
     it.each([
       ['/super-admin/operations/deploy-status', operationsService.getDeployStatus],
