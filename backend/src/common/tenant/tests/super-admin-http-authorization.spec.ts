@@ -77,9 +77,19 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
   const superAdminService = {
     getPlatformMetrics: jest.fn().mockResolvedValue({ totalTenants: 2, activeTenants: 1 }),
     listTenants: jest.fn().mockResolvedValue([{ id: 'tenant-1', slug: 'tenant-one' }]),
-    getTenantDetails: jest.fn().mockResolvedValue({ id: 'tenant-1', slug: 'tenant-one' }),
+    getTenantDetails: jest.fn().mockResolvedValue({
+      id: 'tenant-1',
+      nome: 'Tenant One',
+      slug: 'tenant-one',
+      admin: { id: 'func-1', nome: 'Admin', email: 'admin@example.com' },
+    }),
+    suspendTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'SUSPENSO' }),
+    reactivateTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'ATIVO' }),
+    updateTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', nome: 'Tenant Atualizado' }),
+    resetAdminPassword: jest.fn().mockResolvedValue({ success: true }),
     listTenantFuncionarios: jest.fn().mockResolvedValue([{ id: 'func-1', nome: 'Admin' }]),
     getEmpresaByTenantId: jest.fn().mockResolvedValue({ id: 'empresa-1', nomeFantasia: 'Tenant One' }),
+    updateEmpresaByTenantId: jest.fn().mockResolvedValue({ id: 'empresa-1', nomeFantasia: 'Tenant Atualizado' }),
     getTenantHealth: jest.fn().mockResolvedValue({ score: 98, alerts: [] }),
     getBackupStatus: jest.fn().mockResolvedValue({
       status: 'ok',
@@ -87,14 +97,18 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     }),
     getDashboardSummary: jest.fn().mockResolvedValue({ tenants: { total: 2 }, backup: { status: 'ok' } }),
     getTrialMetrics: jest.fn().mockResolvedValue({ activeTrials: 1, expiredTrials: 0 }),
+    markAsDemo: jest.fn().mockResolvedValue({ id: 'tenant-1', tipo: 'DEMO_INTERNAL' }),
+    unmarkAsDemo: jest.fn().mockResolvedValue({ id: 'tenant-1', tipo: 'NORMAL' }),
   };
   const provisioningService = {
     isSlugAvailable: jest.fn().mockResolvedValue(false),
     suggestSlugs: jest.fn().mockResolvedValue(['tenant-one-1', 'tenant-one-2']),
     provisionTenant: jest.fn(),
   };
-  const passwordResetService = { sendResetEmail: jest.fn() };
-  const emailService = { sendWelcomeEmail: jest.fn() };
+  const passwordResetService = {
+    sendResetEmail: jest.fn().mockResolvedValue({ url: 'https://reset.test/setup', emailSent: true }),
+  };
+  const emailService = { sendWelcomeEmail: jest.fn().mockResolvedValue({ status: 'sent' }) };
   const tenantDeletionService = {
     generateDeletionReport: jest.fn().mockResolvedValue({
       tenantId: '11111111-1111-4111-8111-111111111111',
@@ -606,6 +620,318 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       expect(res.body).toEqual(response);
       expect(superAdminService.getBackupStatus).toHaveBeenCalledTimes(1);
       expect(backupMonitorService.getCurrentStatus).not.toHaveBeenCalled();
+    });
+
+    const sensitiveActionRoutes: Array<{
+      path: string;
+      method: 'post' | 'put' | 'patch';
+      body: Record<string, unknown>;
+      serviceMethods: jest.Mock[];
+    }> = [
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/suspend',
+        method: 'post',
+        body: { reason: 'Motivo valido para suspender' },
+        serviceMethods: [superAdminService.suspendTenant],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/reactivate',
+        method: 'post',
+        body: { reason: 'Motivo valido para reativar' },
+        serviceMethods: [superAdminService.reactivateTenant],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111',
+        method: 'put',
+        body: { nome: 'Tenant Atualizado', cnpj: '12345678000190', config: { tema: 'claro' }, reason: 'Ajuste cadastral' },
+        serviceMethods: [superAdminService.updateTenant],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/empresa',
+        method: 'patch',
+        body: { nomeFantasia: 'Tenant Atualizado', telefone: '11999999999', reason: 'Ajuste da empresa' },
+        serviceMethods: [superAdminService.updateEmpresaByTenantId],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/reset-admin-password',
+        method: 'post',
+        body: { novaSenha: 'NovaSenha123', reason: 'Solicitacao do cliente' },
+        serviceMethods: [superAdminService.resetAdminPassword],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/resend-welcome-email',
+        method: 'post',
+        body: { reason: 'Reenvio solicitado' },
+        serviceMethods: [superAdminService.getTenantDetails, emailService.sendWelcomeEmail, auditService.log],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/generate-password-link',
+        method: 'post',
+        body: { funcionarioId: 'func-1', reason: 'Gerar link de acesso' },
+        serviceMethods: [superAdminService.getTenantDetails, passwordResetService.sendResetEmail, auditService.log],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/mark-as-demo',
+        method: 'post',
+        body: { reason: 'Marcacao operacional de demo' },
+        serviceMethods: [superAdminService.markAsDemo],
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/unmark-as-demo',
+        method: 'post',
+        body: { reason: 'Remocao operacional de demo' },
+        serviceMethods: [superAdminService.unmarkAsDemo],
+      },
+    ];
+
+    const sensitiveSideEffectMocks = [
+      superAdminService.suspendTenant,
+      superAdminService.reactivateTenant,
+      superAdminService.updateTenant,
+      superAdminService.updateEmpresaByTenantId,
+      superAdminService.resetAdminPassword,
+      superAdminService.getTenantDetails,
+      superAdminService.markAsDemo,
+      superAdminService.unmarkAsDemo,
+      emailService.sendWelcomeEmail,
+      passwordResetService.sendResetEmail,
+      auditService.log,
+    ];
+
+    it.each(sensitiveActionRoutes)('$method $path returns 401 without JWT before service calls', async ({ path, method, body }) => {
+      await (request(app.getHttpServer()) as any)[method](path)
+        .send(body)
+        .expect(401);
+
+      for (const serviceMethod of sensitiveSideEffectMocks) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each(sensitiveActionRoutes)('$method $path returns 401 with invalid JWT before service calls', async ({ path, method, body }) => {
+      await (request(app.getHttpServer()) as any)[method](path)
+        .set('Authorization', 'Bearer invalid')
+        .send(body)
+        .expect(401);
+
+      for (const serviceMethod of sensitiveSideEffectMocks) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each(sensitiveActionRoutes)('$method $path returns 403 for tenant roles before service calls', async ({ path, method, body }) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        await (request(app.getHttpServer()) as any)[method](path)
+          .set('Authorization', `Bearer ${token}`)
+          .send(body)
+          .expect(403);
+
+        for (const serviceMethod of sensitiveSideEffectMocks) {
+          expect(serviceMethod).not.toHaveBeenCalled();
+        }
+      }
+    });
+
+    it('POST /super-admin/tenants/:id/suspend keeps id, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: tenantId, status: 'SUSPENSO' };
+      superAdminService.suspendTenant.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/suspend`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'Motivo valido para suspender' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.suspendTenant).toHaveBeenCalledWith(
+        tenantId,
+        'Motivo valido para suspender',
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+    });
+
+    it('POST /super-admin/tenants/:id/reactivate keeps id, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: tenantId, status: 'ATIVO' };
+      superAdminService.reactivateTenant.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/reactivate`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'Motivo valido para reativar' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.reactivateTenant).toHaveBeenCalledWith(
+        tenantId,
+        'Motivo valido para reativar',
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+    });
+
+    it('PUT /super-admin/tenants/:id keeps id, body, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = { nome: 'Tenant Atualizado', cnpj: '12345678000190', config: { tema: 'claro' }, reason: 'Ajuste cadastral' };
+      const response = { id: tenantId, nome: body.nome };
+      superAdminService.updateTenant.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .put(`/super-admin/tenants/${tenantId}`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.updateTenant).toHaveBeenCalledWith(
+        tenantId,
+        { nome: body.nome, cnpj: body.cnpj, config: body.config },
+        body.reason,
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+    });
+
+    it('PATCH /super-admin/tenants/:id/empresa keeps id, body, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = { nomeFantasia: 'Tenant Atualizado', telefone: '11999999999', reason: 'Ajuste da empresa' };
+      const response = { id: 'empresa-1', nomeFantasia: body.nomeFantasia };
+      superAdminService.updateEmpresaByTenantId.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .patch(`/super-admin/tenants/${tenantId}/empresa`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.updateEmpresaByTenantId).toHaveBeenCalledWith(
+        tenantId,
+        { nomeFantasia: body.nomeFantasia, telefone: body.telefone },
+        body.reason,
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+    });
+
+    it('POST /super-admin/tenants/:id/reset-admin-password keeps id, password, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { success: true };
+      superAdminService.resetAdminPassword.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/reset-admin-password`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ novaSenha: 'NovaSenha123', reason: 'Solicitacao do cliente' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.resetAdminPassword).toHaveBeenCalledWith(
+        tenantId,
+        'NovaSenha123',
+        'Solicitacao do cliente',
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(passwordResetService.sendResetEmail).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/tenants/:id/resend-welcome-email keeps email payload, audit and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const details = {
+        id: tenantId,
+        nome: 'Tenant One',
+        slug: 'tenant-one',
+        admin: { id: 'func-1', nome: 'Admin One', email: 'admin@example.com' },
+      };
+      superAdminService.getTenantDetails.mockResolvedValueOnce(details);
+      emailService.sendWelcomeEmail.mockResolvedValueOnce({ status: 'sent' });
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/resend-welcome-email`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'Reenvio solicitado' })
+        .expect(201);
+
+      expect(res.body).toEqual({ success: true, emailStatus: 'sent' });
+      expect(superAdminService.getTenantDetails).toHaveBeenCalledWith(tenantId);
+      expect(emailService.sendWelcomeEmail).toHaveBeenCalledWith({
+        to: details.admin.email,
+        nomeEstabelecimento: details.nome,
+        slug: details.slug,
+        nomeAdmin: details.admin.nome,
+      });
+      expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({
+        entityId: tenantId,
+        reason: 'Reenvio solicitado',
+        tenantId,
+        funcionarioEmail: 'super_admin@example.com',
+      }));
+    });
+
+    it('POST /super-admin/tenants/:id/generate-password-link keeps target, audit and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const details = {
+        id: tenantId,
+        nome: 'Tenant One',
+        slug: 'tenant-one',
+        admin: { id: 'admin-default', nome: 'Admin One', email: 'admin@example.com' },
+      };
+      superAdminService.getTenantDetails.mockResolvedValueOnce(details);
+      passwordResetService.sendResetEmail.mockResolvedValueOnce({ url: 'https://reset.test/setup', emailSent: true });
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/generate-password-link`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ funcionarioId: 'func-1', reason: 'Gerar link de acesso' })
+        .expect(201);
+
+      expect(res.body).toEqual({ success: true, url: 'https://reset.test/setup', emailSent: true });
+      expect(superAdminService.getTenantDetails).toHaveBeenCalledWith(tenantId);
+      expect(passwordResetService.sendResetEmail).toHaveBeenCalledWith('func-1', expect.any(String));
+      expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({
+        entityId: 'func-1',
+        reason: 'Gerar link de acesso',
+        tenantId,
+        funcionarioEmail: 'super_admin@example.com',
+      }));
+      expect(emailService.sendWelcomeEmail).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/tenants/:id/mark-as-demo keeps id, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: tenantId, tipo: 'DEMO_INTERNAL' };
+      superAdminService.markAsDemo.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/mark-as-demo`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'Marcacao operacional de demo' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.markAsDemo).toHaveBeenCalledWith(
+        tenantId,
+        'Marcacao operacional de demo',
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+    });
+
+    it('POST /super-admin/tenants/:id/unmark-as-demo keeps id, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const response = { id: tenantId, tipo: 'NORMAL' };
+      superAdminService.unmarkAsDemo.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/unmark-as-demo`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ reason: 'Remocao operacional de demo' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.unmarkAsDemo).toHaveBeenCalledWith(
+        tenantId,
+        'Remocao operacional de demo',
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
     });
 
     it.each([
