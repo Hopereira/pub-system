@@ -34,6 +34,7 @@ import {
 import { SupportService } from '../../../modulos/support/support.service';
 import { SupportAttachmentService } from '../../../modulos/support/support-attachment.service';
 import { SuperAdminNotificationService } from '../../../modulos/support/super-admin-notification.service';
+import { SuperAdminAlertService } from '../../../modulos/support/super-admin-alert.service';
 import { CommercialLeadController } from '../../../modulos/commercial-lead/commercial-lead.controller';
 import { CommercialLeadService } from '../../../modulos/commercial-lead/commercial-lead.service';
 import { TenantTimelineController } from '../../../modulos/tenant-timeline/tenant-timeline.controller';
@@ -100,8 +101,36 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       warnings: [],
       lastBackup: null,
     }),
+    listBackupRecords: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 }),
+    getBackupRecordView: jest.fn().mockResolvedValue({
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      fileName: 'backup.sql',
+    }),
+    getBackupRecord: jest.fn().mockResolvedValue({
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      fileName: 'backup.sql',
+    }),
+    validateBackupFile: jest.fn().mockResolvedValue({
+      fileName: 'backup.sql',
+      integrityStatus: 'valid',
+    }),
+    scanBackupDirectory: jest.fn().mockResolvedValue({
+      status: 'ok',
+      reason: 'ok',
+      scanned: 1,
+      missing: 0,
+    }),
+    previewCleanup: jest.fn().mockResolvedValue({
+      candidatos: [],
+      quantidade: 0,
+      espacoLiberavelBytes: 0,
+    }),
+    executeCleanup: jest.fn(),
   };
-  const restoreTestService = { getLastResult: jest.fn(), runRestoreTest: jest.fn() };
+  const restoreTestService = {
+    getLastResult: jest.fn().mockResolvedValue({ status: 'passed', triggeredBy: 'manual' }),
+    runRestoreTest: jest.fn().mockResolvedValue({ status: 'passed', durationMs: 1000 }),
+  };
   const incidentsService = {
     findAll: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 }),
     getPlatformHealth: jest.fn().mockResolvedValue({
@@ -138,6 +167,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       incident: { id: '33333333-3333-4333-8333-333333333333' },
       created: true,
     }),
+    autoCreateOrUpdate: jest.fn().mockResolvedValue(undefined),
     getPublicStatus: jest.fn().mockResolvedValue({
       overallStatus: 'operational',
       activeIncidents: [],
@@ -182,6 +212,9 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     countUnread: jest.fn().mockResolvedValue(0),
     markRead: jest.fn().mockResolvedValue(undefined),
     markAllRead: jest.fn().mockResolvedValue(undefined),
+  };
+  const alertService = {
+    alert: jest.fn().mockResolvedValue(undefined),
   };
   const commercialLeadService = {
     findAll: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, limit: 20 }),
@@ -243,6 +276,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: SupportService, useValue: supportService },
         { provide: SupportAttachmentService, useValue: supportAttachmentService },
         { provide: SuperAdminNotificationService, useValue: notificationService },
+        { provide: SuperAdminAlertService, useValue: alertService },
         { provide: CommercialLeadService, useValue: commercialLeadService },
         { provide: TenantTimelineService, useValue: tenantTimelineService },
         { provide: SentryService, useValue: sentryService },
@@ -649,6 +683,229 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         warnings: [],
         restoreTestStatus: 'not_configured',
       });
+    });
+
+    it('GET /super-admin/backups returns 401 without JWT before service calls', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/backups')
+        .expect(401);
+
+      expect(backupMonitorService.listBackupRecords).not.toHaveBeenCalled();
+    });
+
+    it('GET /super-admin/backups returns 401 with invalid JWT before service calls', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/backups')
+        .set('Authorization', 'Bearer invalid')
+        .expect(401);
+
+      expect(backupMonitorService.listBackupRecords).not.toHaveBeenCalled();
+    });
+
+    it.each(['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom'])(
+      'GET /super-admin/backups returns 403 for %s before service calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .get('/super-admin/backups')
+          .query({ status: 'valid', page: '2' })
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+
+        expect(backupMonitorService.listBackupRecords).not.toHaveBeenCalled();
+      },
+    );
+
+    it('GET /super-admin/backups keeps query payload and response for SUPER_ADMIN', async () => {
+      const response = { items: [{ id: 'backup-1' }], total: 1, page: 2, limit: 10 };
+      backupMonitorService.listBackupRecords.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/backups')
+        .query({ status: 'valid', page: '2', limit: '10' })
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(backupMonitorService.listBackupRecords).toHaveBeenCalledTimes(1);
+      expect(backupMonitorService.listBackupRecords).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'valid', page: '2', limit: '10' }),
+      );
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'GET /super-admin/backups/records/:id returns 403 for %s before service calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .get('/super-admin/backups/records/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+
+        expect(backupMonitorService.getBackupRecordView).not.toHaveBeenCalled();
+      },
+    );
+
+    it('GET /super-admin/backups/records/:id keeps id and response for SUPER_ADMIN', async () => {
+      const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      const response = { id, fileName: 'backup.sql' };
+      backupMonitorService.getBackupRecordView.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/backups/records/${id}`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(backupMonitorService.getBackupRecordView).toHaveBeenCalledTimes(1);
+      expect(backupMonitorService.getBackupRecordView).toHaveBeenCalledWith(id);
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'POST /super-admin/backups/records/:id/validate returns 403 for %s before service and audit calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/backups/records/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/validate')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+
+        expect(backupMonitorService.getBackupRecord).not.toHaveBeenCalled();
+        expect(backupMonitorService.validateBackupFile).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/backups/records/:id/validate keeps id, safe file and response for SUPER_ADMIN', async () => {
+      const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      const record = { id, fileName: 'backup.sql' };
+      const response = { fileName: 'backup.sql', integrityStatus: 'valid' };
+      backupMonitorService.getBackupRecord.mockResolvedValueOnce(record);
+      backupMonitorService.validateBackupFile.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/backups/records/${id}/validate`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(backupMonitorService.getBackupRecord).toHaveBeenCalledTimes(1);
+      expect(backupMonitorService.getBackupRecord).toHaveBeenCalledWith(id);
+      expect(backupMonitorService.validateBackupFile).toHaveBeenCalledTimes(1);
+      expect(backupMonitorService.validateBackupFile).toHaveBeenCalledWith('backup.sql');
+      expect(auditService.log).toHaveBeenCalledTimes(1);
+    });
+
+    it('GET /super-admin/backups/restore-test/status returns 403 for ADMIN before service calls', async () => {
+      await request(app.getHttpServer())
+        .get('/super-admin/backups/restore-test/status')
+        .set('Authorization', 'Bearer fake-admin')
+        .expect(403);
+
+      expect(restoreTestService.getLastResult).not.toHaveBeenCalled();
+    });
+
+    it('GET /super-admin/backups/restore-test/status keeps response for SUPER_ADMIN', async () => {
+      const response = { status: 'passed', triggeredBy: 'manual' };
+      restoreTestService.getLastResult.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .get('/super-admin/backups/restore-test/status')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(restoreTestService.getLastResult).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'POST /super-admin/backups/restore-test/run returns 403 for %s before service, audit and incident calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/backups/restore-test/run')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ requestedBy: 'test' })
+          .expect(403);
+
+        expect(restoreTestService.runRestoreTest).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+        expect(incidentsService.autoCreateOrUpdate).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/backups/restore-test/run keeps current manual trigger and response for SUPER_ADMIN', async () => {
+      const response = { status: 'passed', durationMs: 1000 };
+      restoreTestService.runRestoreTest.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post('/super-admin/backups/restore-test/run')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send({ requestedBy: 'test' })
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(restoreTestService.runRestoreTest).toHaveBeenCalledTimes(1);
+      expect(restoreTestService.runRestoreTest).toHaveBeenCalledWith('manual');
+      expect(auditService.log).toHaveBeenCalledTimes(2);
+      expect(incidentsService.autoCreateOrUpdate).not.toHaveBeenCalled();
+    });
+
+    it.each(['fake-admin', 'fake-gerente'])(
+      'POST /super-admin/backups/scan returns 403 for %s before service, audit, incident and alert calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/backups/scan')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+
+        expect(backupMonitorService.scanBackupDirectory).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+        expect(incidentsService.autoCreateOrUpdate).not.toHaveBeenCalled();
+        expect(alertService.alert).not.toHaveBeenCalled();
+      },
+    );
+
+    it('POST /super-admin/backups/scan keeps mocked result and avoids incident/alert side effects for SUPER_ADMIN ok scan', async () => {
+      const response = { status: 'ok', reason: 'ok', scanned: 1, missing: 0 };
+      backupMonitorService.scanBackupDirectory.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post('/super-admin/backups/scan')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(backupMonitorService.scanBackupDirectory).toHaveBeenCalledTimes(1);
+      expect(auditService.log).toHaveBeenCalledTimes(2);
+      expect(incidentsService.autoCreateOrUpdate).not.toHaveBeenCalled();
+      expect(alertService.alert).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/backups/cleanup/preview returns 403 for ADMIN before service, audit and cleanup calls', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/backups/cleanup/preview')
+        .set('Authorization', 'Bearer fake-admin')
+        .send({ olderThanDays: 30, keepLast: 1 })
+        .expect(403);
+
+      expect(backupMonitorService.previewCleanup).not.toHaveBeenCalled();
+      expect(backupMonitorService.executeCleanup).not.toHaveBeenCalled();
+      expect(auditService.log).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/backups/cleanup/preview keeps policy and never executes cleanup for SUPER_ADMIN', async () => {
+      const policy = { olderThanDays: 30, keepLast: 1, includeWarning: false, includeCritical: false };
+      const response = { candidatos: [], quantidade: 0, espacoLiberavelBytes: 0 };
+      backupMonitorService.previewCleanup.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post('/super-admin/backups/cleanup/preview')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(policy)
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(backupMonitorService.previewCleanup).toHaveBeenCalledTimes(1);
+      expect(backupMonitorService.previewCleanup).toHaveBeenCalledWith(policy);
+      expect(backupMonitorService.executeCleanup).not.toHaveBeenCalled();
+      expect(auditService.log).toHaveBeenCalledTimes(1);
     });
 
     it('GET /super-admin/support/tickets returns 401 without JWT', async () => {
