@@ -55,6 +55,61 @@ describe('EmailService', () => {
       expect(result.status).toBe(EmailStatus.SKIPPED);
     });
 
+    it('deve retornar SKIPPED para tenant suspended email', async () => {
+      const sendSpy = jest.spyOn(service, 'send');
+      const result = await service.sendTenantSuspendedEmail({
+        to: 'admin@tenant.com',
+        nomeEstabelecimento: 'Bar Test',
+        slug: 'bar-test',
+        nomeAdmin: 'Admin',
+        reason: 'Inadimplência confirmada',
+      });
+      expect(result.status).toBe(EmailStatus.SKIPPED);
+      expect(sendSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subject: expect.stringContaining('Seu estabelecimento foi suspenso no Pub System'),
+          html: expect.stringContaining('Inadimplência confirmada'),
+        }),
+      );
+    });
+
+    it('deve retornar SKIPPED para tenant deactivated email', async () => {
+      const sendSpy = jest.spyOn(service, 'send');
+      const result = await service.sendTenantDeactivatedEmail({
+        to: 'admin@tenant.com',
+        nomeEstabelecimento: 'Bar Test',
+        slug: 'bar-test',
+        nomeAdmin: 'Admin',
+        reason: 'Contrato encerrado',
+      });
+      expect(result.status).toBe(EmailStatus.SKIPPED);
+      expect(sendSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subject: expect.stringContaining('Seu estabelecimento foi desativado no Pub System'),
+          html: expect.stringContaining('Contrato encerrado'),
+        }),
+      );
+    });
+
+    it('deve retornar SKIPPED para tenant scheduled deletion email', async () => {
+      const sendSpy = jest.spyOn(service, 'send');
+      const result = await service.sendTenantScheduledDeletionEmail({
+        to: 'admin@tenant.com',
+        nomeEstabelecimento: 'Bar Test',
+        slug: 'bar-test',
+        nomeAdmin: 'Admin',
+        reason: 'Contrato encerrado',
+        scheduledDeletionAt: new Date('2026-07-24T12:00:00.000Z'),
+      });
+      expect(result.status).toBe(EmailStatus.SKIPPED);
+      expect(sendSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subject: expect.stringContaining('Seu estabelecimento foi agendado para exclusão'),
+          html: expect.stringContaining('24/07/2026'),
+        }),
+      );
+    });
+
     it('isEnabled deve retornar false', () => {
       expect(service.isEnabled()).toBe(false);
     });

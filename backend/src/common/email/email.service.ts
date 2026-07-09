@@ -373,6 +373,125 @@ export class EmailService {
     });
   }
 
+  async sendTenantSuspendedEmail(params: {
+    to: string;
+    nomeEstabelecimento: string;
+    slug: string;
+    nomeAdmin?: string;
+    reason?: string;
+    actorEmail?: string;
+  }): Promise<SendEmailResult> {
+    const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
+    const loginUrl = `https://${params.slug}.pubsystem.com.br`;
+    const saudacao = params.nomeAdmin ? `Olá <strong>${params.nomeAdmin}</strong>,` : 'Olá,';
+    const motivo = params.reason?.trim();
+
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#f9fafb;">
+  <div style="background:white;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,0.1);">
+    <h1 style="color:#f59e0b;margin:0 0 24px;text-align:center;">Pub System</h1>
+    <h2 style="color:#dc2626;">Seu estabelecimento foi suspenso</h2>
+    <p style="color:#4b5563;line-height:1.6;">${saudacao}</p>
+    <p style="color:#4b5563;line-height:1.6;">O acesso ao estabelecimento <strong>${params.nomeEstabelecimento}</strong> foi suspenso no Pub System.</p>
+    ${motivo ? `<div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:16px;margin:20px 0;"><p style="color:#7f1d1d;margin:0;"><strong>Motivo:</strong> ${motivo}</p></div>` : ''}
+    <p style="color:#4b5563;line-height:1.6;">Entre em contato com o suporte ou com a administração da plataforma para entender os próximos passos.</p>
+    <p style="color:#6b7280;font-size:14px;">Endereço do estabelecimento: <a href="${loginUrl}" style="color:#d97706;">${loginUrl}</a></p>
+    <div style="text-align:center;margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;">
+      <p style="color:#9ca3af;font-size:12px;">Pub System · <a href="${frontendUrl}" style="color:#f59e0b;">pubsystem.com.br</a></p>
+    </div>
+  </div>
+</body></html>`;
+
+    const text = `Olá${params.nomeAdmin ? ` ${params.nomeAdmin}` : ''},\n\nO acesso ao estabelecimento "${params.nomeEstabelecimento}" foi suspenso no Pub System.${motivo ? `\n\nMotivo: ${motivo}` : ''}\n\nEntre em contato com o suporte ou com a administração da plataforma para entender os próximos passos.\n\nEndereço: ${loginUrl}\n\nEquipe Pub System`;
+
+    return this.send({
+      to: params.to,
+      subject: `Seu estabelecimento foi suspenso no Pub System — ${params.nomeEstabelecimento}`,
+      html,
+      text,
+    });
+  }
+
+  async sendTenantDeactivatedEmail(params: {
+    to: string;
+    nomeEstabelecimento: string;
+    slug: string;
+    nomeAdmin?: string;
+    reason?: string;
+    actorEmail?: string;
+  }): Promise<SendEmailResult> {
+    const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
+    const motivo = params.reason?.trim();
+
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#f9fafb;">
+  <div style="background:white;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,0.1);">
+    <h1 style="color:#f59e0b;margin:0 0 24px;text-align:center;">Pub System</h1>
+    <h2 style="color:#dc2626;">Seu estabelecimento foi desativado</h2>
+    <p style="color:#4b5563;line-height:1.6;">Olá${params.nomeAdmin ? ` <strong>${params.nomeAdmin}</strong>` : ''},</p>
+    <p style="color:#4b5563;line-height:1.6;">O estabelecimento <strong>${params.nomeEstabelecimento}</strong> foi desativado no Pub System. O acesso pode ficar indisponível enquanto essa situação permanecer.</p>
+    ${motivo ? `<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:16px;margin:20px 0;"><p style="color:#7c2d12;margin:0;"><strong>Motivo:</strong> ${motivo}</p></div>` : ''}
+    <p style="color:#4b5563;line-height:1.6;">Se isso não era esperado, entre em contato com o suporte ou com a administração da plataforma.</p>
+    <div style="text-align:center;margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;">
+      <p style="color:#9ca3af;font-size:12px;">Pub System · <a href="${frontendUrl}" style="color:#f59e0b;">pubsystem.com.br</a></p>
+    </div>
+  </div>
+</body></html>`;
+
+    const text = `Olá${params.nomeAdmin ? ` ${params.nomeAdmin}` : ''},\n\nO estabelecimento "${params.nomeEstabelecimento}" foi desativado no Pub System. O acesso pode ficar indisponível enquanto essa situação permanecer.${motivo ? `\n\nMotivo: ${motivo}` : ''}\n\nSe isso não era esperado, entre em contato com o suporte ou com a administração da plataforma.\n\nEquipe Pub System`;
+
+    return this.send({
+      to: params.to,
+      subject: `Seu estabelecimento foi desativado no Pub System — ${params.nomeEstabelecimento}`,
+      html,
+      text,
+    });
+  }
+
+  async sendTenantScheduledDeletionEmail(params: {
+    to: string;
+    nomeEstabelecimento: string;
+    slug: string;
+    nomeAdmin?: string;
+    reason?: string;
+    scheduledDeletionAt: Date;
+    actorEmail?: string;
+  }): Promise<SendEmailResult> {
+    const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://pubsystem.com.br');
+    const dataFormatada = params.scheduledDeletionAt.toLocaleDateString('pt-BR');
+    const motivo = params.reason?.trim();
+
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#f9fafb;">
+  <div style="background:white;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,0.1);">
+    <h1 style="color:#f59e0b;margin:0 0 24px;text-align:center;">Pub System</h1>
+    <h2 style="color:#dc2626;">Seu estabelecimento foi agendado para exclusão</h2>
+    <p style="color:#4b5563;line-height:1.6;">Olá${params.nomeAdmin ? ` <strong>${params.nomeAdmin}</strong>` : ''},</p>
+    <p style="color:#4b5563;line-height:1.6;">A exclusão definitiva do estabelecimento <strong>${params.nomeEstabelecimento}</strong> foi agendada para <strong>${dataFormatada}</strong>.</p>
+    <div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:16px;margin:20px 0;">
+      <p style="color:#7f1d1d;margin:0;">Após a exclusão definitiva, os dados operacionais podem não ser recuperáveis.</p>
+    </div>
+    ${motivo ? `<p style="color:#4b5563;line-height:1.6;"><strong>Motivo:</strong> ${motivo}</p>` : ''}
+    <p style="color:#4b5563;line-height:1.6;">Se houver engano, entre em contato com urgência com o suporte ou com a administração da plataforma antes da data agendada.</p>
+    <div style="text-align:center;margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;">
+      <p style="color:#9ca3af;font-size:12px;">Pub System · <a href="${frontendUrl}" style="color:#f59e0b;">pubsystem.com.br</a></p>
+    </div>
+  </div>
+</body></html>`;
+
+    const text = `Olá${params.nomeAdmin ? ` ${params.nomeAdmin}` : ''},\n\nA exclusão definitiva do estabelecimento "${params.nomeEstabelecimento}" foi agendada para ${dataFormatada}. Após a exclusão definitiva, os dados operacionais podem não ser recuperáveis.${motivo ? `\n\nMotivo: ${motivo}` : ''}\n\nSe houver engano, entre em contato com urgência com o suporte ou com a administração da plataforma antes da data agendada.\n\nEquipe Pub System`;
+
+    return this.send({
+      to: params.to,
+      subject: `Seu estabelecimento foi agendado para exclusão — ${params.nomeEstabelecimento}`,
+      html,
+      text,
+    });
+  }
+
   async sendSupportReplyEmail(params: {
     to: string;
     recipientName?: string;
