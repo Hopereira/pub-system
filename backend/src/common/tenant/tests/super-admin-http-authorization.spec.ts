@@ -85,6 +85,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     }),
     suspendTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'SUSPENSO' }),
     reactivateTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'ATIVO' }),
+    changeTenantPlan: jest.fn().mockResolvedValue({ id: 'tenant-1', plano: 'PRO' }),
     updateTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', nome: 'Tenant Atualizado' }),
     resetAdminPassword: jest.fn().mockResolvedValue({ success: true }),
     listTenantFuncionarios: jest.fn().mockResolvedValue([{ id: 'func-1', nome: 'Admin' }]),
@@ -644,6 +645,12 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         serviceMethods: [superAdminService.reactivateTenant],
       },
       {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/plan',
+        method: 'patch',
+        body: { plano: 'PRO', reason: 'Alteracao de plano solicitada pelo cliente' },
+        serviceMethods: [superAdminService.changeTenantPlan],
+      },
+      {
         path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111',
         method: 'put',
         body: { nome: 'Tenant Atualizado', cnpj: '12345678000190', config: { tema: 'claro' }, reason: 'Ajuste cadastral' },
@@ -690,6 +697,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     const sensitiveSideEffectMocks = [
       superAdminService.suspendTenant,
       superAdminService.reactivateTenant,
+      superAdminService.changeTenantPlan,
       superAdminService.updateTenant,
       superAdminService.updateEmpresaByTenantId,
       superAdminService.resetAdminPassword,
@@ -772,6 +780,31 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         'Motivo valido para reativar',
         expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
       );
+    });
+
+    it('PATCH /super-admin/tenants/:id/plan keeps id, plan, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = { plano: 'PRO', reason: 'Alteracao de plano solicitada pelo cliente' };
+      const response = { id: tenantId, plano: body.plano, status: 'ATIVO' };
+      superAdminService.changeTenantPlan.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .patch(`/super-admin/tenants/${tenantId}/plan`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.changeTenantPlan).toHaveBeenCalledWith(
+        tenantId,
+        body.plano,
+        body.reason,
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(provisioningService.provisionTenant).not.toHaveBeenCalled();
+      expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+      expect(emailService.sendWelcomeEmail).not.toHaveBeenCalled();
+      expect(passwordResetService.sendResetEmail).not.toHaveBeenCalled();
     });
 
     it('PUT /super-admin/tenants/:id keeps id, body, reason, actor and response for SUPER_ADMIN', async () => {
