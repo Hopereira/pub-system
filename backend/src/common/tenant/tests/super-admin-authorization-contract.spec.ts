@@ -113,6 +113,7 @@ describe('Super Admin authorization contract', () => {
 
   describe('SuperAdminGuard pilot metadata', () => {
     it.each([
+      SuperAdminController,
       RunbooksController,
       SuperAdminAuditController,
       SuperAdminTenantAuditController,

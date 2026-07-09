@@ -14,6 +14,7 @@ import {
 import { Request } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../guards/super-admin.guard';
 import { CurrentUser } from '../../../auth/decorators/current-user.decorator';
 import { SuperAdminService, TenantHealth, BackupStatus, DashboardSummary } from '../services/super-admin.service';
 import { TenantProvisioningService, CreateTenantDto } from '../services/tenant-provisioning.service';
@@ -40,7 +41,7 @@ import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 @ApiTags('Super Admin')
 @ApiBearerAuth()
 @Controller('super-admin')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
 @SkipTenantGuard()
 @SkipRateLimit()
 @SkipThrottle()
