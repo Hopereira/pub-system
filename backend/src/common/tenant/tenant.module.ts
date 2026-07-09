@@ -35,6 +35,7 @@ import { LegalModule } from '../../modulos/legal/legal.module';
 import { TenantTimelineModule } from '../../modulos/tenant-timeline/tenant-timeline.module';
 import { CommercialLeadModule } from '../../modulos/commercial-lead/commercial-lead.module';
 import { Subscription } from '../../modulos/payment/entities/subscription.entity';
+import { StorageModule } from '../../shared/storage/storage.module';
 
 /**
  * TenantModule - Módulo global para Multi-tenancy
@@ -56,6 +57,7 @@ import { Subscription } from '../../modulos/payment/entities/subscription.entity
     LegalModule,
     TenantTimelineModule,
     CommercialLeadModule,
+    StorageModule,
     // JwtModule para decodificar tokens no TenantInterceptor
     JwtModule.registerAsync({
       imports: [ConfigModule],

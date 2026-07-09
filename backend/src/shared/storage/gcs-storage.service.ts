@@ -10,6 +10,19 @@ import { TenantContextService } from '../../common/tenant/tenant-context.service
  */
 export type StorageModule = 'produtos' | 'eventos' | 'funcionarios' | 'empresas' | 'support' | 'geral';
 
+export interface TenantStorageReport {
+  prefix: string;
+  objectCount: number;
+  totalBytes: number;
+  examples: string[];
+  includedPrefixes: string[];
+}
+
+export interface TenantStorageCleanupResult extends TenantStorageReport {
+  deleted: number;
+  errors: number;
+}
+
 /**
  * GcsStorageService - Serviço de Storage com Isolamento por Tenant
  * 
@@ -263,15 +276,53 @@ export class GcsStorageService {
   }
 
   /**
+   * Relatório de objetos em prefixo seguro do tenant. Não remove nada.
+   */
+  async generateTenantStorageReport(tenantId: string, exampleLimit = 10): Promise<TenantStorageReport> {
+    const prefix = this.buildTenantPrefix(tenantId);
+    const [files] = await this.storage.bucket(this.bucket).getFiles({ prefix });
+
+    let totalBytes = 0;
+    const examples: string[] = [];
+    const includedPrefixes = new Set<string>();
+
+    for (const file of files) {
+      const [metadata] = await file.getMetadata();
+      totalBytes += parseInt(metadata.size as string, 10) || 0;
+
+      if (examples.length < exampleLimit) {
+        examples.push(file.name);
+      }
+
+      const relativePath = file.name.slice(prefix.length);
+      const modulePrefix = relativePath.split('/')[0];
+      if (modulePrefix) {
+        includedPrefixes.add(`${prefix}${modulePrefix}/`);
+      }
+    }
+
+    return {
+      prefix,
+      objectCount: files.length,
+      totalBytes,
+      examples,
+      includedPrefixes: Array.from(includedPrefixes).sort(),
+    };
+  }
+
+  /**
    * Deleta todos os arquivos de um tenant
    * Útil para LGPD (direito ao esquecimento) e exclusão de conta
    * 
    * ⚠️ CUIDADO: Esta operação é irreversível!
    */
-  async deleteAllTenantFiles(tenantId: string): Promise<{ deleted: number; errors: number }> {
-    const prefix = `tenants/${tenantId}/`;
+  async deleteAllTenantFiles(tenantId: string): Promise<TenantStorageCleanupResult> {
+    const prefix = this.buildTenantPrefix(tenantId);
     let deleted = 0;
     let errors = 0;
+    let totalBytes = 0;
+    const examples: string[] = [];
+    const includedPrefixes = new Set<string>();
 
     try {
       const [files] = await this.storage.bucket(this.bucket).getFiles({ prefix });
@@ -280,6 +331,17 @@ export class GcsStorageService {
 
       for (const file of files) {
         try {
+          const [metadata] = await file.getMetadata();
+          totalBytes += parseInt(metadata.size as string, 10) || 0;
+          if (examples.length < 10) {
+            examples.push(file.name);
+          }
+          const relativePath = file.name.slice(prefix.length);
+          const modulePrefix = relativePath.split('/')[0];
+          if (modulePrefix) {
+            includedPrefixes.add(`${prefix}${modulePrefix}/`);
+          }
+
           await file.delete();
           deleted++;
         } catch (err) {
@@ -289,10 +351,26 @@ export class GcsStorageService {
       }
 
       this.logger.log(`✅ Exclusão concluída | Tenant: ${tenantId} | Deletados: ${deleted} | Erros: ${errors}`);
-      return { deleted, errors };
+      return {
+        prefix,
+        objectCount: files.length,
+        totalBytes,
+        examples,
+        includedPrefixes: Array.from(includedPrefixes).sort(),
+        deleted,
+        errors,
+      };
     } catch (error) {
       this.logger.error(`Erro ao deletar arquivos do tenant ${tenantId}:`, error);
-      return { deleted, errors: 1 };
+      return {
+        prefix,
+        objectCount: deleted,
+        totalBytes,
+        examples,
+        includedPrefixes: Array.from(includedPrefixes).sort(),
+        deleted,
+        errors: errors + 1,
+      };
     }
   }
 
@@ -316,5 +394,18 @@ export class GcsStorageService {
       this.logger.error(`Erro ao calcular storage do tenant ${tenantId}:`, error);
       return { totalBytes: 0, fileCount: 0 };
     }
+  }
+
+  private buildTenantPrefix(tenantId: string): string {
+    if (!tenantId || tenantId.includes('/') || tenantId.includes('..')) {
+      throw new Error('Tenant inválido para operação de storage.');
+    }
+
+    const prefix = `tenants/${tenantId}/`;
+    if (!prefix.startsWith('tenants/')) {
+      throw new Error('Prefixo de storage inseguro.');
+    }
+
+    return prefix;
   }
 }

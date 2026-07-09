@@ -7,6 +7,7 @@ import { Subscription, SubscriptionStatus } from '../../../modulos/payment/entit
 import { AuditService } from '../../../modulos/audit/audit.service';
 import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-timeline.service';
+import { GcsStorageService, TenantStorageReport } from '../../../shared/storage/gcs-storage.service';
 
 export interface DeletionReportItem {
   table: string;
@@ -25,6 +26,7 @@ export interface DeletionReport {
   blockReason?: string;
   items: DeletionReportItem[];
   totalRows: number;
+  storage: TenantStorageReport & { blockedUnsafeObjects: string[] };
   generatedAt: Date;
 }
 
@@ -51,6 +53,7 @@ export class TenantDeletionService {
     private readonly dataSource: DataSource,
     private readonly auditService: AuditService,
     private readonly timeline: TenantTimelineService,
+    private readonly gcsStorage: GcsStorageService,
   ) {}
 
   /**
@@ -68,7 +71,7 @@ export class TenantDeletionService {
     const items: DeletionReportItem[] = [];
     let totalRows = 0;
 
-    const tables: { table: string; column: string }[] = [
+    const tables: Array<{ table: string; column: string; indirect?: { via: string; joinColumn: string } }> = [
       { table: 'funcionarios', column: 'tenant_id' },
       { table: 'comandas', column: 'tenant_id' },
       { table: 'pedidos', column: 'tenant_id' },
@@ -83,14 +86,23 @@ export class TenantDeletionService {
       { table: 'subscriptions', column: '"tenantId"' },
       { table: 'payment_transactions', column: '"tenantId"' },
       { table: 'tenant_timeline_events', column: '"tenantId"' },
+      { table: 'support_attachments', column: 'tenant_id' },
+      { table: 'support_ticket_comments', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
+      { table: 'support_ticket_events', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
+      { table: 'support_tickets', column: 'tenant_id' },
     ];
 
-    for (const { table, column } of tables) {
+    for (const { table, column, indirect } of tables) {
       try {
-        const result = await this.dataSource.query(
-          `SELECT COUNT(*)::int AS count FROM "${table}" WHERE ${column} = $1`,
-          [tenantId],
-        );
+        const result = indirect
+          ? await this.dataSource.query(
+              `SELECT COUNT(*)::int AS count FROM "${table}" WHERE ${column} IN (SELECT id FROM "${indirect.via}" WHERE ${indirect.joinColumn} = $1)`,
+              [tenantId],
+            )
+          : await this.dataSource.query(
+              `SELECT COUNT(*)::int AS count FROM "${table}" WHERE ${column} = $1`,
+              [tenantId],
+            );
         const count = result[0]?.count ?? 0;
         items.push({ table, count });
         totalRows += count;
@@ -98,6 +110,8 @@ export class TenantDeletionService {
         items.push({ table, count: -1, sample: ['tabela não encontrada ou sem acesso'] });
       }
     }
+
+    const storage = await this.generateStorageDeletionReport(tenantId);
 
     return {
       tenantId,
@@ -110,6 +124,7 @@ export class TenantDeletionService {
       blockReason: blockResult.reason,
       items,
       totalRows,
+      storage,
       generatedAt: new Date(),
     };
   }
@@ -208,6 +223,7 @@ export class TenantDeletionService {
       createdAt: tenant.createdAt,
       scheduledDeletionAt: tenant.scheduledDeletionAt,
       totalRows: report.totalRows,
+      storage: report.storage,
       itemCounts: report.items.reduce((acc, item) => ({ ...acc, [item.table]: item.count }), {} as Record<string, number>),
     };
 
@@ -241,10 +257,34 @@ export class TenantDeletionService {
 
     this.logger.warn(`🔴 Iniciando hard delete do tenant ${tenant.slug} (${tenantId}) por ${actor.email}`);
 
+    const storageCleanup = await this.cleanupTenantStorageOrFail(tenantId, tenant.slug, safeReason, actor, tenantSnapshot);
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_hard_delete_requested',
+      severity: 'critical',
+      title: 'Storage do tenant removido',
+      description: `${storageCleanup.deleted} objetos removidos do storage antes do hard delete do banco.`,
+      actorType: 'super_admin',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      metadata: {
+        phase: 'storage_cleanup',
+        prefix: storageCleanup.prefix,
+        objectCount: storageCleanup.objectCount,
+        totalBytes: storageCleanup.totalBytes,
+        deleted: storageCleanup.deleted,
+      },
+    });
+
     // 9. Execução da deleção
     try {
       await this.dataSource.transaction(async (manager) => {
         const tables: Array<{ table: string; column: string; indirect?: { via: string; joinColumn: string } }> = [
+          { table: 'support_attachments', column: 'tenant_id' },
+          { table: 'support_ticket_comments', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
+          { table: 'support_ticket_events', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
+          { table: 'support_tickets', column: 'tenant_id' },
           { table: 'retiradas_itens', column: 'item_pedido_id', indirect: { via: 'itens_pedido', joinColumn: 'tenant_id' } },
           { table: 'itens_pedido', column: 'tenant_id' },
           { table: 'pedidos', column: 'tenant_id' },
@@ -436,5 +476,116 @@ export class TenantDeletionService {
       actorEmail: actor.email,
       metadata: { blockReason },
     });
+  }
+
+  private buildTenantPrefix(tenantId: string): string {
+    if (!tenantId || tenantId.includes('/') || tenantId.includes('..')) {
+      throw new BadRequestException('Tenant inválido para operação de storage.');
+    }
+
+    return `tenants/${tenantId}/`;
+  }
+
+  private async generateStorageDeletionReport(
+    tenantId: string,
+  ): Promise<TenantStorageReport & { blockedUnsafeObjects: string[] }> {
+    const prefix = this.buildTenantPrefix(tenantId);
+    const storageReport = await this.gcsStorage.generateTenantStorageReport(tenantId, 10);
+    const blockedUnsafeObjects = await this.findUnsafeStorageReferences(tenantId, prefix);
+
+    return {
+      ...storageReport,
+      prefix,
+      blockedUnsafeObjects,
+    };
+  }
+
+  private async findUnsafeStorageReferences(tenantId: string, prefix: string): Promise<string[]> {
+    const queries: Array<{ table: string; column: string; select: string; where: string }> = [
+      { table: 'produtos', column: 'urlImagem', select: '"urlImagem"', where: 'tenant_id = $1 AND "urlImagem" IS NOT NULL' },
+      { table: 'eventos', column: 'urlImagem', select: '"urlImagem"', where: 'tenant_id = $1 AND "urlImagem" IS NOT NULL' },
+      { table: 'paginas_evento', column: 'url_imagem', select: 'url_imagem', where: 'tenant_id = $1 AND url_imagem IS NOT NULL' },
+      { table: 'funcionarios', column: 'foto_url', select: 'foto_url', where: 'tenant_id = $1 AND foto_url IS NOT NULL' },
+      { table: 'support_attachments', column: 'storage_key', select: 'storage_key', where: 'tenant_id = $1 AND storage_key IS NOT NULL' },
+    ];
+
+    const blocked = new Set<string>();
+    for (const query of queries) {
+      try {
+        const rows = await this.dataSource.query(
+          `SELECT ${query.select} AS value FROM "${query.table}" WHERE ${query.where}`,
+          [tenantId],
+        );
+
+        for (const row of rows) {
+          const value = row?.value;
+          if (typeof value !== 'string' || value.trim() === '') {
+            continue;
+          }
+
+          if (!this.isSafeTenantStorageReference(value, prefix)) {
+            blocked.add(`${query.table}.${query.column}: ${value}`);
+          }
+        }
+      } catch {
+        // Tabela ausente não deve bloquear o relatório; o report de tabelas já marca esse caso.
+      }
+    }
+
+    return Array.from(blocked).sort();
+  }
+
+  private isSafeTenantStorageReference(value: string, prefix: string): boolean {
+    const trimmed = value.trim();
+    return trimmed.startsWith(prefix) || trimmed.includes(`/${prefix}`);
+  }
+
+  private async cleanupTenantStorageOrFail(
+    tenantId: string,
+    tenantSlug: string,
+    safeReason: string,
+    actor: HardDeleteParams['actor'],
+    tenantSnapshot: Record<string, any>,
+  ): Promise<Awaited<ReturnType<GcsStorageService['deleteAllTenantFiles']>>> {
+    try {
+      const cleanup = await this.gcsStorage.deleteAllTenantFiles(tenantId);
+
+      if (cleanup.errors > 0 || cleanup.deleted !== cleanup.objectCount) {
+        throw new Error(`Storage cleanup incompleto: deleted=${cleanup.deleted}, objectCount=${cleanup.objectCount}, errors=${cleanup.errors}`);
+      }
+
+      return cleanup;
+    } catch (err) {
+      const errorMsg = (err as Error).message ?? 'Erro desconhecido';
+      this.logger.error(`❌ Storage cleanup FALHOU para tenant ${tenantSlug}: ${errorMsg}`);
+
+      this.auditService.log({
+        action: AuditAction.TENANT_HARD_DELETE_FAILED,
+        entityName: 'Tenant',
+        entityId: tenantId,
+        oldData: tenantSnapshot,
+        description: `Hard delete FALHOU antes da transação: storage cleanup falhou para tenant ${tenantSlug}.`,
+        reason: safeReason,
+        tenantId,
+        actorId: actor.id,
+        funcionarioEmail: actor.email,
+        ipAddress: actor.ip,
+        userAgent: actor.userAgent,
+      }).catch(() => {});
+
+      this.timeline.recordEvent({
+        tenantId,
+        type: 'tenant_hard_delete_requested',
+        severity: 'error',
+        title: 'Storage cleanup falhou',
+        description: 'Hard delete abortado antes da transação de banco porque o cleanup de storage falhou.',
+        actorType: 'super_admin',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        metadata: { phase: 'storage_cleanup_failed', error: errorMsg },
+      });
+
+      throw new Error('Falha durante a limpeza de storage do tenant. Hard delete de banco abortado.');
+    }
   }
 }

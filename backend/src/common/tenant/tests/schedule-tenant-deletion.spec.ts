@@ -370,6 +370,7 @@ describe('Proteções do hard delete intactas após scheduleTenantDeletion', () 
       { query: jest.fn().mockResolvedValue([[], 0]), transaction: jest.fn() } as any,
       { log: jest.fn().mockResolvedValue({ id: 'a' }) } as any,
       { recordEvent: jest.fn() } as any,
+      { generateTenantStorageReport: jest.fn(), deleteAllTenantFiles: jest.fn() } as any,
     );
 
     await expect(
@@ -398,6 +399,7 @@ describe('Proteções do hard delete intactas após scheduleTenantDeletion', () 
       { query: jest.fn().mockResolvedValue([[], 0]), transaction: jest.fn() } as any,
       { log: jest.fn().mockResolvedValue({ id: 'a' }) } as any,
       { recordEvent: jest.fn() } as any,
+      { generateTenantStorageReport: jest.fn(), deleteAllTenantFiles: jest.fn() } as any,
     );
 
     await expect(
@@ -427,6 +429,7 @@ describe('Proteções do hard delete intactas após scheduleTenantDeletion', () 
       { query: jest.fn().mockResolvedValue([[], 0]), transaction: jest.fn() } as any,
       { log: jest.fn().mockResolvedValue({ id: 'a' }) } as any,
       { recordEvent: jest.fn() } as any,
+      { generateTenantStorageReport: jest.fn(), deleteAllTenantFiles: jest.fn() } as any,
     );
 
     await expect(
