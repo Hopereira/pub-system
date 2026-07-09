@@ -334,6 +334,16 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
   });
 
   describe('private Super Admin routes', () => {
+    const tenantProvisioningBody = {
+      nome: 'Tenant Teste Provisionamento',
+      slug: 'tenant-teste-provisionamento',
+      plano: 'FREE',
+      nomeFantasia: 'Tenant Teste',
+      adminNome: 'Admin Teste',
+      adminEmail: 'admin.provisionamento@example.com',
+      adminSenha: 'SenhaTeste123',
+    };
+
     const privateRoutes: Array<[string, string, jest.Mock]> = [
       ['/super-admin/runbooks', 'get', runbooksService.findAll],
       ['/super-admin/audit-logs', 'get', auditService.findAllForSuperAdmin],
@@ -624,6 +634,79 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       expect(res.body).toEqual(response);
       expect(superAdminService.getBackupStatus).toHaveBeenCalledTimes(1);
       expect(backupMonitorService.getCurrentStatus).not.toHaveBeenCalled();
+    });
+
+    const tenantProvisioningSideEffectMocks = [
+      provisioningService.provisionTenant,
+      superAdminService.changeTenantPlan,
+      tenantDeletionService.executeHardDelete,
+      emailService.sendWelcomeEmail,
+      passwordResetService.sendResetEmail,
+    ];
+
+    it('POST /super-admin/tenants returns 401 without JWT before provisioning calls', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/tenants')
+        .send(tenantProvisioningBody)
+        .expect(401);
+
+      for (const serviceMethod of tenantProvisioningSideEffectMocks) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it('POST /super-admin/tenants returns 401 with invalid JWT before provisioning calls', async () => {
+      await request(app.getHttpServer())
+        .post('/super-admin/tenants')
+        .set('Authorization', 'Bearer invalid')
+        .send(tenantProvisioningBody)
+        .expect(401);
+
+      for (const serviceMethod of tenantProvisioningSideEffectMocks) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each(['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom'])(
+      'POST /super-admin/tenants returns 403 for %s before provisioning calls',
+      async (token) => {
+        await request(app.getHttpServer())
+          .post('/super-admin/tenants')
+          .set('Authorization', `Bearer ${token}`)
+          .send(tenantProvisioningBody)
+          .expect(403);
+
+        for (const serviceMethod of tenantProvisioningSideEffectMocks) {
+          expect(serviceMethod).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it('POST /super-admin/tenants keeps body and response for SUPER_ADMIN without real provisioning side effects', async () => {
+      const response = {
+        tenant: { id: 'tenant-provisionado-1', slug: tenantProvisioningBody.slug },
+        empresa: { id: 'empresa-provisionada-1', nomeFantasia: tenantProvisioningBody.nomeFantasia },
+        ambientes: [],
+        mesas: [],
+        admin: { id: 'admin-provisionado-1', email: tenantProvisioningBody.adminEmail },
+        credenciais: { email: tenantProvisioningBody.adminEmail, senhaTemporaria: 'SenhaTeste123' },
+        emailStatus: 'mocked',
+      };
+      provisioningService.provisionTenant.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post('/super-admin/tenants')
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(tenantProvisioningBody)
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(provisioningService.provisionTenant).toHaveBeenCalledTimes(1);
+      expect(provisioningService.provisionTenant.mock.calls[0]).toEqual([tenantProvisioningBody]);
+      expect(superAdminService.changeTenantPlan).not.toHaveBeenCalled();
+      expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+      expect(emailService.sendWelcomeEmail).not.toHaveBeenCalled();
+      expect(passwordResetService.sendResetEmail).not.toHaveBeenCalled();
     });
 
     const sensitiveActionRoutes: Array<{
