@@ -122,13 +122,14 @@ export class TenantDeletionService {
    * 2. reason obrigatório ≥ 10 chars e ≤ 500 chars
    * 3. confirmationToken deve ser o slug EXATO do tenant
    * 4. confirmText deve ser exatamente 'EXCLUIR DEFINITIVAMENTE'
-   * 5. Tenant não pode ser DEMO_INTERNAL, ATIVO, TRIAL, ter assinatura ativa
+   * 5. Tenant deve estar explicitamente na allowlist SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS
+   * 6. Tenant não pode ser DEMO_INTERNAL, ATIVO, TRIAL, ter assinatura ativa
    *    ou scheduledDeletionAt no futuro
-   * 6. Audit log BEFORE (TENANT_HARD_DELETE_REQUESTED) — se falhar, aborta
-   * 7. Snapshot de metadados antes da deleção (sem dados pessoais)
-   * 8. Timeline pre e post-delete
-   * 9. Audit log AFTER (TENANT_HARD_DELETED) — best-effort
-   * 10. Em caso de erro na deleção: audit TENANT_HARD_DELETE_FAILED
+   * 7. Audit log BEFORE (TENANT_HARD_DELETE_REQUESTED) — se falhar, aborta
+   * 8. Snapshot de metadados antes da deleção (sem dados pessoais)
+   * 9. Timeline pre e post-delete
+   * 10. Audit log AFTER (TENANT_HARD_DELETED) — best-effort
+   * 11. Em caso de erro na deleção: audit TENANT_HARD_DELETE_FAILED
    */
   async executeHardDelete(
     tenantId: string,
@@ -167,34 +168,29 @@ export class TenantDeletionService {
       );
     }
 
-    // 5. Bloqueadores de negócio
+    // 5. Allowlist obrigatória por tenant
+    const allowlistResult = this.checkHardDeleteAllowlist(tenant);
+    if (allowlistResult.blocked) {
+      this.recordHardDeleteBlocked({
+        tenant,
+        tenantId,
+        blockReason: allowlistResult.reason,
+        safeReason,
+        actor,
+      });
+
+      throw new ForbiddenException(`Exclusão bloqueada: ${allowlistResult.reason}`);
+    }
+
+    // 6. Bloqueadores de negócio
     const blockResult = await this.checkDeletionBlockers(tenant);
     if (blockResult.blocked) {
-      // Audit de bloqueio (best-effort)
-      this.auditService.log({
-        action: AuditAction.TENANT_HARD_DELETE_BLOCKED,
-        entityName: 'Tenant',
-        entityId: tenantId,
-        oldData: { status: tenant.status, lifecycleType: tenant.lifecycleType, slug: tenant.slug },
-        description: `Hard delete BLOQUEADO para tenant ${tenant.slug}. Motivo: ${blockResult.reason}`,
-        reason: safeReason,
+      this.recordHardDeleteBlocked({
+        tenant,
         tenantId,
-        actorId: actor.id,
-        funcionarioEmail: actor.email,
-        ipAddress: actor.ip,
-        userAgent: actor.userAgent,
-      }).catch(() => {});
-
-      this.timeline.recordEvent({
-        tenantId,
-        type: 'tenant_hard_delete_requested',
-        severity: 'error',
-        title: 'Hard delete bloqueado',
-        description: `Tentativa de hard delete bloqueada. Motivo: ${blockResult.reason}`,
-        actorType: 'super_admin',
-        actorId: actor.id,
-        actorEmail: actor.email,
-        metadata: { blockReason: blockResult.reason },
+        blockReason: blockResult.reason,
+        safeReason,
+        actor,
       });
 
       throw new ForbiddenException(`Exclusão bloqueada: ${blockResult.reason}`);
@@ -387,5 +383,58 @@ export class TenantDeletionService {
     }
 
     return { blocked: false };
+  }
+
+  private checkHardDeleteAllowlist(tenant: Tenant): { blocked: boolean; reason?: string } {
+    const entries = (process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+
+    if (!entries.includes(tenant.id) && !entries.includes(tenant.slug)) {
+      return {
+        blocked: true,
+        reason: 'HARD_DELETE_TENANT_NOT_ALLOWLISTED',
+      };
+    }
+
+    return { blocked: false };
+  }
+
+  private recordHardDeleteBlocked(params: {
+    tenant: Tenant;
+    tenantId: string;
+    blockReason?: string;
+    safeReason: string;
+    actor: HardDeleteParams['actor'];
+  }): void {
+    const { tenant, tenantId, blockReason, safeReason, actor } = params;
+
+    // Audit de bloqueio (best-effort)
+    this.auditService.log({
+      action: AuditAction.TENANT_HARD_DELETE_BLOCKED,
+      entityName: 'Tenant',
+      entityId: tenantId,
+      oldData: { status: tenant.status, lifecycleType: tenant.lifecycleType, slug: tenant.slug },
+      description: `Hard delete BLOQUEADO para tenant ${tenant.slug}. Motivo: ${blockReason}`,
+      reason: safeReason,
+      tenantId,
+      actorId: actor.id,
+      funcionarioEmail: actor.email,
+      ipAddress: actor.ip,
+      userAgent: actor.userAgent,
+    }).catch(() => {});
+
+    this.timeline.recordEvent({
+      tenantId,
+      type: 'tenant_hard_delete_requested',
+      severity: 'error',
+      title: 'Hard delete bloqueado',
+      description: `Tentativa de hard delete bloqueada. Motivo: ${blockReason}`,
+      actorType: 'super_admin',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      metadata: { blockReason },
+    });
   }
 }
