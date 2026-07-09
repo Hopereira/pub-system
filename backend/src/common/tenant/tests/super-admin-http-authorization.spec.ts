@@ -86,6 +86,8 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     suspendTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'SUSPENSO' }),
     reactivateTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'ATIVO' }),
     changeTenantPlan: jest.fn().mockResolvedValue({ id: 'tenant-1', plano: 'PRO' }),
+    deleteTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', status: 'INATIVO' }),
+    scheduleTenantDeletion: jest.fn().mockResolvedValue({ id: 'tenant-1', scheduledDeletionAt: '2026-07-24T00:00:00.000Z' }),
     updateTenant: jest.fn().mockResolvedValue({ id: 'tenant-1', nome: 'Tenant Atualizado' }),
     resetAdminPassword: jest.fn().mockResolvedValue({ success: true }),
     listTenantFuncionarios: jest.fn().mockResolvedValue([{ id: 'func-1', nome: 'Admin' }]),
@@ -707,6 +709,157 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
       expect(emailService.sendWelcomeEmail).not.toHaveBeenCalled();
       expect(passwordResetService.sendResetEmail).not.toHaveBeenCalled();
+    });
+
+    const tenantDeletionRoutes: Array<{
+      path: string;
+      method: 'post' | 'delete';
+      body: Record<string, unknown>;
+      serviceMethod: jest.Mock;
+    }> = [
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/schedule-deletion',
+        method: 'post',
+        body: { reason: 'Agendamento aprovado pelo cliente', daysUntilDeletion: 15 },
+        serviceMethod: superAdminService.scheduleTenantDeletion,
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111',
+        method: 'delete',
+        body: { reason: 'Encerramento solicitado pelo cliente' },
+        serviceMethod: superAdminService.deleteTenant,
+      },
+      {
+        path: '/super-admin/tenants/11111111-1111-4111-8111-111111111111/hard',
+        method: 'delete',
+        body: {
+          reason: 'Exclusao definitiva aprovada pelo cliente',
+          confirmationToken: 'tenant-teste',
+          confirmText: 'EXCLUIR DEFINITIVAMENTE',
+        },
+        serviceMethod: tenantDeletionService.executeHardDelete,
+      },
+    ];
+
+    const tenantDeletionSideEffectMocks = [
+      superAdminService.scheduleTenantDeletion,
+      superAdminService.deleteTenant,
+      tenantDeletionService.executeHardDelete,
+      provisioningService.provisionTenant,
+      superAdminService.changeTenantPlan,
+      emailService.sendWelcomeEmail,
+      passwordResetService.sendResetEmail,
+    ];
+
+    it.each(tenantDeletionRoutes)('$method $path returns 401 without JWT before deletion calls', async ({ path, method, body }) => {
+      await (request(app.getHttpServer()) as any)[method](path)
+        .send(body)
+        .expect(401);
+
+      for (const serviceMethod of tenantDeletionSideEffectMocks) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each(tenantDeletionRoutes)('$method $path returns 401 with invalid JWT before deletion calls', async ({ path, method, body }) => {
+      await (request(app.getHttpServer()) as any)[method](path)
+        .set('Authorization', 'Bearer invalid')
+        .send(body)
+        .expect(401);
+
+      for (const serviceMethod of tenantDeletionSideEffectMocks) {
+        expect(serviceMethod).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each(tenantDeletionRoutes)('$method $path returns 403 for tenant roles before deletion calls', async ({ path, method, body }) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        await (request(app.getHttpServer()) as any)[method](path)
+          .set('Authorization', `Bearer ${token}`)
+          .send(body)
+          .expect(403);
+
+        for (const serviceMethod of tenantDeletionSideEffectMocks) {
+          expect(serviceMethod).not.toHaveBeenCalled();
+        }
+      }
+    });
+
+    it('POST /super-admin/tenants/:id/schedule-deletion keeps id, reason, days, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = { reason: 'Agendamento aprovado pelo cliente', daysUntilDeletion: 15 };
+      const response = { id: tenantId, scheduledDeletionAt: '2026-07-24T00:00:00.000Z' };
+      superAdminService.scheduleTenantDeletion.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/schedule-deletion`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(201);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.scheduleTenantDeletion).toHaveBeenCalledWith(
+        tenantId,
+        body.reason,
+        body.daysUntilDeletion,
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+      expect(provisioningService.provisionTenant).not.toHaveBeenCalled();
+    });
+
+    it('DELETE /super-admin/tenants/:id keeps id, reason, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = { reason: 'Encerramento solicitado pelo cliente' };
+      const response = { id: tenantId, status: 'INATIVO' };
+      superAdminService.deleteTenant.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .delete(`/super-admin/tenants/${tenantId}`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(superAdminService.deleteTenant).toHaveBeenCalledWith(
+        tenantId,
+        body.reason,
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+      expect(provisioningService.provisionTenant).not.toHaveBeenCalled();
+    });
+
+    it('DELETE /super-admin/tenants/:id/hard keeps id, body, actor and response for SUPER_ADMIN', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = {
+        reason: 'Exclusao definitiva aprovada pelo cliente',
+        confirmationToken: 'tenant-teste',
+        confirmText: 'EXCLUIR DEFINITIVAMENTE',
+      };
+      const response = { tenantId, deleted: true, tables: [] };
+      tenantDeletionService.executeHardDelete.mockResolvedValueOnce(response);
+
+      const res = await request(app.getHttpServer())
+        .delete(`/super-admin/tenants/${tenantId}/hard`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(200);
+
+      expect(res.body).toEqual(response);
+      expect(tenantDeletionService.executeHardDelete).toHaveBeenCalledWith(
+        tenantId,
+        {
+          confirmationToken: body.confirmationToken,
+          confirmText: body.confirmText,
+          reason: body.reason,
+          actor: expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+        },
+      );
+      expect(superAdminService.deleteTenant).not.toHaveBeenCalled();
+      expect(superAdminService.scheduleTenantDeletion).not.toHaveBeenCalled();
+      expect(provisioningService.provisionTenant).not.toHaveBeenCalled();
     });
 
     const sensitiveActionRoutes: Array<{
