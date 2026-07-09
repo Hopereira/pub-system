@@ -71,6 +71,24 @@ const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null)
       return cb({ query: jest.fn().mockResolvedValue([[], 0]), delete: jest.fn().mockResolvedValue({ affected: 1 }) });
     }),
   };
+  const mockGcsStorage = {
+    generateTenantStorageReport: jest.fn().mockResolvedValue({
+      prefix: 'tenants/tenant-uuid-123/',
+      objectCount: 0,
+      totalBytes: 0,
+      examples: [],
+      includedPrefixes: [],
+    }),
+    deleteAllTenantFiles: jest.fn().mockResolvedValue({
+      prefix: 'tenants/tenant-uuid-123/',
+      objectCount: 0,
+      totalBytes: 0,
+      examples: [],
+      includedPrefixes: [],
+      deleted: 0,
+      errors: 0,
+    }),
+  };
 
   const service = new TenantDeletionService(
     mockTenantRepo as any,
@@ -79,9 +97,10 @@ const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null)
     mockDataSource as any,
     mockAuditService as any,
     mockTimeline as any,
+    mockGcsStorage as any,
   );
 
-  return { service, tenant, mockTenantRepo, mockAuditService, mockTimeline, mockSubRepo, mockDataSource };
+  return { service, tenant, mockTenantRepo, mockAuditService, mockTimeline, mockSubRepo, mockDataSource, mockGcsStorage };
 };
 
 // ============================================================
@@ -96,8 +115,9 @@ describe('TenantDeletionService.executeHardDelete — feature flag', () => {
 
   it('bloqueia quando flag não está definida', async () => {
     delete process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
-    const { service } = makeService();
+    const { service, mockGcsStorage } = makeService();
     await expect(service.executeHardDelete('id', makeValidParams())).rejects.toThrow(ForbiddenException);
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
   });
 
   it('bloqueia quando flag é "false"', async () => {
@@ -186,12 +206,13 @@ describe('TenantDeletionService.executeHardDelete — allowlist de tenant', () =
 
   it('bloqueio por allowlist não executa deletes e registra audit/timeline de bloqueio', async () => {
     process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-nao-autorizado';
-    const { service, mockAuditService, mockTimeline, mockDataSource } = makeService();
+    const { service, mockAuditService, mockTimeline, mockDataSource, mockGcsStorage } = makeService();
 
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
     await new Promise(r => setTimeout(r, 10));
 
     expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
     expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
       action: AuditAction.TENANT_HARD_DELETE_BLOCKED,
       description: expect.stringContaining('HARD_DELETE_TENANT_NOT_ALLOWLISTED'),
@@ -204,7 +225,160 @@ describe('TenantDeletionService.executeHardDelete — allowlist de tenant', () =
 });
 
 // ============================================================
-// 3. Validação de reason
+// 3. Deletion report — storage
+// ============================================================
+describe('TenantDeletionService.generateDeletionReport — storage', () => {
+  it('inclui objectCount, totalBytes, examples e prefixo seguro do tenant', async () => {
+    const { service, mockGcsStorage } = makeService();
+    mockGcsStorage.generateTenantStorageReport.mockResolvedValueOnce({
+      prefix: 'tenants/tenant-uuid-123/',
+      objectCount: 2,
+      totalBytes: 1536,
+      examples: [
+        'tenants/tenant-uuid-123/produtos/a.png',
+        'tenants/tenant-uuid-123/support/ticket/b.pdf',
+      ],
+      includedPrefixes: [
+        'tenants/tenant-uuid-123/produtos/',
+        'tenants/tenant-uuid-123/support/',
+      ],
+    });
+
+    const report = await service.generateDeletionReport('tenant-uuid-123');
+
+    expect(mockGcsStorage.generateTenantStorageReport).toHaveBeenCalledWith('tenant-uuid-123', 10);
+    expect(report.storage).toEqual(expect.objectContaining({
+      prefix: 'tenants/tenant-uuid-123/',
+      objectCount: 2,
+      totalBytes: 1536,
+      examples: [
+        'tenants/tenant-uuid-123/produtos/a.png',
+        'tenants/tenant-uuid-123/support/ticket/b.pdf',
+      ],
+      blockedUnsafeObjects: [],
+    }));
+  });
+
+  it('registra referências fora do prefixo seguro em blockedUnsafeObjects', async () => {
+    const { service, mockDataSource } = makeService();
+    mockDataSource.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('COUNT(*)')) {
+        return [{ count: 0 }];
+      }
+      if (sql.includes('FROM "produtos"')) {
+        return [{ value: 'https://storage.googleapis.com/bucket/global/produtos/legacy.png' }];
+      }
+      if (sql.includes('FROM "support_attachments"')) {
+        return [{ value: 'tenants/tenant-uuid-123/support/ticket/file.png' }];
+      }
+      return [];
+    });
+
+    const report = await service.generateDeletionReport('tenant-uuid-123');
+
+    expect(report.storage.blockedUnsafeObjects).toContain(
+      'produtos.urlImagem: https://storage.googleapis.com/bucket/global/produtos/legacy.png',
+    );
+    expect(report.storage.blockedUnsafeObjects.join(' ')).not.toContain('tenants/tenant-uuid-123/support');
+  });
+
+  it('inclui tabelas de suporte no report de banco', async () => {
+    const { service } = makeService();
+
+    const report = await service.generateDeletionReport('tenant-uuid-123');
+    const tables = report.items.map((item) => item.table);
+
+    expect(tables).toContain('support_attachments');
+    expect(tables).toContain('support_ticket_comments');
+    expect(tables).toContain('support_ticket_events');
+    expect(tables).toContain('support_tickets');
+  });
+});
+
+// ============================================================
+// 4. Storage cleanup
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — storage cleanup', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('quando storage cleanup passa, chama transação DB', async () => {
+    const { service, mockDataSource, mockGcsStorage } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+
+    expect(mockGcsStorage.deleteAllTenantFiles).toHaveBeenCalledWith('tenant-uuid-123');
+    expect(mockDataSource.transaction).toHaveBeenCalled();
+  });
+
+  it('quando storage cleanup falha, aborta antes da transação DB', async () => {
+    const { service, mockDataSource, mockGcsStorage } = makeService();
+    mockGcsStorage.deleteAllTenantFiles.mockResolvedValueOnce({
+      prefix: 'tenants/tenant-uuid-123/',
+      objectCount: 2,
+      totalBytes: 100,
+      examples: [],
+      includedPrefixes: [],
+      deleted: 1,
+      errors: 1,
+    });
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a limpeza de storage do tenant',
+    );
+
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('tenant ATIVO bloqueia antes do storage cleanup', async () => {
+    const { service, mockGcsStorage } = makeService({ status: TenantStatus.ATIVO });
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
+
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+  });
+
+  it('confirmationToken errado bloqueia antes do storage cleanup', async () => {
+    const { service, mockGcsStorage } = makeService();
+
+    await expect(
+      service.executeHardDelete('tenant-uuid-123', makeValidParams({ confirmationToken: 'slug-errado' })),
+    ).rejects.toThrow(ForbiddenException);
+
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+  });
+
+  it('registra timeline de storage cleanup quando remove objetos', async () => {
+    const { service, mockTimeline, mockGcsStorage } = makeService();
+    mockGcsStorage.deleteAllTenantFiles.mockResolvedValueOnce({
+      prefix: 'tenants/tenant-uuid-123/',
+      objectCount: 1,
+      totalBytes: 512,
+      examples: ['tenants/tenant-uuid-123/produtos/a.png'],
+      includedPrefixes: ['tenants/tenant-uuid-123/produtos/'],
+      deleted: 1,
+      errors: 0,
+    });
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    expect(mockTimeline.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'tenant_hard_delete_requested',
+      metadata: expect.objectContaining({
+        phase: 'storage_cleanup',
+        prefix: 'tenants/tenant-uuid-123/',
+        objectCount: 1,
+        totalBytes: 512,
+        deleted: 1,
+      }),
+    }));
+  });
+});
+
+// ============================================================
+// 5. Validação de reason
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — validação de reason', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -249,7 +423,7 @@ describe('TenantDeletionService.executeHardDelete — validação de reason', ()
 });
 
 // ============================================================
-// 4. Validação de confirmText
+// 6. Validação de confirmText
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — confirmText', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -288,7 +462,7 @@ describe('TenantDeletionService.executeHardDelete — confirmText', () => {
 });
 
 // ============================================================
-// 5. Slug de confirmação
+// 7. Slug de confirmação
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — slug de confirmação', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -313,7 +487,7 @@ describe('TenantDeletionService.executeHardDelete — slug de confirmação', ()
 });
 
 // ============================================================
-// 6. Bloqueadores de negócio
+// 8. Bloqueadores de negócio
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — bloqueadores de negócio', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -361,7 +535,7 @@ describe('TenantDeletionService.executeHardDelete — bloqueadores de negócio',
 });
 
 // ============================================================
-// 7. Audit logs
+// 9. Audit logs
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — audit logs', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -422,7 +596,7 @@ describe('TenantDeletionService.executeHardDelete — audit logs', () => {
 });
 
 // ============================================================
-// 8. Timeline events
+// 10. Timeline events
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — timeline events', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -454,7 +628,7 @@ describe('TenantDeletionService.executeHardDelete — timeline events', () => {
 });
 
 // ============================================================
-// 9. Segurança — snapshot sem dados pessoais
+// 11. Segurança — snapshot sem dados pessoais
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — segurança do snapshot', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
