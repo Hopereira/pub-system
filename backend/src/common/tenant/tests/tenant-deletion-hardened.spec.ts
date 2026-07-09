@@ -39,6 +39,16 @@ const makeValidParams = (overrides: Partial<HardDeleteParams> = {}): HardDeleteP
   ...overrides,
 });
 
+const originalHardDeleteAllowedTenants = process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
+
+beforeEach(() => {
+  process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-uuid-123';
+});
+
+afterAll(() => {
+  process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = originalHardDeleteAllowedTenants;
+});
+
 const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null) => {
   const tenant = makeBaseTenant(tenantOverride);
 
@@ -71,7 +81,7 @@ const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null)
     mockTimeline as any,
   );
 
-  return { service, tenant, mockTenantRepo, mockAuditService, mockTimeline, mockSubRepo };
+  return { service, tenant, mockTenantRepo, mockAuditService, mockTimeline, mockSubRepo, mockDataSource };
 };
 
 // ============================================================
@@ -110,7 +120,91 @@ describe('TenantDeletionService.executeHardDelete — feature flag', () => {
 });
 
 // ============================================================
-// 2. Validação de reason
+// 2. Allowlist obrigatória por tenant
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — allowlist de tenant', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it('bloqueia quando SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS está ausente', async () => {
+    delete process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
+    const { service, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia quando SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS está vazia', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = '   ';
+    const { service, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia quando allowlist não contém tenant.id nem tenant.slug', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'outro-tenant,outro-slug';
+    const { service, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('permite avançar quando allowlist contém tenant.id', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-uuid-123';
+    const { service, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+    expect(mockDataSource.transaction).toHaveBeenCalled();
+  });
+
+  it('permite avançar quando allowlist contém tenant.slug', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'bar-teste';
+    const { service, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+    expect(mockDataSource.transaction).toHaveBeenCalled();
+  });
+
+  it('aceita allowlist separada por vírgula com espaços', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = ' outro-tenant , tenant-uuid-123 , outro-slug ';
+    const { service, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+    expect(mockDataSource.transaction).toHaveBeenCalled();
+  });
+
+  it('ignora entradas vazias da allowlist', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = ' , , tenant-uuid-123, , ';
+    const { service, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+    expect(mockDataSource.transaction).toHaveBeenCalled();
+  });
+
+  it('bloqueio por allowlist não executa deletes e registra audit/timeline de bloqueio', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-nao-autorizado';
+    const { service, mockAuditService, mockTimeline, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+    await new Promise(r => setTimeout(r, 10));
+
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuditAction.TENANT_HARD_DELETE_BLOCKED,
+      description: expect.stringContaining('HARD_DELETE_TENANT_NOT_ALLOWLISTED'),
+    }));
+    expect(mockTimeline.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+      severity: 'error',
+      metadata: { blockReason: 'HARD_DELETE_TENANT_NOT_ALLOWLISTED' },
+    }));
+  });
+});
+
+// ============================================================
+// 3. Validação de reason
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — validação de reason', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -155,7 +249,7 @@ describe('TenantDeletionService.executeHardDelete — validação de reason', ()
 });
 
 // ============================================================
-// 3. Validação de confirmText
+// 4. Validação de confirmText
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — confirmText', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -194,7 +288,7 @@ describe('TenantDeletionService.executeHardDelete — confirmText', () => {
 });
 
 // ============================================================
-// 4. Slug de confirmação
+// 5. Slug de confirmação
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — slug de confirmação', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -219,7 +313,7 @@ describe('TenantDeletionService.executeHardDelete — slug de confirmação', ()
 });
 
 // ============================================================
-// 5. Bloqueadores de negócio
+// 6. Bloqueadores de negócio
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — bloqueadores de negócio', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -267,7 +361,7 @@ describe('TenantDeletionService.executeHardDelete — bloqueadores de negócio',
 });
 
 // ============================================================
-// 6. Audit logs
+// 7. Audit logs
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — audit logs', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -328,7 +422,7 @@ describe('TenantDeletionService.executeHardDelete — audit logs', () => {
 });
 
 // ============================================================
-// 7. Timeline events
+// 8. Timeline events
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — timeline events', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -360,7 +454,7 @@ describe('TenantDeletionService.executeHardDelete — timeline events', () => {
 });
 
 // ============================================================
-// 8. Segurança — snapshot sem dados pessoais
+// 9. Segurança — snapshot sem dados pessoais
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — segurança do snapshot', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;

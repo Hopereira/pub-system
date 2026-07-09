@@ -347,9 +347,11 @@ describe('SuperAdminService.scheduleTenantDeletion — gravação e auditoria', 
 // ============================================================
 describe('Proteções do hard delete intactas após scheduleTenantDeletion', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+  const originalAllowedTenants = process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
 
   afterEach(() => {
     process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv;
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = originalAllowedTenants;
   });
 
   it('hard delete ainda exige SUPER_ADMIN_HARD_DELETE_ENABLED=true mesmo com scheduledDeletionAt no passado', async () => {
@@ -382,6 +384,7 @@ describe('Proteções do hard delete intactas após scheduleTenantDeletion', () 
 
   it('hard delete ainda exige scheduledDeletionAt não nulo (sem agendamento = bloqueado)', async () => {
     process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true';
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-uuid-999';
 
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { TenantDeletionService } = require('../services/tenant-deletion.service');
@@ -409,6 +412,7 @@ describe('Proteções do hard delete intactas após scheduleTenantDeletion', () 
 
   it('hard delete ainda exige scheduledDeletionAt vencido (data futura = bloqueado)', async () => {
     process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true';
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-uuid-999';
 
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { TenantDeletionService } = require('../services/tenant-deletion.service');
