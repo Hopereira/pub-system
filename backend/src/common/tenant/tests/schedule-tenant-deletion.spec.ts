@@ -41,6 +41,7 @@ const makeService = (tenantOverride: Partial<any> = {}) => {
     count: jest.fn().mockResolvedValue(0),
     find: jest.fn().mockResolvedValue([]),
     createQueryBuilder: jest.fn().mockReturnValue({
+      innerJoin: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
@@ -57,12 +58,16 @@ const makeService = (tenantOverride: Partial<any> = {}) => {
   const mockTimeline = {
     recordEvent: jest.fn(),
   };
+  const mockEmailService = {
+    sendTenantScheduledDeletionEmail: jest.fn().mockResolvedValue({ status: 'SENT' }),
+  };
   const noop: any = {
     findOne: jest.fn().mockResolvedValue(null),
     find: jest.fn().mockResolvedValue([]),
     count: jest.fn().mockResolvedValue(0),
     save: jest.fn(),
     createQueryBuilder: jest.fn().mockReturnValue({
+      innerJoin: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
@@ -74,7 +79,7 @@ const makeService = (tenantOverride: Partial<any> = {}) => {
 
   // Constructor order: timeline, tenantRepo, funcionarioRepo, pedidoRepo,
   // comandaRepo, planRepo, mesaRepo, empresaRepo, produtoRepo,
-  // subscriptionRepo, dataSource, cloudflareDnsService, auditService
+  // subscriptionRepo, dataSource, cloudflareDnsService, auditService, emailService
   const service = new SuperAdminService(
     mockTimeline as any,
     mockTenantRepo as any,
@@ -89,9 +94,10 @@ const makeService = (tenantOverride: Partial<any> = {}) => {
     { query: jest.fn().mockResolvedValue([]) } as any,  // dataSource
     { deleteSubdomain: jest.fn().mockResolvedValue(false) } as any,  // cloudflareDnsService
     mockAuditService as any,
+    mockEmailService as any,
   );
 
-  return { service, tenant, savedTenant, mockTenantRepo, mockAuditService, mockTimeline };
+  return { service, tenant, savedTenant, mockTenantRepo, mockAuditService, mockTimeline, mockEmailService };
 };
 
 // ============================================================
@@ -293,6 +299,46 @@ describe('SuperAdminService.scheduleTenantDeletion — gravação e auditoria', 
     expect(result.success).toBe(true);
     expect(result.scheduledDeletionAt).toBeInstanceOf(Date);
     expect(typeof result.message).toBe('string');
+  });
+
+  it('não envia e-mail se não houver admin do tenant', async () => {
+    const { service, mockEmailService } = makeService();
+    await service.scheduleTenantDeletion('tenant-uuid-999', reason, 15, makeActor());
+    expect(mockEmailService.sendTenantScheduledDeletionEmail).not.toHaveBeenCalled();
+  });
+
+  it('envia e-mail quando encontra admin do tenant', async () => {
+    const { service, mockEmailService } = makeService();
+    const getOne = jest.fn().mockResolvedValue({ id: 'admin-1', nome: 'Admin', email: 'admin@tenant.com', cargo: 'ADMIN' });
+    (service as any).funcionarioRepository.createQueryBuilder.mockReturnValue({
+      innerJoin: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      getOne,
+    });
+
+    const result = await service.scheduleTenantDeletion('tenant-uuid-999', reason, 15, makeActor());
+
+    expect(mockEmailService.sendTenantScheduledDeletionEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'admin@tenant.com',
+        nomeEstabelecimento: 'Gripp Publicidade',
+        slug: 'gripp-publicidade',
+        reason,
+        scheduledDeletionAt: result.scheduledDeletionAt,
+      }),
+    );
+  });
+
+  it('continua a operação se envio de e-mail falhar', async () => {
+    const { service, mockEmailService } = makeService();
+    mockEmailService.sendTenantScheduledDeletionEmail.mockRejectedValueOnce(new Error('SMTP down'));
+    (service as any).funcionarioRepository.findOne.mockResolvedValueOnce({ id: 'admin-1', nome: 'Admin', email: 'admin@tenant.com', cargo: 'ADMIN' });
+
+    await expect(
+      service.scheduleTenantDeletion('tenant-uuid-999', reason, 15, makeActor()),
+    ).resolves.toEqual(expect.objectContaining({ success: true }));
   });
 });
 

@@ -18,6 +18,7 @@ import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-timeline.service';
 import { Subscription, SubscriptionStatus, BillingCycle } from '../../../modulos/payment/entities/subscription.entity';
 import { FeatureGuard } from '../guards/feature.guard';
+import { EmailService } from '../../email/email.service';
 
 /**
  * Métricas globais da plataforma
@@ -169,7 +170,118 @@ export class SuperAdminService {
     private readonly dataSource: DataSource,
     private readonly cloudflareDnsService: CloudflareDnsService,
     private readonly auditService: AuditService,
+    private readonly emailService: EmailService,
   ) {}
+
+  private async getTenantAdminContact(tenant: Tenant): Promise<{ email: string; nome?: string } | null> {
+    let admin = await this.funcionarioRepository.findOne({
+      where: {
+        tenantId: tenant.id,
+        cargo: 'ADMIN' as any,
+      },
+      select: ['id', 'nome', 'email', 'cargo'] as any,
+    });
+
+    if (!admin) {
+      admin = await this.funcionarioRepository.findOne({
+        where: {
+          empresaId: tenant.id,
+          cargo: 'ADMIN' as any,
+        },
+        select: ['id', 'nome', 'email', 'cargo'] as any,
+      });
+    }
+
+    if (!admin) {
+      admin = await this.funcionarioRepository
+        .createQueryBuilder('f')
+        .innerJoin('f.empresa', 'e')
+        .where('e.slug = :slug', { slug: tenant.slug })
+        .andWhere('f.cargo = :cargo', { cargo: 'ADMIN' })
+        .select(['f.id', 'f.nome', 'f.email', 'f.cargo'])
+        .getOne();
+    }
+
+    if (!admin?.email) {
+      return null;
+    }
+
+    return { email: admin.email, nome: admin.nome };
+  }
+
+  private async notifyTenantLifecycleEmail(
+    tenant: Tenant,
+    kind: 'suspended' | 'deactivated' | 'scheduled_deletion',
+    params: {
+      reason: string;
+      actor?: { id: string; email: string; ip?: string; userAgent?: string };
+      scheduledDeletionAt?: Date;
+    },
+  ): Promise<void> {
+    const admin = await this.getTenantAdminContact(tenant);
+    if (!admin) {
+      this.logger.warn(`⚠️ E-mail de lifecycle ignorado para ${tenant.slug}: admin do tenant não encontrado`);
+      this.timeline.recordEvent({
+        tenantId: tenant.id,
+        type: 'tenant_updated',
+        severity: 'warning',
+        title: 'E-mail de lifecycle não enviado',
+        description: 'Admin do tenant não encontrado.',
+        actorType: 'super_admin',
+        actorId: params.actor?.id,
+        actorEmail: params.actor?.email,
+        metadata: { kind },
+      });
+      return;
+    }
+
+    try {
+      const common = {
+        to: admin.email,
+        nomeEstabelecimento: tenant.nome,
+        slug: tenant.slug,
+        nomeAdmin: admin.nome,
+        reason: params.reason,
+        actorEmail: params.actor?.email,
+      };
+
+      const result =
+        kind === 'suspended'
+          ? await this.emailService.sendTenantSuspendedEmail(common)
+          : kind === 'deactivated'
+          ? await this.emailService.sendTenantDeactivatedEmail(common)
+          : await this.emailService.sendTenantScheduledDeletionEmail({
+              ...common,
+              scheduledDeletionAt: params.scheduledDeletionAt!,
+            });
+
+      this.logger.log(`📧 E-mail de lifecycle ${kind} para ${admin.email}: ${result.status}`);
+      this.timeline.recordEvent({
+        tenantId: tenant.id,
+        type: 'tenant_updated',
+        severity: result.status === 'SENT' ? 'info' : 'warning',
+        title: result.status === 'SENT' ? 'E-mail de lifecycle enviado' : 'E-mail de lifecycle não enviado',
+        description: `Evento ${kind}: ${result.status}`,
+        actorType: 'super_admin',
+        actorId: params.actor?.id,
+        actorEmail: params.actor?.email,
+        metadata: { kind, email: admin.email, status: result.status },
+      });
+    } catch (error: any) {
+      this.logger.warn(`⚠️ Falha ao enviar e-mail de lifecycle ${kind} para ${tenant.slug}: ${error.message}`);
+      this.timeline.recordEvent({
+        tenantId: tenant.id,
+        type: 'tenant_updated',
+        severity: 'warning',
+        title: 'Falha ao enviar e-mail de lifecycle',
+        description: error.message,
+        actorType: 'super_admin',
+        actorId: params.actor?.id,
+        actorEmail: params.actor?.email,
+        metadata: { kind },
+      });
+    }
+  }
 
   /**
    * Obtém métricas globais da plataforma
@@ -541,6 +653,7 @@ export class SuperAdminService {
 
     this.logger.log(`🔒 Tenant ${tenant.slug} suspenso com sucesso`);
     this.timeline.recordEvent({ tenantId, type: 'tenant_suspended', severity: 'warning', title: `Tenant suspenso`, description: motivo, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { motivo } });
+    await this.notifyTenantLifecycleEmail(tenant, 'suspended', { reason: motivo, actor });
 
     return tenant;
   }
@@ -860,6 +973,7 @@ export class SuperAdminService {
 
     this.logger.log(`🗑️ Tenant ${tenant.slug} marcado como INATIVO`);
     this.timeline.recordEvent({ tenantId, type: 'tenant_soft_deleted', severity: 'error', title: `Tenant excluído (soft delete)`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { reason } });
+    await this.notifyTenantLifecycleEmail(tenant, 'deactivated', { reason, actor });
 
     const dnsRemoved = await this.cloudflareDnsService.deleteSubdomain(tenant.slug);
     if (dnsRemoved) {
@@ -944,6 +1058,7 @@ export class SuperAdminService {
     });
 
     this.logger.warn(`🗓️ Exclusão agendada: tenant ${tenant.slug} → ${scheduledDeletionAt.toISOString()} (${days} dias)`);
+    await this.notifyTenantLifecycleEmail(tenant, 'scheduled_deletion', { reason: reason.trim(), actor, scheduledDeletionAt });
 
     return {
       success: true,

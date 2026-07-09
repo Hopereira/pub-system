@@ -38,6 +38,7 @@ describe('SuperAdminService — invalidacao de cache ao trocar plano', () => {
       {} as any,
       {} as any,
       auditService as any,
+      {} as any,
     );
 
     await service.changeTenantPlan('tenant-1', 'PRO', 'upgrade manual');
