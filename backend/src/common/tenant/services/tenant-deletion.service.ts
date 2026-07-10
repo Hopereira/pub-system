@@ -448,7 +448,7 @@ export class TenantDeletionService {
     return { blocked: false };
   }
 
-  private checkHardDeleteAllowlist(tenant: Tenant): { blocked: boolean; reason?: string } {
+  checkHardDeleteAllowlist(tenant: Tenant): { blocked: boolean; reason?: string } {
     const entries = (process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS ?? '')
       .split(',')
       .map((entry) => entry.trim())
