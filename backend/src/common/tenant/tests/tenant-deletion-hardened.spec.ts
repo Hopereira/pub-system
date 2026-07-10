@@ -325,13 +325,71 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
       { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
     );
 
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ConflictException);
+    let caughtError: ConflictException | undefined;
+    try {
+      await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    } catch (err) {
+      caughtError = err as ConflictException;
+    }
+
+    expect(caughtError).toBeInstanceOf(ConflictException);
+    expect(caughtError?.getResponse()).toEqual(expect.objectContaining({
+      errorCode: 'HARD_DELETE_CONSTRAINT_BLOCKED',
+      message: 'Hard delete bloqueado ao limpar tabela support_attachments.',
+      table: 'support_attachments',
+      constraint: 'fk_support_attachments_tenant_id',
+      sqlState: '23503',
+      detail: 'Key is still referenced.',
+    }));
 
     expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
     expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
       action: AuditAction.TENANT_HARD_DELETE_FAILED,
       description: expect.stringContaining('Hard delete FALHOU'),
     }));
+  });
+
+  it('retorna 409 com constraint quando funcionarios ainda tem FK pendente', async () => {
+    const constraintError = Object.assign(new Error('violates foreign key constraint'), {
+      code: '23503',
+      table: 'funcionarios',
+      constraint: 'fk_turnos_funcionario_funcionario_id',
+      detail: 'Key (id)=(func-1) is still referenced from table "turnos_funcionario".',
+    });
+    const manager = {
+      query: jest.fn().mockImplementation(async (sql: string) => {
+        if (sql.startsWith('DELETE FROM "funcionarios"')) {
+          throw constraintError;
+        }
+        return [[], 0];
+      }),
+      delete: jest.fn(),
+      update: jest.fn(),
+    };
+    const { service, mockHardDeleteAuthorizationService } = makeService(
+      {},
+      null,
+      {},
+      { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
+    );
+
+    let caughtError: ConflictException | undefined;
+    try {
+      await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+    } catch (err) {
+      caughtError = err as ConflictException;
+    }
+
+    expect(caughtError).toBeInstanceOf(ConflictException);
+    expect(caughtError?.getResponse()).toEqual(expect.objectContaining({
+      errorCode: 'HARD_DELETE_CONSTRAINT_BLOCKED',
+      table: 'funcionarios',
+      constraint: 'fk_turnos_funcionario_funcionario_id',
+      sqlState: '23503',
+      detail: 'Key (id)=(func-1) is still referenced from table "turnos_funcionario".',
+    }));
+
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
   });
 
   it('ignora apenas tabela opcional ausente e continua a transação', async () => {
@@ -403,6 +461,36 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
     const executedSql = mockManager.query.mock.calls.map((call) => call[0]).join('\n');
     expect(executedSql).not.toContain('tenant_hard_delete_authorizations');
   });
+
+  it('limpa dependências de funcionarios antes da tabela funcionarios', async () => {
+    const { service, mockManager } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const executedSql = mockManager.query.mock.calls.map((call) => call[0] as string);
+    const funcionariosIndex = executedSql.findIndex((sql) => sql.startsWith('DELETE FROM "funcionarios"'));
+    const dependentTables = [
+      'refresh_tokens',
+      'password_resets',
+      'movimentacoes_caixa',
+      'sangrias',
+      'fechamentos_caixa',
+      'aberturas_caixa',
+      'medalhas_garcons',
+      'turnos_funcionario',
+      'retiradas_itens',
+    ];
+
+    expect(funcionariosIndex).toBeGreaterThanOrEqual(0);
+    for (const table of dependentTables) {
+      const tableIndex = executedSql.findIndex((sql) => sql.startsWith(`DELETE FROM "${table}"`));
+      expect(tableIndex).toBeGreaterThanOrEqual(0);
+      expect(tableIndex).toBeLessThan(funcionariosIndex);
+    }
+
+    expect(executedSql.join('\n')).toContain('DELETE FROM "retiradas_itens" WHERE tenant_id = $1');
+    expect(executedSql.join('\n')).not.toContain('FROM "turnos"');
+  });
 });
 
 // ============================================================
@@ -473,6 +561,24 @@ describe('TenantDeletionService.generateDeletionReport — storage', () => {
     expect(tables).toContain('support_ticket_comments');
     expect(tables).toContain('support_ticket_events');
     expect(tables).toContain('support_tickets');
+  });
+
+  it('inclui dependências de funcionarios no report de banco', async () => {
+    const { service } = makeService();
+
+    const report = await service.generateDeletionReport('tenant-uuid-123');
+    const tables = report.items.map((item) => item.table);
+
+    expect(tables).toContain('refresh_tokens');
+    expect(tables).toContain('password_resets');
+    expect(tables).toContain('movimentacoes_caixa');
+    expect(tables).toContain('sangrias');
+    expect(tables).toContain('fechamentos_caixa');
+    expect(tables).toContain('aberturas_caixa');
+    expect(tables).toContain('medalhas_garcons');
+    expect(tables).toContain('medalhas');
+    expect(tables).toContain('turnos_funcionario');
+    expect(tables).toContain('retiradas_itens');
   });
 });
 
