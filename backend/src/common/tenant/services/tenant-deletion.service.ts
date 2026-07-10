@@ -80,6 +80,16 @@ export class TenantDeletionService {
     let totalRows = 0;
 
     const tables: Array<{ table: string; column: string; indirect?: { via: string; joinColumn: string } }> = [
+      { table: 'refresh_tokens', column: 'tenant_id' },
+      { table: 'password_resets', column: 'funcionario_id', indirect: { via: 'funcionarios', joinColumn: 'tenant_id' } },
+      { table: 'movimentacoes_caixa', column: 'tenant_id' },
+      { table: 'sangrias', column: 'tenant_id' },
+      { table: 'fechamentos_caixa', column: 'tenant_id' },
+      { table: 'aberturas_caixa', column: 'tenant_id' },
+      { table: 'medalhas_garcons', column: 'tenant_id' },
+      { table: 'medalhas', column: 'tenant_id' },
+      { table: 'turnos_funcionario', column: 'tenant_id' },
+      { table: 'retiradas_itens', column: 'tenant_id' },
       { table: 'funcionarios', column: 'tenant_id' },
       { table: 'comandas', column: 'tenant_id' },
       { table: 'pedidos', column: 'tenant_id' },
@@ -292,7 +302,7 @@ export class TenantDeletionService {
           { table: 'support_ticket_comments', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
           { table: 'support_ticket_events', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
           { table: 'support_tickets', column: 'tenant_id' },
-          { table: 'retiradas_itens', column: 'item_pedido_id', indirect: { via: 'itens_pedido', joinColumn: 'tenant_id' } },
+          { table: 'retiradas_itens', column: 'tenant_id' },
           { table: 'itens_pedido', column: 'tenant_id' },
           { table: 'pedidos', column: 'tenant_id' },
           { table: 'comanda_agregados', column: 'comanda_id', indirect: { via: 'comandas', joinColumn: 'tenant_id' } },
@@ -303,7 +313,17 @@ export class TenantDeletionService {
           { table: 'pontos_entrega', column: 'tenant_id' },
           { table: 'ambientes', column: 'tenant_id' },
           { table: 'clientes', column: 'tenant_id' },
-          { table: 'turnos', column: 'tenant_id' },
+          { table: 'refresh_tokens', column: 'tenant_id' },
+          { table: 'password_resets', column: 'funcionario_id', indirect: { via: 'funcionarios', joinColumn: 'tenant_id' } },
+          { table: 'movimentacoes_caixa', column: 'tenant_id' },
+          { table: 'sangrias', column: 'tenant_id' },
+          { table: 'fechamentos_caixa', column: 'tenant_id' },
+          { table: 'aberturas_caixa', column: 'tenant_id' },
+          { table: 'medalhas_garcons', column: 'tenant_id' },
+          { table: 'medalhas', column: 'tenant_id' },
+          { table: 'turnos_funcionario', column: 'tenant_id' },
+          { table: 'eventos', column: 'tenant_id' },
+          { table: 'paginas_evento', column: 'tenant_id' },
           { table: 'funcionarios', column: 'tenant_id' },
           { table: 'empresas', column: 'tenant_id' },
           { table: 'subscriptions', column: '"tenantId"' },
@@ -339,6 +359,7 @@ export class TenantDeletionService {
               message: `Hard delete bloqueado ao limpar tabela ${entry.table}.`,
               table: entry.table,
               constraint: dbError.constraint,
+              sqlState: dbError.code,
               detail: dbError.detail,
             });
           }
@@ -353,6 +374,7 @@ export class TenantDeletionService {
             message: 'Hard delete bloqueado por FK ou estado pendente ao remover o tenant.',
             table: dbError.table,
             constraint: dbError.constraint,
+            sqlState: dbError.code,
             detail: dbError.detail,
           });
         }
@@ -631,23 +653,34 @@ export class TenantDeletionService {
 
   private describeDatabaseError(err: unknown): {
     message: string;
+    code?: string;
     table?: string;
     constraint?: string;
     detail?: string;
   } {
     const dbError = err as {
       message?: string;
+      code?: string;
       table?: string;
       constraint?: string;
       detail?: string;
-      driverError?: { table?: string; constraint?: string; detail?: string };
+      driverError?: { code?: string; table?: string; constraint?: string; detail?: string };
     };
 
     return {
       message: dbError.message ?? 'Erro de banco desconhecido',
+      code: dbError.code ?? dbError.driverError?.code,
       table: dbError.table ?? dbError.driverError?.table,
       constraint: dbError.constraint ?? dbError.driverError?.constraint,
-      detail: dbError.detail ?? dbError.driverError?.detail,
+      detail: this.sanitizeDatabaseDetail(dbError.detail ?? dbError.driverError?.detail),
     };
+  }
+
+  private sanitizeDatabaseDetail(detail?: string): string | undefined {
+    if (!detail) {
+      return undefined;
+    }
+
+    return detail.replace(/\s+/g, ' ').trim().slice(0, 500);
   }
 }
