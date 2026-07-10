@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
-import superAdminService, { TenantSummary, DeletionReport } from '@/services/superAdminService';
+import superAdminService, { TenantSummary } from '@/services/superAdminService';
 import {
   getTenantDisplayStatus,
   getTenantTrialDisplay,
@@ -29,7 +29,6 @@ import {
   XCircle,
   Trash2,
   FileSearch,
-  AlertTriangle,
 } from 'lucide-react';
 import TenantDetailsModal from '@/components/super-admin/TenantDetailsModal';
 
@@ -46,11 +45,6 @@ export default function TenantsPage() {
   const [filterLifecycle, setFilterLifecycle] = useState<string>('all');
   const [actionLoading, setActionLoading] = useState(false);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
-  const [deletionModal, setDeletionModal] = useState<{ tenant: TenantSummary; report: DeletionReport | null } | null>(null);
-  const [deletionConfirmToken, setDeletionConfirmToken] = useState('');
-  const [deletionConfirmText, setDeletionConfirmText] = useState('');
-  const [deletionReason, setDeletionReason] = useState('');
-  const [deletionLoading, setDeletionLoading] = useState(false);
 
   // Verificar se é SUPER_ADMIN
   useEffect(() => {
@@ -190,52 +184,6 @@ export default function TenantsPage() {
       alert(err.response?.data?.message || 'Erro ao marcar tenant como Demo Interno');
     } finally {
       setActionLoading(false);
-    }
-  };
-
-  // Abrir modal de exclusão (gera dry-run report)
-  const handleOpenDeletionModal = async (tenant: TenantSummary) => {
-    setDeletionConfirmToken('');
-    setDeletionConfirmText('');
-    setDeletionReason('');
-    setDeletionModal({ tenant, report: null });
-    try {
-      const report = await superAdminService.getDeletionReport(tenant.id);
-      setDeletionModal({ tenant, report });
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Erro ao gerar relatório de exclusão');
-      setDeletionModal(null);
-    }
-  };
-
-  // Executar hard delete após confirmação forte
-  const handleHardDelete = async () => {
-    if (!deletionModal) return;
-    const { tenant } = deletionModal;
-    if (deletionConfirmToken !== tenant.slug) {
-      alert(`Token incorreto. Digite exatamente: ${tenant.slug}`);
-      return;
-    }
-    if (deletionConfirmText !== 'EXCLUIR DEFINITIVAMENTE') {
-      alert('Digite exatamente: EXCLUIR DEFINITIVAMENTE');
-      return;
-    }
-    if (deletionReason.trim().length < 10) {
-      alert('Motivo obrigatório (mínimo 10 caracteres)');
-      return;
-    }
-    if (!window.confirm(`ÚLTIMA CONFIRMAÇÃO: Excluir PERMANENTEMENTE o tenant "${tenant.nome}"? Esta ação é IRREVERSÍVEL.`)) return;
-
-    try {
-      setDeletionLoading(true);
-      await superAdminService.hardDeleteTenant(tenant.id, deletionConfirmToken, deletionConfirmText, deletionReason.trim());
-      setDeletionModal(null);
-      await loadTenants();
-      alert(`Tenant "${tenant.nome}" excluído permanentemente.`);
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Erro ao excluir tenant');
-    } finally {
-      setDeletionLoading(false);
     }
   };
 
@@ -553,10 +501,10 @@ export default function TenantsPage() {
                       )}
                       {tenant.status === 'SUSPENSO' && tenant.scheduledDeletionAt && tenant.lifecycleType !== 'DEMO_INTERNAL' && (
                         <button
-                          onClick={() => handleOpenDeletionModal(tenant)}
+                          onClick={() => setSelectedTenantId(tenant.id)}
                           disabled={actionLoading}
                           className="p-2 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg"
-                          title="Relatório de exclusão / Hard delete"
+                          title="Abrir detalhes para autorização de hard delete"
                         >
                           <FileSearch className="h-4 w-4 text-red-700" />
                         </button>
@@ -603,129 +551,6 @@ export default function TenantsPage() {
         />
       )}
 
-      {/* Modal de Exclusão Controlada */}
-      {deletionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-            <div className="p-6 border-b border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 rounded-t-2xl">
-              <div className="flex items-center gap-3">
-                <AlertTriangle className="h-6 w-6 text-red-600 flex-shrink-0" />
-                <div>
-                  <h2 className="text-lg font-bold text-red-800 dark:text-red-300">Exclusão Permanente de Tenant</h2>
-                  <p className="text-sm text-red-600 dark:text-red-400">{deletionModal.tenant.nome} ({deletionModal.tenant.slug})</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-5">
-              {/* Relatório dry-run */}
-              {!deletionModal.report ? (
-                <div className="flex items-center gap-2 text-gray-500">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span className="text-sm">Gerando relatório...</span>
-                </div>
-              ) : (
-                <>
-                  {/* Bloqueio ativo */}
-                  {deletionModal.report.blocked && (
-                    <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-                      <div className="flex items-center gap-2 mb-1">
-                        <AlertTriangle className="h-4 w-4 text-yellow-600" />
-                        <span className="font-semibold text-yellow-800">Exclusão bloqueada</span>
-                      </div>
-                      <p className="text-sm text-yellow-700">{deletionModal.report.blockReason}</p>
-                    </div>
-                  )}
-
-                  {/* Resumo de dados */}
-                  <div>
-                    <h3 className="font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                      Dados que serão excluídos ({deletionModal.report.totalRows} registros totais)
-                    </h3>
-                    <div className="grid grid-cols-2 gap-2">
-                      {deletionModal.report.items.filter(i => i.count > 0).map(item => (
-                        <div key={item.table} className="flex justify-between text-sm bg-gray-50 dark:bg-gray-700 rounded px-3 py-1.5">
-                          <span className="text-gray-600 dark:text-gray-400 font-mono">{item.table}</span>
-                          <span className="font-semibold text-red-600">{item.count}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Formulário de confirmação */}
-                  {!deletionModal.report.blocked && (
-                    <div className="space-y-4 border-t pt-4">
-                      <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700 rounded-lg p-3 text-sm text-red-700 dark:text-red-300">
-                        <strong>Esta ação é IRREVERSÍVEL.</strong> Todos os dados operacionais serão removidos permanentemente.
-                        Logs de auditoria serão retidos por 12 meses.
-                      </div>
-
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                          Token de confirmação (digite o slug exato: <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded">{deletionModal.tenant.slug}</code>)
-                        </label>
-                        <input
-                          type="text"
-                          value={deletionConfirmToken}
-                          onChange={e => setDeletionConfirmToken(e.target.value)}
-                          placeholder={deletionModal.tenant.slug}
-                          className="w-full px-3 py-2 border rounded-lg text-sm font-mono border-red-300 focus:ring-red-500 focus:border-red-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                          Digite exatamente: <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded text-red-600">EXCLUIR DEFINITIVAMENTE</code>
-                        </label>
-                        <input
-                          type="text"
-                          value={deletionConfirmText}
-                          onChange={e => setDeletionConfirmText(e.target.value)}
-                          placeholder="EXCLUIR DEFINITIVAMENTE"
-                          className="w-full px-3 py-2 border border-red-300 rounded-lg text-sm font-mono focus:ring-red-500 focus:border-red-500 dark:bg-gray-700 dark:border-red-700 dark:text-white"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                          Motivo da exclusão (mín. 10 caracteres)
-                        </label>
-                        <textarea
-                          value={deletionReason}
-                          onChange={e => setDeletionReason(e.target.value)}
-                          rows={3}
-                          placeholder="Descreva o motivo da exclusão permanente..."
-                          className="w-full px-3 py-2 border rounded-lg text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Rodapé do modal */}
-            <div className="p-6 border-t flex justify-end gap-3">
-              <button
-                onClick={() => setDeletionModal(null)}
-                className="px-4 py-2 text-sm rounded-lg border hover:bg-gray-50 dark:hover:bg-gray-700"
-              >
-                Cancelar
-              </button>
-              {deletionModal.report && !deletionModal.report.blocked && (
-                <button
-                  onClick={handleHardDelete}
-                  disabled={deletionLoading || deletionConfirmToken !== deletionModal.tenant.slug || deletionConfirmText !== 'EXCLUIR DEFINITIVAMENTE' || deletionReason.trim().length < 10}
-                  className="px-4 py-2 text-sm rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
-                >
-                  {deletionLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                  Excluir Permanentemente
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

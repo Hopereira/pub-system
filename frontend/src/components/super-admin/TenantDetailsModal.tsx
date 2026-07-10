@@ -8,6 +8,7 @@ import superAdminService, {
   TenantHealth,
   AlertSeverity,
   ScheduleDeletionResult,
+  HardDeleteEligibilityResponse,
 } from '@/services/superAdminService';
 import {
   getTenantDisplayStatus,
@@ -71,6 +72,7 @@ type ConfirmModalConfig = {
   requireConfirmText?: string;
   requirePlan?: boolean;
   currentPlan?: string;
+  minReasonLength?: number;
   onConfirm: (reason: string, extra?: { slug?: string; confirmText?: string; plan?: string }) => void;
 };
 
@@ -119,6 +121,10 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [actionRunning, setActionRunning] = useState<string | null>(null);
   const [schedulingDeletion, setSchedulingDeletion] = useState(false);
+  const [hardDeleteEligibility, setHardDeleteEligibility] = useState<HardDeleteEligibilityResponse | null>(null);
+  const [hardDeleteEligibilityLoading, setHardDeleteEligibilityLoading] = useState(false);
+  const [hardDeleteEligibilityError, setHardDeleteEligibilityError] = useState<string | null>(null);
+  const [hardDeleteNow, setHardDeleteNow] = useState(() => Date.now());
   
   // Form states
   const [nome, setNome] = useState('');
@@ -159,7 +165,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
 
   const handleConfirmSubmit = async () => {
     if (!confirmModal) return;
-    const minReasonLen = confirmModal.requireConfirmText ? 10 : 5;
+    const minReasonLen = confirmModal.minReasonLength ?? (confirmModal.requireConfirmText ? 10 : 5);
     if (confirmModal.requireReason && confirmReason.trim().length < minReasonLen) {
       setConfirmModalError(`O motivo deve ter pelo menos ${minReasonLen} caracteres.`);
       return;
@@ -236,6 +242,43 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
       setLoading(false);
     }
   };
+
+  const loadHardDeleteEligibility = async () => {
+    try {
+      setHardDeleteEligibilityLoading(true);
+      setHardDeleteEligibilityError(null);
+      const result = await superAdminService.getHardDeleteEligibility(tenantId);
+      setHardDeleteEligibility(result);
+    } catch (err: any) {
+      setHardDeleteEligibility(null);
+      setHardDeleteEligibilityError(err.response?.data?.message || 'Erro ao carregar elegibilidade de hard delete');
+    } finally {
+      setHardDeleteEligibilityLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'acoes' && tenant) {
+      loadHardDeleteEligibility();
+    }
+  }, [activeTab, tenantId, tenant?.id]);
+
+  useEffect(() => {
+    const auth = hardDeleteEligibility?.activeAuthorization;
+    if (!auth?.expiresAt) return;
+
+    const expiresAt = new Date(auth.expiresAt).getTime();
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setHardDeleteNow(now);
+      if (expiresAt <= now) {
+        window.clearInterval(timer);
+        loadHardDeleteEligibility();
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [hardDeleteEligibility?.activeAuthorization?.id, hardDeleteEligibility?.activeAuthorization?.expiresAt]);
 
   const loadTimeline = async (page = 1, filters: ListTimelineFilters = timelineFilters) => {
     try {
@@ -377,28 +420,37 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     });
   };
 
-  const hardDeleteEnabled = process.env.NEXT_PUBLIC_HARD_DELETE_ENABLED === 'true';
+  const activeHardDeleteAuthorization = hardDeleteEligibility?.activeAuthorization ?? null;
+  const hardDeleteReasons = hardDeleteEligibility?.reasons ?? [];
+  const isHardDeleteEnabled = !!hardDeleteEligibility?.canExecuteHardDelete && !saving && !hardDeleteEligibilityLoading;
+  const canRequestHardDeleteAuthorization = !!hardDeleteEligibility?.canRequestAuthorization && !activeHardDeleteAuthorization;
+  const hardDeleteBlockReason =
+    hardDeleteEligibilityLoading
+      ? 'Carregando elegibilidade...'
+      : hardDeleteEligibilityError
+        ? hardDeleteEligibilityError
+        : hardDeleteReasons[0] ?? (!hardDeleteEligibility ? 'Consulte a elegibilidade pelo backend' : null);
 
-  const getHardDeleteBlockReason = (): string | null => {
-    if (!tenant) return 'Tenant não carregado';
-    const lifecycle = getTenantDisplayStatus(tenant);
-    if (!hardDeleteEnabled) return 'Hard delete desabilitado neste ambiente (NEXT_PUBLIC_HARD_DELETE_ENABLED não está ativo)';
-    if (!lifecycle.canHardDelete) {
-      if (isTenantDemo(tenant)) return 'Tenant DEMO_INTERNAL — protegido contra exclusão';
-      if (tenant.status === 'ATIVO') return 'Tenant está ATIVO — desative ou suspenda primeiro';
-      if (tenant.status === 'TRIAL') return 'Tenant está em TRIAL — encerre o trial primeiro';
-      if (!tenant.scheduledDeletionAt) return 'Exclusão não foi agendada — use "Agendar Exclusão" primeiro';
-      const scheduled = new Date(tenant.scheduledDeletionAt);
-      if (scheduled > new Date()) {
-        return `Aguardando data agendada: ${scheduled.toLocaleDateString('pt-BR')}`;
-      }
-      return 'Exclusão não liberada para o status atual';
+  const formatBytes = (bytes?: number | null) => {
+    if (!bytes) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let value = bytes;
+    let unitIndex = 0;
+    while (value >= 1024 && unitIndex < units.length - 1) {
+      value /= 1024;
+      unitIndex += 1;
     }
-    return null;
+    return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
   };
 
-  const hardDeleteBlockReason = tenant ? getHardDeleteBlockReason() : 'Carregando...';
-  const isHardDeleteEnabled = !hardDeleteBlockReason && !saving;
+  const formatCountdown = (expiresAt?: string) => {
+    if (!expiresAt) return '00:00';
+    const remaining = Math.max(0, new Date(expiresAt).getTime() - hardDeleteNow);
+    const totalSeconds = Math.floor(remaining / 1000);
+    const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+    const seconds = (totalSeconds % 60).toString().padStart(2, '0');
+    return `${minutes}:${seconds}`;
+  };
 
   const canScheduleDeletion = !!tenant &&
     !isTenantDemo(tenant) &&
@@ -409,7 +461,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     if (!tenant) return;
     openConfirm({
       title: '🗓️ Agendar Exclusão Permanente',
-      description: `O tenant "${tenant.nome}" (slug: ${tenant.slug}) terá sua exclusão agendada para 15 dias a partir de hoje. NENHUM dado será apagado agora. Após o prazo, o hard delete ficará disponível (se as flags de ambiente estiverem ativas). Esta ação é registrada em auditoria.`,
+      description: `O tenant "${tenant.nome}" (slug: ${tenant.slug}) terá sua exclusão agendada para 15 dias a partir de hoje. NENHUM dado será apagado agora. Após o prazo, o backend poderá liberar autorização temporária se todas as proteções estiverem satisfeitas. Esta ação é registrada em auditoria.`,
       variant: 'warning',
       requireReason: true,
       onConfirm: async (reason) => {
@@ -426,6 +478,45 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     });
   };
 
+  const handleAuthorizeHardDelete = () => {
+    if (!tenant) return;
+    openConfirm({
+      title: 'Autorizar hard delete por 15 minutos',
+      description: `Cria uma autorização temporária e de uso único para o tenant "${tenant.nome}" (slug: ${tenant.slug}). A execução final ainda depende das travas do backend e de uma confirmação separada.`,
+      variant: 'danger',
+      requireReason: true,
+      requireSlug: true,
+      requireConfirmText: 'AUTORIZAR HARD DELETE',
+      minReasonLength: 10,
+      onConfirm: async (reason, extra) => {
+        await superAdminService.authorizeHardDelete(tenantId, {
+          reason,
+          confirmationToken: extra?.slug ?? '',
+          confirmText: 'AUTORIZAR HARD DELETE',
+          expiresInMinutes: 15,
+        });
+        setActionMsg({ type: 'success', text: 'Hard delete autorizado temporariamente por 15 minutos.' });
+        await loadHardDeleteEligibility();
+      },
+    });
+  };
+
+  const handleRevokeHardDeleteAuthorization = () => {
+    if (!tenant || !activeHardDeleteAuthorization) return;
+    openConfirm({
+      title: 'Revogar liberação de hard delete',
+      description: `Revoga a autorização temporária ativa para "${tenant.nome}". O hard delete final voltará a ficar bloqueado.`,
+      variant: 'warning',
+      onConfirm: async () => {
+        await superAdminService.revokeHardDeleteAuthorization(tenantId, {
+          reason: 'Revogação manual pelo Super Admin',
+        });
+        setActionMsg({ type: 'success', text: 'Autorização de hard delete revogada.' });
+        await loadHardDeleteEligibility();
+      },
+    });
+  };
+
   const handleHardDelete = () => {
     if (!tenant) return;
     openConfirm({
@@ -436,15 +527,20 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
       requireSlug: true,
       requireConfirmText: 'EXCLUIR DEFINITIVAMENTE',
       onConfirm: async (reason, extra) => {
-        const result = await superAdminService.hardDeleteTenant(
-          tenantId,
-          extra?.slug ?? '',
-          extra?.confirmText ?? '',
-          reason,
-        );
-        setActionMsg({ type: 'success', text: `Tenant "${result.tenantNome ?? tenant.nome}" excluído permanentemente.` });
-        onUpdate();
-        onClose();
+        try {
+          const result = await superAdminService.hardDeleteTenant(
+            tenantId,
+            extra?.slug ?? '',
+            extra?.confirmText ?? '',
+            reason,
+          );
+          setActionMsg({ type: 'success', text: `Tenant "${result.tenantNome ?? tenant.nome}" excluído permanentemente.` });
+          onUpdate();
+          onClose();
+        } catch (err) {
+          await loadHardDeleteEligibility();
+          throw err;
+        }
       },
     });
   };
@@ -510,6 +606,185 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
       COZINHEIRO: 'bg-orange-100 text-orange-800',
     };
     return styles[cargo] || 'bg-gray-100 text-gray-800';
+  };
+
+  const renderHardDeleteAuthorizationPanel = () => {
+    const deletionReport = hardDeleteEligibility?.deletionReport;
+    const storageReport = hardDeleteEligibility?.storageReport;
+    const backupStatus = hardDeleteEligibility?.backupStatus;
+    const blockedUnsafeObjects = storageReport?.blockedUnsafeObjects ?? [];
+    const storageExamples = storageReport?.examples ?? [];
+
+    return (
+      <div className="space-y-3">
+        <div className="p-3 border border-red-200 rounded-lg bg-red-50/40 dark:bg-red-900/10 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-red-700 dark:text-red-400 flex items-center gap-1">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Controle de hard delete
+              </p>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Frontend consulta o backend para elegibilidade, autorização temporária e execução final.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={loadHardDeleteEligibility}
+              disabled={hardDeleteEligibilityLoading}
+              className="p-1.5 rounded hover:bg-red-100 dark:hover:bg-red-900/30 disabled:opacity-50"
+              title="Atualizar elegibilidade"
+            >
+              {hardDeleteEligibilityLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            </button>
+          </div>
+
+          {hardDeleteEligibilityLoading && (
+            <div className="flex items-center gap-2 text-xs text-gray-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Carregando elegibilidade...
+            </div>
+          )}
+
+          {hardDeleteEligibilityError && (
+            <div className="p-2 rounded border border-red-200 bg-red-50 text-xs text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300">
+              {hardDeleteEligibilityError}
+            </div>
+          )}
+
+          {hardDeleteReasons.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">Bloqueios retornados pelo backend</p>
+              <ul className="space-y-1">
+                {hardDeleteReasons.map((reason) => (
+                  <li key={reason} className="flex items-start gap-2 text-xs text-gray-600 dark:text-gray-300">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-500 mt-0.5 flex-shrink-0" />
+                    <span>{reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {activeHardDeleteAuthorization && (
+            <div className="p-2 rounded border border-green-200 bg-green-50 text-xs text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300">
+              <p className="font-semibold">Hard delete autorizado temporariamente.</p>
+              <p>
+                Expira em {formatCountdown(activeHardDeleteAuthorization.expiresAt)}
+                {activeHardDeleteAuthorization.requestedByEmail ? ` - autorizado por ${activeHardDeleteAuthorization.requestedByEmail}` : ''}
+              </p>
+              <p>Essa autorização expira e só pode ser usada uma vez.</p>
+            </div>
+          )}
+
+          {deletionReport && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Relatório de exclusão ({deletionReport.totalRows ?? 0} registros)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(deletionReport.items ?? []).filter(item => item.count > 0).slice(0, 10).map(item => (
+                  <div key={item.table} className="flex justify-between gap-3 rounded border bg-white dark:bg-gray-800 px-2 py-1 text-xs">
+                    <span className="font-mono text-gray-600 dark:text-gray-300 truncate">{item.table}</span>
+                    <span className="font-semibold text-red-600">{item.count}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {storageReport && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">Storage report</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div className="rounded border bg-white dark:bg-gray-800 px-2 py-1">
+                  <p className="text-gray-500">Prefix</p>
+                  <p className="font-mono truncate">{storageReport.prefix || 'indisponível'}</p>
+                </div>
+                <div className="rounded border bg-white dark:bg-gray-800 px-2 py-1">
+                  <p className="text-gray-500">Objetos</p>
+                  <p className="font-semibold">{storageReport.objectCount ?? 0}</p>
+                </div>
+                <div className="rounded border bg-white dark:bg-gray-800 px-2 py-1">
+                  <p className="text-gray-500">Tamanho</p>
+                  <p className="font-semibold">{formatBytes(storageReport.totalBytes)}</p>
+                </div>
+              </div>
+              {storageExamples.length > 0 && (
+                <div className="text-xs">
+                  <p className="text-gray-500 mb-1">Exemplos</p>
+                  <div className="space-y-1">
+                    {storageExamples.slice(0, 5).map(example => (
+                      <p key={example} className="font-mono rounded bg-white dark:bg-gray-800 px-2 py-1 truncate">{example}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {blockedUnsafeObjects.length > 0 && (
+                <div className="p-2 rounded border border-red-200 bg-red-50 text-xs text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300">
+                  <p className="font-semibold">Objetos inseguros bloqueando exclusão</p>
+                  {blockedUnsafeObjects.slice(0, 5).map(object => (
+                    <p key={object} className="font-mono truncate">{object}</p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {backupStatus && (
+            <div className="rounded border bg-white dark:bg-gray-800 px-2 py-1 text-xs">
+              <p className="font-semibold text-gray-700 dark:text-gray-300">Backup status</p>
+              <p className="text-gray-600 dark:text-gray-400">
+                {backupStatus.status === 'ok'
+                  ? backupStatus.message || 'Backup OK'
+                  : backupStatus.message || 'Backup não integrado neste fluxo'}
+              </p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={!!actionRunning || hardDeleteEligibilityLoading || !canRequestHardDeleteAuthorization}
+              onClick={handleAuthorizeHardDelete}
+              className="flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-red-600 text-white text-sm font-medium hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              title={!canRequestHardDeleteAuthorization ? hardDeleteBlockReason ?? 'Autorização indisponível' : undefined}
+            >
+              <ShieldCheck className="h-4 w-4" />
+              Autorizar hard delete por 15 minutos
+            </button>
+            <button
+              type="button"
+              disabled={!!actionRunning || hardDeleteEligibilityLoading || !activeHardDeleteAuthorization}
+              onClick={handleRevokeHardDeleteAuthorization}
+              className="flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-amber-300 text-amber-700 text-sm font-medium hover:bg-amber-50 dark:hover:bg-amber-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Ban className="h-4 w-4" />
+              Revogar liberação
+            </button>
+          </div>
+        </div>
+
+        <button
+          disabled={!!actionRunning || !isHardDeleteEnabled}
+          onClick={handleHardDelete}
+          title={hardDeleteBlockReason ?? undefined}
+          className="w-full flex items-center gap-3 p-3 text-left border border-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Trash2 className="h-5 w-5 text-red-600" />
+          <div>
+            <p className="font-medium text-sm text-red-700 dark:text-red-400">Deletar Permanentemente</p>
+            <p className="text-xs text-gray-500">
+              {isHardDeleteEnabled
+                ? 'IRREVERSÍVEL - backend liberou a execução final'
+                : hardDeleteBlockReason
+                  ? `Bloqueado: ${hardDeleteBlockReason}`
+                  : 'Bloqueado pelo backend'}
+            </p>
+          </div>
+        </button>
+      </div>
+    );
   };
 
   const renderOriginalModal = () => {
@@ -1196,26 +1471,11 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
                     {new Date(tenant.scheduledDeletionAt) > new Date() ? (
                       <p className="text-xs text-gray-500 mt-0.5">Aguardando o prazo para liberar o hard delete.</p>
                     ) : (
-                      <p className="text-xs text-gray-500 mt-0.5">
-                        {hardDeleteEnabled ? 'Prazo vencido — hard delete disponível abaixo.' : 'Prazo vencido, mas hard delete está desabilitado neste ambiente.'}
-                      </p>
+                      <p className="text-xs text-gray-500 mt-0.5">Prazo vencido — consulte a elegibilidade do backend abaixo.</p>
                     )}
                   </div>
                 )}
-                <button
-                  disabled={!!actionRunning || !isHardDeleteEnabled}
-                  onClick={handleHardDelete}
-                  title={hardDeleteBlockReason ?? undefined}
-                  className="w-full flex items-center gap-3 p-3 text-left border border-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Trash2 className="h-5 w-5 text-red-600" />
-                  <div>
-                    <p className="font-medium text-sm text-red-700 dark:text-red-400">Deletar Permanentemente</p>
-                    <p className="text-xs text-gray-500">
-                      {isHardDeleteEnabled ? '⚠️ IRREVERSÍVEL — remove todos os dados' : hardDeleteBlockReason ? `🔒 ${hardDeleteBlockReason}` : '🔒 Bloqueado'}
-                    </p>
-                  </div>
-                </button>
+                {renderHardDeleteAuthorizationPanel()}
               </div>
             </div>
           )}
