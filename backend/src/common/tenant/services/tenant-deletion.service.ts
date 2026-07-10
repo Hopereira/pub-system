@@ -1,4 +1,4 @@
-import { Injectable, Logger, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, BadRequestException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Tenant, TenantStatus, LifecycleType } from '../entities/tenant.entity';
@@ -8,6 +8,7 @@ import { AuditService } from '../../../modulos/audit/audit.service';
 import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-timeline.service';
 import { GcsStorageService, TenantStorageReport } from '../../../shared/storage/gcs-storage.service';
+import { TenantHardDeleteAuthorizationService } from './tenant-hard-delete-authorization.service';
 
 export interface DeletionReportItem {
   table: string;
@@ -54,6 +55,8 @@ export class TenantDeletionService {
     private readonly auditService: AuditService,
     private readonly timeline: TenantTimelineService,
     private readonly gcsStorage: GcsStorageService,
+    @Inject(forwardRef(() => TenantHardDeleteAuthorizationService))
+    private readonly hardDeleteAuthorizationService: TenantHardDeleteAuthorizationService,
   ) {}
 
   /**
@@ -211,6 +214,20 @@ export class TenantDeletionService {
       throw new ForbiddenException(`Exclusão bloqueada: ${blockResult.reason}`);
     }
 
+    try {
+      await this.hardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete(tenantId);
+    } catch (err) {
+      const blockReason = (err as Error).message || 'HARD_DELETE_AUTHORIZATION_REQUIRED';
+      this.recordHardDeleteBlocked({
+        tenant,
+        tenantId,
+        blockReason,
+        safeReason,
+        actor,
+      });
+      throw err;
+    }
+
     // 6. Snapshot seguro antes da deleção (sem dados pessoais)
     const report = await this.generateDeletionReport(tenantId, true);
     const tenantSnapshot = {
@@ -323,6 +340,12 @@ export class TenantDeletionService {
         }
 
         await manager.delete(Tenant, { id: tenantId });
+
+        await this.hardDeleteAuthorizationService.markAuthorizationUsedForHardDelete(
+          tenantId,
+          actor,
+          manager,
+        );
       });
     } catch (err) {
       const errorMsg = (err as Error).message ?? 'Erro desconhecido';

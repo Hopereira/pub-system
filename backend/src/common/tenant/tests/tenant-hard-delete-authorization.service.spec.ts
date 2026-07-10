@@ -357,3 +357,91 @@ describe('TenantHardDeleteAuthorizationService — revoke', () => {
     )).rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('TenantHardDeleteAuthorizationService — hard delete execution helpers', () => {
+  const makeAuthorization = (overrides: Partial<any> = {}) => ({
+    id: 'auth-1',
+    tenantId: '11111111-1111-4111-8111-111111111111',
+    tenantSlugSnapshot: 'bar-teste',
+    tenantNameSnapshot: 'Bar Teste',
+    requestedByUserId: actor.id,
+    requestedByEmail: actor.email,
+    reason: 'Autorização para hard delete.',
+    expiresAt: new Date(Date.now() + 1000 * 60 * 10),
+    usedAt: null,
+    usedByUserId: null,
+    revokedAt: null,
+    revokedByUserId: null,
+    revokeReason: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  });
+
+  it('assertActiveAuthorizationForHardDelete retorna autorização válida', async () => {
+    const authorization = makeAuthorization();
+    const { service, authorizationRepo } = buildService();
+    authorizationRepo.findOne.mockResolvedValueOnce(authorization);
+
+    await expect(
+      service.assertActiveAuthorizationForHardDelete('11111111-1111-4111-8111-111111111111'),
+    ).resolves.toBe(authorization);
+  });
+
+  it.each([
+    ['inexistente', null, 'HARD_DELETE_AUTHORIZATION_REQUIRED'],
+    ['expirada', makeAuthorization({ expiresAt: new Date(Date.now() - 1000) }), 'HARD_DELETE_AUTHORIZATION_EXPIRED'],
+    ['revogada', makeAuthorization({ revokedAt: new Date() }), 'HARD_DELETE_AUTHORIZATION_REVOKED'],
+    ['usada', makeAuthorization({ usedAt: new Date() }), 'HARD_DELETE_AUTHORIZATION_ALREADY_USED'],
+  ])('assertActiveAuthorizationForHardDelete bloqueia autorização %s', async (_case, authorization, code) => {
+    const { service, authorizationRepo } = buildService();
+    authorizationRepo.findOne.mockResolvedValueOnce(authorization);
+
+    await expect(
+      service.assertActiveAuthorizationForHardDelete('11111111-1111-4111-8111-111111111111'),
+    ).rejects.toThrow(code);
+  });
+
+  it('markAuthorizationUsedForHardDelete atualiza usedAt/usedByUserId via manager e registra audit', async () => {
+    const { service, auditService } = buildService();
+    const manager = {
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
+    };
+
+    await service.markAuthorizationUsedForHardDelete(
+      '11111111-1111-4111-8111-111111111111',
+      actor,
+      manager as any,
+    );
+
+    expect(manager.update).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({
+        tenantId: '11111111-1111-4111-8111-111111111111',
+      }),
+      expect.objectContaining({
+        usedAt: expect.any(Date),
+        usedByUserId: actor.id,
+      }),
+    );
+    expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuditAction.TENANT_HARD_DELETE_REQUESTED,
+      entityName: 'TenantHardDeleteAuthorization',
+    }));
+  });
+
+  it('markAuthorizationUsedForHardDelete bloqueia quando affected rows é 0', async () => {
+    const { service } = buildService();
+    const manager = {
+      update: jest.fn().mockResolvedValue({ affected: 0 }),
+    };
+
+    await expect(
+      service.markAuthorizationUsedForHardDelete(
+        '11111111-1111-4111-8111-111111111111',
+        actor,
+        manager as any,
+      ),
+    ).rejects.toThrow('HARD_DELETE_AUTHORIZATION_CONSUME_FAILED');
+  });
+});

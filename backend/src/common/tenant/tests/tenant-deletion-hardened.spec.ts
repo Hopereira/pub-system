@@ -49,7 +49,12 @@ afterAll(() => {
   process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = originalHardDeleteAllowedTenants;
 });
 
-const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null) => {
+const makeService = (
+  tenantOverride: Partial<any> = {},
+  subOverride: any = null,
+  authOverride: Partial<any> = {},
+  dataSourceOverride: Partial<any> = {},
+) => {
   const tenant = makeBaseTenant(tenantOverride);
 
   const mockTenantRepo = {
@@ -65,11 +70,17 @@ const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null)
   const mockTimeline = {
     recordEvent: jest.fn(),
   };
+  const mockManager = {
+    query: jest.fn().mockResolvedValue([[], 0]),
+    delete: jest.fn().mockResolvedValue({ affected: 1 }),
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
+  };
   const mockDataSource = {
     query: jest.fn().mockResolvedValue([[], 0]),
     transaction: jest.fn().mockImplementation(async (cb: any) => {
-      return cb({ query: jest.fn().mockResolvedValue([[], 0]), delete: jest.fn().mockResolvedValue({ affected: 1 }) });
+      return cb(mockManager);
     }),
+    ...dataSourceOverride,
   };
   const mockGcsStorage = {
     generateTenantStorageReport: jest.fn().mockResolvedValue({
@@ -89,6 +100,17 @@ const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null)
       errors: 0,
     }),
   };
+  const mockHardDeleteAuthorizationService = {
+    assertActiveAuthorizationForHardDelete: jest.fn().mockResolvedValue({
+      id: 'auth-1',
+      tenantId: tenant.id,
+      expiresAt: new Date(Date.now() + 1000 * 60 * 10),
+      usedAt: null,
+      revokedAt: null,
+    }),
+    markAuthorizationUsedForHardDelete: jest.fn().mockResolvedValue(undefined),
+    ...authOverride,
+  };
 
   const service = new TenantDeletionService(
     mockTenantRepo as any,
@@ -98,9 +120,21 @@ const makeService = (tenantOverride: Partial<any> = {}, subOverride: any = null)
     mockAuditService as any,
     mockTimeline as any,
     mockGcsStorage as any,
+    mockHardDeleteAuthorizationService as any,
   );
 
-  return { service, tenant, mockTenantRepo, mockAuditService, mockTimeline, mockSubRepo, mockDataSource, mockGcsStorage };
+  return {
+    service,
+    tenant,
+    mockTenantRepo,
+    mockAuditService,
+    mockTimeline,
+    mockSubRepo,
+    mockDataSource,
+    mockManager,
+    mockGcsStorage,
+    mockHardDeleteAuthorizationService,
+  };
 };
 
 // ============================================================
@@ -225,7 +259,160 @@ describe('TenantDeletionService.executeHardDelete — allowlist de tenant', () =
 });
 
 // ============================================================
-// 3. Deletion report — storage
+// 3. Autorização temporária obrigatória
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — autorização temporária', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  it.each([
+    ['sem autorização ativa', 'HARD_DELETE_AUTHORIZATION_REQUIRED'],
+    ['autorização expirada', 'HARD_DELETE_AUTHORIZATION_EXPIRED'],
+    ['autorização revogada', 'HARD_DELETE_AUTHORIZATION_REVOKED'],
+    ['autorização já usada', 'HARD_DELETE_AUTHORIZATION_ALREADY_USED'],
+  ])('bloqueia %s antes de storage cleanup e transação', async (_case, code) => {
+    const { service, mockGcsStorage, mockDataSource, mockHardDeleteAuthorizationService, mockAuditService } = makeService(
+      {},
+      null,
+      {
+        assertActiveAuthorizationForHardDelete: jest.fn().mockRejectedValue(new ForbiddenException(code)),
+      },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(code);
+
+    expect(mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete).toHaveBeenCalledWith('tenant-uuid-123');
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuditAction.TENANT_HARD_DELETE_BLOCKED,
+      description: expect.stringContaining(code),
+    }));
+  });
+
+  it('mantém feature flag como bloqueio mesmo com autorização válida', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'false';
+    const { service, mockHardDeleteAuthorizationService, mockGcsStorage, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
+
+    expect(mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete).not.toHaveBeenCalled();
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true';
+  });
+
+  it('mantém allowlist como bloqueio mesmo com autorização válida', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'outro-tenant';
+    const { service, mockHardDeleteAuthorizationService, mockGcsStorage, mockDataSource } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+
+    expect(mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete).not.toHaveBeenCalled();
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('mantém confirmText como bloqueio mesmo com autorização válida', async () => {
+    const { service, mockHardDeleteAuthorizationService, mockGcsStorage, mockDataSource } = makeService();
+
+    await expect(
+      service.executeHardDelete('tenant-uuid-123', makeValidParams({ confirmText: 'AUTORIZAR HARD DELETE' })),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete).not.toHaveBeenCalled();
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('mantém scheduledDeletionAt futuro como bloqueio mesmo com autorização válida', async () => {
+    const { service, mockHardDeleteAuthorizationService, mockGcsStorage, mockDataSource } = makeService({
+      scheduledDeletionAt: FUTURE_DATE,
+    });
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('dias');
+
+    expect(mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete).not.toHaveBeenCalled();
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('com autorização válida executa storage, transação e marca usedAt/usedByUserId', async () => {
+    const { service, mockGcsStorage, mockDataSource, mockManager, mockHardDeleteAuthorizationService } = makeService();
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+
+    expect(mockGcsStorage.deleteAllTenantFiles).toHaveBeenCalledWith('tenant-uuid-123');
+    expect(mockDataSource.transaction).toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalledWith(
+      'tenant-uuid-123',
+      expect.objectContaining({ id: 'super-admin-id' }),
+      mockManager,
+    );
+  });
+
+  it('se storage cleanup falhar, não marca usedAt e não chama transaction', async () => {
+    const { service, mockDataSource, mockHardDeleteAuthorizationService, mockGcsStorage } = makeService();
+    mockGcsStorage.deleteAllTenantFiles.mockRejectedValueOnce(new Error('GCS down'));
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a limpeza de storage',
+    );
+
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('se a transação falhar antes do final, não marca usedAt', async () => {
+    const manager = {
+      query: jest.fn().mockResolvedValue([[], 0]),
+      delete: jest.fn().mockRejectedValueOnce(new Error('DB down')),
+      update: jest.fn(),
+    };
+    const { service, mockHardDeleteAuthorizationService } = makeService(
+      {},
+      null,
+      {},
+      { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a exclusão do tenant',
+    );
+
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+  });
+
+  it('affected rows 0 ao consumir autorização aborta a transação', async () => {
+    const { service, mockHardDeleteAuthorizationService } = makeService(
+      {},
+      null,
+      {
+        markAuthorizationUsedForHardDelete: jest.fn().mockRejectedValue(new ForbiddenException('HARD_DELETE_AUTHORIZATION_CONSUME_FAILED')),
+      },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a exclusão do tenant',
+    );
+
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
+  });
+
+  it('não inclui tenant_hard_delete_authorizations na lista de tabelas removidas', async () => {
+    const { service, mockManager } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const executedSql = mockManager.query.mock.calls.map((call) => call[0]).join('\n');
+    expect(executedSql).not.toContain('tenant_hard_delete_authorizations');
+  });
+});
+
+// ============================================================
+// 4. Deletion report — storage
 // ============================================================
 describe('TenantDeletionService.generateDeletionReport — storage', () => {
   it('inclui objectCount, totalBytes, examples e prefixo seguro do tenant', async () => {

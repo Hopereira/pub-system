@@ -1,6 +1,6 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, MoreThan, Repository } from 'typeorm';
+import { EntityManager, IsNull, MoreThan, Repository } from 'typeorm';
 import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 import { AuditService } from '../../../modulos/audit/audit.service';
 import { Subscription, SubscriptionStatus } from '../../../modulos/payment/entities/subscription.entity';
@@ -66,6 +66,7 @@ export class TenantHardDeleteAuthorizationService {
     private readonly tenantRepository: Repository<Tenant>,
     @InjectRepository(Subscription)
     private readonly subscriptionRepository: Repository<Subscription>,
+    @Inject(forwardRef(() => TenantDeletionService))
     private readonly tenantDeletionService: TenantDeletionService,
     private readonly auditService: AuditService,
     private readonly timeline: TenantTimelineService,
@@ -154,6 +155,66 @@ export class TenantHardDeleteAuthorizationService {
         expiresAt: MoreThan(new Date()),
       },
       order: { createdAt: 'DESC' },
+    });
+  }
+
+  async assertActiveAuthorizationForHardDelete(tenantId: string): Promise<TenantHardDeleteAuthorization> {
+    const authorization = await this.authorizationRepository.findOne({
+      where: { tenantId },
+      order: { createdAt: 'DESC' },
+    });
+
+    if (!authorization) {
+      throw new ForbiddenException('HARD_DELETE_AUTHORIZATION_REQUIRED');
+    }
+    if (authorization.usedAt) {
+      throw new ForbiddenException('HARD_DELETE_AUTHORIZATION_ALREADY_USED');
+    }
+    if (authorization.revokedAt) {
+      throw new ForbiddenException('HARD_DELETE_AUTHORIZATION_REVOKED');
+    }
+    if (authorization.expiresAt <= new Date()) {
+      throw new ForbiddenException('HARD_DELETE_AUTHORIZATION_EXPIRED');
+    }
+
+    return authorization;
+  }
+
+  async markAuthorizationUsedForHardDelete(
+    tenantId: string,
+    actor: HardDeleteAuthorizationActor,
+    manager: EntityManager,
+  ): Promise<void> {
+    const usedAt = new Date();
+    const result = await manager.update(
+      TenantHardDeleteAuthorization,
+      {
+        tenantId,
+        usedAt: IsNull(),
+        revokedAt: IsNull(),
+        expiresAt: MoreThan(usedAt),
+      },
+      {
+        usedAt,
+        usedByUserId: actor.id || null,
+      },
+    );
+
+    if (result.affected !== 1) {
+      throw new ForbiddenException('HARD_DELETE_AUTHORIZATION_CONSUME_FAILED');
+    }
+
+    await this.auditService.log({
+      action: AuditAction.TENANT_HARD_DELETE_REQUESTED,
+      entityName: 'TenantHardDeleteAuthorization',
+      entityId: tenantId,
+      newData: { tenantId, usedAt, usedByUserId: actor.id || null },
+      description: `Autorização temporária de hard delete consumida para tenant ${tenantId}.`,
+      tenantId,
+      actorId: actor.id,
+      funcionarioEmail: actor.email,
+      ipAddress: actor.ip,
+      userAgent: actor.userAgent,
     });
   }
 
