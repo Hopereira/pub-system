@@ -207,6 +207,57 @@ export interface DeletionReport {
   generatedAt: string;
 }
 
+export interface HardDeleteStorageReport {
+  prefix?: string | null;
+  objectCount?: number;
+  totalBytes?: number;
+  examples?: string[];
+  blockedUnsafeObjects?: string[];
+  [key: string]: any;
+}
+
+export interface HardDeleteBackupStatus {
+  status?: string;
+  message?: string;
+  [key: string]: any;
+}
+
+export interface ActiveHardDeleteAuthorization {
+  id: string;
+  tenantId?: string;
+  tenantSlugSnapshot?: string;
+  tenantNameSnapshot?: string;
+  requestedByUserId?: string | null;
+  expiresAt: string;
+  createdAt?: string;
+  updatedAt?: string;
+  requestedByEmail?: string | null;
+  reason?: string | null;
+  usedAt?: string | null;
+  revokedAt?: string | null;
+}
+
+export interface HardDeleteEligibilityResponse {
+  canRequestAuthorization: boolean;
+  canExecuteHardDelete: boolean;
+  reasons: string[];
+  deletionReport?: DeletionReport | null;
+  storageReport?: HardDeleteStorageReport | null;
+  backupStatus?: HardDeleteBackupStatus | null;
+  activeAuthorization?: ActiveHardDeleteAuthorization | null;
+}
+
+export interface AuthorizeHardDeleteBody {
+  reason: string;
+  confirmationToken: string;
+  confirmText: 'AUTORIZAR HARD DELETE';
+  expiresInMinutes?: number;
+}
+
+export interface RevokeHardDeleteAuthorizationBody {
+  reason?: string;
+}
+
 export interface TrialMetrics {
   trialsAtivos: number;
   trialsVencidos: number;
@@ -348,6 +399,27 @@ const superAdminService = {
     const res = await api.delete(`/super-admin/tenants/${tenantId}/hard`, {
       data: { confirmationToken, confirmText, reason },
     });
+    return res.data;
+  },
+
+  async getHardDeleteEligibility(tenantId: string): Promise<HardDeleteEligibilityResponse> {
+    const res = await api.get(`/super-admin/tenants/${tenantId}/hard-delete/eligibility`);
+    return res.data;
+  },
+
+  async authorizeHardDelete(
+    tenantId: string,
+    body: AuthorizeHardDeleteBody,
+  ): Promise<ActiveHardDeleteAuthorization> {
+    const res = await api.post(`/super-admin/tenants/${tenantId}/hard-delete/authorize`, body);
+    return res.data;
+  },
+
+  async revokeHardDeleteAuthorization(
+    tenantId: string,
+    body?: RevokeHardDeleteAuthorizationBody,
+  ): Promise<ActiveHardDeleteAuthorization> {
+    const res = await api.post(`/super-admin/tenants/${tenantId}/hard-delete/revoke`, body ?? {});
     return res.data;
   },
 
