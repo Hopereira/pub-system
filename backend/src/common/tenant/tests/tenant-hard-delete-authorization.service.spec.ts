@@ -47,6 +47,47 @@ const actor = {
   userAgent: 'jest',
 };
 
+const originalHardDeleteEnabled = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+const originalHardDeleteAllowedTenants = process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
+
+beforeEach(() => {
+  process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true';
+  process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = '11111111-1111-4111-8111-111111111111';
+});
+
+afterAll(() => {
+  if (originalHardDeleteEnabled === undefined) {
+    delete process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+  } else {
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalHardDeleteEnabled;
+  }
+
+  if (originalHardDeleteAllowedTenants === undefined) {
+    delete process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
+  } else {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = originalHardDeleteAllowedTenants;
+  }
+});
+
+const makeActiveAuthorization = (overrides: Partial<any> = {}) => ({
+  id: 'auth-1',
+  tenantId: '11111111-1111-4111-8111-111111111111',
+  tenantSlugSnapshot: 'bar-teste',
+  tenantNameSnapshot: 'Bar Teste',
+  requestedByUserId: actor.id,
+  requestedByEmail: actor.email,
+  reason: 'Motivo válido para autorização.',
+  expiresAt: new Date(Date.now() + 1000 * 60 * 10),
+  usedAt: null,
+  usedByUserId: null,
+  revokedAt: null,
+  revokedByUserId: null,
+  revokeReason: null,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+  ...overrides,
+});
+
 function buildService(options: {
   tenant?: any;
   activeAuthorization?: any;
@@ -84,6 +125,18 @@ function buildService(options: {
       ? jest.fn().mockRejectedValue(options.reportError)
       : jest.fn().mockResolvedValue(deletionReport),
     executeHardDelete: jest.fn(),
+    checkHardDeleteAllowlist: jest.fn((tenantToCheck: any) => {
+      const entries = (process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS ?? '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+
+      if (!entries.includes(tenantToCheck.id) && !entries.includes(tenantToCheck.slug)) {
+        return { blocked: true, reason: 'HARD_DELETE_TENANT_NOT_ALLOWLISTED' };
+      }
+
+      return { blocked: false };
+    }),
   };
   const auditService = {
     log: jest.fn().mockResolvedValue({ id: 'audit-1' }),
@@ -176,20 +229,7 @@ describe('TenantHardDeleteAuthorizationService — eligibility', () => {
   });
 
   it('inclui autorização ativa no retorno', async () => {
-    const activeAuthorization = {
-      id: 'auth-1',
-      tenantId: '11111111-1111-4111-8111-111111111111',
-      tenantSlugSnapshot: 'bar-teste',
-      tenantNameSnapshot: 'Bar Teste',
-      requestedByUserId: actor.id,
-      requestedByEmail: actor.email,
-      reason: 'Motivo válido para autorização.',
-      expiresAt: new Date(Date.now() + 1000 * 60 * 10),
-      usedAt: null,
-      revokedAt: null,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
+    const activeAuthorization = makeActiveAuthorization();
     const { service } = buildService({ activeAuthorization });
 
     const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
@@ -197,6 +237,59 @@ describe('TenantHardDeleteAuthorizationService — eligibility', () => {
     expect(result.activeAuthorization?.id).toBe('auth-1');
     expect(result.canRequestAuthorization).toBe(false);
     expect(result.canExecuteHardDelete).toBe(true);
+  });
+
+  it('bloqueia execução quando há autorização ativa mas SUPER_ADMIN_HARD_DELETE_ENABLED=false', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'false';
+    const { service } = buildService({ activeAuthorization: makeActiveAuthorization() });
+
+    const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
+
+    expect(result.canRequestAuthorization).toBe(false);
+    expect(result.canExecuteHardDelete).toBe(false);
+    expect(result.reasons).toContain('HARD_DELETE_DISABLED');
+  });
+
+  it('permite solicitar autorização com env false, mas bloqueia execução final', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'false';
+    const { service } = buildService();
+
+    const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
+
+    expect(result.canRequestAuthorization).toBe(true);
+    expect(result.canExecuteHardDelete).toBe(false);
+    expect(result.reasons).toContain('HARD_DELETE_DISABLED');
+  });
+
+  it('bloqueia execução quando há autorização ativa mas tenant está fora da allowlist operacional', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'outro-tenant';
+    const { service } = buildService({ activeAuthorization: makeActiveAuthorization() });
+
+    const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
+
+    expect(result.canExecuteHardDelete).toBe(false);
+    expect(result.reasons).toContain('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+  });
+
+  it('permite execução quando há autorização ativa, env true e tenant está na allowlist por id', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = '11111111-1111-4111-8111-111111111111';
+    const { service } = buildService({ activeAuthorization: makeActiveAuthorization() });
+
+    const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
+
+    expect(result.canExecuteHardDelete).toBe(true);
+    expect(result.reasons).not.toContain('HARD_DELETE_DISABLED');
+    expect(result.reasons).not.toContain('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+  });
+
+  it('permite execução quando há autorização ativa, env true e tenant está na allowlist por slug', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'bar-teste';
+    const { service } = buildService({ activeAuthorization: makeActiveAuthorization() });
+
+    const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
+
+    expect(result.canExecuteHardDelete).toBe(true);
+    expect(result.reasons).not.toContain('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
   });
 
   it('retorna erro para tenant inexistente', async () => {
@@ -359,27 +452,8 @@ describe('TenantHardDeleteAuthorizationService — revoke', () => {
 });
 
 describe('TenantHardDeleteAuthorizationService — hard delete execution helpers', () => {
-  const makeAuthorization = (overrides: Partial<any> = {}) => ({
-    id: 'auth-1',
-    tenantId: '11111111-1111-4111-8111-111111111111',
-    tenantSlugSnapshot: 'bar-teste',
-    tenantNameSnapshot: 'Bar Teste',
-    requestedByUserId: actor.id,
-    requestedByEmail: actor.email,
-    reason: 'Autorização para hard delete.',
-    expiresAt: new Date(Date.now() + 1000 * 60 * 10),
-    usedAt: null,
-    usedByUserId: null,
-    revokedAt: null,
-    revokedByUserId: null,
-    revokeReason: null,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    ...overrides,
-  });
-
   it('assertActiveAuthorizationForHardDelete retorna autorização válida', async () => {
-    const authorization = makeAuthorization();
+    const authorization = makeActiveAuthorization({ reason: 'Autorização para hard delete.' });
     const { service, authorizationRepo } = buildService();
     authorizationRepo.findOne.mockResolvedValueOnce(authorization);
 
@@ -390,9 +464,9 @@ describe('TenantHardDeleteAuthorizationService — hard delete execution helpers
 
   it.each([
     ['inexistente', null, 'HARD_DELETE_AUTHORIZATION_REQUIRED'],
-    ['expirada', makeAuthorization({ expiresAt: new Date(Date.now() - 1000) }), 'HARD_DELETE_AUTHORIZATION_EXPIRED'],
-    ['revogada', makeAuthorization({ revokedAt: new Date() }), 'HARD_DELETE_AUTHORIZATION_REVOKED'],
-    ['usada', makeAuthorization({ usedAt: new Date() }), 'HARD_DELETE_AUTHORIZATION_ALREADY_USED'],
+    ['expirada', makeActiveAuthorization({ expiresAt: new Date(Date.now() - 1000) }), 'HARD_DELETE_AUTHORIZATION_EXPIRED'],
+    ['revogada', makeActiveAuthorization({ revokedAt: new Date() }), 'HARD_DELETE_AUTHORIZATION_REVOKED'],
+    ['usada', makeActiveAuthorization({ usedAt: new Date() }), 'HARD_DELETE_AUTHORIZATION_ALREADY_USED'],
   ])('assertActiveAuthorizationForHardDelete bloqueia autorização %s', async (_case, authorization, code) => {
     const { service, authorizationRepo } = buildService();
     authorizationRepo.findOne.mockResolvedValueOnce(authorization);

@@ -275,11 +275,22 @@ export class TenantHardDeleteAuthorizationService {
     const hasBlockingReasonsExceptActiveAuthorization = reasons.some(
       (reason) => reason !== 'Já existe autorização ativa para este tenant.',
     );
+    const canRequestAuthorization = reasons.length === 0;
+
+    const executionGateReasons: string[] = [];
+    if (process.env.SUPER_ADMIN_HARD_DELETE_ENABLED !== 'true') {
+      executionGateReasons.push('HARD_DELETE_DISABLED');
+    }
+
+    const allowlistResult = this.tenantDeletionService.checkHardDeleteAllowlist(tenant);
+    if (allowlistResult.blocked) {
+      executionGateReasons.push(allowlistResult.reason ?? 'HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+    }
 
     return {
-      canRequestAuthorization: reasons.length === 0,
-      canExecuteHardDelete: !!activeAuthorization && !hasBlockingReasonsExceptActiveAuthorization,
-      reasons,
+      canRequestAuthorization,
+      canExecuteHardDelete: !!activeAuthorization && !hasBlockingReasonsExceptActiveAuthorization && executionGateReasons.length === 0,
+      reasons: [...reasons, ...executionGateReasons],
       deletionReport,
       storageReport,
       backupStatus: this.getBackupStatusSnapshot(),
