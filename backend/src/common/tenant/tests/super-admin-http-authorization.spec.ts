@@ -4,9 +4,11 @@ import * as request from 'supertest';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { Cargo } from '../../../modulos/funcionario/enums/cargo.enum';
 import { SuperAdminController } from '../controllers/super-admin.controller';
+import { SuperAdminHardDeleteAuthorizationController } from '../controllers/super-admin-hard-delete-authorization.controller';
 import { SuperAdminService } from '../services/super-admin.service';
 import { TenantProvisioningService } from '../services/tenant-provisioning.service';
 import { TenantDeletionService } from '../services/tenant-deletion.service';
+import { TenantHardDeleteAuthorizationService } from '../services/tenant-hard-delete-authorization.service';
 import { PasswordResetService } from '../../../auth/password-reset.service';
 import { EmailService } from '../../email/email.service';
 import { AuditService } from '../../../modulos/audit/audit.service';
@@ -122,6 +124,26 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
       tables: [],
     }),
     executeHardDelete: jest.fn(),
+  };
+  const hardDeleteAuthorizationService = {
+    getEligibility: jest.fn().mockResolvedValue({
+      canRequestAuthorization: true,
+      canExecuteHardDelete: false,
+      reasons: [],
+      deletionReport: { tenantId: '11111111-1111-4111-8111-111111111111', dryRun: true },
+      storageReport: { blockedUnsafeObjects: [] },
+      backupStatus: { status: 'unknown' },
+      activeAuthorization: null,
+    }),
+    authorizeHardDelete: jest.fn().mockResolvedValue({
+      id: 'auth-1',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      expiresAt: '2026-07-10T12:15:00.000Z',
+    }),
+    revokeAuthorization: jest.fn().mockResolvedValue({
+      id: 'auth-1',
+      revokedAt: '2026-07-10T12:10:00.000Z',
+    }),
   };
   const auditService = {
     log: jest.fn().mockResolvedValue(undefined),
@@ -280,6 +302,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [
         SuperAdminController,
+        SuperAdminHardDeleteAuthorizationController,
         BackupMonitorController,
         SuperAdminAuditController,
         SuperAdminTenantAuditController,
@@ -302,6 +325,7 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
         { provide: EmailService, useValue: emailService },
         { provide: AuditService, useValue: auditService },
         { provide: TenantDeletionService, useValue: tenantDeletionService },
+        { provide: TenantHardDeleteAuthorizationService, useValue: hardDeleteAuthorizationService },
         { provide: BackupMonitorService, useValue: backupMonitorService },
         { provide: BackupRestoreTestService, useValue: restoreTestService },
         { provide: IncidentsService, useValue: incidentsService },
@@ -622,6 +646,105 @@ describe('Super Admin HTTP authorization e2e minimal', () => {
 
       expect(res.body).toEqual(response);
       expect(tenantDeletionService.generateDeletionReport).toHaveBeenCalledWith(tenantId, true);
+    });
+
+    it('GET /super-admin/tenants/:id/hard-delete/eligibility allows SUPER_ADMIN and does not call hard delete', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+
+      const res = await request(app.getHttpServer())
+        .get(`/super-admin/tenants/${tenantId}/hard-delete/eligibility`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .expect(200);
+
+      expect(res.body.canRequestAuthorization).toBe(true);
+      expect(hardDeleteAuthorizationService.getEligibility).toHaveBeenCalledWith(
+        tenantId,
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/tenants/:id/hard-delete/authorize allows SUPER_ADMIN and does not call hard delete', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = {
+        reason: 'Contrato encerrado e prazo de exclusão vencido.',
+        confirmationToken: 'bar-teste',
+        confirmText: 'AUTORIZAR HARD DELETE',
+        expiresInMinutes: 15,
+      };
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/hard-delete/authorize`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(201);
+
+      expect(res.body.id).toBe('auth-1');
+      expect(hardDeleteAuthorizationService.authorizeHardDelete).toHaveBeenCalledWith(
+        tenantId,
+        body,
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+    });
+
+    it('POST /super-admin/tenants/:id/hard-delete/revoke allows SUPER_ADMIN and does not call hard delete', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const body = { reason: 'Cancelamento da janela operacional' };
+
+      const res = await request(app.getHttpServer())
+        .post(`/super-admin/tenants/${tenantId}/hard-delete/revoke`)
+        .set('Authorization', 'Bearer fake-super-admin')
+        .send(body)
+        .expect(201);
+
+      expect(res.body.id).toBe('auth-1');
+      expect(hardDeleteAuthorizationService.revokeAuthorization).toHaveBeenCalledWith(
+        tenantId,
+        body,
+        expect.objectContaining({ id: 'super_admin-1', email: 'super_admin@example.com' }),
+      );
+      expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['get', '/super-admin/tenants/11111111-1111-4111-8111-111111111111/hard-delete/eligibility', undefined, hardDeleteAuthorizationService.getEligibility],
+      ['post', '/super-admin/tenants/11111111-1111-4111-8111-111111111111/hard-delete/authorize', {
+        reason: 'Contrato encerrado e prazo de exclusão vencido.',
+        confirmationToken: 'bar-teste',
+        confirmText: 'AUTORIZAR HARD DELETE',
+      }, hardDeleteAuthorizationService.authorizeHardDelete],
+      ['post', '/super-admin/tenants/11111111-1111-4111-8111-111111111111/hard-delete/revoke', {
+        reason: 'Cancelamento da janela operacional',
+      }, hardDeleteAuthorizationService.revokeAuthorization],
+    ])('%s %s blocks tenant roles before authorization service calls', async (method, path, body, serviceMethod) => {
+      for (const token of ['fake-admin', 'fake-gerente', 'fake-caixa', 'fake-garcom']) {
+        jest.clearAllMocks();
+        let reqBuilder = (request(app.getHttpServer()) as any)[method](path).set('Authorization', `Bearer ${token}`);
+        if (body) reqBuilder = reqBuilder.send(body);
+        await reqBuilder.expect(403);
+        expect(serviceMethod).not.toHaveBeenCalled();
+        expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each([
+      ['get', '/super-admin/tenants/11111111-1111-4111-8111-111111111111/hard-delete/eligibility', undefined, hardDeleteAuthorizationService.getEligibility],
+      ['post', '/super-admin/tenants/11111111-1111-4111-8111-111111111111/hard-delete/authorize', {
+        reason: 'Contrato encerrado e prazo de exclusão vencido.',
+        confirmationToken: 'bar-teste',
+        confirmText: 'AUTORIZAR HARD DELETE',
+      }, hardDeleteAuthorizationService.authorizeHardDelete],
+      ['post', '/super-admin/tenants/11111111-1111-4111-8111-111111111111/hard-delete/revoke', {
+        reason: 'Cancelamento da janela operacional',
+      }, hardDeleteAuthorizationService.revokeAuthorization],
+    ])('%s %s returns 401 without JWT before authorization service calls', async (method, path, body, serviceMethod) => {
+      jest.clearAllMocks();
+      let reqBuilder = (request(app.getHttpServer()) as any)[method](path);
+      if (body) reqBuilder = reqBuilder.send(body);
+      await reqBuilder.expect(401);
+      expect(serviceMethod).not.toHaveBeenCalled();
+      expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
     });
 
     it('GET /super-admin/backups/status keeps duplicate route resolution on SuperAdminController', async () => {
