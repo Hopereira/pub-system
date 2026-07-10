@@ -32,6 +32,11 @@ export interface DeletionReport {
 }
 
 export const HARD_DELETE_CONFIRM_TEXT_FULL = 'EXCLUIR DEFINITIVAMENTE';
+export const HARD_DELETE_KILL_SWITCH_REASON = 'HARD_DELETE_KILL_SWITCH_ACTIVE';
+
+export function isHardDeleteKillSwitchActive(): boolean {
+  return process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH === 'true';
+}
 
 export interface HardDeleteParams {
   confirmationToken: string;
@@ -136,18 +141,17 @@ export class TenantDeletionService {
    * Executa hard delete controlado do tenant.
    *
    * Camadas de segurança:
-   * 1. Feature flag SUPER_ADMIN_HARD_DELETE_ENABLED === 'true'
+   * 1. Kill switch SUPER_ADMIN_HARD_DELETE_KILL_SWITCH !== 'true'
    * 2. reason obrigatório ≥ 10 chars e ≤ 500 chars
    * 3. confirmationToken deve ser o slug EXATO do tenant
    * 4. confirmText deve ser exatamente 'EXCLUIR DEFINITIVAMENTE'
-   * 5. Tenant deve estar explicitamente na allowlist SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS
-   * 6. Tenant não pode ser DEMO_INTERNAL, ATIVO, TRIAL, ter assinatura ativa
+   * 5. Tenant não pode ser DEMO_INTERNAL, ATIVO, TRIAL, ter assinatura ativa
    *    ou scheduledDeletionAt no futuro
-   * 7. Audit log BEFORE (TENANT_HARD_DELETE_REQUESTED) — se falhar, aborta
-   * 8. Snapshot de metadados antes da deleção (sem dados pessoais)
-   * 9. Timeline pre e post-delete
-   * 10. Audit log AFTER (TENANT_HARD_DELETED) — best-effort
-   * 11. Em caso de erro na deleção: audit TENANT_HARD_DELETE_FAILED
+   * 6. Audit log BEFORE (TENANT_HARD_DELETE_REQUESTED) — se falhar, aborta
+   * 7. Snapshot de metadados antes da deleção (sem dados pessoais)
+   * 8. Timeline pre e post-delete
+   * 9. Audit log AFTER (TENANT_HARD_DELETED) — best-effort
+   * 10. Em caso de erro na deleção: audit TENANT_HARD_DELETE_FAILED
    */
   async executeHardDelete(
     tenantId: string,
@@ -155,9 +159,9 @@ export class TenantDeletionService {
   ): Promise<DeletionReport> {
     const { confirmationToken, confirmText, reason, actor } = params;
 
-    // 1. Feature flag obrigatória
-    if (process.env.SUPER_ADMIN_HARD_DELETE_ENABLED !== 'true') {
-      throw new ForbiddenException('Hard delete está desabilitado neste ambiente. Ative SUPER_ADMIN_HARD_DELETE_ENABLED=true para continuar.');
+    // 1. Kill switch operacional de emergência
+    if (isHardDeleteKillSwitchActive()) {
+      throw new ForbiddenException('Hard delete está bloqueado pelo kill switch operacional. HARD_DELETE_KILL_SWITCH_ACTIVE');
     }
 
     // 2. Validação do reason (mín 10, máx 500)
@@ -186,21 +190,7 @@ export class TenantDeletionService {
       );
     }
 
-    // 5. Allowlist obrigatória por tenant
-    const allowlistResult = this.checkHardDeleteAllowlist(tenant);
-    if (allowlistResult.blocked) {
-      this.recordHardDeleteBlocked({
-        tenant,
-        tenantId,
-        blockReason: allowlistResult.reason,
-        safeReason,
-        actor,
-      });
-
-      throw new ForbiddenException(`Exclusão bloqueada: ${allowlistResult.reason}`);
-    }
-
-    // 6. Bloqueadores de negócio
+    // 5. Bloqueadores de negócio
     const blockResult = await this.checkDeletionBlockers(tenant);
     if (blockResult.blocked) {
       this.recordHardDeleteBlocked({
@@ -442,22 +432,6 @@ export class TenantDeletionService {
       return {
         blocked: true,
         reason: `A data de exclusão programada ainda não chegou. Faltam ${diasRestantes} dias (${tenant.scheduledDeletionAt.toLocaleDateString('pt-BR')}).`,
-      };
-    }
-
-    return { blocked: false };
-  }
-
-  checkHardDeleteAllowlist(tenant: Tenant): { blocked: boolean; reason?: string } {
-    const entries = (process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS ?? '')
-      .split(',')
-      .map((entry) => entry.trim())
-      .filter(Boolean);
-
-    if (!entries.includes(tenant.id) && !entries.includes(tenant.slug)) {
-      return {
-        blocked: true,
-        reason: 'HARD_DELETE_TENANT_NOT_ALLOWLISTED',
       };
     }
 

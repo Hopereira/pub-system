@@ -47,25 +47,17 @@ const actor = {
   userAgent: 'jest',
 };
 
-const originalHardDeleteEnabled = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
-const originalHardDeleteAllowedTenants = process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
+const originalHardDeleteKillSwitch = process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH;
 
 beforeEach(() => {
-  process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true';
-  process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = '11111111-1111-4111-8111-111111111111';
+  delete process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH;
 });
 
 afterAll(() => {
-  if (originalHardDeleteEnabled === undefined) {
-    delete process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+  if (originalHardDeleteKillSwitch === undefined) {
+    delete process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH;
   } else {
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalHardDeleteEnabled;
-  }
-
-  if (originalHardDeleteAllowedTenants === undefined) {
-    delete process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
-  } else {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = originalHardDeleteAllowedTenants;
+    process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH = originalHardDeleteKillSwitch;
   }
 });
 
@@ -125,18 +117,6 @@ function buildService(options: {
       ? jest.fn().mockRejectedValue(options.reportError)
       : jest.fn().mockResolvedValue(deletionReport),
     executeHardDelete: jest.fn(),
-    checkHardDeleteAllowlist: jest.fn((tenantToCheck: any) => {
-      const entries = (process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS ?? '')
-        .split(',')
-        .map((entry) => entry.trim())
-        .filter(Boolean);
-
-      if (!entries.includes(tenantToCheck.id) && !entries.includes(tenantToCheck.slug)) {
-        return { blocked: true, reason: 'HARD_DELETE_TENANT_NOT_ALLOWLISTED' };
-      }
-
-      return { blocked: false };
-    }),
   };
   const auditService = {
     log: jest.fn().mockResolvedValue({ id: 'audit-1' }),
@@ -239,57 +219,27 @@ describe('TenantHardDeleteAuthorizationService — eligibility', () => {
     expect(result.canExecuteHardDelete).toBe(true);
   });
 
-  it('bloqueia execução quando há autorização ativa mas SUPER_ADMIN_HARD_DELETE_ENABLED=false', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'false';
+  it('bloqueia request e execução quando kill switch está ativo', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH = 'true';
     const { service } = buildService({ activeAuthorization: makeActiveAuthorization() });
 
     const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
 
     expect(result.canRequestAuthorization).toBe(false);
     expect(result.canExecuteHardDelete).toBe(false);
-    expect(result.reasons).toContain('HARD_DELETE_DISABLED');
+    expect(result.reasons).toContain('HARD_DELETE_KILL_SWITCH_ACTIVE');
   });
 
-  it('permite solicitar autorização com env false, mas bloqueia execução final', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'false';
-    const { service } = buildService();
-
-    const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
-
-    expect(result.canRequestAuthorization).toBe(true);
-    expect(result.canExecuteHardDelete).toBe(false);
-    expect(result.reasons).toContain('HARD_DELETE_DISABLED');
-  });
-
-  it('bloqueia execução quando há autorização ativa mas tenant está fora da allowlist operacional', async () => {
+  it('não depende mais de SUPER_ADMIN_HARD_DELETE_ENABLED nem allowlist para executar com autorização ativa', async () => {
+    delete process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
     process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'outro-tenant';
     const { service } = buildService({ activeAuthorization: makeActiveAuthorization() });
 
     const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
 
-    expect(result.canExecuteHardDelete).toBe(false);
-    expect(result.reasons).toContain('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
-  });
-
-  it('permite execução quando há autorização ativa, env true e tenant está na allowlist por id', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = '11111111-1111-4111-8111-111111111111';
-    const { service } = buildService({ activeAuthorization: makeActiveAuthorization() });
-
-    const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
-
-    expect(result.canExecuteHardDelete).toBe(true);
     expect(result.reasons).not.toContain('HARD_DELETE_DISABLED');
     expect(result.reasons).not.toContain('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
-  });
-
-  it('permite execução quando há autorização ativa, env true e tenant está na allowlist por slug', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'bar-teste';
-    const { service } = buildService({ activeAuthorization: makeActiveAuthorization() });
-
-    const result = await service.getEligibility('11111111-1111-4111-8111-111111111111', actor);
-
     expect(result.canExecuteHardDelete).toBe(true);
-    expect(result.reasons).not.toContain('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
   });
 
   it('retorna erro para tenant inexistente', async () => {
@@ -322,6 +272,23 @@ describe('TenantHardDeleteAuthorizationService — authorize', () => {
       title: 'Autorização de hard delete criada',
     }));
     expect(tenantDeletionService.executeHardDelete).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia criação de autorização quando kill switch está ativo', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH = 'true';
+    const { service, authorizationRepo, auditService } = buildService();
+
+    await expect(service.authorizeHardDelete(
+      '11111111-1111-4111-8111-111111111111',
+      validAuthorizeDto,
+      actor,
+    )).rejects.toThrow('HARD_DELETE_KILL_SWITCH_ACTIVE');
+
+    expect(authorizationRepo.save).not.toHaveBeenCalled();
+    expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuditAction.TENANT_HARD_DELETE_AUTHORIZATION_DENIED,
+      description: expect.stringContaining('HARD_DELETE_KILL_SWITCH_ACTIVE'),
+    }));
   });
 
   it('exige confirmationToken igual ao slug', async () => {
