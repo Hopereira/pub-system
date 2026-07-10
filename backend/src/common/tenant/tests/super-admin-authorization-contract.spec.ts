@@ -6,6 +6,7 @@ import * as path from 'path';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { SuperAdminGuard } from '../../guards/super-admin.guard';
 import { SuperAdminController } from '../controllers/super-admin.controller';
+import { SuperAdminHardDeleteAuthorizationController } from '../controllers/super-admin-hard-delete-authorization.controller';
 import {
   SuperAdminAuditController,
 } from '../../../modulos/audit/super-admin-audit.controller';
@@ -93,6 +94,7 @@ describe('Super Admin authorization contract', () => {
   describe('JWT guard metadata', () => {
     it.each([
       SuperAdminController,
+      SuperAdminHardDeleteAuthorizationController,
       SuperAdminAuditController,
       SuperAdminTenantAuditController,
       SuperAdminSupportController,
@@ -114,6 +116,7 @@ describe('Super Admin authorization contract', () => {
   describe('SuperAdminGuard pilot metadata', () => {
     it.each([
       SuperAdminController,
+      SuperAdminHardDeleteAuthorizationController,
       RunbooksController,
       SuperAdminAuditController,
       SuperAdminTenantAuditController,
@@ -199,6 +202,58 @@ describe('Super Admin authorization contract', () => {
         tenantDeletionService,
       );
       expect(allMocks[expectedServiceMethod]).toHaveBeenCalled();
+    });
+  });
+
+  describe('SuperAdminHardDeleteAuthorizationController routes', () => {
+    let authorizationService: MockBag;
+    let controller: SuperAdminHardDeleteAuthorizationController;
+
+    beforeEach(() => {
+      authorizationService = mockBag({
+        canRequestAuthorization: true,
+        canExecuteHardDelete: false,
+        reasons: [],
+      });
+      controller = new SuperAdminHardDeleteAuthorizationController(authorizationService as any);
+    });
+
+    it.each([
+      [
+        'GET /super-admin/tenants/:id/hard-delete/eligibility',
+        (c: SuperAdminHardDeleteAuthorizationController, u: any) => c.getHardDeleteEligibility(u, validUuid, req),
+        'getEligibility',
+      ],
+      [
+        'POST /super-admin/tenants/:id/hard-delete/authorize',
+        (c: SuperAdminHardDeleteAuthorizationController, u: any) => c.authorizeHardDelete(
+          u,
+          validUuid,
+          {
+            reason: 'Contrato encerrado e prazo vencido.',
+            confirmationToken: 'tenant',
+            confirmText: 'AUTORIZAR HARD DELETE',
+            expiresInMinutes: 15,
+          },
+          req,
+        ),
+        'authorizeHardDelete',
+      ],
+      [
+        'POST /super-admin/tenants/:id/hard-delete/revoke',
+        (c: SuperAdminHardDeleteAuthorizationController, u: any) => c.revokeHardDeleteAuthorization(
+          u,
+          validUuid,
+          { reason: 'Cancelamento operacional' },
+          req,
+        ),
+        'revokeAuthorization',
+      ],
+    ])('%s blocks tenant roles before service calls and allows SUPER_ADMIN', async (_route, call, expectedServiceMethod) => {
+      await expectForbiddenForTenantRoles((user) => call(controller, user), authorizationService);
+      clearBags(authorizationService);
+      await expect(Promise.resolve(call(controller, superAdmin))).resolves.toBeDefined();
+      expect(authorizationService[expectedServiceMethod]).toHaveBeenCalled();
     });
   });
 

@@ -15,13 +15,16 @@ import { FeatureGuard } from './guards/feature.guard';
 import { TenantProvisioningService } from './services/tenant-provisioning.service';
 import { SuperAdminService } from './services/super-admin.service';
 import { TenantDeletionService } from './services/tenant-deletion.service';
+import { TenantHardDeleteAuthorizationService } from './services/tenant-hard-delete-authorization.service';
 import { PlanFeaturesService } from './services/plan-features.service';
 import { CloudflareDnsService } from './services/cloudflare-dns.service';
 import { SuperAdminController } from './controllers/super-admin.controller';
+import { SuperAdminHardDeleteAuthorizationController } from './controllers/super-admin-hard-delete-authorization.controller';
 import { PlanFeaturesController } from './controllers/plan-features.controller';
 import { PublicRegistrationController } from './controllers/public-registration.controller';
 import { Empresa } from '../../modulos/empresa/entities/empresa.entity';
 import { Tenant } from './entities/tenant.entity';
+import { TenantHardDeleteAuthorization } from './entities/tenant-hard-delete-authorization.entity';
 import { Ambiente } from '../../modulos/ambiente/entities/ambiente.entity';
 import { Mesa } from '../../modulos/mesa/entities/mesa.entity';
 import { Funcionario } from '../../modulos/funcionario/entities/funcionario.entity';
@@ -53,7 +56,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Empresa, Tenant, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription]),
+    TypeOrmModule.forFeature([Empresa, Tenant, TenantHardDeleteAuthorization, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription]),
     LegalModule,
     TenantTimelineModule,
     CommercialLeadModule,
@@ -67,7 +70,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
       inject: [ConfigService],
     }),
   ],
-  controllers: [SuperAdminController, PlanFeaturesController, PublicRegistrationController],
+  controllers: [SuperAdminController, SuperAdminHardDeleteAuthorizationController, PlanFeaturesController, PublicRegistrationController],
   providers: [
     TenantContextService,
     TenantResolverService,
@@ -79,6 +82,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantProvisioningService,
     SuperAdminService,
     TenantDeletionService,
+    TenantHardDeleteAuthorizationService,
     PlanFeaturesService,
     CloudflareDnsService,
     TenantRlsSubscriber,
@@ -117,6 +121,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantProvisioningService,
     SuperAdminService,
     TenantDeletionService,
+    TenantHardDeleteAuthorizationService,
     PlanFeaturesService,
     CloudflareDnsService,
     TenantRlsSubscriber,
