@@ -1,4 +1,4 @@
-import { Injectable, Logger, ForbiddenException, BadRequestException, Inject, forwardRef } from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, BadRequestException, ConflictException, HttpException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Tenant, TenantStatus, LifecycleType } from '../entities/tenant.entity';
@@ -93,7 +93,7 @@ export class TenantDeletionService {
       { table: 'paginas_evento', column: 'tenant_id' },
       { table: 'subscriptions', column: '"tenantId"' },
       { table: 'payment_transactions', column: '"tenantId"' },
-      { table: 'tenant_timeline_events', column: '"tenantId"' },
+      { table: 'tenant_timeline_events', column: 'tenant_id' },
       { table: 'support_attachments', column: 'tenant_id' },
       { table: 'support_ticket_comments', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
       { table: 'support_ticket_events', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
@@ -308,7 +308,7 @@ export class TenantDeletionService {
           { table: 'empresas', column: 'tenant_id' },
           { table: 'subscriptions', column: '"tenantId"' },
           { table: 'payment_transactions', column: '"tenantId"' },
-          { table: 'tenant_timeline_events', column: '"tenantId"' },
+          { table: 'tenant_timeline_events', column: 'tenant_id' },
         ];
 
         for (const entry of tables) {
@@ -325,11 +325,37 @@ export class TenantDeletionService {
               );
             }
           } catch (err) {
-            this.logger.warn(`⚠️ Tabela ${entry.table} ignorada durante delete: ${(err as Error).message}`);
+            if (this.isOptionalTableDeleteError(err)) {
+              this.logger.warn(`⚠️ Tabela ${entry.table} ausente durante hard delete: ${(err as Error).message}`);
+              continue;
+            }
+
+            const dbError = this.describeDatabaseError(err);
+            this.logger.error(
+              `❌ Hard delete bloqueado ao limpar tabela ${entry.table}: ${dbError.message}`,
+            );
+            throw new ConflictException({
+              errorCode: 'HARD_DELETE_CONSTRAINT_BLOCKED',
+              message: `Hard delete bloqueado ao limpar tabela ${entry.table}.`,
+              table: entry.table,
+              constraint: dbError.constraint,
+              detail: dbError.detail,
+            });
           }
         }
 
-        await manager.delete(Tenant, { id: tenantId });
+        try {
+          await manager.delete(Tenant, { id: tenantId });
+        } catch (err) {
+          const dbError = this.describeDatabaseError(err);
+          throw new ConflictException({
+            errorCode: 'HARD_DELETE_CONSTRAINT_BLOCKED',
+            message: 'Hard delete bloqueado por FK ou estado pendente ao remover o tenant.',
+            table: dbError.table,
+            constraint: dbError.constraint,
+            detail: dbError.detail,
+          });
+        }
 
         await this.hardDeleteAuthorizationService.markAuthorizationUsedForHardDelete(
           tenantId,
@@ -339,7 +365,11 @@ export class TenantDeletionService {
       });
     } catch (err) {
       const errorMsg = (err as Error).message ?? 'Erro desconhecido';
-      this.logger.error(`❌ Hard delete FALHOU para tenant ${tenant.slug}: ${errorMsg}`);
+      this.logger.error(`❌ Hard delete FALHOU para tenant ${tenant.slug}: ${errorMsg}`, (err as Error).stack);
+      const response = err instanceof HttpException ? err.getResponse() : undefined;
+      const errorCode = typeof response === 'object' && response !== null && 'errorCode' in response
+        ? (response as { errorCode?: string }).errorCode
+        : undefined;
 
       // Audit de falha (best-effort)
       this.auditService.log({
@@ -347,7 +377,11 @@ export class TenantDeletionService {
         entityName: 'Tenant',
         entityId: tenantId,
         oldData: tenantSnapshot,
-        description: `Hard delete FALHOU para tenant ${tenant.slug}. Dados podem estar parcialmente removidos.`,
+        newData: {
+          errorCode,
+          errorMessage: errorMsg,
+        },
+        description: `Hard delete FALHOU para tenant ${tenant.slug}. Erro: ${errorCode || errorMsg}. Transação de banco revertida.`,
         reason: safeReason,
         tenantId,
         actorId: actor.id,
@@ -355,6 +389,10 @@ export class TenantDeletionService {
         ipAddress: actor.ip,
         userAgent: actor.userAgent,
       }).catch(() => {});
+
+      if (err instanceof HttpException) {
+        throw err;
+      }
 
       throw new Error('Falha durante a exclusão do tenant. Verifique o log de auditoria e o estado do banco.');
     }
@@ -584,5 +622,32 @@ export class TenantDeletionService {
 
       throw new Error('Falha durante a limpeza de storage do tenant. Hard delete de banco abortado.');
     }
+  }
+
+  private isOptionalTableDeleteError(err: unknown): boolean {
+    const code = (err as { code?: string })?.code;
+    return code === '42P01';
+  }
+
+  private describeDatabaseError(err: unknown): {
+    message: string;
+    table?: string;
+    constraint?: string;
+    detail?: string;
+  } {
+    const dbError = err as {
+      message?: string;
+      table?: string;
+      constraint?: string;
+      detail?: string;
+      driverError?: { table?: string; constraint?: string; detail?: string };
+    };
+
+    return {
+      message: dbError.message ?? 'Erro de banco desconhecido',
+      table: dbError.table ?? dbError.driverError?.table,
+      constraint: dbError.constraint ?? dbError.driverError?.constraint,
+      detail: dbError.detail ?? dbError.driverError?.detail,
+    };
   }
 }

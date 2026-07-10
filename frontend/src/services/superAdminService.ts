@@ -388,7 +388,7 @@ const superAdminService = {
 
   /**
    * Hard delete controlado — confirmationToken (slug), confirmText e reason são obrigatórios.
-   * Backend exige SUPER_ADMIN_HARD_DELETE_ENABLED=true e todos os bloqueadores passados.
+   * Backend exige autorização temporária válida e todos os bloqueadores passados.
    */
   async hardDeleteTenant(
     tenantId: string,
@@ -398,6 +398,7 @@ const superAdminService = {
   ): Promise<DeletionReport> {
     const res = await api.delete(`/super-admin/tenants/${tenantId}/hard`, {
       data: { confirmationToken, confirmText, reason },
+      'axios-retry': { retries: 0 },
     });
     return res.data;
   },

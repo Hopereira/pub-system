@@ -60,4 +60,27 @@ describe('superAdminService hard delete authorization', () => {
     });
     expect(api.delete).not.toHaveBeenCalled();
   });
+
+  it('executa hard delete sem permitir retry automático do axios-retry', async () => {
+    (api.delete as jest.Mock).mockRejectedValue(new Error('backend 500'));
+
+    await expect(
+      superAdminService.hardDeleteTenant(
+        'tenant-1',
+        'tenant-slug',
+        'EXCLUIR DEFINITIVAMENTE',
+        'Motivo operacional detalhado',
+      ),
+    ).rejects.toThrow('backend 500');
+
+    expect(api.delete).toHaveBeenCalledTimes(1);
+    expect(api.delete).toHaveBeenCalledWith('/super-admin/tenants/tenant-1/hard', {
+      data: {
+        confirmationToken: 'tenant-slug',
+        confirmText: 'EXCLUIR DEFINITIVAMENTE',
+        reason: 'Motivo operacional detalhado',
+      },
+      'axios-retry': { retries: 0 },
+    });
+  });
 });

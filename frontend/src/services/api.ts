@@ -71,7 +71,13 @@ axiosRetry(api, {
     if ((method === 'POST' || method === 'PATCH') && contentType?.includes('multipart/form-data')) {
       return false;
     }
-    // Retry apenas em erros de rede ou 5xx
+    // Retry apenas em métodos idempotentes. POST/PATCH/PUT/DELETE podem
+    // executar efeitos colaterais no backend e não devem ser repetidos aqui.
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method ?? '')) {
+      return false;
+    }
+
+    // Retry apenas em erros de rede ou 5xx idempotentes
     return axiosRetry.isNetworkOrIdempotentRequestError(error) ||
            (error.response?.status ? error.response.status >= 500 : false);
   },

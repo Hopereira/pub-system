@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import {
   HARD_DELETE_CONFIRM_TEXT_FULL,
   HARD_DELETE_KILL_SWITCH_REASON,
@@ -301,9 +301,80 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
       { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
     );
 
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
-      'Falha durante a exclusão do tenant',
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ConflictException);
+
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+  });
+
+  it('retorna 409 auditável quando uma tabela transacional falha por constraint', async () => {
+    const constraintError = Object.assign(new Error('violates foreign key constraint'), {
+      code: '23503',
+      table: 'support_attachments',
+      constraint: 'fk_support_attachments_tenant_id',
+      detail: 'Key is still referenced.',
+    });
+    const manager = {
+      query: jest.fn().mockRejectedValueOnce(constraintError),
+      delete: jest.fn(),
+      update: jest.fn(),
+    };
+    const { service, mockHardDeleteAuthorizationService, mockAuditService } = makeService(
+      {},
+      null,
+      {},
+      { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
     );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ConflictException);
+
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+    expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuditAction.TENANT_HARD_DELETE_FAILED,
+      description: expect.stringContaining('Hard delete FALHOU'),
+    }));
+  });
+
+  it('ignora apenas tabela opcional ausente e continua a transação', async () => {
+    const missingTableError = Object.assign(new Error('relation does not exist'), { code: '42P01' });
+    const manager = {
+      query: jest.fn()
+        .mockRejectedValueOnce(missingTableError)
+        .mockResolvedValue([[], 0]),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
+    };
+    const { service, mockHardDeleteAuthorizationService } = makeService(
+      {},
+      null,
+      {},
+      { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
+  });
+
+  it('retorna 409 quando a remoção final do tenant é bloqueada por FK pendente', async () => {
+    const fkError = Object.assign(new Error('update or delete on table "tenants" violates foreign key constraint'), {
+      code: '23503',
+      table: 'tenant_support_notifications',
+      constraint: 'fk_tenant_support_notifications_tenant_id',
+      detail: 'Key (id) is still referenced.',
+    });
+    const manager = {
+      query: jest.fn().mockResolvedValue([[], 0]),
+      delete: jest.fn().mockRejectedValueOnce(fkError),
+      update: jest.fn(),
+    };
+    const { service, mockHardDeleteAuthorizationService } = makeService(
+      {},
+      null,
+      {},
+      { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ConflictException);
 
     expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
   });
@@ -318,7 +389,7 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
     );
 
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
-      'Falha durante a exclusão do tenant',
+      'HARD_DELETE_AUTHORIZATION_CONSUME_FAILED',
     );
 
     expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
