@@ -25,7 +25,7 @@ import { PasswordResetType } from '../../../auth/entities/password-reset.entity'
 import { SkipThrottle } from '@nestjs/throttler';
 import { SkipTenantGuard } from '../guards/tenant.guard';
 import { SkipRateLimit } from '../guards/tenant-rate-limit.guard';
-import { validateReason, HARD_DELETE_CONFIRM_TEXT } from '../dto/super-admin-critical-actions.dto';
+import { validateReason } from '../dto/super-admin-critical-actions.dto';
 import { AuditService } from '../../../modulos/audit/audit.service';
 import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 
@@ -590,14 +590,15 @@ export class SuperAdminController {
    *   - confirmationToken = slug exato do tenant
    *   - confirmText = 'EXCLUIR DEFINITIVAMENTE'
    *   - reason ≥ 10 chars
-   *   - Feature flag SUPER_ADMIN_HARD_DELETE_ENABLED=true
+   *   - autorização temporária válida
+   *   - kill switch SUPER_ADMIN_HARD_DELETE_KILL_SWITCH !== 'true'
    * Bloqueado por: DEMO_INTERNAL, ATIVO, TRIAL, assinatura ativa, scheduledDeletionAt futuro.
    */
   @Delete('tenants/:id/hard')
   @ApiOperation({ summary: 'Hard delete controlado de tenant (IRREVERSÍVEL) — requer confirmationToken + confirmText' })
   @ApiResponse({ status: 200, description: 'Tenant removido permanentemente' })
   @ApiResponse({ status: 400, description: 'Confirmação inválida ou tenant não encontrado' })
-  @ApiResponse({ status: 403, description: 'Acesso negado, feature flag desabilitada ou bloqueio ativo' })
+  @ApiResponse({ status: 403, description: 'Acesso negado, kill switch ativo ou bloqueio ativo' })
   async hardDeleteTenant(
     @CurrentUser() user: any,
     @Param('id') id: string,

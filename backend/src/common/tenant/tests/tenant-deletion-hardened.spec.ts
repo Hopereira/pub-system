@@ -1,5 +1,10 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { TenantDeletionService, HARD_DELETE_CONFIRM_TEXT_FULL, HardDeleteParams } from '../services/tenant-deletion.service';
+import {
+  HARD_DELETE_CONFIRM_TEXT_FULL,
+  HARD_DELETE_KILL_SWITCH_REASON,
+  HardDeleteParams,
+  TenantDeletionService,
+} from '../services/tenant-deletion.service';
 import { TenantStatus, LifecycleType } from '../entities/tenant.entity';
 import { SubscriptionStatus } from '../../../modulos/payment/entities/subscription.entity';
 import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
@@ -40,13 +45,20 @@ const makeValidParams = (overrides: Partial<HardDeleteParams> = {}): HardDeleteP
 });
 
 const originalHardDeleteAllowedTenants = process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
+const originalHardDeleteKillSwitch = process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH;
 
 beforeEach(() => {
   process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-uuid-123';
+  delete process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH;
 });
 
 afterAll(() => {
   process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = originalHardDeleteAllowedTenants;
+  if (originalHardDeleteKillSwitch === undefined) {
+    delete process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH;
+  } else {
+    process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH = originalHardDeleteKillSwitch;
+  }
 });
 
 const makeService = (
@@ -138,123 +150,46 @@ const makeService = (
 };
 
 // ============================================================
-// 1. Feature flag
+// 1. Kill switch
 // ============================================================
-describe('TenantDeletionService.executeHardDelete — feature flag', () => {
-  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+describe('TenantDeletionService.executeHardDelete — kill switch', () => {
+  it('bloqueia quando SUPER_ADMIN_HARD_DELETE_KILL_SWITCH=true', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH = 'true';
+    const { service, mockGcsStorage, mockDataSource, mockHardDeleteAuthorizationService } = makeService();
 
-  afterEach(() => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv;
-  });
+    await expect(service.executeHardDelete('id', makeValidParams())).rejects.toThrow(HARD_DELETE_KILL_SWITCH_REASON);
 
-  it('bloqueia quando flag não está definida', async () => {
-    delete process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
-    const { service, mockGcsStorage } = makeService();
-    await expect(service.executeHardDelete('id', makeValidParams())).rejects.toThrow(ForbiddenException);
     expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
   });
 
-  it('bloqueia quando flag é "false"', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'false';
-    const { service } = makeService();
-    await expect(service.executeHardDelete('id', makeValidParams())).rejects.toThrow(ForbiddenException);
-  });
-
-  it('bloqueia quando flag é "FALSE" (case sensitive)', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'FALSE';
-    const { service } = makeService();
-    await expect(service.executeHardDelete('id', makeValidParams())).rejects.toThrow(ForbiddenException);
-  });
-
-  it('permite quando flag é exatamente "true"', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true';
+  it('não exige SUPER_ADMIN_HARD_DELETE_ENABLED quando kill switch está ausente', async () => {
+    delete process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
     const { service } = makeService();
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
   });
 });
 
 // ============================================================
-// 2. Allowlist obrigatória por tenant
+// 2. Envs legados não são gates operacionais
 // ============================================================
-describe('TenantDeletionService.executeHardDelete — allowlist de tenant', () => {
-  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
-
-  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
-  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
-
-  it('bloqueia quando SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS está ausente', async () => {
+describe('TenantDeletionService.executeHardDelete — envs legados', () => {
+  it('não exige SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS quando kill switch está ausente', async () => {
     delete process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
     const { service, mockDataSource } = makeService();
 
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
-    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+    expect(mockDataSource.transaction).toHaveBeenCalled();
   });
 
-  it('bloqueia quando SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS está vazia', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = '   ';
-    const { service, mockDataSource } = makeService();
-
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
-    expect(mockDataSource.transaction).not.toHaveBeenCalled();
-  });
-
-  it('bloqueia quando allowlist não contém tenant.id nem tenant.slug', async () => {
+  it('ignora SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS quando tenant não está listado', async () => {
     process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'outro-tenant,outro-slug';
     const { service, mockDataSource } = makeService();
 
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
-    expect(mockDataSource.transaction).not.toHaveBeenCalled();
-  });
-
-  it('permite avançar quando allowlist contém tenant.id', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-uuid-123';
-    const { service, mockDataSource } = makeService();
-
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
     expect(mockDataSource.transaction).toHaveBeenCalled();
-  });
-
-  it('permite avançar quando allowlist contém tenant.slug', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'bar-teste';
-    const { service, mockDataSource } = makeService();
-
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
-    expect(mockDataSource.transaction).toHaveBeenCalled();
-  });
-
-  it('aceita allowlist separada por vírgula com espaços', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = ' outro-tenant , tenant-uuid-123 , outro-slug ';
-    const { service, mockDataSource } = makeService();
-
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
-    expect(mockDataSource.transaction).toHaveBeenCalled();
-  });
-
-  it('ignora entradas vazias da allowlist', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = ' , , tenant-uuid-123, , ';
-    const { service, mockDataSource } = makeService();
-
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
-    expect(mockDataSource.transaction).toHaveBeenCalled();
-  });
-
-  it('bloqueio por allowlist não executa deletes e registra audit/timeline de bloqueio', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'tenant-nao-autorizado';
-    const { service, mockAuditService, mockTimeline, mockDataSource, mockGcsStorage } = makeService();
-
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
-    await new Promise(r => setTimeout(r, 10));
-
-    expect(mockDataSource.transaction).not.toHaveBeenCalled();
-    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
-    expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
-      action: AuditAction.TENANT_HARD_DELETE_BLOCKED,
-      description: expect.stringContaining('HARD_DELETE_TENANT_NOT_ALLOWLISTED'),
-    }));
-    expect(mockTimeline.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
-      severity: 'error',
-      metadata: { blockReason: 'HARD_DELETE_TENANT_NOT_ALLOWLISTED' },
-    }));
   });
 });
 
@@ -292,23 +227,11 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
     }));
   });
 
-  it('mantém feature flag como bloqueio mesmo com autorização válida', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'false';
+  it('mantém kill switch como bloqueio mesmo com autorização válida', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH = 'true';
     const { service, mockHardDeleteAuthorizationService, mockGcsStorage, mockDataSource } = makeService();
 
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ForbiddenException);
-
-    expect(mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete).not.toHaveBeenCalled();
-    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
-    expect(mockDataSource.transaction).not.toHaveBeenCalled();
-    process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true';
-  });
-
-  it('mantém allowlist como bloqueio mesmo com autorização válida', async () => {
-    process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = 'outro-tenant';
-    const { service, mockHardDeleteAuthorizationService, mockGcsStorage, mockDataSource } = makeService();
-
-    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow('HARD_DELETE_TENANT_NOT_ALLOWLISTED');
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(HARD_DELETE_KILL_SWITCH_REASON);
 
     expect(mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete).not.toHaveBeenCalled();
     expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();

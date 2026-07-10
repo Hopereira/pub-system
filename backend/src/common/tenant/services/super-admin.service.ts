@@ -19,6 +19,7 @@ import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-t
 import { Subscription, SubscriptionStatus, BillingCycle } from '../../../modulos/payment/entities/subscription.entity';
 import { FeatureGuard } from '../guards/feature.guard';
 import { EmailService } from '../../email/email.service';
+import { isHardDeleteKillSwitchActive } from './tenant-deletion.service';
 
 /**
  * Métricas globais da plataforma
@@ -1071,7 +1072,7 @@ export class SuperAdminService {
    * @deprecated Método legado — NÃO é chamado pelo controller atual.
    * O controller usa TenantDeletionService.executeHardDelete, que contém
    * todas as validações de segurança (scheduledDeletionAt, assinatura ativa,
-   * feature flag, confirmText, audit log transacional).
+   * kill switch, confirmação textual, autorização temporária e audit log transacional).
    * Mantido apenas para compatibilidade com código legado que possa chamar
    * superAdminService.hardDeleteTenant() diretamente.
    * TODO: Remover após confirmar que nenhum outro código usa este método.
@@ -1083,10 +1084,8 @@ export class SuperAdminService {
     confirmText: string,
     actor?: { id: string; email: string; ip?: string; userAgent?: string },
   ): Promise<{ success: boolean; message: string; deletedData: any }> {
-    // Feature flag obrigatória
-    const flagEnabled = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED === 'true';
-    if (!flagEnabled) {
-      throw new ForbiddenException('Hard delete is disabled in this environment');
+    if (isHardDeleteKillSwitchActive()) {
+      throw new ForbiddenException('Hard delete está bloqueado pelo kill switch operacional. HARD_DELETE_KILL_SWITCH_ACTIVE');
     }
 
     if (confirmText !== 'EXCLUIR DEFINITIVAMENTE') {

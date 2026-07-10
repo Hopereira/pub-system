@@ -15,7 +15,12 @@ import {
 } from '../dto/hard-delete-authorization.dto';
 import { TenantHardDeleteAuthorization } from '../entities/tenant-hard-delete-authorization.entity';
 import { LifecycleType, Tenant, TenantStatus } from '../entities/tenant.entity';
-import { DeletionReport, TenantDeletionService } from './tenant-deletion.service';
+import {
+  DeletionReport,
+  HARD_DELETE_KILL_SWITCH_REASON,
+  TenantDeletionService,
+  isHardDeleteKillSwitchActive,
+} from './tenant-deletion.service';
 
 type HardDeleteAuthorizationActor = {
   id?: string;
@@ -85,6 +90,11 @@ export class TenantHardDeleteAuthorizationService {
     const tenant = await this.getTenantOrThrow(tenantId);
     const reason = this.validateReason(dto?.reason);
     const expiresInMinutes = this.validateExpiresInMinutes(dto?.expiresInMinutes);
+
+    if (isHardDeleteKillSwitchActive()) {
+      await this.recordDenied(tenant, actor, reason, HARD_DELETE_KILL_SWITCH_REASON);
+      throw new ForbiddenException('Hard delete está bloqueado pelo kill switch operacional. HARD_DELETE_KILL_SWITCH_ACTIVE');
+    }
 
     if (dto?.confirmText !== HARD_DELETE_AUTHORIZATION_CONFIRM_TEXT) {
       await this.recordDenied(tenant, actor, reason, 'CONFIRM_TEXT_INVALID');
@@ -275,21 +285,13 @@ export class TenantHardDeleteAuthorizationService {
     const hasBlockingReasonsExceptActiveAuthorization = reasons.some(
       (reason) => reason !== 'Já existe autorização ativa para este tenant.',
     );
-    const canRequestAuthorization = reasons.length === 0;
-
-    const executionGateReasons: string[] = [];
-    if (process.env.SUPER_ADMIN_HARD_DELETE_ENABLED !== 'true') {
-      executionGateReasons.push('HARD_DELETE_DISABLED');
-    }
-
-    const allowlistResult = this.tenantDeletionService.checkHardDeleteAllowlist(tenant);
-    if (allowlistResult.blocked) {
-      executionGateReasons.push(allowlistResult.reason ?? 'HARD_DELETE_TENANT_NOT_ALLOWLISTED');
-    }
+    const killSwitchActive = isHardDeleteKillSwitchActive();
+    const executionGateReasons = killSwitchActive ? [HARD_DELETE_KILL_SWITCH_REASON] : [];
+    const canRequestAuthorization = reasons.length === 0 && !killSwitchActive;
 
     return {
       canRequestAuthorization,
-      canExecuteHardDelete: !!activeAuthorization && !hasBlockingReasonsExceptActiveAuthorization && executionGateReasons.length === 0,
+      canExecuteHardDelete: !!activeAuthorization && !hasBlockingReasonsExceptActiveAuthorization && !killSwitchActive,
       reasons: [...reasons, ...executionGateReasons],
       deletionReport,
       storageReport,

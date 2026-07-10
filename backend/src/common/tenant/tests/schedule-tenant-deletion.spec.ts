@@ -348,14 +348,20 @@ describe('SuperAdminService.scheduleTenantDeletion — gravação e auditoria', 
 describe('Proteções do hard delete intactas após scheduleTenantDeletion', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
   const originalAllowedTenants = process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS;
+  const originalKillSwitch = process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH;
 
   afterEach(() => {
     process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv;
     process.env.SUPER_ADMIN_HARD_DELETE_ALLOWED_TENANTS = originalAllowedTenants;
+    if (originalKillSwitch === undefined) {
+      delete process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH;
+    } else {
+      process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH = originalKillSwitch;
+    }
   });
 
-  it('hard delete ainda exige SUPER_ADMIN_HARD_DELETE_ENABLED=true mesmo com scheduledDeletionAt no passado', async () => {
-    delete process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+  it('hard delete bloqueia pelo kill switch mesmo com scheduledDeletionAt no passado', async () => {
+    process.env.SUPER_ADMIN_HARD_DELETE_KILL_SWITCH = 'true';
 
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { TenantDeletionService } = require('../services/tenant-deletion.service');
@@ -381,7 +387,7 @@ describe('Proteções do hard delete intactas após scheduleTenantDeletion', () 
         reason: 'Contrato encerrado pelo cliente.',
         actor: makeActor(),
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow('HARD_DELETE_KILL_SWITCH_ACTIVE');
   });
 
   it('hard delete ainda exige scheduledDeletionAt não nulo (sem agendamento = bloqueado)', async () => {
