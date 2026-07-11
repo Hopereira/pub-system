@@ -39,7 +39,7 @@ export class TenantSettingsController {
   @ApiOperation({ summary: 'Exporta dados do tenant em JSON' })
   @ApiQuery({
     name: 'type',
-    enum: ['empresa', 'cardapio', 'operacional', 'all'],
+    enum: Object.values(TenantExportType),
     required: false,
     description: 'Tipo de exportação (padrão: all)',
   })

@@ -18,7 +18,16 @@ import { Funcionario } from '../funcionario/entities/funcionario.entity';
 import { Mesa } from '../mesa/entities/mesa.entity';
 import { Ambiente } from '../ambiente/entities/ambiente.entity';
 import { Empresa } from '../empresa/entities/empresa.entity';
-import { ExportType, TENANT_EXPORT_TYPES } from './dto/export-tenant-query.dto';
+import {
+  ExportType,
+  TENANT_EXPORT_TYPES,
+  TENANT_EXPORT_FORMAT_VERSION,
+  TENANT_EXPORT_SCHEMA_VERSION,
+  TENANT_EXPORT_EXCLUDED_CAPABILITIES,
+  TenantExportManifest,
+  TenantExportResponse,
+  TenantExportSection,
+} from './dto/export-tenant-query.dto';
 
 export interface MediaItem {
   id: string;
@@ -38,6 +47,25 @@ const TENANT_PATH_PREFIX = 'tenants/';
 export class TenantSettingsService {
   private readonly logger = new Logger(TenantSettingsService.name);
   private readonly exportTypes = new Set<string>(TENANT_EXPORT_TYPES);
+  private static readonly INCLUDED_SECTIONS: Record<ExportType, TenantExportSection[]> = {
+    empresa: ['empresa'],
+    cardapio: ['cardapio.ambientes', 'cardapio.produtos'],
+    operacional: [
+      'operacional.funcionarios',
+      'operacional.mesas',
+      'operacional.eventos',
+      'operacional.paginasEvento',
+    ],
+    all: [
+      'empresa',
+      'cardapio.ambientes',
+      'cardapio.produtos',
+      'operacional.funcionarios',
+      'operacional.mesas',
+      'operacional.eventos',
+      'operacional.paginasEvento',
+    ],
+  };
 
   constructor(
     private readonly gcsStorage: GcsStorageService,
@@ -59,16 +87,24 @@ export class TenantSettingsService {
     private readonly empresaRepo: Repository<Empresa>,
   ) {}
 
-  async exportTenantData(type: ExportType, tenantId: string): Promise<Record<string, any>> {
+  async exportTenantData(type: ExportType, tenantId: string): Promise<TenantExportResponse> {
     if (!this.exportTypes.has(type)) {
       throw new BadRequestException('Tipo de exportação inválido');
     }
 
     const exportAll = type === 'all';
-    const result: Record<string, any> = {
+    const manifest: TenantExportManifest = {
+      includedSections: TenantSettingsService.INCLUDED_SECTIONS[type].slice(),
+      recordCounts: {},
+      excludedCapabilities: [...TENANT_EXPORT_EXCLUDED_CAPABILITIES],
+    };
+    const result: TenantExportResponse = {
       exportedAt: new Date().toISOString(),
       tenantId,
       type,
+      formatVersion: TENANT_EXPORT_FORMAT_VERSION,
+      schemaVersion: TENANT_EXPORT_SCHEMA_VERSION,
+      manifest,
     };
 
     if (exportAll || type === 'empresa') {
@@ -82,7 +118,8 @@ export class TenantSettingsService {
         telefone: e.telefone,
         slug: e.slug,
         ativo: e.ativo,
-      }));
+        }));
+      result.manifest.recordCounts.empresa = empresas.length;
     }
 
     if (exportAll || type === 'cardapio') {
@@ -108,6 +145,8 @@ export class TenantSettingsService {
           ambienteId: (p.ambiente as any)?.id ?? null,
         })),
       };
+      result.manifest.recordCounts['cardapio.ambientes'] = ambientes.length;
+      result.manifest.recordCounts['cardapio.produtos'] = produtos.length;
     }
 
     if (exportAll || type === 'operacional') {
@@ -149,6 +188,10 @@ export class TenantSettingsService {
           corPrimaria: p.corPrimaria,
         })),
       };
+      result.manifest.recordCounts['operacional.funcionarios'] = funcionarios.length;
+      result.manifest.recordCounts['operacional.mesas'] = mesas.length;
+      result.manifest.recordCounts['operacional.eventos'] = eventos.length;
+      result.manifest.recordCounts['operacional.paginasEvento'] = paginasEvento.length;
     }
 
     this.logger.log(`📦 Exportação tipo="${type}" para tenant ${tenantId}`);
