@@ -462,6 +462,129 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
     expect(executedSql).not.toContain('tenant_hard_delete_authorizations');
   });
 
+  it('não inclui audit_logs na lista de tabelas removidas', async () => {
+    const { service, mockManager } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const executedSql = mockManager.query.mock.calls.map((call) => call[0]).join('\n');
+    expect(executedSql).not.toContain('audit_logs');
+  });
+
+  it('audit pós-delete (TENANT_HARD_DELETED) NÃO passa tenantId para sobreviver ao CASCADE', async () => {
+    const { service, mockAuditService } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const hardDeletedCall = mockAuditService.log.mock.calls.find(
+      (call) => call[0]?.action === AuditAction.TENANT_HARD_DELETED,
+    );
+    expect(hardDeletedCall).toBeDefined();
+    expect(hardDeletedCall![0].tenantId).toBeUndefined();
+  });
+
+  it('audit pós-delete tem snapshot rico com tenantId, slug, nome e result=success em newData', async () => {
+    const { service, mockAuditService } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const hardDeletedCall = mockAuditService.log.mock.calls.find(
+      (call) => call[0]?.action === AuditAction.TENANT_HARD_DELETED,
+    );
+    expect(hardDeletedCall![0].newData).toEqual(expect.objectContaining({
+      tenantIdSnapshot: 'tenant-uuid-123',
+      tenantSlugSnapshot: 'bar-teste',
+      tenantNameSnapshot: 'Bar Teste',
+      actorEmail: 'super@admin.com',
+      result: 'success',
+    }));
+  });
+
+  it('audit pós-delete tem severity=critical e source=super_admin', async () => {
+    const { service, mockAuditService } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const hardDeletedCall = mockAuditService.log.mock.calls.find(
+      (call) => call[0]?.action === AuditAction.TENANT_HARD_DELETED,
+    );
+    expect(hardDeletedCall![0].severity).toBe('critical');
+    expect(hardDeletedCall![0].source).toBe('super_admin');
+  });
+
+  it('audit pré-delete (TENANT_HARD_DELETE_REQUESTED) NÃO passa tenantId para sobreviver ao CASCADE', async () => {
+    const { service, mockAuditService } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const preDeleteCall = mockAuditService.log.mock.calls.find(
+      (call) => call[0]?.action === AuditAction.TENANT_HARD_DELETE_REQUESTED,
+    );
+    expect(preDeleteCall).toBeDefined();
+    expect(preDeleteCall![0].tenantId).toBeUndefined();
+    expect(preDeleteCall![0].severity).toBe('critical');
+    expect(preDeleteCall![0].source).toBe('super_admin');
+  });
+
+  it('audit de falha (TENANT_HARD_DELETE_FAILED) mantém tenantId pois o tenant não foi removido', async () => {
+    const manager = {
+      query: jest.fn().mockResolvedValue([[], 0]),
+      delete: jest.fn().mockRejectedValueOnce(new Error('DB constraint')),
+      update: jest.fn(),
+    };
+    const { service, mockAuditService } = makeService(
+      {},
+      null,
+      {},
+      { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toBeDefined();
+
+    const failedCall = mockAuditService.log.mock.calls.find(
+      (call) => call[0]?.action === AuditAction.TENANT_HARD_DELETE_FAILED,
+    );
+    expect(failedCall).toBeDefined();
+    expect(failedCall![0].tenantId).toBe('tenant-uuid-123');
+    expect(failedCall![0].severity).toBe('error');
+    expect(failedCall![0].source).toBe('super_admin');
+  });
+
+  it('falha antes da transação NÃO registra audit de sucesso', async () => {
+    const { service, mockAuditService, mockGcsStorage } = makeService();
+    mockGcsStorage.deleteAllTenantFiles.mockRejectedValueOnce(new Error('GCS down'));
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a limpeza de storage',
+    );
+
+    const successCall = mockAuditService.log.mock.calls.find(
+      (call) => call[0]?.action === AuditAction.TENANT_HARD_DELETED,
+    );
+    expect(successCall).toBeUndefined();
+  });
+
+  it('falha durante a transação NÃO registra audit de sucesso', async () => {
+    const manager = {
+      query: jest.fn().mockResolvedValue([[], 0]),
+      delete: jest.fn().mockRejectedValueOnce(new Error('DB constraint')),
+      update: jest.fn(),
+    };
+    const { service, mockAuditService } = makeService(
+      {},
+      null,
+      {},
+      { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toBeDefined();
+
+    const successCall = mockAuditService.log.mock.calls.find(
+      (call) => call[0]?.action === AuditAction.TENANT_HARD_DELETED,
+    );
+    expect(successCall).toBeUndefined();
+  });
+
   it('limpa dependências de funcionarios antes da tabela funcionarios', async () => {
     const { service, mockManager } = makeService();
 
