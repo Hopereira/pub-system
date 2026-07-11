@@ -18,8 +18,7 @@ import { Funcionario } from '../funcionario/entities/funcionario.entity';
 import { Mesa } from '../mesa/entities/mesa.entity';
 import { Ambiente } from '../ambiente/entities/ambiente.entity';
 import { Empresa } from '../empresa/entities/empresa.entity';
-
-export type ExportType = 'empresa' | 'cardapio' | 'operacional' | 'all';
+import { ExportType, TENANT_EXPORT_TYPES } from './dto/export-tenant-query.dto';
 
 export interface MediaItem {
   id: string;
@@ -38,6 +37,7 @@ const TENANT_PATH_PREFIX = 'tenants/';
 @Injectable()
 export class TenantSettingsService {
   private readonly logger = new Logger(TenantSettingsService.name);
+  private readonly exportTypes = new Set<string>(TENANT_EXPORT_TYPES);
 
   constructor(
     private readonly gcsStorage: GcsStorageService,
@@ -60,6 +60,10 @@ export class TenantSettingsService {
   ) {}
 
   async exportTenantData(type: ExportType, tenantId: string): Promise<Record<string, any>> {
+    if (!this.exportTypes.has(type)) {
+      throw new BadRequestException('Tipo de exportação inválido');
+    }
+
     const exportAll = type === 'all';
     const result: Record<string, any> = {
       exportedAt: new Date().toISOString(),
