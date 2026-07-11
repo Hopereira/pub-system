@@ -27,6 +27,11 @@ describe('RunbooksService', () => {
         expect(rb.category).toBeTruthy();
       });
     });
+
+    it('todos os slugs são únicos', () => {
+      const slugs = RUNBOOKS.map((rb) => rb.slug);
+      expect(new Set(slugs).size).toBe(slugs.length);
+    });
   });
 
   describe('findBySlug', () => {
@@ -51,6 +56,60 @@ describe('RunbooksService', () => {
       const rb = service.findBySlug('p1-deploy-failed');
       expect(rb).toBeDefined();
       expect(rb!.severity).toBe('P1');
+    });
+
+    it('retorna p1-tenant-hard-delete com conteúdo seguro', () => {
+      const rb = service.findBySlug('p1-tenant-hard-delete');
+      expect(rb).toBeDefined();
+      expect(rb!.slug).toBe('p1-tenant-hard-delete');
+      expect(rb!.title).toBe('Hard Delete de Tenant  Operação Irreversível');
+      expect(rb!.severity).toBe('P1');
+      expect(rb!.category).toBe('TENANT');
+      expect(rb!.docsPath).toBe('docs/operations/tenant-hard-delete-runbook.md');
+      expect(rb!.symptoms.length).toBeGreaterThan(0);
+      expect(rb!.firstChecks.length).toBeGreaterThan(0);
+      expect(rb!.recommendedActions.length).toBeGreaterThan(0);
+      expect(rb!.escalation.length).toBeGreaterThan(0);
+      expect(rb!.safeCommands ?? []).toHaveLength(0);
+    });
+
+    it('runbook de hard delete não contém comandos destrutivos', () => {
+      const rb = service.findBySlug('p1-tenant-hard-delete');
+      expect(rb).toBeDefined();
+      const commands = (rb!.safeCommands ?? []).map((cmd) => cmd.command).join('\n');
+      expect(commands).not.toMatch(/curl\s+-X\s+DELETE/i);
+      expect(commands).not.toMatch(/DELETE\s+FROM/i);
+      expect(commands).not.toMatch(/\bDROP\b/i);
+      expect(commands).not.toMatch(/\bTRUNCATE\b/i);
+      expect(commands).not.toMatch(/rm\s+-rf/i);
+      expect(commands).not.toMatch(/docker\s+rm/i);
+      expect(commands).not.toMatch(/\bdropdb\b/i);
+    });
+
+    it('runbook de hard delete cobre conteúdo mínimo operacional', () => {
+      const rb = service.findBySlug('p1-tenant-hard-delete');
+      expect(rb).toBeDefined();
+      const text = [
+        rb!.title,
+        ...rb!.symptoms,
+        ...rb!.firstChecks,
+        ...rb!.recommendedActions,
+        ...rb!.escalation,
+      ].join(' ').toLowerCase();
+
+      for (const term of [
+        'irreversível',
+        'backup',
+        'restore',
+        'storage',
+        'autorização',
+        '409',
+        '500',
+        'auditoria',
+        'health',
+      ]) {
+        expect(text).toContain(term);
+      }
     });
   });
 
@@ -103,6 +162,16 @@ describe('RunbooksService', () => {
     it('source=kill_switch → p1-kill-switch-changed', () => {
       const rb = service.recommend({ source: 'kill_switch_changed' });
       expect(rb?.slug).toBe('p1-kill-switch-changed');
+    });
+
+    it('TENANT_HARD_DELETE_FAILED → p1-tenant-hard-delete', () => {
+      const rb = service.recommend({ source: 'TENANT_HARD_DELETE_FAILED', service: 'tenant' });
+      expect(rb?.slug).toBe('p1-tenant-hard-delete');
+    });
+
+    it('HARD_DELETE_CONSTRAINT_BLOCKED → p1-tenant-hard-delete', () => {
+      const rb = service.recommend({ source: 'HARD_DELETE_CONSTRAINT_BLOCKED', service: 'api' });
+      expect(rb?.slug).toBe('p1-tenant-hard-delete');
     });
 
     it('source=/auth/login → p0-login-down', () => {

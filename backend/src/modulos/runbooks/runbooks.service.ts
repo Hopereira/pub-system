@@ -80,6 +80,20 @@ export class RunbooksService {
       return getRunbook('p1-disk-high');
     }
 
+    // ─── Hard Delete de Tenant (específico antes do fallback tenant/api) ───
+    if (
+      s === 'tenant_hard_delete_failed' ||
+      s === 'tenant_hard_delete_blocked' ||
+      s === 'hard_delete_constraint_blocked' ||
+      s === 'tenant_hard_delete' ||
+      s.includes('tenant_hard_delete') ||
+      s.includes('hard_delete') ||
+      s.includes('hard-delete') ||
+      s.includes('hard delete')
+    ) {
+      return getRunbook('p1-tenant-hard-delete');
+    }
+
     // ─── Payment / Webhook ────────────────────────────────────────────────
     if (svc === 'payment' || s === 'payment_webhook' || s === 'webhook_failing') {
       return getRunbook('p1-payment-webhook-failing');

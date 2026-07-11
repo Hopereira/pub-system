@@ -23,11 +23,13 @@
 | `p0-rollback-failed` | Rollback Global FALHOU | P0 | DEPLOY |
 | `p1-deploy-failed` | Deploy Blue-Green Falhou | P1 | DEPLOY |
 | `p1-kill-switch-changed` | Kill Switch Ativado ou Desativado | P1 | INFRA |
+| `p2-backup-inventory-inconsistent` | Inventário de Backups Inconsistente | P2 | BACKUP |
 | `p1-backup-degraded` | Backup Atrasado, Falhou ou Restore Test Falhou | P1 | BACKUP |
 | `p1-redis-down` | Redis / BullMQ Indisponível | P1 | INFRA |
 | `p1-disk-high` | Uso de Disco Alto | P1 | INFRA |
 | `p1-frontend-react-errors` | Spike de Erros no Frontend | P1 | FRONTEND |
 | `p1-tenant-only` | Problema em Tenant Específico | P1 | TENANT |
+| `p1-tenant-hard-delete` | Hard Delete de Tenant  Operação Irreversível | P1 | TENANT |
 | `p1-websocket-down` | Tempo Real Falhando | P1 | WEBSOCKET |
 | `p1-payment-webhook-failing` | Webhook de Pagamento Falhando | P1 | PAYMENT |
 
