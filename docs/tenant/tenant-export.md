@@ -17,7 +17,7 @@ GET /tenant/me/export?type=empresa|cardapio|operacional|all
 | `empresa` | Dados da empresa (nome, CNPJ, endereço, slug) |
 | `cardapio` | Produtos, categorias, preços e ambientes |
 | `operacional` | Funcionários (sem senha), mesas, eventos, páginas de evento |
-| `all` | Todos acima combinados |
+| `all` | Dados suportados acima consolidados |
 
 ## Estrutura da Resposta
 
@@ -78,7 +78,7 @@ Todos os repositórios consultados usam `{ where: { tenantId } }` para garantir 
 Página: `/dashboard/admin/configuracoes/backup`
 
 - Exibida no menu como **Exportação de dados**
-- 4 botões de exportação (empresa, cardápio, operacional, completo)
+- 4 botões de exportação (empresa, cardápio, operacional, consolidação dos dados suportados)
 - Download automático do JSON com nome `pubsystem-export-{tipo}-{data}.json`
 - Feedback visual de loading e sucesso/erro
 - O arquivo deve ser armazenado pelo próprio administrador em local seguro

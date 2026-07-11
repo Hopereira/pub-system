@@ -41,6 +41,8 @@ describe('Exportacao manual de dados do tenant', () => {
     render(<BackupPage />);
 
     expect(screen.getByText('Exportação de dados')).toBeInTheDocument();
+    expect(screen.getByText('Exportação consolidada dos dados suportados')).toBeInTheDocument();
+    expect(screen.getByText(/categorias disponíveis acima/i)).toBeInTheDocument();
     expect(screen.getByText(/exportação manual em JSON/i)).toBeInTheDocument();
     expect(screen.getAllByText(/restauração automática/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/arquivos ou objetos de storage/i).length).toBeGreaterThan(0);
@@ -54,6 +56,7 @@ describe('Exportacao manual de dados do tenant', () => {
     expect(screen.queryByText(/fazer backup dos seus dados/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/backup automático/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/restauração garantida/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Exportação Completa/i)).not.toBeInTheDocument();
   });
 
   it('usa fallback sem nome fixo de plano quando backup_export nao esta disponivel', () => {

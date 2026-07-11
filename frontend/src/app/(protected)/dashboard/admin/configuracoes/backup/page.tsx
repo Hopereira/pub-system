@@ -40,8 +40,8 @@ const EXPORT_OPTIONS: ExportOption[] = [
   },
   {
     type: 'all',
-    label: 'Exportação Completa',
-    description: 'Todos os dados acima em um único arquivo JSON.',
+    label: 'Exportação consolidada dos dados suportados',
+    description: 'Reúne as categorias disponíveis acima em um único arquivo JSON.',
     icon: Package,
     badge: 'Recomendado',
   },
