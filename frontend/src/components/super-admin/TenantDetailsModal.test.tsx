@@ -65,10 +65,24 @@ const tenant = {
   },
 };
 
+const ACTIVE_AUTHORIZATION_REASON = 'Já existe autorização ativa para este tenant.';
+
+const makeActiveAuthorization = (overrides = {}) => ({
+  id: 'auth-1',
+  tenantId: 'tenant-1',
+  expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+  createdAt: new Date().toISOString(),
+  requestedByEmail: 'super@example.com',
+  reason: 'Janela operacional aprovada',
+  usedAt: null,
+  revokedAt: null,
+  ...overrides,
+});
+
 const baseEligibility = {
-  canRequestAuthorization: false,
+  canRequestAuthorization: true,
   canExecuteHardDelete: false,
-  reasons: ['HARD_DELETE_AUTHORIZATION_REQUIRED'],
+  reasons: [],
   deletionReport: {
     tenantId: 'tenant-1',
     tenantSlug: 'tenant-teste',
@@ -112,14 +126,20 @@ describe('TenantDetailsModal hard delete authorization UI', () => {
   });
 
   it('renderiza blockers do backend e mantém o hard delete final desabilitado', async () => {
-    (superAdminService.getHardDeleteEligibility as jest.Mock).mockResolvedValue(baseEligibility);
+    (superAdminService.getHardDeleteEligibility as jest.Mock).mockResolvedValue({
+      ...baseEligibility,
+      canRequestAuthorization: false,
+      reasons: ['Tenant possui assinatura ativa.'],
+    });
 
     render(<TenantDetailsModal tenantId="tenant-1" onClose={jest.fn()} onUpdate={jest.fn()} />);
 
     await screen.findByText('Tenant Teste');
     clickActionsTab();
 
-    expect(await screen.findByText('HARD_DELETE_AUTHORIZATION_REQUIRED')).toBeInTheDocument();
+    expect(await screen.findByText('Condições retornadas pelo backend')).toBeInTheDocument();
+    expect(screen.getByText('Tenant possui assinatura ativa.')).toBeInTheDocument();
+    expect(screen.queryByText('Estado da autorização')).not.toBeInTheDocument();
     expect(screen.getByText('tenants/tenant-1/')).toBeInTheDocument();
     expect(screen.getByText('Backup não integrado neste fluxo')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Deletar Permanentemente/i })).toBeDisabled();
@@ -131,16 +151,7 @@ describe('TenantDetailsModal hard delete authorization UI', () => {
       ...baseEligibility,
       canExecuteHardDelete: true,
       reasons: [],
-      activeAuthorization: {
-        id: 'auth-1',
-        tenantId: 'tenant-1',
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-        createdAt: new Date().toISOString(),
-        requestedByEmail: 'super@example.com',
-        reason: 'Janela operacional aprovada',
-        usedAt: null,
-        revokedAt: null,
-      },
+      activeAuthorization: makeActiveAuthorization(),
     });
 
     render(<TenantDetailsModal tenantId="tenant-1" onClose={jest.fn()} onUpdate={jest.fn()} />);
@@ -149,7 +160,79 @@ describe('TenantDetailsModal hard delete authorization UI', () => {
     clickActionsTab();
 
     await waitFor(() => expect(superAdminService.getHardDeleteEligibility).toHaveBeenCalledWith('tenant-1'));
+    expect(await screen.findByText('Estado da autorização')).toBeInTheDocument();
     expect(await screen.findByText(/Hard delete autorizado temporariamente/i)).toBeInTheDocument();
+    expect(screen.getByText(/Expira em/i)).toBeInTheDocument();
+    expect(screen.getByText(/autorizado por super@example.com/i)).toBeInTheDocument();
+    expect(screen.getByText(/Motivo: Janela operacional aprovada/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Deletar Permanentemente/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Autorizar hard delete por 15 minutos/i })).toBeDisabled();
+  });
+
+  it('mostra autorização ativa como estado e não duplica a razão informativa em condições', async () => {
+    (superAdminService.getHardDeleteEligibility as jest.Mock).mockResolvedValue({
+      ...baseEligibility,
+      canRequestAuthorization: false,
+      canExecuteHardDelete: true,
+      reasons: [ACTIVE_AUTHORIZATION_REASON],
+      activeAuthorization: makeActiveAuthorization(),
+    });
+
+    render(<TenantDetailsModal tenantId="tenant-1" onClose={jest.fn()} onUpdate={jest.fn()} />);
+
+    await screen.findByText('Tenant Teste');
+    clickActionsTab();
+
+    expect(await screen.findByText('Estado da autorização')).toBeInTheDocument();
+    expect(screen.getByText(/Hard delete autorizado temporariamente/i)).toBeInTheDocument();
+    expect(screen.getByText(/Expira em/i)).toBeInTheDocument();
+    expect(screen.queryByText('Condições retornadas pelo backend')).not.toBeInTheDocument();
+    expect(screen.queryByText(ACTIVE_AUTHORIZATION_REASON)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deletar Permanentemente/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Autorizar hard delete por 15 minutos/i })).toBeDisabled();
+  });
+
+  it('mantém bloqueios reais visíveis sem estado de autorização ativa', async () => {
+    (superAdminService.getHardDeleteEligibility as jest.Mock).mockResolvedValue({
+      ...baseEligibility,
+      canRequestAuthorization: false,
+      canExecuteHardDelete: false,
+      reasons: ['Tenant possui assinatura ativa.'],
+      activeAuthorization: null,
+    });
+
+    render(<TenantDetailsModal tenantId="tenant-1" onClose={jest.fn()} onUpdate={jest.fn()} />);
+
+    await screen.findByText('Tenant Teste');
+    clickActionsTab();
+
+    expect(await screen.findByText('Condições retornadas pelo backend')).toBeInTheDocument();
+    expect(screen.getByText('Tenant possui assinatura ativa.')).toBeInTheDocument();
+    expect(screen.queryByText('Estado da autorização')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deletar Permanentemente/i })).toBeDisabled();
+  });
+
+  it('filtra só a razão informativa quando há razões mistas', async () => {
+    (superAdminService.getHardDeleteEligibility as jest.Mock).mockResolvedValue({
+      ...baseEligibility,
+      canRequestAuthorization: false,
+      canExecuteHardDelete: false,
+      reasons: [
+        ACTIVE_AUTHORIZATION_REASON,
+        'Storage report contém blockedUnsafeObjects.',
+      ],
+      activeAuthorization: makeActiveAuthorization(),
+    });
+
+    render(<TenantDetailsModal tenantId="tenant-1" onClose={jest.fn()} onUpdate={jest.fn()} />);
+
+    await screen.findByText('Tenant Teste');
+    clickActionsTab();
+
+    expect(await screen.findByText('Estado da autorização')).toBeInTheDocument();
+    expect(screen.getByText('Condições retornadas pelo backend')).toBeInTheDocument();
+    expect(screen.queryByText(ACTIVE_AUTHORIZATION_REASON)).not.toBeInTheDocument();
+    expect(screen.getByText('Storage report contém blockedUnsafeObjects.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deletar Permanentemente/i })).toBeDisabled();
   });
 });
