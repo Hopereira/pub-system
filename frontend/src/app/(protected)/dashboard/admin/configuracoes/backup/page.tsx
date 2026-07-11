@@ -80,21 +80,21 @@ function BackupPageContent() {
           <div className="flex items-start justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2">
               <Download className="h-5 w-5 text-purple-600" />
-              <CardTitle>Backup / Exportação de Dados</CardTitle>
+              <CardTitle>Exportação de dados</CardTitle>
             </div>
             <HowToUseButton />
           </div>
           <CardDescription>
-            Exporte os dados do seu estabelecimento em formato JSON.
-            Os arquivos gerados são seguros para armazenar como backup.
+            Esta ferramenta gera uma exportação manual em JSON dos dados suportados do tenant.
+            O arquivo deve ser armazenado pelo próprio administrador em local seguro.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <Alert variant="default" className="mb-6 border-blue-200 bg-blue-50 dark:bg-blue-950">
             <AlertTriangle className="h-4 w-4 text-blue-600" />
             <AlertDescription className="text-blue-800 dark:text-blue-200 text-sm">
-              <strong>Segurança:</strong> Senhas, tokens e dados sensíveis <strong>nunca</strong> são
-              incluídos na exportação. Dados de CPF são mascarados.
+              <strong>Escopo:</strong> a exportação é manual, em JSON, e não inclui restauração automática,
+              dump SQL, arquivos ou objetos de storage.
             </AlertDescription>
           </Alert>
 
@@ -152,10 +152,14 @@ function BackupPageContent() {
 
       <Card className="border-gray-200 dark:border-gray-700">
         <CardHeader>
-          <CardTitle className="text-base">O que não está incluído</CardTitle>
+          <CardTitle className="text-base">Limitações da exportação</CardTitle>
         </CardHeader>
         <CardContent>
           <ul className="text-sm text-gray-600 dark:text-gray-400 space-y-1 list-disc list-inside">
+            <li>Restauração automática</li>
+            <li>Dump SQL</li>
+            <li>Arquivos ou objetos de storage</li>
+            <li>Cópia periódica automática</li>
             <li>Senhas e hashes de autenticação</li>
             <li>Tokens de acesso e refresh tokens</li>
             <li>Chaves de API de pagamentos</li>
@@ -177,8 +181,10 @@ export default function BackupPage() {
         <div className="max-w-3xl mx-auto">
           <div className="p-8 bg-gradient-to-r from-purple-50 to-blue-50 rounded-xl border border-purple-200 text-center">
             <div className="text-4xl mb-4">🔒</div>
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">Recurso disponível no plano Pro ou superior</h3>
-            <p className="text-gray-600 mb-4">A exportação de dados está disponível a partir do plano Pro. Faça upgrade para fazer backup dos seus dados.</p>
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">Recurso indisponível no plano atual</h3>
+            <p className="text-gray-600 mb-4">
+              Este recurso não está incluído no seu plano atual. Consulte os planos disponíveis que oferecem exportação manual de dados JSON.
+            </p>
             <a href="/dashboard/configuracoes/plano?feature=backup_export" className="inline-block px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition text-sm">Ver planos</a>
           </div>
         </div>

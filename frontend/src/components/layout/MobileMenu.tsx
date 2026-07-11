@@ -92,7 +92,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN'], feature: Feature.CARDAPIO_DIGITAL },
   { href: '/dashboard/admin/empresa', label: 'Empresa', icon: Building2, roles: ['ADMIN'] },
   { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'], feature: Feature.SLUG_URL },
-  { href: '/dashboard/admin/configuracoes/backup', label: 'Backup / Exportação', icon: Download, roles: ['ADMIN'], feature: Feature.BACKUP_EXPORT },
+  { href: '/dashboard/admin/configuracoes/backup', label: 'Exportação de dados', icon: Download, roles: ['ADMIN'], feature: Feature.BACKUP_EXPORT },
   { href: '/dashboard/admin/configuracoes/midias', label: 'Mídias e Fotos', icon: ImageIcon, roles: ['ADMIN'], feature: Feature.MEDIA_MANAGER },
   { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN'], feature: Feature.ANALYTICS },
   { href: '/dashboard/configuracoes/plano', label: 'Meu Plano', icon: Crown, roles: ['ADMIN'] },

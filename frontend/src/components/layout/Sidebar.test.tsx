@@ -5,6 +5,7 @@ import { Sidebar } from './Sidebar';
 
 let mockCargo = 'ADMIN';
 let mockFeatures = new Set<string>();
+let mockCurrentPlan = 'CUSTOM';
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
@@ -46,6 +47,7 @@ jest.mock('@/hooks/usePlanFeatures', () => {
     usePlanFeatures: () => ({
       hasFeature: (feature: string) => mockFeatures.has(feature),
       loading: false,
+      currentPlan: mockCurrentPlan,
     }),
   };
 });
@@ -54,6 +56,7 @@ describe('Sidebar caixa_avancado', () => {
   beforeEach(() => {
     mockCargo = 'ADMIN';
     mockFeatures = new Set<string>();
+    mockCurrentPlan = 'CUSTOM';
     jest.clearAllMocks();
   });
 
@@ -72,5 +75,34 @@ describe('Sidebar caixa_avancado', () => {
 
     expect(screen.getByText('Área do Caixa')).toBeInTheDocument();
     expect(screen.getByText('Gestão de Caixas')).toBeInTheDocument();
+  });
+});
+
+describe('Sidebar backup_export dinamico', () => {
+  beforeEach(() => {
+    mockCargo = 'ADMIN';
+    mockFeatures = new Set<string>();
+    mockCurrentPlan = 'CUSTOM';
+    jest.clearAllMocks();
+  });
+
+  it('bloqueia exportacao de dados quando a feature nao esta no plano, mesmo para nome Enterprise', () => {
+    mockCurrentPlan = 'ENTERPRISE';
+
+    render(<Sidebar />);
+
+    expect(screen.getByText('Exportação de dados')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /exportação de dados/i })).not.toBeInTheDocument();
+  });
+
+  it('mostra link de exportacao para plano customizado quando backup_export esta presente', () => {
+    mockFeatures = new Set<string>(['backup_export']);
+
+    render(<Sidebar />);
+
+    expect(screen.getByRole('link', { name: /exportação de dados/i })).toHaveAttribute(
+      'href',
+      '/dashboard/admin/configuracoes/backup',
+    );
   });
 });

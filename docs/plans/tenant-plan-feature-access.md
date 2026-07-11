@@ -47,7 +47,7 @@
 | `/dashboard/admin/pontos-entrega` | `pontos_entrega` | BASIC |
 | `/dashboard/relatorios` | `analytics` | BASIC |
 | `/dashboard/admin/configuracoes/slug` | `slug_url` | PRO |
-| `/dashboard/admin/configuracoes/backup` | `backup_export` | PRO |
+| `/dashboard/admin/configuracoes/backup` | `backup_export` | Configurável por plano |
 | `/dashboard/admin/configuracoes/midias` | `media_manager` | PRO |
 
 ### Proteção de rota (frontend)
@@ -88,7 +88,7 @@ Resposta 403 estruturada para o interceptor do frontend:
 | Pontos de Entrega | `pontos_entrega` | ✅ | "Plano Básico ou superior · 14 dias grátis" |
 | Relatórios | `analytics` | ✅ FREE | "Plano Básico ou superior · 14 dias grátis" |
 | Slug e URL Pública | `slug_url` | ✅ FREE+BASIC | "Plano Pro ou superior · 7 dias grátis" |
-| Backup / Exportação | `backup_export` | ✅ FREE+BASIC | "Plano Pro ou superior · 7 dias grátis" |
+| Exportação de dados | `backup_export` | ✅ quando a feature não está no plano | "Disponível conforme configuração do plano" |
 | Mídias e Fotos | `media_manager` | ✅ FREE+BASIC | "Plano Pro ou superior · 7 dias grátis" |
 
 ### Visual de item bloqueado
@@ -150,7 +150,7 @@ O frontend consulta `GET /plan/features` (TTL 60s) e usa o mesmo resultado.
 
 ### FREE
 - [ ] Slug e URL Pública → bloqueado (cadeado no sidebar + card na rota)
-- [ ] Backup / Exportação → bloqueado
+- [ ] Exportação de dados → bloqueado quando `backup_export` não está no plano
 - [ ] Mídias e Fotos → bloqueado
 - [ ] Agenda de Eventos → bloqueado
 - [ ] Pontos de Entrega → bloqueado
@@ -158,14 +158,14 @@ O frontend consulta `GET /plan/features` (TTL 60s) e usa o mesmo resultado.
 - [ ] Dashboard, cardápio, mesas → funcionando
 
 ### BASIC
-- [ ] Slug, Backup, Mídias → bloqueados
+- [ ] Slug, Exportação de dados, Mídias → bloqueados quando as respectivas features não estão no plano
 - [ ] Agenda de Eventos → liberado (se feature `eventos` estiver na tabela)
 - [ ] Pontos de Entrega → liberado
 - [ ] Relatórios → liberado
 
 ### PRO
 - [ ] Tudo liberado exceto features Enterprise
-- [ ] Slug, Backup, Mídias → liberados
+- [ ] Slug, Exportação de dados, Mídias → liberados quando as respectivas features estão no plano
 - [ ] Nada bloqueado indevidamente
 
 ### ENTERPRISE
