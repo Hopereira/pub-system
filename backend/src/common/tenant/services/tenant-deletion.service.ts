@@ -245,6 +245,7 @@ export class TenantDeletionService {
     };
 
     // 7. Audit log PRÉ-DELEÇÃO — obrigatório; se falhar, aborta
+    // tenantId OMITIDO para sobreviver ao CASCADE quando o tenant for removido
     await this.auditService.log({
       action: AuditAction.TENANT_HARD_DELETE_REQUESTED,
       entityName: 'Tenant',
@@ -252,7 +253,8 @@ export class TenantDeletionService {
       oldData: tenantSnapshot,
       description: `Hard delete SOLICITADO para tenant ${tenant.slug}. Total: ${report.totalRows} registros. Motivo: ${safeReason}`,
       reason: safeReason,
-      tenantId,
+      severity: 'critical',
+      source: 'super_admin',
       actorId: actor.id,
       funcionarioEmail: actor.email,
       ipAddress: actor.ip,
@@ -394,6 +396,7 @@ export class TenantDeletionService {
         : undefined;
 
       // Audit de falha (best-effort)
+      // tenantId mantido pois o tenant NÃO foi removido — CASCADE não afeta
       this.auditService.log({
         action: AuditAction.TENANT_HARD_DELETE_FAILED,
         entityName: 'Tenant',
@@ -405,6 +408,8 @@ export class TenantDeletionService {
         },
         description: `Hard delete FALHOU para tenant ${tenant.slug}. Erro: ${errorCode || errorMsg}. Transação de banco revertida.`,
         reason: safeReason,
+        severity: 'error',
+        source: 'super_admin',
         tenantId,
         actorId: actor.id,
         funcionarioEmail: actor.email,
@@ -422,15 +427,26 @@ export class TenantDeletionService {
     this.logger.warn(`✅ Hard delete CONCLUÍDO para tenant ${tenant.slug} (${tenantId})`);
 
     // 10. Audit log PÓS-DELEÇÃO (best-effort)
+    // tenantId OMITIDO intencionalmente: o tenant já foi removido e a FK ON DELETE CASCADE
+    // apagaria este log junto com o tenant. O contexto do tenant fica preservado em newData.
     this.auditService.log({
       action: AuditAction.TENANT_HARD_DELETED,
       entityName: 'Tenant',
       entityId: tenantId,
       oldData: tenantSnapshot,
-      newData: { deletedAt: new Date(), totalRowsRemoved: report.totalRows },
-      description: `Hard delete CONCLUÍDO para tenant ${tenant.slug}. ${report.totalRows} registros removidos.`,
+      newData: {
+        deletedAt: new Date(),
+        totalRowsRemoved: report.totalRows,
+        tenantIdSnapshot: tenantId,
+        tenantSlugSnapshot: tenant.slug,
+        tenantNameSnapshot: tenant.nome,
+        actorEmail: actor.email,
+        result: 'success',
+      },
+      description: `Hard delete CONCLUÍDO para tenant ${tenant.slug} (${tenantId}). ${report.totalRows} registros removidos.`,
       reason: safeReason,
-      tenantId,
+      severity: 'critical',
+      source: 'super_admin',
       actorId: actor.id,
       funcionarioEmail: actor.email,
       ipAddress: actor.ip,
@@ -515,6 +531,8 @@ export class TenantDeletionService {
       oldData: { status: tenant.status, lifecycleType: tenant.lifecycleType, slug: tenant.slug },
       description: `Hard delete BLOQUEADO para tenant ${tenant.slug}. Motivo: ${blockReason}`,
       reason: safeReason,
+      severity: 'warning',
+      source: 'super_admin',
       tenantId,
       actorId: actor.id,
       funcionarioEmail: actor.email,
@@ -623,6 +641,8 @@ export class TenantDeletionService {
         oldData: tenantSnapshot,
         description: `Hard delete FALHOU antes da transação: storage cleanup falhou para tenant ${tenantSlug}.`,
         reason: safeReason,
+        severity: 'error',
+        source: 'super_admin',
         tenantId,
         actorId: actor.id,
         funcionarioEmail: actor.email,
