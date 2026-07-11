@@ -32,9 +32,9 @@ export const ALL_FEATURES = [
   { key: 'medalhas', label: 'Medalhas', description: 'Gamificação para funcionários' },
   { key: 'caixa_avancado', label: 'Caixa Avançado', description: 'Gestão avançada de caixa' },
   
-  // Configurações avançadas (PRO+)
+  // Configurações avançadas configuráveis por plano
   { key: 'slug_url', label: 'Slug e URL Pública', description: 'Personalização do endereço público do estabelecimento' },
-  { key: 'backup_export', label: 'Backup / Exportação', description: 'Exportação de dados em JSON para backup' },
+  { key: 'backup_export', label: 'Exportação manual de dados JSON', description: 'Exportação manual dos dados suportados do tenant em JSON, sem restauração automática ou backup de arquivos.' },
   { key: 'media_manager', label: 'Mídias e Fotos', description: 'Gerenciamento de imagens no storage' },
 
   // Premium

@@ -10,7 +10,7 @@ Seção de configurações para o admin do tenant, organizada no sidebar do dash
 |------|-----------|-----------|
 | `/dashboard/admin/empresa` | Dados da empresa (existente) | ADMIN |
 | `/dashboard/admin/configuracoes/slug` | Slug e URL pública | ADMIN |
-| `/dashboard/admin/configuracoes/backup` | Exportação de dados | ADMIN |
+| `/dashboard/admin/configuracoes/backup` | Exportação manual de dados JSON | ADMIN |
 | `/dashboard/admin/configuracoes/midias` | Gestão de mídias/fotos | ADMIN |
 
 ## Endpoints Backend
@@ -33,7 +33,7 @@ Links adicionados (somente ADMIN):
 ```
 Empresa
 Slug e URL Pública
-Backup / Exportação
+Exportação de dados
 Mídias e Fotos
 ```
 
@@ -63,4 +63,5 @@ Mídias e Fotos
 - ❌ Nenhuma migration ou alteração de schema
 - ❌ Nenhum restore ou importação
 - ❌ Nenhum dump SQL
+- ❌ Nenhum backup de arquivos ou objetos de storage
 - ❌ Nenhuma exposição de dados de outros tenants

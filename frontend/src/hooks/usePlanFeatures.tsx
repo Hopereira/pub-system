@@ -35,7 +35,7 @@ export enum Feature {
   MULTI_UNIDADE = 'multi_unidade',
   SUPORTE_PRIORITARIO = 'suporte_prioritario',
 
-  // Configurações avançadas (PRO+)
+  // Configurações avançadas configuráveis por plano
   SLUG_URL = 'slug_url',
   BACKUP_EXPORT = 'backup_export',
   MEDIA_MANAGER = 'media_manager',
@@ -65,7 +65,7 @@ const FEATURE_LABELS: Record<string, string> = {
   [Feature.EVENTOS]: 'Eventos',
   [Feature.PONTOS_ENTREGA]: 'Pontos de entrega',
   [Feature.MEDIA_MANAGER]: 'Mídias e fotos',
-  [Feature.BACKUP_EXPORT]: 'Backup e exportação',
+  [Feature.BACKUP_EXPORT]: 'Exportação manual de dados JSON',
   [Feature.SLUG_URL]: 'Slug e URL pública',
 };
 

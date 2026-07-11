@@ -22,7 +22,7 @@ export enum Feature {
   EVENTOS = 'eventos',
   PONTOS_ENTREGA = 'pontos_entrega',
   
-  // Avançadas (PRO+)
+  // Avançadas configuráveis por plano
   ANALYTICS = 'analytics',
   RELATORIOS_AVANCADOS = 'relatorios_avancados',
   MEDALHAS = 'medalhas',
@@ -36,7 +36,7 @@ export enum Feature {
   MULTI_UNIDADE = 'multi_unidade',
   SUPORTE_PRIORITARIO = 'suporte_prioritario',
 
-  // Configurações avançadas (PRO+)
+  // Configurações avançadas configuráveis por plano
   SLUG_URL = 'slug_url',
   BACKUP_EXPORT = 'backup_export',
   MEDIA_MANAGER = 'media_manager',

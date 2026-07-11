@@ -20,6 +20,7 @@ function makeContext(): ExecutionContext {
 function makeGuard(
   featuresMock: jest.Mock<Promise<Feature[]>, [string]>,
   requiredFeatures: Feature[] = [Feature.ANALYTICS],
+  plano = 'PRO',
 ) {
   const reflector = {
     getAllAndOverride: jest.fn((key: string) => {
@@ -39,7 +40,7 @@ function makeGuard(
   const tenantRepository = {
     findOne: jest.fn().mockResolvedValue({
       id: TENANT_ID,
-      plano: 'PRO',
+      plano,
       nome: 'Tenant Teste',
     }),
   };
@@ -115,6 +116,26 @@ describe('FeatureGuard — cache dinamico de features', () => {
     const { guard } = makeGuard(getFeaturesFromDb, [Feature.CAIXA_AVANCADO]);
 
     await expect(guard.canActivate(makeContext())).resolves.toBe(true);
+  });
+
+  it('deve permitir backup_export para plano customizado com a feature', async () => {
+    const getFeaturesFromDb = jest
+      .fn<Promise<Feature[]>, [string]>()
+      .mockResolvedValue([Feature.BACKUP_EXPORT]);
+    const { guard } = makeGuard(getFeaturesFromDb, [Feature.BACKUP_EXPORT], 'CUSTOM');
+
+    await expect(guard.canActivate(makeContext())).resolves.toBe(true);
+    expect(getFeaturesFromDb).toHaveBeenCalledWith('CUSTOM');
+  });
+
+  it('deve bloquear ENTERPRISE sem backup_export quando a lista dinamica nao contem a feature', async () => {
+    const getFeaturesFromDb = jest
+      .fn<Promise<Feature[]>, [string]>()
+      .mockResolvedValue([Feature.ANALYTICS, Feature.MEDIA_MANAGER]);
+    const { guard } = makeGuard(getFeaturesFromDb, [Feature.BACKUP_EXPORT], 'ENTERPRISE');
+
+    await expect(guard.canActivate(makeContext())).rejects.toThrow(ForbiddenException);
+    expect(getFeaturesFromDb).toHaveBeenCalledWith('ENTERPRISE');
   });
 });
 

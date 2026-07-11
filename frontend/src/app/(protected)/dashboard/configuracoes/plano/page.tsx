@@ -79,7 +79,7 @@ const FEATURE_LABELS: Record<string, string> = {
   medalhas: 'Gamificação (Medalhas)',
   caixa_avancado: 'Caixa Avançado',
   slug_url: 'Slug e URL Pública',
-  backup_export: 'Backup / Exportação',
+  backup_export: 'Exportação manual em JSON',
   media_manager: 'Mídias e Fotos',
   api_externa: 'API Externa',
   webhooks: 'Webhooks',

@@ -1,4 +1,4 @@
-# Exportação de Dados do Tenant
+# Exportação manual de dados JSON do tenant
 
 ## Endpoint
 
@@ -77,14 +77,17 @@ Todos os repositórios consultados usam `{ where: { tenantId } }` para garantir 
 
 Página: `/dashboard/admin/configuracoes/backup`
 
+- Exibida no menu como **Exportação de dados**
 - 4 botões de exportação (empresa, cardápio, operacional, completo)
 - Download automático do JSON com nome `pubsystem-export-{tipo}-{data}.json`
 - Feedback visual de loading e sucesso/erro
+- O arquivo deve ser armazenado pelo próprio administrador em local seguro
 
 ## Não implementado nesta fase
 
 - Importação / restore de dados
 - Exportação CSV
 - Dump SQL
-- Backup global (apenas por tenant)
+- Backup técnico por tenant
+- Backup de arquivos ou objetos de storage
 - Agendamento automático de backup
