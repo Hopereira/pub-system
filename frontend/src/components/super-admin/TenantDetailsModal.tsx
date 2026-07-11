@@ -76,6 +76,8 @@ type ConfirmModalConfig = {
   onConfirm: (reason: string, extra?: { slug?: string; confirmText?: string; plan?: string }) => void;
 };
 
+const ACTIVE_HARD_DELETE_AUTHORIZATION_REASON = 'Já existe autorização ativa para este tenant.';
+
 interface TenantDetailsModalProps {
   tenantId: string;
   onClose: () => void;
@@ -422,6 +424,9 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
 
   const activeHardDeleteAuthorization = hardDeleteEligibility?.activeAuthorization ?? null;
   const hardDeleteReasons = hardDeleteEligibility?.reasons ?? [];
+  const visibleHardDeleteReasons = activeHardDeleteAuthorization
+    ? hardDeleteReasons.filter((reason) => reason !== ACTIVE_HARD_DELETE_AUTHORIZATION_REASON)
+    : hardDeleteReasons;
   const isHardDeleteEnabled = !!hardDeleteEligibility?.canExecuteHardDelete && !saving && !hardDeleteEligibilityLoading;
   const canRequestHardDeleteAuthorization = !!hardDeleteEligibility?.canRequestAuthorization && !activeHardDeleteAuthorization;
   const hardDeleteBlockReason =
@@ -652,11 +657,11 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
             </div>
           )}
 
-          {hardDeleteReasons.length > 0 && (
+          {visibleHardDeleteReasons.length > 0 && (
             <div className="space-y-1">
-              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">Bloqueios retornados pelo backend</p>
+              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">Condições retornadas pelo backend</p>
               <ul className="space-y-1">
-                {hardDeleteReasons.map((reason) => (
+                {visibleHardDeleteReasons.map((reason) => (
                   <li key={reason} className="flex items-start gap-2 text-xs text-gray-600 dark:text-gray-300">
                     <AlertTriangle className="h-3.5 w-3.5 text-amber-500 mt-0.5 flex-shrink-0" />
                     <span>{reason}</span>
@@ -668,11 +673,15 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
 
           {activeHardDeleteAuthorization && (
             <div className="p-2 rounded border border-green-200 bg-green-50 text-xs text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300">
+              <p className="text-xs font-semibold uppercase tracking-wide mb-1">Estado da autorização</p>
               <p className="font-semibold">Hard delete autorizado temporariamente.</p>
               <p>
                 Expira em {formatCountdown(activeHardDeleteAuthorization.expiresAt)}
                 {activeHardDeleteAuthorization.requestedByEmail ? ` - autorizado por ${activeHardDeleteAuthorization.requestedByEmail}` : ''}
               </p>
+              {activeHardDeleteAuthorization.reason && (
+                <p>Motivo: {activeHardDeleteAuthorization.reason}</p>
+              )}
               <p>Essa autorização expira e só pode ser usada uma vez.</p>
             </div>
           )}
