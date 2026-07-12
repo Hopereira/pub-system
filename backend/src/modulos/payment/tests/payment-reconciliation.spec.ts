@@ -361,6 +361,10 @@ describe('PaymentService — maskConfigSecrets', () => {
           useValue: { findOne: jest.fn() },
         },
         {
+          provide: getRepositoryToken(Plan),
+          useValue: { findOne: jest.fn() },
+        },
+        {
           provide: MercadoPagoGateway,
           useValue: { initialize: jest.fn(), name: PaymentGateway.MERCADO_PAGO },
         },

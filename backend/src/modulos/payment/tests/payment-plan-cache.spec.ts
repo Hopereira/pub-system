@@ -26,6 +26,7 @@ describe('PaymentService — invalidacao de cache ao ativar plano', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     );
 
     await (service as any).activatePlan('tenant-1', 'PRO');
