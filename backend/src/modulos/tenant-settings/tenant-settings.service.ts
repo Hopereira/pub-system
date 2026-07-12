@@ -108,7 +108,13 @@ export class TenantSettingsService {
     };
 
     if (exportAll || type === 'empresa') {
-      const empresas = await this.empresaRepo.find({ where: { tenantId } as any });
+      const empresas = await this.empresaRepo.find({
+        where: { tenantId } as any,
+        order: {
+          nomeFantasia: 'ASC',
+          id: 'ASC',
+        },
+      });
       result.empresa = empresas.map(e => ({
         id: e.id,
         nomeFantasia: e.nomeFantasia,
@@ -124,8 +130,20 @@ export class TenantSettingsService {
 
     if (exportAll || type === 'cardapio') {
       const [ambientes, produtos] = await Promise.all([
-        this.ambienteRepo.find({ where: { tenantId } as any }),
-        this.produtoRepo.find({ where: { tenantId } as any }),
+        this.ambienteRepo.find({
+          where: { tenantId } as any,
+          order: {
+            nome: 'ASC',
+            id: 'ASC',
+          },
+        }),
+        this.produtoRepo.find({
+          where: { tenantId } as any,
+          order: {
+            nome: 'ASC',
+            id: 'ASC',
+          },
+        }),
       ]);
       result.cardapio = {
         ambientes: ambientes.map(a => ({
@@ -151,10 +169,35 @@ export class TenantSettingsService {
 
     if (exportAll || type === 'operacional') {
       const [funcionarios, mesas, eventos, paginasEvento] = await Promise.all([
-        this.funcionarioRepo.find({ where: { tenantId } as any }),
-        this.mesaRepo.find({ where: { tenantId } as any }),
-        this.eventoRepo.find({ where: { tenantId } as any }),
-        this.paginaEventoRepo.find({ where: { tenantId } as any }),
+        this.funcionarioRepo.find({
+          where: { tenantId } as any,
+          order: {
+            nome: 'ASC',
+            id: 'ASC',
+          },
+        }),
+        this.mesaRepo.find({
+          where: { tenantId } as any,
+          order: {
+            ambienteId: 'ASC',
+            numero: 'ASC',
+            id: 'ASC',
+          },
+        }),
+        this.eventoRepo.find({
+          where: { tenantId } as any,
+          order: {
+            dataEvento: 'ASC',
+            id: 'ASC',
+          },
+        }),
+        this.paginaEventoRepo.find({
+          where: { tenantId } as any,
+          order: {
+            titulo: 'ASC',
+            id: 'ASC',
+          },
+        }),
       ]);
 
       result.operacional = {
