@@ -14,6 +14,7 @@ import { Tenant } from '../../../common/tenant/entities/tenant.entity';
 import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from '../gateways/pagseguro.gateway';
 import { PicPayGateway } from '../gateways/picpay.gateway';
+import { Plan } from '../../plan/entities/plan.entity';
 
 // ─── Mocks de repositório ─────────────────────────────────────────────────────
 
@@ -48,6 +49,16 @@ const mockTenantRepo = () => ({
   save: jest.fn(),
 });
 
+const mockPlanRepo = () => ({
+  findOne: jest.fn().mockResolvedValue({
+    code: 'PRO',
+    name: 'Pro',
+    priceMonthly: 199,
+    priceYearly: 1990,
+    isActive: true,
+  }),
+});
+
 // ─── Gateway mock ─────────────────────────────────────────────────────────────
 
 const makeGatewayMock = (signatureValid = true) => ({
@@ -78,6 +89,7 @@ async function buildModule(configOverride?: Partial<PaymentConfig>) {
       { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
       { provide: getRepositoryToken(PaymentTransaction), useValue: mockTransactionRepo() },
       { provide: getRepositoryToken(Tenant), useValue: mockTenantRepo() },
+      { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
       { provide: MercadoPagoGateway, useValue: makeGatewayMock(true) },
       { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
       { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -147,6 +159,7 @@ describe('PaymentService — processWebhook — validação de assinatura', () =
         { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
         { provide: getRepositoryToken(PaymentTransaction), useValue: mockTransactionRepo() },
         { provide: getRepositoryToken(Tenant), useValue: mockTenantRepo() },
+        { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
         { provide: MercadoPagoGateway, useValue: makeGatewayMock(false) },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(false) },
         { provide: PicPayGateway, useValue: makeGatewayMock(false) },
@@ -179,6 +192,7 @@ describe('PaymentService — processWebhook — validação de assinatura', () =
         { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
         { provide: getRepositoryToken(PaymentTransaction), useValue: mockTransactionRepo() },
         { provide: getRepositoryToken(Tenant), useValue: mockTenantRepo() },
+        { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
         { provide: MercadoPagoGateway, useValue: makeGatewayMock(true) },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
         { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -252,6 +266,7 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
         { provide: getRepositoryToken(Subscription), useValue: subscriptionRepo },
         { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
         { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
         { provide: MercadoPagoGateway, useValue: mercadoPagoGateway },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
         { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -335,6 +350,7 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
         { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
         { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
         { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
         { provide: MercadoPagoGateway, useValue: gateway },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
         { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -396,6 +412,7 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
         { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
         { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
         { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
         { provide: MercadoPagoGateway, useValue: gateway },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
         { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -467,6 +484,7 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
         { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
         { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
         { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
         { provide: MercadoPagoGateway, useValue: gateway },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
         { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -990,6 +1008,7 @@ describe('PaymentService — homologação de gateway', () => {
         { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
         { provide: getRepositoryToken(PaymentTransaction), useValue: mockTransactionRepo() },
         { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
         { provide: MercadoPagoGateway, useValue: makeGatewayMock(true) },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
         { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -1052,6 +1071,7 @@ describe('PaymentService — homologação de gateway', () => {
         { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
         { provide: getRepositoryToken(PaymentTransaction), useValue: mockTransactionRepo() },
         { provide: getRepositoryToken(Tenant), useValue: mockTenantRepo() },
+        { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
         { provide: MercadoPagoGateway, useValue: makeGatewayMock(true) },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
         { provide: PicPayGateway, useValue: makeGatewayMock(true) },

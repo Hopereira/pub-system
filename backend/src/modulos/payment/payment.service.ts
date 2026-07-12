@@ -6,6 +6,7 @@ import {
   BadRequestException,
   Optional,
   ConflictException,
+  InternalServerErrorException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -32,21 +33,22 @@ import {
 } from './interfaces/payment-gateway.interface';
 import { SentryService } from '../../common/monitoring/sentry.service';
 import { FeatureGuard } from '../../common/tenant/guards/feature.guard';
-
-/**
- * Preços dos planos
- */
-export const PLAN_PRICES: Record<TenantPlano, { monthly: number; yearly: number }> = {
-  [TenantPlano.FREE]: { monthly: 0, yearly: 0 },
-  [TenantPlano.BASIC]: { monthly: 99, yearly: 990 },
-  [TenantPlano.PRO]: { monthly: 199, yearly: 1990 },
-  [TenantPlano.ENTERPRISE]: { monthly: 499, yearly: 4990 },
-};
+import { Plan } from '../plan/entities/plan.entity';
 
 const ACTIVE_CHECKOUT_STATUSES = [TransactionStatus.PENDING, TransactionStatus.IN_PROCESS];
 const IDEMPOTENCY_KEY_REUSED = 'IDEMPOTENCY_KEY_REUSED';
 const CHECKOUT_ALREADY_IN_PROGRESS = 'CHECKOUT_ALREADY_IN_PROGRESS';
 const CHECKOUT_CREATION_UNCERTAIN = 'CHECKOUT_CREATION_UNCERTAIN';
+const PLAN_NOT_FOUND = 'PLAN_NOT_FOUND';
+const PLAN_INACTIVE = 'PLAN_INACTIVE';
+const PLAN_PRICE_INVALID = 'PLAN_PRICE_INVALID';
+const BILLING_CURRENCY = 'BRL';
+
+type ResolvedPlanPricing = {
+  amount: number;
+  currency: string;
+  plan: Plan;
+};
 
 @Injectable()
 export class PaymentService {
@@ -62,6 +64,8 @@ export class PaymentService {
     private readonly transactionRepository: Repository<PaymentTransaction>,
     @InjectRepository(Tenant)
     private readonly tenantRepository: Repository<Tenant>,
+    @InjectRepository(Plan)
+    private readonly planRepository: Repository<Plan>,
     private readonly mercadoPagoGateway: MercadoPagoGateway,
     private readonly pagSeguroGateway: PagSeguroGateway,
     private readonly picPayGateway: PicPayGateway,
@@ -222,11 +226,16 @@ export class PaymentService {
       );
     }
 
-    // Calcular preço
-    const prices = PLAN_PRICES[targetPlan];
-    const price = billingCycle === BillingCycle.MONTHLY ? prices.monthly : prices.yearly;
+    const pricing = await this.resolvePlanPricing(targetPlan, billingCycle);
+    const price = pricing.amount;
 
     if (price === 0) {
+      if (targetPlan !== TenantPlano.FREE) {
+        throw new InternalServerErrorException({
+          code: PLAN_PRICE_INVALID,
+          message: 'Preço do plano inválido.',
+        });
+      }
       throw new BadRequestException('Plano FREE não requer pagamento');
     }
 
@@ -243,7 +252,7 @@ export class PaymentService {
       sandbox: config.sandbox,
     });
 
-    const currency = 'BRL';
+    const currency = pricing.currency;
     const idempotencyRequestHash = this.buildCheckoutRequestHash(
       tenantId,
       targetPlan,
@@ -351,6 +360,59 @@ export class PaymentService {
 
     await this.markCheckoutCreationCreated(transaction, checkoutCreationToken, result, gateway);
     return { ...result, transactionId: transaction.id };
+  }
+
+  private async resolvePlanPricing(
+    targetPlan: TenantPlano,
+    billingCycle: BillingCycle,
+  ): Promise<ResolvedPlanPricing> {
+    const plan = await this.planRepository.findOne({
+      where: { code: targetPlan },
+    });
+
+    if (!plan) {
+      throw new NotFoundException({
+        code: PLAN_NOT_FOUND,
+        message: 'Plano não encontrado.',
+      });
+    }
+
+    if (!plan.isActive) {
+      throw new ConflictException({
+        code: PLAN_INACTIVE,
+        message: 'Plano inativo não pode ser contratado.',
+      });
+    }
+
+    const rawAmount = billingCycle === BillingCycle.MONTHLY
+      ? plan.priceMonthly
+      : plan.priceYearly;
+
+    return {
+      amount: this.normalizePlanAmount(rawAmount),
+      currency: BILLING_CURRENCY,
+      plan,
+    };
+  }
+
+  private normalizePlanAmount(value: unknown): number {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount < 0) {
+      throw new InternalServerErrorException({
+        code: PLAN_PRICE_INVALID,
+        message: 'Preço do plano inválido.',
+      });
+    }
+
+    const cents = amount * 100;
+    if (Math.abs(cents - Math.round(cents)) > 1e-6) {
+      throw new InternalServerErrorException({
+        code: PLAN_PRICE_INVALID,
+        message: 'Preço do plano inválido.',
+      });
+    }
+
+    return Math.round(cents) / 100;
   }
 
   private buildCheckoutRequestHash(
@@ -649,10 +711,16 @@ export class PaymentService {
       );
     }
 
-    const prices = PLAN_PRICES[targetPlan];
-    const price = billingCycle === BillingCycle.MONTHLY ? prices.monthly : prices.yearly;
+    const pricing = await this.resolvePlanPricing(targetPlan, billingCycle);
+    const price = pricing.amount;
 
     if (price === 0) {
+      if (targetPlan !== TenantPlano.FREE) {
+        throw new InternalServerErrorException({
+          code: PLAN_PRICE_INVALID,
+          message: 'Preço do plano inválido.',
+        });
+      }
       throw new BadRequestException('Plano FREE não requer assinatura');
     }
 
@@ -690,6 +758,7 @@ export class PaymentService {
       metadata: {
         externalReference: subscription.id,
         tenantId,
+        planCode: pricing.plan.code,
         backUrl: urls.back,
         webhookUrl: urls.webhook,
       },

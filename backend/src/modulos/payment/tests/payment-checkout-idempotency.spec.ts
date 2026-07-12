@@ -14,6 +14,7 @@ import { PaymentReconciliationService } from '../payment-reconciliation.service'
 import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from '../gateways/pagseguro.gateway';
 import { PicPayGateway } from '../gateways/picpay.gateway';
+import { Plan } from '../../plan/entities/plan.entity';
 
 const makeConfigRepo = () => ({
   findOne: jest.fn().mockResolvedValue({
@@ -28,6 +29,20 @@ const makeConfigRepo = () => ({
 const makeTenantRepo = () => ({
   findOne: jest.fn().mockResolvedValue({ id: 'tenant-1', nome: 'Tenant', plano: TenantPlano.FREE }),
   save: jest.fn(),
+});
+
+const makePlanRepo = (overrides: Record<string, Partial<Plan> | null> = {}) => ({
+  findOne: jest.fn(async ({ where }: any) => {
+    const code = where.code as string;
+    const plan = Object.prototype.hasOwnProperty.call(overrides, code) ? overrides[code] : {
+      code,
+      name: code,
+      priceMonthly: code === TenantPlano.BASIC ? 49 : 199,
+      priceYearly: code === TenantPlano.BASIC ? 499 : 1990,
+      isActive: true,
+    };
+    return plan === null ? null : plan;
+  }),
 });
 
 const makeGateway = () => ({
@@ -68,23 +83,44 @@ const makeTransactionRepo = () => {
   return repo;
 };
 
-async function buildService(overrides: Partial<{ transactionRepo: any; gateway: any }> = {}) {
+const makeSubscriptionRepo = () => ({
+  rows: [] as Subscription[],
+  create: jest.fn(function (this: any, value) {
+    return { id: `sub-${this.rows.length + 1}`, ...value };
+  }),
+  save: jest.fn(async function (this: any, value) {
+    const existingIndex = this.rows.findIndex((row: Subscription) => row.id === value.id);
+    if (existingIndex >= 0) {
+      this.rows[existingIndex] = value;
+    } else {
+      this.rows.push(value);
+    }
+    return value;
+  }),
+});
+
+async function buildService(
+  overrides: Partial<{ transactionRepo: any; subscriptionRepo: any; gateway: any; planRepo: any }> = {},
+) {
   const transactionRepo = overrides.transactionRepo || makeTransactionRepo();
+  const subscriptionRepo = overrides.subscriptionRepo || makeSubscriptionRepo();
   const gateway = overrides.gateway || makeGateway();
+  const planRepo = overrides.planRepo || makePlanRepo();
   const module: TestingModule = await Test.createTestingModule({
     providers: [
       PaymentService,
       { provide: getRepositoryToken(PaymentConfig), useValue: makeConfigRepo() },
-      { provide: getRepositoryToken(Subscription), useValue: {} },
+      { provide: getRepositoryToken(Subscription), useValue: subscriptionRepo },
       { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
       { provide: getRepositoryToken(Tenant), useValue: makeTenantRepo() },
+      { provide: getRepositoryToken(Plan), useValue: planRepo },
       { provide: MercadoPagoGateway, useValue: gateway },
       { provide: PagSeguroGateway, useValue: makeGateway() },
       { provide: PicPayGateway, useValue: makeGateway() },
     ],
   }).compile();
 
-  return { service: module.get(PaymentService), transactionRepo, gateway };
+  return { service: module.get(PaymentService), transactionRepo, subscriptionRepo, gateway, planRepo };
 }
 
 describe('Payment checkout idempotency', () => {
@@ -183,6 +219,224 @@ describe('Payment checkout idempotency', () => {
         request.customer,
         request.urls,
         'client-key-1',
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }),
+    });
+  });
+
+  it('usa Plan.priceMonthly e Plan.priceYearly no checkout BASIC, nunca o hardcode antigo', async () => {
+    const monthly = await buildService();
+    await monthly.service.createPlanCheckout(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.MONTHLY,
+      request.gateway,
+      request.customer,
+      request.urls,
+      'basic-monthly',
+    );
+
+    expect(monthly.gateway.createPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 49 }),
+    );
+    expect(monthly.transactionRepo.rows[0]).toEqual(
+      expect.objectContaining({ amount: 49 }),
+    );
+
+    const yearly = await buildService();
+    await yearly.service.createPlanCheckout(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.YEARLY,
+      request.gateway,
+      request.customer,
+      request.urls,
+      'basic-yearly',
+    );
+
+    expect(yearly.gateway.createPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 499 }),
+    );
+    expect(yearly.transactionRepo.rows[0]).toEqual(
+      expect.objectContaining({ amount: 499 }),
+    );
+  });
+
+  it('usa Plan.priceMonthly e Plan.priceYearly na assinatura BASIC', async () => {
+    const monthlyGateway = makeGateway();
+    monthlyGateway.createSubscription.mockResolvedValue({
+      success: true,
+      subscriptionId: 'sub-gateway-monthly',
+      status: 'pending',
+    });
+    const monthly = await buildService({ gateway: monthlyGateway });
+
+    await monthly.service.createSubscription(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.MONTHLY,
+      request.gateway,
+      request.customer,
+      { back: '/', webhook: '/webhook' },
+    );
+
+    expect(monthlyGateway.createSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ price: 49, billingCycle: 'monthly' }),
+    );
+    expect(monthly.subscriptionRepo.rows[0]).toEqual(
+      expect.objectContaining({ price: 49 }),
+    );
+
+    const yearlyGateway = makeGateway();
+    yearlyGateway.createSubscription.mockResolvedValue({
+      success: true,
+      subscriptionId: 'sub-gateway-yearly',
+      status: 'pending',
+    });
+    const yearly = await buildService({ gateway: yearlyGateway });
+
+    await yearly.service.createSubscription(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.YEARLY,
+      request.gateway,
+      request.customer,
+      { back: '/', webhook: '/webhook' },
+    );
+
+    expect(yearlyGateway.createSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ price: 499, billingCycle: 'yearly' }),
+    );
+    expect(yearly.subscriptionRepo.rows[0]).toEqual(
+      expect.objectContaining({ price: 499 }),
+    );
+  });
+
+  it('rejeita assinatura para plano inexistente ou inativo', async () => {
+    await expect(
+      (await buildService({ planRepo: makePlanRepo({ [TenantPlano.PRO]: null }) })).service.createSubscription(
+        request.tenantId,
+        TenantPlano.PRO,
+        BillingCycle.MONTHLY,
+        request.gateway,
+        request.customer,
+        { back: '/', webhook: '/webhook' },
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PLAN_NOT_FOUND' }),
+    });
+
+    await expect(
+      (await buildService({
+        planRepo: makePlanRepo({
+          [TenantPlano.PRO]: { code: TenantPlano.PRO, priceMonthly: 199, priceYearly: 1990, isActive: false },
+        }),
+      })).service.createSubscription(
+        request.tenantId,
+        TenantPlano.PRO,
+        BillingCycle.MONTHLY,
+        request.gateway,
+        request.customer,
+        { back: '/', webhook: '/webhook' },
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PLAN_INACTIVE' }),
+    });
+  });
+
+  it('rejeita plano inexistente, plano inativo e preço inválido', async () => {
+    await expect(
+      (await buildService({ planRepo: makePlanRepo({ [TenantPlano.PRO]: null }) })).service.createPlanCheckout(
+        request.tenantId,
+        TenantPlano.PRO,
+        BillingCycle.MONTHLY,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'missing-plan',
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PLAN_NOT_FOUND' }),
+    });
+
+    await expect(
+      (await buildService({
+        planRepo: makePlanRepo({
+          [TenantPlano.PRO]: { code: TenantPlano.PRO, priceMonthly: 199, priceYearly: 1990, isActive: false },
+        }),
+      })).service.createPlanCheckout(
+        request.tenantId,
+        TenantPlano.PRO,
+        BillingCycle.MONTHLY,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'inactive-plan',
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PLAN_INACTIVE' }),
+    });
+
+    await expect(
+      (await buildService({
+        planRepo: makePlanRepo({
+          [TenantPlano.PRO]: { code: TenantPlano.PRO, priceMonthly: -1, priceYearly: 1990, isActive: true },
+        }),
+      })).service.createPlanCheckout(
+        request.tenantId,
+        TenantPlano.PRO,
+        BillingCycle.MONTHLY,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'invalid-price',
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PLAN_PRICE_INVALID' }),
+    });
+  });
+
+  it('mesma chave com preço oficial alterado gera conflito de fingerprint', async () => {
+    let monthlyPrice = 49;
+    const planRepo = makePlanRepo({
+      [TenantPlano.BASIC]: {
+        code: TenantPlano.BASIC,
+        priceMonthly: 49,
+        priceYearly: 499,
+        isActive: true,
+      },
+    });
+    planRepo.findOne.mockImplementation(async ({ where }: any) => ({
+      code: where.code,
+      name: where.code,
+      priceMonthly: monthlyPrice,
+      priceYearly: 499,
+      isActive: true,
+    }));
+    const { service } = await buildService({ planRepo });
+
+    await service.createPlanCheckout(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.MONTHLY,
+      request.gateway,
+      request.customer,
+      request.urls,
+      'same-key-price-change',
+    );
+
+    monthlyPrice = 59;
+
+    await expect(
+      service.createPlanCheckout(
+        request.tenantId,
+        TenantPlano.BASIC,
+        BillingCycle.MONTHLY,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'same-key-price-change',
       ),
     ).rejects.toMatchObject({
       response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }),
