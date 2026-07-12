@@ -1,6 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 import { TenantSettingsService } from './tenant-settings.service';
-import { TenantExportType, TENANT_EXPORT_EXCLUDED_CAPABILITIES } from './dto/export-tenant-query.dto';
+import {
+  TenantExportType,
+  TENANT_EXPORT_EXCLUDED_CAPABILITIES,
+  TENANT_EXPORT_CHECKSUM_ALGORITHM,
+  TENANT_EXPORT_CHECKSUM_SCOPE,
+  TENANT_EXPORT_CANONICALIZATION,
+} from './dto/export-tenant-query.dto';
 
 describe('TenantSettingsService', () => {
   const produto = (id: string, ambienteId: string | null = null) => ({
@@ -27,6 +33,9 @@ describe('TenantSettingsService', () => {
       { find: overrides.ambienteFind ?? jest.fn() } as any,
       { find: overrides.empresaFind ?? jest.fn() } as any,
     );
+
+  const checksum = (service: TenantSettingsService, payload: Record<string, unknown>) =>
+    (service as any).buildChecksum(payload);
 
   const expectedOrders = {
     empresa: {
@@ -206,5 +215,176 @@ describe('TenantSettingsService', () => {
       'operacional.eventos': 0,
       'operacional.paginasEvento': 0,
     });
+  });
+
+  it('gera checksum estável para mesmo conteúdo mesmo com exportedAt diferente', async () => {
+    const empresaFind = jest.fn().mockResolvedValue([{ id: 'e1', nomeFantasia: 'A', razaoSocial: 'A', cnpj: '1', endereco: 'R1', telefone: '1', slug: 'a', ativo: true }]);
+    const ambienteFind = jest.fn().mockResolvedValue([{ id: 'amb-1', nome: 'Ambiente 1', tipo: 'ATENDIMENTO', isPontoDeRetirada: false }]);
+    const produtoFind = jest.fn().mockResolvedValue([produto('p1', 'amb-1')]);
+    const funcionarioFind = jest.fn().mockResolvedValue([{ id: 'f1', nome: 'F1', email: 'f1@example.com', cargo: 'ADMIN', status: 'ATIVO' }]);
+    const mesaFind = jest.fn().mockResolvedValue([{ id: 'm1', numero: 1, status: 'LIVRE', ambienteId: 'amb-1' }]);
+    const eventoFind = jest.fn().mockResolvedValue([{ id: 'ev1', titulo: 'EV1', descricao: 'D1', dataEvento: new Date('2026-07-11T10:00:00.000Z'), valor: 10, urlImagem: null, ativo: true }]);
+    const paginaEventoFind = jest.fn().mockResolvedValue([{ id: 'pg1', titulo: 'PG1', urlImagem: null, ativa: true, corPrimaria: '#fff' }]);
+    const service = createService({ empresaFind, ambienteFind, produtoFind, funcionarioFind, mesaFind, eventoFind, paginaEventoFind });
+
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2026-07-11T10:00:00.000Z'));
+      const first = await service.exportTenantData(TenantExportType.ALL, 'tenant-1');
+
+      jest.setSystemTime(new Date('2026-07-11T10:00:01.000Z'));
+      const second = await service.exportTenantData(TenantExportType.ALL, 'tenant-1');
+
+      expect(first.exportedAt).not.toEqual(second.exportedAt);
+      expect(first.checksum.value).toBe(second.checksum.value);
+      expect(first.checksum).toEqual({
+        algorithm: TENANT_EXPORT_CHECKSUM_ALGORITHM,
+        scope: TENANT_EXPORT_CHECKSUM_SCOPE,
+        canonicalization: TENANT_EXPORT_CANONICALIZATION,
+        value: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('altera o checksum quando o dado exportado muda', async () => {
+    const empresaFind = jest
+      .fn()
+      .mockResolvedValueOnce([{ id: 'e1', nomeFantasia: 'A', razaoSocial: 'A', cnpj: '1', endereco: 'R1', telefone: '1', slug: 'a', ativo: true }])
+      .mockResolvedValueOnce([{ id: 'e1', nomeFantasia: 'B', razaoSocial: 'A', cnpj: '1', endereco: 'R1', telefone: '1', slug: 'a', ativo: true }]);
+    const service = createService({ empresaFind });
+
+    const first = await service.exportTenantData(TenantExportType.EMPRESA, 'tenant-1');
+    const second = await service.exportTenantData(TenantExportType.EMPRESA, 'tenant-1');
+
+    expect(first.checksum.value).not.toBe(second.checksum.value);
+  });
+
+  it('canonicaliza chaves de objetos em ordem estável e preserva valores nulos e undefined omitido', () => {
+    const service = createService();
+
+    const first = checksum(service, {
+      tenantId: 'tenant-1',
+      type: TenantExportType.ALL,
+      formatVersion: '1.0',
+      schemaVersion: '1',
+      manifest: {
+        includedSections: ['empresa'],
+        recordCounts: { empresa: 0, cardapio: undefined, operacional: 0 } as any,
+        excludedCapabilities: [],
+      },
+      empresa: [
+        {
+          a: null,
+          b: '',
+          c: 0,
+          d: false,
+          e: [],
+          f: {},
+          g: undefined,
+        },
+      ],
+    });
+
+    const second = checksum(service, {
+      formatVersion: '1.0',
+      schemaVersion: '1',
+      tenantId: 'tenant-1',
+      type: TenantExportType.ALL,
+      manifest: {
+        excludedCapabilities: [],
+        includedSections: ['empresa'],
+        recordCounts: { operacional: 0, empresa: 0 } as any,
+      },
+      empresa: [
+        {
+          f: {},
+          e: [],
+          d: false,
+          c: 0,
+          b: '',
+          a: null,
+        },
+      ],
+    });
+
+    expect(first.value).toBe(second.value);
+    expect(first).toMatchObject({
+      algorithm: TENANT_EXPORT_CHECKSUM_ALGORITHM,
+      scope: TENANT_EXPORT_CHECKSUM_SCOPE,
+      canonicalization: TENANT_EXPORT_CANONICALIZATION,
+    });
+    expect(first.value).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('muda o checksum quando a ordem do array muda', () => {
+    const service = createService();
+
+    const ascending = checksum(service, {
+      tenantId: 'tenant-1',
+      type: TenantExportType.ALL,
+      formatVersion: '1.0',
+      schemaVersion: '1',
+      manifest: {
+        includedSections: ['empresa'],
+        recordCounts: { empresa: 2 },
+        excludedCapabilities: [],
+      },
+      empresa: [
+        { id: 'a', nomeFantasia: 'A' },
+        { id: 'b', nomeFantasia: 'B' },
+      ],
+    });
+
+    const descending = checksum(service, {
+      tenantId: 'tenant-1',
+      type: TenantExportType.ALL,
+      formatVersion: '1.0',
+      schemaVersion: '1',
+      manifest: {
+        includedSections: ['empresa'],
+        recordCounts: { empresa: 2 },
+        excludedCapabilities: [],
+      },
+      empresa: [
+        { id: 'b', nomeFantasia: 'B' },
+        { id: 'a', nomeFantasia: 'A' },
+      ],
+    });
+
+    expect(ascending.value).not.toBe(descending.value);
+  });
+
+  it('inclui tenantId, type, manifesto e versão no checksum', () => {
+    const service = createService();
+    const base = {
+      tenantId: 'tenant-1',
+      type: TenantExportType.ALL,
+      formatVersion: '1.0',
+      schemaVersion: '1',
+      manifest: {
+        includedSections: ['empresa'],
+        recordCounts: { empresa: 1 },
+        excludedCapabilities: [],
+      },
+      empresa: [{ id: 'a', nomeFantasia: 'A' }],
+    };
+
+    const baseChecksum = checksum(service, base);
+    expect(baseChecksum.value).toMatch(/^[a-f0-9]{64}$/);
+
+    expect(checksum(service, { ...base, tenantId: 'tenant-2' }).value).not.toBe(baseChecksum.value);
+    expect(checksum(service, { ...base, type: TenantExportType.EMPRESA }).value).not.toBe(baseChecksum.value);
+    expect(checksum(service, { ...base, formatVersion: '2.0' }).value).not.toBe(baseChecksum.value);
+    expect(checksum(service, { ...base, schemaVersion: '2' }).value).not.toBe(baseChecksum.value);
+    expect(checksum(service, {
+      ...base,
+      manifest: {
+        includedSections: ['empresa'],
+        recordCounts: { empresa: 2 },
+        excludedCapabilities: [],
+      },
+    }).value).not.toBe(baseChecksum.value);
   });
 });

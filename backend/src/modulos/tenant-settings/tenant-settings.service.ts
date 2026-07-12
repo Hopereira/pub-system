@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
+import { createHash } from 'crypto';
 import { Repository } from 'typeorm';
 import { GcsStorageService } from '../../shared/storage/gcs-storage.service';
 import { AuditService } from '../audit/audit.service';
@@ -23,8 +24,12 @@ import {
   TENANT_EXPORT_TYPES,
   TENANT_EXPORT_FORMAT_VERSION,
   TENANT_EXPORT_SCHEMA_VERSION,
+  TENANT_EXPORT_CHECKSUM_ALGORITHM,
+  TENANT_EXPORT_CHECKSUM_SCOPE,
+  TENANT_EXPORT_CANONICALIZATION,
   TENANT_EXPORT_EXCLUDED_CAPABILITIES,
   TenantExportManifest,
+  TenantExportChecksum,
   TenantExportResponse,
   TenantExportSection,
 } from './dto/export-tenant-query.dto';
@@ -105,6 +110,12 @@ export class TenantSettingsService {
       formatVersion: TENANT_EXPORT_FORMAT_VERSION,
       schemaVersion: TENANT_EXPORT_SCHEMA_VERSION,
       manifest,
+      checksum: {
+        algorithm: TENANT_EXPORT_CHECKSUM_ALGORITHM,
+        scope: TENANT_EXPORT_CHECKSUM_SCOPE,
+        canonicalization: TENANT_EXPORT_CANONICALIZATION,
+        value: '',
+      },
     };
 
     if (exportAll || type === 'empresa') {
@@ -237,6 +248,17 @@ export class TenantSettingsService {
       result.manifest.recordCounts['operacional.paginasEvento'] = paginasEvento.length;
     }
 
+    result.checksum = this.buildChecksum({
+      tenantId: result.tenantId,
+      type: result.type,
+      formatVersion: result.formatVersion,
+      schemaVersion: result.schemaVersion,
+      manifest: result.manifest,
+      empresa: result.empresa,
+      cardapio: result.cardapio,
+      operacional: result.operacional,
+    });
+
     this.logger.log(`📦 Exportação tipo="${type}" para tenant ${tenantId}`);
 
     await this.auditService.log({
@@ -247,6 +269,45 @@ export class TenantSettingsService {
     }).catch(() => {});
 
     return result;
+  }
+
+  private buildChecksum(
+    payload: Omit<TenantExportResponse, 'exportedAt' | 'checksum'>,
+  ): TenantExportChecksum {
+    const canonicalJson = JSON.stringify(this.canonicalizeValue(payload));
+
+    return {
+      algorithm: TENANT_EXPORT_CHECKSUM_ALGORITHM,
+      scope: TENANT_EXPORT_CHECKSUM_SCOPE,
+      canonicalization: TENANT_EXPORT_CANONICALIZATION,
+      value: createHash('sha256').update(canonicalJson, 'utf8').digest('hex'),
+    };
+  }
+
+  private canonicalizeValue(value: unknown): unknown {
+    if (value instanceof Date) {
+      return value.toISOString();
+    }
+
+    if (Array.isArray(value)) {
+      return value.map(item => this.canonicalizeValue(item));
+    }
+
+    if (value !== null && typeof value === 'object') {
+      return Object.keys(value as Record<string, unknown>)
+        .sort()
+        .reduce<Record<string, unknown>>((acc, key) => {
+          const current = (value as Record<string, unknown>)[key];
+
+          if (current !== undefined) {
+            acc[key] = this.canonicalizeValue(current);
+          }
+
+          return acc;
+        }, {});
+    }
+
+    return value;
   }
 
   async listMedia(tenantId: string): Promise<MediaItem[]> {
