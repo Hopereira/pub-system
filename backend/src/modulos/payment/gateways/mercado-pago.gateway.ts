@@ -1,12 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { createHmac } from 'crypto';
 import { PaymentGateway } from '../entities/payment-config.entity';
+import { TransactionStatus } from '../entities/payment-transaction.entity';
+import { SubscriptionStatus } from '../entities/subscription.entity';
 import {
   IPaymentGateway,
   CreatePaymentData,
   CreateSubscriptionData,
   PaymentResult,
   SubscriptionResult,
+  ProviderStatusResolution,
   WebhookData,
 } from '../interfaces/payment-gateway.interface';
 
@@ -19,6 +22,36 @@ import {
 export class MercadoPagoGateway implements IPaymentGateway {
   private readonly logger = new Logger(MercadoPagoGateway.name);
   readonly name = PaymentGateway.MERCADO_PAGO;
+
+  private static readonly mappedPaymentStatuses: Record<string, TransactionStatus> = {
+    approved: TransactionStatus.APPROVED,
+    rejected: TransactionStatus.REJECTED,
+    pending: TransactionStatus.PENDING,
+    in_process: TransactionStatus.IN_PROCESS,
+    refunded: TransactionStatus.REFUNDED,
+    cancelled: TransactionStatus.CANCELLED,
+  };
+
+  private static readonly officialUnsupportedPaymentStatuses = new Set([
+    'authorized',
+    'charged_back',
+    'partially_refunded',
+    'expired',
+  ]);
+
+  private static readonly mappedSubscriptionStatuses: Record<string, SubscriptionStatus> = {
+    active: SubscriptionStatus.ACTIVE,
+    authorized: SubscriptionStatus.ACTIVE,
+    pending: SubscriptionStatus.PENDING,
+    cancelled: SubscriptionStatus.CANCELLED,
+    paused: SubscriptionStatus.CANCELLED,
+  };
+
+  private static readonly officialUnsupportedSubscriptionStatuses = new Set([
+    'expired',
+    'charged_back',
+    'partially_refunded',
+  ]);
 
   private accessToken: string;
   private publicKey: string;
@@ -189,48 +222,184 @@ export class MercadoPagoGateway implements IPaymentGateway {
     }
   }
 
-  async getPaymentStatus(paymentId: string): Promise<{ status: string; rawResponse?: any }> {
+  private normalizeStatus(rawStatus?: string): string {
+    return typeof rawStatus === 'string' ? rawStatus.trim().toLowerCase() : '';
+  }
+
+  private classifyPaymentStatus(rawStatus?: string): ProviderStatusResolution {
+    const normalized = this.normalizeStatus(rawStatus);
+
+    if (normalized && MercadoPagoGateway.mappedPaymentStatuses[normalized]) {
+      return {
+        kind: 'mapped',
+        rawStatus: rawStatus ?? normalized,
+        status: MercadoPagoGateway.mappedPaymentStatuses[normalized],
+      };
+    }
+
+    if (normalized && MercadoPagoGateway.officialUnsupportedPaymentStatuses.has(normalized)) {
+      return {
+        kind: 'unsupported',
+        rawStatus: rawStatus ?? normalized,
+      };
+    }
+
+    return {
+      kind: 'unknown',
+      rawStatus: (rawStatus ?? normalized) || 'unknown',
+    };
+  }
+
+  private classifySubscriptionStatus(rawStatus?: string): ProviderStatusResolution {
+    const normalized = this.normalizeStatus(rawStatus);
+
+    if (normalized && MercadoPagoGateway.mappedSubscriptionStatuses[normalized]) {
+      return {
+        kind: 'mapped',
+        rawStatus: rawStatus ?? normalized,
+        status: MercadoPagoGateway.mappedSubscriptionStatuses[normalized],
+      };
+    }
+
+    if (normalized && MercadoPagoGateway.officialUnsupportedSubscriptionStatuses.has(normalized)) {
+      return {
+        kind: 'unsupported',
+        rawStatus: rawStatus ?? normalized,
+      };
+    }
+
+    return {
+      kind: 'unknown',
+      rawStatus: (rawStatus ?? normalized) || 'unknown',
+    };
+  }
+
+  private async fetchProviderJson(url: string, resourceName: string): Promise<any> {
+    let response: Response;
+
     try {
-      const response = await fetch(`${this.baseUrl}/v1/payments/${paymentId}`, {
+      response = await fetch(url, {
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
         },
       });
-
-      const result = await response.json();
-      return { status: result.status || 'unknown', rawResponse: result };
     } catch (error) {
-      return { status: 'error' };
+      throw new ServiceUnavailableException(
+        `Mercado Pago indisponível ao consultar ${resourceName}`,
+      );
+    }
+
+    let result: any = {};
+    try {
+      result = await response.json();
+    } catch (error) {
+      const responseOk = typeof response.ok === 'boolean' ? response.ok : true;
+      if (responseOk) {
+        throw new BadGatewayException(
+          `Resposta inválida do Mercado Pago ao consultar ${resourceName}`,
+        );
+      }
+    }
+
+    const responseOk = typeof response.ok === 'boolean' ? response.ok : true;
+    if (!responseOk) {
+      if ((response.status ?? 0) >= 500) {
+        throw new BadGatewayException(
+          `Mercado Pago respondeu com erro ao consultar ${resourceName}`,
+        );
+      }
+      return result;
+    }
+
+    return result;
+  }
+
+  async getPaymentStatus(paymentId: string): Promise<{ status: string; rawResponse?: any }> {
+    const response = await this.fetchProviderJson(
+      `${this.baseUrl}/v1/payments/${paymentId}`,
+      'payment',
+    );
+
+    return {
+      status: response.status || 'unknown',
+      rawResponse: response,
+    };
+  }
+
+  private async getPreapprovalStatus(subscriptionId: string): Promise<{ status: string; rawResponse?: any }> {
+    const response = await this.fetchProviderJson(
+      `${this.baseUrl}/preapproval/${subscriptionId}`,
+      'preapproval',
+    );
+
+    return {
+      status: response.status || 'unknown',
+      rawResponse: response,
     }
   }
 
   async processWebhook(payload: any): Promise<WebhookData> {
     const { type, data, action } = payload;
+    const event = action || type || 'unknown';
 
-    let event = type;
-    let status = 'unknown';
-    let paymentId: string | undefined;
-    let subscriptionId: string | undefined;
+    if (type === 'payment' && data?.id) {
+      const paymentId = String(data.id);
+      const paymentStatus = await this.getPaymentStatus(paymentId);
+      const providerPayment = paymentStatus.rawResponse;
+      const externalReference =
+        typeof providerPayment?.external_reference === 'string'
+          ? providerPayment.external_reference
+          : undefined;
+      const statusResolution = this.classifyPaymentStatus(
+        typeof providerPayment?.status === 'string' ? providerPayment.status : paymentStatus.status,
+      );
 
-    if (type === 'payment') {
-      paymentId = data?.id;
-      // Buscar status real do pagamento
-      if (paymentId) {
-        const paymentStatus = await this.getPaymentStatus(paymentId);
-        status = paymentStatus.status;
-      }
-    } else if (type === 'subscription_preapproval') {
-      subscriptionId = data?.id;
-      event = action || type;
+      return {
+        gateway: PaymentGateway.MERCADO_PAGO,
+        event: 'payment',
+        paymentId,
+        externalReference,
+        status: paymentStatus.status,
+        rawStatus: typeof providerPayment?.status === 'string' ? providerPayment.status : undefined,
+        statusResolution,
+      };
+    }
+
+    if (type === 'subscription_preapproval' && data?.id) {
+      const subscriptionId = String(data.id);
+      const subscriptionStatus = await this.getPreapprovalStatus(subscriptionId);
+      const providerSubscription = subscriptionStatus.rawResponse;
+      const statusResolution = this.classifySubscriptionStatus(
+        typeof providerSubscription?.status === 'string'
+          ? providerSubscription.status
+          : subscriptionStatus.status,
+      );
+
+      return {
+        gateway: PaymentGateway.MERCADO_PAGO,
+        event,
+        subscriptionId,
+        externalReference:
+          typeof providerSubscription?.external_reference === 'string'
+            ? providerSubscription.external_reference
+            : undefined,
+        status: subscriptionStatus.status,
+        rawStatus:
+          typeof providerSubscription?.status === 'string'
+            ? providerSubscription.status
+            : undefined,
+        statusResolution,
+      };
     }
 
     return {
       gateway: PaymentGateway.MERCADO_PAGO,
       event,
-      paymentId,
-      subscriptionId,
-      status,
-      rawData: payload,
+      status: 'unknown',
+      statusResolution: {
+        kind: 'unknown',
+        rawStatus: 'unknown',
+      },
     };
   }
 

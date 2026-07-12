@@ -256,6 +256,12 @@ export class PaymentService {
     // Atualizar transação com ID externo
     if (result.success && result.paymentId) {
       transaction.externalPaymentId = result.paymentId;
+      transaction.metadata = {
+        ...(transaction.metadata || {}),
+        ...(gateway === PaymentGateway.MERCADO_PAGO
+          ? { mercadoPagoPreferenceId: result.paymentId }
+          : {}),
+      };
       await this.transactionRepository.save(transaction);
     }
 
@@ -354,6 +360,118 @@ export class PaymentService {
     return result;
   }
 
+  private canTransitionPaymentStatus(
+    current: TransactionStatus,
+    next: TransactionStatus,
+  ): boolean {
+    if (current === next) return false;
+
+    const allowedTransitions: Partial<Record<TransactionStatus, TransactionStatus[]>> = {
+      [TransactionStatus.PENDING]: [
+        TransactionStatus.IN_PROCESS,
+        TransactionStatus.APPROVED,
+        TransactionStatus.REJECTED,
+        TransactionStatus.CANCELLED,
+      ],
+      [TransactionStatus.IN_PROCESS]: [
+        TransactionStatus.APPROVED,
+        TransactionStatus.REJECTED,
+        TransactionStatus.CANCELLED,
+      ],
+      [TransactionStatus.APPROVED]: [TransactionStatus.REFUNDED],
+    };
+
+    return allowedTransitions[current]?.includes(next) ?? false;
+  }
+
+  private canTransitionSubscriptionStatus(
+    current: SubscriptionStatus,
+    next: SubscriptionStatus,
+  ): boolean {
+    if (current === next) return false;
+
+    const allowedTransitions: Partial<Record<SubscriptionStatus, SubscriptionStatus[]>> = {
+      [SubscriptionStatus.PENDING]: [
+        SubscriptionStatus.ACTIVE,
+        SubscriptionStatus.CANCELLED,
+        SubscriptionStatus.EXPIRED,
+      ],
+      [SubscriptionStatus.TRIAL]: [
+        SubscriptionStatus.ACTIVE,
+        SubscriptionStatus.CANCELLED,
+        SubscriptionStatus.EXPIRED,
+      ],
+      [SubscriptionStatus.ACTIVE]: [
+        SubscriptionStatus.CANCELLED,
+        SubscriptionStatus.EXPIRED,
+      ],
+    };
+
+    return allowedTransitions[current]?.includes(next) ?? false;
+  }
+
+  private shouldSyncMercadoPagoPaymentId(
+    transaction: PaymentTransaction,
+    nextStatus: TransactionStatus,
+    incomingPaymentId: string,
+  ): boolean {
+    if (!incomingPaymentId) return false;
+    if (transaction.externalPaymentId === incomingPaymentId) return false;
+    if (!transaction.externalPaymentId) return true;
+
+    const knownPaymentId = transaction.metadata?.mercadoPagoPaymentId;
+    if (typeof knownPaymentId === 'string' && knownPaymentId && knownPaymentId !== incomingPaymentId) {
+      return false;
+    }
+
+    return transaction.status !== nextStatus;
+  }
+
+  private isLocalTransactionId(value: string): boolean {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  }
+
+  private async findTransactionForWebhook(
+    gateway: PaymentGateway,
+    webhookData: WebhookData,
+  ): Promise<PaymentTransaction | null> {
+    if (webhookData.externalReference) {
+      if (!this.isLocalTransactionId(webhookData.externalReference)) {
+        this.logger.warn(`Webhook ${gateway} ignorado: externalReference inválido`);
+        return null;
+      }
+
+      const transaction = await this.transactionRepository.findOne({
+        where: { id: webhookData.externalReference },
+      });
+
+      if (!transaction) {
+        this.logger.warn(`Webhook ${gateway} ignorado: transação não encontrada por externalReference`);
+        return null;
+      }
+
+      if (transaction.gateway !== gateway || transaction.type !== TransactionType.UPGRADE || !transaction.tenantId) {
+        this.logger.warn(`Webhook ${gateway} ignorado: transação incompatível`);
+        return null;
+      }
+
+      return transaction;
+    }
+
+    if (!webhookData.paymentId) return null;
+
+    const transaction = await this.transactionRepository.findOne({
+      where: { externalPaymentId: webhookData.paymentId },
+    });
+
+    if (!transaction || transaction.gateway !== gateway || transaction.type !== TransactionType.UPGRADE || !transaction.tenantId) {
+      if (transaction) this.logger.warn(`Webhook ${gateway} ignorado: transação legada incompatível`);
+      return null;
+    }
+
+    return transaction;
+  }
+
   /**
    * Processa webhook de pagamento
    */
@@ -431,30 +549,91 @@ export class PaymentService {
 
     // Atualizar transação se existir
     if (webhookData.paymentId) {
-      const transaction = await this.transactionRepository.findOne({
-        where: { externalPaymentId: webhookData.paymentId },
-      });
+      const transaction = await this.findTransactionForWebhook(gateway, webhookData);
+      const statusResolution = webhookData.statusResolution;
+      const statusMap: Record<string, TransactionStatus> = {
+        approved: TransactionStatus.APPROVED,
+        rejected: TransactionStatus.REJECTED,
+        pending: TransactionStatus.PENDING,
+        in_process: TransactionStatus.IN_PROCESS,
+        refunded: TransactionStatus.REFUNDED,
+        cancelled: TransactionStatus.CANCELLED,
+      };
+      const nextStatus =
+        statusResolution?.kind === 'mapped'
+          ? (statusResolution.status as TransactionStatus)
+          : statusMap[webhookData.status];
 
-      if (transaction) {
-        const statusMap: Record<string, TransactionStatus> = {
-          approved: TransactionStatus.APPROVED,
-          rejected: TransactionStatus.REJECTED,
-          pending: TransactionStatus.PENDING,
-          in_process: TransactionStatus.IN_PROCESS,
-          refunded: TransactionStatus.REFUNDED,
-          cancelled: TransactionStatus.CANCELLED,
-        };
+      if (transaction && statusResolution?.kind && statusResolution.kind !== 'mapped') {
+        const rawStatus = webhookData.rawStatus || webhookData.status;
+        const message =
+          statusResolution.kind === 'unsupported'
+            ? `Webhook ${gateway} recebeu status oficial não suportado localmente: ${rawStatus}`
+            : `Webhook ${gateway} recebeu status não reconhecido: ${rawStatus}`;
 
-        transaction.status = statusMap[webhookData.status] || transaction.status;
-        transaction.gatewayResponse = webhookData.rawData;
-        await this.transactionRepository.save(transaction);
+        this.logger.warn(`${message} | transaction=${transaction.id}`);
+        this.sentryService?.captureMessage(message, 'warning', {
+          gateway: String(gateway),
+          transactionId: transaction.id,
+          status: rawStatus,
+        });
+      }
 
-        // Se aprovado, atualizar plano do tenant
-        if (transaction.status === TransactionStatus.APPROVED && transaction.metadata?.targetPlan) {
-          await this.activatePlan(
-            transaction.tenantId,
-            transaction.metadata.targetPlan as TenantPlano,
+      if (transaction && nextStatus) {
+        const canTransition = this.canTransitionPaymentStatus(transaction.status, nextStatus);
+        const hasPaymentIdConflict =
+          typeof transaction.metadata?.mercadoPagoPaymentId === 'string' &&
+          transaction.metadata.mercadoPagoPaymentId !== webhookData.paymentId;
+        const hasConflictingCurrentPaymentId =
+          transaction.externalPaymentId !== undefined &&
+          transaction.externalPaymentId !== webhookData.paymentId &&
+          transaction.status === nextStatus;
+        const shouldSyncPaymentId = this.shouldSyncMercadoPagoPaymentId(
+          transaction,
+          nextStatus,
+          webhookData.paymentId,
+        );
+
+        if (hasPaymentIdConflict || hasConflictingCurrentPaymentId) {
+          this.logger.warn(
+            `Webhook ${gateway} ignorado: conflito de paymentId para transaction=${transaction.id}`,
           );
+          this.sentryService?.captureMessage('Mercado Pago paymentId conflitante no webhook', 'warning', {
+            gateway: String(gateway),
+            transactionId: transaction.id,
+            status: webhookData.rawStatus || webhookData.status,
+          });
+          return;
+        }
+
+        if (!canTransition && !shouldSyncPaymentId) {
+          this.logger.log(`Webhook ${gateway} ignorado: transição ${transaction.status} -> ${nextStatus}`);
+        } else {
+          const previousExternalPaymentId = transaction.externalPaymentId;
+          transaction.status = nextStatus;
+          transaction.externalPaymentId = webhookData.paymentId;
+          transaction.metadata = {
+            ...(transaction.metadata || {}),
+            ...(previousExternalPaymentId && previousExternalPaymentId !== webhookData.paymentId
+              ? { mercadoPagoPreferenceId: previousExternalPaymentId }
+              : {}),
+            mercadoPagoPaymentId: webhookData.paymentId,
+          };
+          transaction.gatewayResponse = {
+            event: webhookData.event,
+            status: webhookData.status,
+            rawStatus: webhookData.rawStatus,
+            paymentId: webhookData.paymentId,
+          };
+          await this.transactionRepository.save(transaction);
+
+          // Se aprovado, atualizar plano do tenant
+          if (canTransition && nextStatus === TransactionStatus.APPROVED && transaction.metadata?.targetPlan) {
+            await this.activatePlan(
+              transaction.tenantId,
+              transaction.metadata.targetPlan as TenantPlano,
+            );
+          }
         }
       }
     }
@@ -465,7 +644,22 @@ export class PaymentService {
         where: { externalSubscriptionId: webhookData.subscriptionId },
       });
 
-      if (subscription) {
+      if (subscription?.gateway === gateway) {
+        if (webhookData.statusResolution?.kind && webhookData.statusResolution.kind !== 'mapped') {
+          const rawStatus = webhookData.rawStatus || webhookData.status;
+          const message =
+            webhookData.statusResolution.kind === 'unsupported'
+              ? `Webhook ${gateway} recebeu status oficial de assinatura não suportado localmente: ${rawStatus}`
+              : `Webhook ${gateway} recebeu status de assinatura não reconhecido: ${rawStatus}`;
+
+          this.logger.warn(`${message} | subscription=${subscription.id}`);
+          this.sentryService?.captureMessage(message, 'warning', {
+            gateway: String(gateway),
+            transactionId: subscription.id,
+            status: rawStatus,
+          });
+        }
+
         const statusMap: Record<string, SubscriptionStatus> = {
           active: SubscriptionStatus.ACTIVE,
           authorized: SubscriptionStatus.ACTIVE,
@@ -473,17 +667,24 @@ export class PaymentService {
           cancelled: SubscriptionStatus.CANCELLED,
           paused: SubscriptionStatus.CANCELLED,
         };
+        const nextStatus =
+          webhookData.statusResolution?.kind === 'mapped'
+            ? (webhookData.statusResolution.status as unknown as SubscriptionStatus)
+            : statusMap[webhookData.status];
 
-        const newStatus = statusMap[webhookData.status];
-        if (newStatus) {
-          subscription.status = newStatus;
+        if (nextStatus && this.canTransitionSubscriptionStatus(subscription.status, nextStatus)) {
+          subscription.status = nextStatus;
           await this.subscriptionRepository.save(subscription);
 
           // Se ativada, atualizar plano do tenant
-          if (newStatus === SubscriptionStatus.ACTIVE) {
+          if (nextStatus === SubscriptionStatus.ACTIVE) {
             await this.activatePlan(subscription.tenantId, subscription.plano);
           }
+        } else if (nextStatus) {
+          this.logger.log(`Webhook ${gateway} ignorado: transição de assinatura ${subscription.status} -> ${nextStatus}`);
         }
+      } else if (subscription) {
+        this.logger.warn(`Webhook ${gateway} ignorado: assinatura de gateway divergente`);
       }
     }
   }

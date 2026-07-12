@@ -1,4 +1,6 @@
 import { PaymentGateway } from '../entities/payment-config.entity';
+import type { TransactionStatus } from '../entities/payment-transaction.entity';
+import type { SubscriptionStatus } from '../entities/subscription.entity';
 
 /**
  * Dados do cliente para pagamento
@@ -71,6 +73,24 @@ export interface SubscriptionResult {
 }
 
 /**
+ * Classificação do status informado pelo provider.
+ */
+export type ProviderStatusResolution =
+  | {
+      kind: 'mapped';
+      rawStatus: string;
+      status: TransactionStatus | SubscriptionStatus;
+    }
+  | {
+      kind: 'unsupported';
+      rawStatus: string;
+    }
+  | {
+      kind: 'unknown';
+      rawStatus: string;
+    };
+
+/**
  * Dados do webhook
  */
 export interface WebhookData {
@@ -78,9 +98,13 @@ export interface WebhookData {
   event: string;
   paymentId?: string;
   subscriptionId?: string;
+  externalReference?: string;
+  providerEventId?: string;
   status: string;
+  rawStatus?: string;
+  statusResolution?: ProviderStatusResolution;
   amount?: number;
-  rawData: any;
+  rawData?: any;
 }
 
 /**

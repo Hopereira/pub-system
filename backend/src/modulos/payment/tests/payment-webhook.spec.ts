@@ -1,10 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { BadRequestException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { PaymentService } from '../payment.service';
 import { PaymentConfig, PaymentGateway, GatewayHomologationStatus } from '../entities/payment-config.entity';
-import { Subscription } from '../entities/subscription.entity';
-import { PaymentTransaction } from '../entities/payment-transaction.entity';
+import { Subscription, SubscriptionStatus } from '../entities/subscription.entity';
+import { PaymentTransaction, TransactionStatus, TransactionType } from '../entities/payment-transaction.entity';
 import { Tenant } from '../../../common/tenant/entities/tenant.entity';
 import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from '../gateways/pagseguro.gateway';
@@ -218,6 +218,613 @@ describe('PaymentService — processWebhook — validação de assinatura', () =
       expect(msg).not.toContain('SECRET_VALUE');
       expect(msg).not.toContain('sensitiveData');
     }
+  });
+});
+
+describe('PaymentService — processWebhook — correlação Mercado Pago e transições', () => {
+  const originalEnv = process.env;
+  const transactionId = '11111111-1111-4111-8111-111111111111';
+
+  beforeEach(() => {
+    process.env = { ...originalEnv, PAYMENT_WEBHOOK_REQUIRE_SIGNATURE: 'false' };
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+  });
+
+  async function buildCorrelationModule() {
+    const configRepo = makeConfigRepo();
+    const transactionRepo = mockTransactionRepo();
+    const subscriptionRepo = mockSubscriptionRepo();
+    const tenantRepo = mockTenantRepo();
+    const mercadoPagoGateway = makeGatewayMock(true);
+
+    const module = await Test.createTestingModule({
+      providers: [
+        PaymentService,
+        { provide: getRepositoryToken(PaymentConfig), useValue: configRepo },
+        { provide: getRepositoryToken(Subscription), useValue: subscriptionRepo },
+        { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
+        { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: MercadoPagoGateway, useValue: mercadoPagoGateway },
+        { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
+        { provide: PicPayGateway, useValue: makeGatewayMock(true) },
+      ],
+    }).compile();
+
+    return {
+      service: module.get<PaymentService>(PaymentService),
+      transactionRepo,
+      subscriptionRepo,
+      tenantRepo,
+      mercadoPagoGateway,
+    };
+  }
+
+  function makeTransaction(overrides: Partial<PaymentTransaction> = {}) {
+    return {
+      id: transactionId,
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      type: TransactionType.UPGRADE,
+      status: TransactionStatus.PENDING,
+      externalPaymentId: 'pref-123',
+      metadata: { targetPlan: 'PRO' },
+      ...overrides,
+    } as PaymentTransaction;
+  }
+
+  it('correlaciona pelo externalReference, preserva preference ID e salva payment ID real', async () => {
+    const { service, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction();
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    tenantRepo.findOne.mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'approved',
+      rawStatus: 'approved',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transactionRepo.findOne).toHaveBeenCalledWith({ where: { id: transactionId } });
+    expect(transaction.externalPaymentId).toBe('pay-456');
+    expect(transaction.metadata).toEqual(expect.objectContaining({
+      mercadoPagoPreferenceId: 'pref-123',
+      mercadoPagoPaymentId: 'pay-456',
+    }));
+    expect(transaction.status).toBe(TransactionStatus.APPROVED);
+    expect(transaction.gatewayResponse).toEqual({
+      event: 'payment',
+      status: 'approved',
+      rawStatus: 'approved',
+      paymentId: 'pay-456',
+    });
+  });
+
+  it('preserva metadata de preferência criada no checkout', async () => {
+    const transactionRepo = mockTransactionRepo();
+    (transactionRepo.create as jest.Mock).mockImplementation((value) => value);
+    (transactionRepo.save as jest.Mock).mockImplementation(async (value) => value);
+    const tenantRepo = {
+      ...mockTenantRepo(),
+      findOne: jest.fn().mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' }),
+    };
+    const gateway = {
+      ...makeGatewayMock(true),
+      createPayment: jest.fn().mockResolvedValue({
+        success: true,
+        paymentId: 'pref-789',
+        status: 'pending',
+      }),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PaymentService,
+        { provide: getRepositoryToken(PaymentConfig), useValue: makeConfigRepo({}) },
+        { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
+        { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
+        { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: MercadoPagoGateway, useValue: gateway },
+        { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
+        { provide: PicPayGateway, useValue: makeGatewayMock(true) },
+      ],
+    }).compile();
+
+    const checkoutService = module.get<PaymentService>(PaymentService);
+
+    await checkoutService.createPlanCheckout(
+      'tenant-1',
+      'PRO' as any,
+      'monthly' as any,
+      PaymentGateway.MERCADO_PAGO,
+      { email: 'a@b.com', name: 'Test' },
+      { success: '/', failure: '/', webhook: '/webhook' },
+    );
+
+    expect(transactionRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        externalPaymentId: 'pref-789',
+        metadata: expect.objectContaining({
+          mercadoPagoPreferenceId: 'pref-789',
+        }),
+      }),
+    );
+  });
+
+  it('ativa o plano e invalida cache somente na transição real para APPROVED', async () => {
+    const { service, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction();
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    const tenant = { id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' };
+    tenantRepo.findOne.mockResolvedValue(tenant);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'approved',
+    });
+    const invalidateSpy = jest.spyOn(require('../../../common/tenant/guards/feature.guard').FeatureGuard, 'invalidateCache');
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transaction.status).toBe(TransactionStatus.APPROVED);
+    expect(tenant.plano).toBe('PRO');
+    expect(tenantRepo.save).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignora PENDING atrasado após APPROVED', async () => {
+    const { service, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction({ status: TransactionStatus.APPROVED, externalPaymentId: 'pay-456' });
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    tenantRepo.findOne.mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'PRO' });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'pending',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transaction.status).toBe(TransactionStatus.APPROVED);
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(tenantRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('ignora PENDING atrasado após REJECTED', async () => {
+    const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction({ status: TransactionStatus.REJECTED, externalPaymentId: 'pay-456' });
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'pending',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transaction.status).toBe(TransactionStatus.REJECTED);
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('não altera nada sem correlação válida', async () => {
+    const { service, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: '22222222-2222-4222-8222-222222222222',
+      status: 'approved',
+    });
+
+    await expect(service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' })).resolves.toBeUndefined();
+
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(tenantRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('não consulta o banco quando externalReference não é um UUID local válido', async () => {
+    const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: 'not-a-uuid',
+      status: 'approved',
+      rawStatus: 'approved',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transactionRepo.findOne).not.toHaveBeenCalled();
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('mantém fallback legado por payment ID sem externalReference', async () => {
+    const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction({ externalPaymentId: 'pay-456' });
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      status: 'rejected',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transactionRepo.findOne).toHaveBeenCalledWith({ where: { externalPaymentId: 'pay-456' } });
+    expect(transaction.status).toBe(TransactionStatus.REJECTED);
+  });
+
+  it('não sobrescreve paymentId real já confirmado quando o webhook chega com outro id', async () => {
+    const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction({
+      status: TransactionStatus.APPROVED,
+      externalPaymentId: 'pay-known',
+      metadata: {
+        targetPlan: 'PRO',
+        mercadoPagoPreferenceId: 'pref-123',
+        mercadoPagoPaymentId: 'pay-known',
+      },
+    });
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-other',
+      externalReference: transactionId,
+      status: 'approved',
+      rawStatus: 'approved',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transaction.externalPaymentId).toBe('pay-known');
+    expect(transaction.status).toBe(TransactionStatus.APPROVED);
+    expect(transaction.metadata).toEqual(
+      expect.objectContaining({
+        mercadoPagoPreferenceId: 'pref-123',
+        mercadoPagoPaymentId: 'pay-known',
+      }),
+    );
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('não processa transação de gateway divergente', async () => {
+    const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction({ gateway: PaymentGateway.PAGSEGURO });
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'approved',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transaction.status).toBe(TransactionStatus.PENDING);
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('ativa somente o tenant vinculado à transação correlacionada', async () => {
+    const { service, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction({ tenantId: 'tenant-isolado' });
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    tenantRepo.findOne.mockResolvedValue({ id: 'tenant-isolado', nome: 'Pub Isolado', plano: 'BASIC' });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'approved',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(tenantRepo.findOne).toHaveBeenCalledWith({ where: { id: 'tenant-isolado' } });
+  });
+
+  it('ativa assinatura local Mercado Pago ao receber status oficial active', async () => {
+    const { service, subscriptionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription = {
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'sub-456',
+      status: SubscriptionStatus.PENDING,
+      plano: 'PRO',
+    };
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    tenantRepo.findOne.mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'subscription_preapproval',
+      subscriptionId: 'sub-456',
+      status: 'active',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+
+    expect(subscription.status).toBe(SubscriptionStatus.ACTIVE);
+    expect(subscriptionRepo.save).toHaveBeenCalledWith(subscription);
+    expect(tenantRepo.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignora status oficial de pagamento não suportado localmente', async () => {
+    const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction({ status: TransactionStatus.PENDING });
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    const warnSpy = jest.spyOn((service as any).logger, 'warn');
+
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'authorized',
+      rawStatus: 'authorized',
+      statusResolution: {
+        kind: 'unsupported',
+        rawStatus: 'authorized',
+      },
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transaction.status).toBe(TransactionStatus.PENDING);
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it.each(['charged_back', 'partially_refunded', 'expired'])(
+    'ignora status oficial não suportado "%s" sem reclassificar para estado local',
+    async (rawStatus) => {
+      const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+      const transaction = makeTransaction({ status: TransactionStatus.APPROVED, externalPaymentId: 'pay-456' });
+      transactionRepo.findOne.mockResolvedValue(transaction);
+
+      mercadoPagoGateway.processWebhook.mockResolvedValue({
+        gateway: PaymentGateway.MERCADO_PAGO,
+        event: 'payment',
+        paymentId: 'pay-456',
+        externalReference: transactionId,
+        status: rawStatus,
+        rawStatus,
+        statusResolution: {
+          kind: 'unsupported',
+          rawStatus,
+        },
+      });
+
+      await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+      expect(transaction.status).toBe(TransactionStatus.APPROVED);
+      expect(transactionRepo.save).not.toHaveBeenCalled();
+    },
+  );
+
+  it('propaga falha temporária do provider sem alterar estado', async () => {
+    const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction();
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    mercadoPagoGateway.processWebhook.mockRejectedValue(
+      new ServiceUnavailableException('Mercado Pago indisponível ao consultar payment'),
+    );
+
+    await expect(
+      service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia regressão de assinatura ACTIVE para PENDING', async () => {
+    const { service, subscriptionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription = {
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'sub-456',
+      status: SubscriptionStatus.ACTIVE,
+      plano: 'PRO',
+    };
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'subscription_preapproval',
+      subscriptionId: 'sub-456',
+      status: 'pending',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+
+    expect(subscription.status).toBe(SubscriptionStatus.ACTIVE);
+    expect(subscriptionRepo.save).not.toHaveBeenCalled();
+    expect(tenantRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('persiste somente campos seguros do webhook de pagamento', async () => {
+    const { service, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const transaction = makeTransaction();
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'rejected',
+      rawData: { access_token: 'secret', card: { cvv: '123' } },
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(JSON.stringify(transaction.gatewayResponse)).not.toContain('secret');
+    expect(JSON.stringify(transaction.gatewayResponse)).not.toContain('cvv');
+  });
+});
+
+describe('MercadoPagoGateway — processWebhook', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('consulta o pagamento oficial e retorna IDs e status mínimos para correlação', async () => {
+    const gateway = new MercadoPagoGateway();
+    gateway.initialize({ accessToken: 'test-token' });
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({
+        id: 'pay-456',
+        status: 'approved',
+        external_reference: '11111111-1111-4111-8111-111111111111',
+      }),
+    } as unknown as Response);
+
+    const result = await gateway.processWebhook({ type: 'payment', data: { id: 'pay-456' } });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://api.mercadopago.com/v1/payments/pay-456',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-token' }) }),
+    );
+    expect(result).toEqual({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: '11111111-1111-4111-8111-111111111111',
+      status: 'approved',
+      rawStatus: 'approved',
+      statusResolution: {
+        kind: 'mapped',
+        rawStatus: 'approved',
+        status: TransactionStatus.APPROVED,
+      },
+    });
+  });
+
+  it('consulta o preapproval oficial e retorna o status de assinatura', async () => {
+    const gateway = new MercadoPagoGateway();
+    gateway.initialize({ accessToken: 'test-token' });
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({
+        id: 'sub-456',
+        status: 'authorized',
+        external_reference: '11111111-1111-4111-8111-111111111111',
+      }),
+    } as unknown as Response);
+
+    const result = await gateway.processWebhook({ type: 'subscription_preapproval', data: { id: 'sub-456' } });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://api.mercadopago.com/preapproval/sub-456',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-token' }) }),
+    );
+    expect(result).toEqual({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'subscription_preapproval',
+      subscriptionId: 'sub-456',
+      externalReference: '11111111-1111-4111-8111-111111111111',
+      status: 'authorized',
+      rawStatus: 'authorized',
+      statusResolution: {
+        kind: 'mapped',
+        rawStatus: 'authorized',
+        status: SubscriptionStatus.ACTIVE,
+      },
+    });
+  });
+
+  it.each(['authorized', 'charged_back', 'partially_refunded', 'expired'])(
+    'classifica status oficial não suportado "%s" para pagamento',
+    async (rawStatus) => {
+      const gateway = new MercadoPagoGateway();
+      gateway.initialize({ accessToken: 'test-token' });
+      jest.spyOn(global, 'fetch').mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          id: 'pay-456',
+          status: rawStatus,
+          external_reference: '11111111-1111-4111-8111-111111111111',
+        }),
+      } as unknown as Response);
+
+      const result = await gateway.processWebhook({ type: 'payment', data: { id: 'pay-456' } });
+
+      expect(result.status).toBe(rawStatus);
+      expect(result.statusResolution).toEqual({
+        kind: 'unsupported',
+        rawStatus,
+      });
+    },
+  );
+
+  it('lança ServiceUnavailableException quando o provider de pagamento fica indisponível', async () => {
+    const gateway = new MercadoPagoGateway();
+    gateway.initialize({ accessToken: 'test-token' });
+    jest.spyOn(global, 'fetch').mockRejectedValue(new Error('timeout'));
+
+    await expect(
+      gateway.processWebhook({ type: 'payment', data: { id: 'pay-456' } }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('lança BadGatewayException quando o provider responde 5xx', async () => {
+    const gateway = new MercadoPagoGateway();
+    gateway.initialize({ accessToken: 'test-token' });
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: jest.fn().mockResolvedValue({
+        message: 'temporarily unavailable',
+      }),
+    } as unknown as Response);
+
+    await expect(
+      gateway.processWebhook({ type: 'payment', data: { id: 'pay-456' } }),
+    ).rejects.toBeInstanceOf(BadGatewayException);
+  });
+
+  it('lança ServiceUnavailableException ao consultar preapproval quando o provider cai', async () => {
+    const gateway = new MercadoPagoGateway();
+    gateway.initialize({ accessToken: 'test-token' });
+    jest.spyOn(global, 'fetch').mockRejectedValue(new Error('timeout'));
+
+    await expect(
+      gateway.processWebhook({ type: 'subscription_preapproval', data: { id: 'sub-456' } }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('trata 404 do provider como resposta permanente sem erro recuperável', async () => {
+    const gateway = new MercadoPagoGateway();
+    gateway.initialize({ accessToken: 'test-token' });
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 404,
+      json: jest.fn().mockResolvedValue({
+        message: 'payment not found',
+      }),
+    } as unknown as Response);
+
+    const result = await gateway.processWebhook({ type: 'payment', data: { id: 'pay-456' } });
+
+    expect(result.status).toBe('unknown');
+    expect(result.statusResolution).toEqual({
+      kind: 'unknown',
+      rawStatus: 'unknown',
+    });
   });
 });
 
