@@ -88,6 +88,27 @@ export class PaymentTransaction {
   @Column({ default: 'BRL' })
   currency: string;
 
+  @Column({ type: 'uuid', nullable: true })
+  planIdSnapshot: string;
+
+  @Column({ length: 50, nullable: true })
+  planCodeSnapshot: string;
+
+  @Column({ length: 100, nullable: true })
+  planNameSnapshot: string;
+
+  @Column({ length: 16, nullable: true })
+  billingCycleSnapshot: string;
+
+  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+  unitAmountSnapshot: number;
+
+  @Column({ nullable: true })
+  currencySnapshot: string;
+
+  @Column({ type: 'timestamp', nullable: true })
+  catalogUpdatedAtSnapshot: Date;
+
   @Column({ nullable: true })
   externalPaymentId: string;
 

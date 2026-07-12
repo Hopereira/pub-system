@@ -326,6 +326,42 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
     });
   });
 
+  it('webhook aprovado não altera snapshot financeiro da transação', async () => {
+    const { service, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const catalogUpdatedAt = new Date('2026-04-01T10:00:00.000Z');
+    const transaction = makeTransaction({
+      planIdSnapshot: '55555555-5555-4555-8555-555555555555',
+      planCodeSnapshot: 'BASIC',
+      planNameSnapshot: 'Básico',
+      billingCycleSnapshot: 'monthly',
+      unitAmountSnapshot: 49,
+      currencySnapshot: 'BRL',
+      catalogUpdatedAtSnapshot: catalogUpdatedAt,
+    });
+    transactionRepo.findOne.mockResolvedValue(transaction);
+    tenantRepo.findOne.mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'FREE' });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'payment',
+      paymentId: 'pay-456',
+      externalReference: transactionId,
+      status: 'approved',
+      rawStatus: 'approved',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
+
+    expect(transaction).toEqual(expect.objectContaining({
+      planIdSnapshot: '55555555-5555-4555-8555-555555555555',
+      planCodeSnapshot: 'BASIC',
+      planNameSnapshot: 'Básico',
+      billingCycleSnapshot: 'monthly',
+      unitAmountSnapshot: 49,
+      currencySnapshot: 'BRL',
+      catalogUpdatedAtSnapshot: catalogUpdatedAt,
+    }));
+  });
+
   it('preserva metadata de preferência criada no checkout', async () => {
     const transactionRepo = mockTransactionRepo();
     (transactionRepo.create as jest.Mock).mockImplementation((value) => value);
@@ -714,6 +750,47 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
     expect(subscription.status).toBe(SubscriptionStatus.ACTIVE);
     expect(subscriptionRepo.save).toHaveBeenCalledWith(subscription);
     expect(tenantRepo.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('webhook de assinatura não altera snapshot financeiro da assinatura', async () => {
+    const { service, subscriptionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const catalogUpdatedAt = new Date('2026-04-01T10:00:00.000Z');
+    const subscription = {
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'sub-456',
+      status: SubscriptionStatus.PENDING,
+      plano: 'BASIC',
+      price: 49,
+      planIdSnapshot: '55555555-5555-4555-8555-555555555555',
+      planCodeSnapshot: 'BASIC',
+      planNameSnapshot: 'Básico',
+      billingCycleSnapshot: 'monthly',
+      unitAmountSnapshot: 49,
+      currencySnapshot: 'BRL',
+      catalogUpdatedAtSnapshot: catalogUpdatedAt,
+    };
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    tenantRepo.findOne.mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'FREE' });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'subscription_preapproval',
+      subscriptionId: 'sub-456',
+      status: 'active',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+
+    expect(subscription).toEqual(expect.objectContaining({
+      price: 49,
+      planIdSnapshot: '55555555-5555-4555-8555-555555555555',
+      planCodeSnapshot: 'BASIC',
+      planNameSnapshot: 'Básico',
+      billingCycleSnapshot: 'monthly',
+      unitAmountSnapshot: 49,
+      currencySnapshot: 'BRL',
+      catalogUpdatedAtSnapshot: catalogUpdatedAt,
+    }));
   });
 
   it('ignora status oficial de pagamento não suportado localmente', async () => {

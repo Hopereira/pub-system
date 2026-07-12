@@ -34,12 +34,15 @@ const makeTenantRepo = () => ({
 const makePlanRepo = (overrides: Record<string, Partial<Plan> | null> = {}) => ({
   findOne: jest.fn(async ({ where }: any) => {
     const code = where.code as string;
+    const catalogUpdatedAt = new Date('2026-01-01T00:00:00.000Z');
     const plan = Object.prototype.hasOwnProperty.call(overrides, code) ? overrides[code] : {
+      id: `00000000-0000-4000-8000-${code === TenantPlano.BASIC ? '000000000001' : '000000000002'}`,
       code,
       name: code,
       priceMonthly: code === TenantPlano.BASIC ? 49 : 199,
       priceYearly: code === TenantPlano.BASIC ? 499 : 1990,
       isActive: true,
+      updatedAt: catalogUpdatedAt,
     };
     return plan === null ? null : plan;
   }),
@@ -263,6 +266,83 @@ describe('Payment checkout idempotency', () => {
     );
   });
 
+  it('checkout mensal persiste snapshot financeiro completo do plano resolvido', async () => {
+    const catalogUpdatedAt = new Date('2026-02-01T10:00:00.000Z');
+    const { service, transactionRepo } = await buildService({
+      planRepo: makePlanRepo({
+        [TenantPlano.BASIC]: {
+          id: '11111111-1111-4111-8111-111111111111',
+          code: TenantPlano.BASIC,
+          name: 'Básico',
+          priceMonthly: 49,
+          priceYearly: 499,
+          isActive: true,
+          updatedAt: catalogUpdatedAt,
+        },
+      }),
+    });
+
+    await service.createPlanCheckout(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.MONTHLY,
+      request.gateway,
+      request.customer,
+      request.urls,
+      'snapshot-monthly',
+    );
+
+    expect(transactionRepo.rows[0]).toEqual(expect.objectContaining({
+      planIdSnapshot: '11111111-1111-4111-8111-111111111111',
+      planCodeSnapshot: TenantPlano.BASIC,
+      planNameSnapshot: 'Básico',
+      billingCycleSnapshot: BillingCycle.MONTHLY,
+      unitAmountSnapshot: 49,
+      currencySnapshot: 'BRL',
+      catalogUpdatedAtSnapshot: catalogUpdatedAt,
+      amount: 49,
+      currency: 'BRL',
+    }));
+  });
+
+  it('checkout anual persiste snapshot financeiro completo do plano resolvido', async () => {
+    const catalogUpdatedAt = new Date('2026-02-02T10:00:00.000Z');
+    const { service, transactionRepo } = await buildService({
+      planRepo: makePlanRepo({
+        [TenantPlano.BASIC]: {
+          id: '22222222-2222-4222-8222-222222222222',
+          code: TenantPlano.BASIC,
+          name: 'Básico Anual',
+          priceMonthly: 49,
+          priceYearly: 499,
+          isActive: true,
+          updatedAt: catalogUpdatedAt,
+        },
+      }),
+    });
+
+    await service.createPlanCheckout(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.YEARLY,
+      request.gateway,
+      request.customer,
+      request.urls,
+      'snapshot-yearly',
+    );
+
+    expect(transactionRepo.rows[0]).toEqual(expect.objectContaining({
+      planIdSnapshot: '22222222-2222-4222-8222-222222222222',
+      planCodeSnapshot: TenantPlano.BASIC,
+      planNameSnapshot: 'Básico Anual',
+      billingCycleSnapshot: BillingCycle.YEARLY,
+      unitAmountSnapshot: 499,
+      currencySnapshot: 'BRL',
+      catalogUpdatedAtSnapshot: catalogUpdatedAt,
+      amount: 499,
+    }));
+  });
+
   it('usa Plan.priceMonthly e Plan.priceYearly na assinatura BASIC', async () => {
     const monthlyGateway = makeGateway();
     monthlyGateway.createSubscription.mockResolvedValue({
@@ -311,6 +391,94 @@ describe('Payment checkout idempotency', () => {
     expect(yearly.subscriptionRepo.rows[0]).toEqual(
       expect.objectContaining({ price: 499 }),
     );
+  });
+
+  it('assinatura mensal persiste snapshot e mantém price igual ao valor contratado', async () => {
+    const catalogUpdatedAt = new Date('2026-03-01T10:00:00.000Z');
+    const gateway = makeGateway();
+    gateway.createSubscription.mockResolvedValue({
+      success: true,
+      subscriptionId: 'sub-gateway-monthly',
+      status: 'pending',
+    });
+    const { service, subscriptionRepo } = await buildService({
+      gateway,
+      planRepo: makePlanRepo({
+        [TenantPlano.BASIC]: {
+          id: '33333333-3333-4333-8333-333333333333',
+          code: TenantPlano.BASIC,
+          name: 'Básico',
+          priceMonthly: 49,
+          priceYearly: 499,
+          isActive: true,
+          updatedAt: catalogUpdatedAt,
+        },
+      }),
+    });
+
+    await service.createSubscription(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.MONTHLY,
+      request.gateway,
+      request.customer,
+      { back: '/', webhook: '/webhook' },
+    );
+
+    expect(subscriptionRepo.rows[0]).toEqual(expect.objectContaining({
+      price: 49,
+      planIdSnapshot: '33333333-3333-4333-8333-333333333333',
+      planCodeSnapshot: TenantPlano.BASIC,
+      planNameSnapshot: 'Básico',
+      billingCycleSnapshot: BillingCycle.MONTHLY,
+      unitAmountSnapshot: 49,
+      currencySnapshot: 'BRL',
+      catalogUpdatedAtSnapshot: catalogUpdatedAt,
+    }));
+  });
+
+  it('assinatura anual persiste snapshot e mantém price igual ao valor contratado', async () => {
+    const catalogUpdatedAt = new Date('2026-03-02T10:00:00.000Z');
+    const gateway = makeGateway();
+    gateway.createSubscription.mockResolvedValue({
+      success: true,
+      subscriptionId: 'sub-gateway-yearly',
+      status: 'pending',
+    });
+    const { service, subscriptionRepo } = await buildService({
+      gateway,
+      planRepo: makePlanRepo({
+        [TenantPlano.BASIC]: {
+          id: '44444444-4444-4444-8444-444444444444',
+          code: TenantPlano.BASIC,
+          name: 'Básico Anual',
+          priceMonthly: 49,
+          priceYearly: 499,
+          isActive: true,
+          updatedAt: catalogUpdatedAt,
+        },
+      }),
+    });
+
+    await service.createSubscription(
+      request.tenantId,
+      TenantPlano.BASIC,
+      BillingCycle.YEARLY,
+      request.gateway,
+      request.customer,
+      { back: '/', webhook: '/webhook' },
+    );
+
+    expect(subscriptionRepo.rows[0]).toEqual(expect.objectContaining({
+      price: 499,
+      planIdSnapshot: '44444444-4444-4444-8444-444444444444',
+      planCodeSnapshot: TenantPlano.BASIC,
+      planNameSnapshot: 'Básico Anual',
+      billingCycleSnapshot: BillingCycle.YEARLY,
+      unitAmountSnapshot: 499,
+      currencySnapshot: 'BRL',
+      catalogUpdatedAtSnapshot: catalogUpdatedAt,
+    }));
   });
 
   it('rejeita assinatura para plano inexistente ou inativo', async () => {
@@ -399,22 +567,29 @@ describe('Payment checkout idempotency', () => {
 
   it('mesma chave com preço oficial alterado gera conflito de fingerprint', async () => {
     let monthlyPrice = 49;
+    let planName = 'Básico';
+    let updatedAt = new Date('2026-04-01T10:00:00.000Z');
     const planRepo = makePlanRepo({
       [TenantPlano.BASIC]: {
+        id: '55555555-5555-4555-8555-555555555555',
         code: TenantPlano.BASIC,
+        name: 'Básico',
         priceMonthly: 49,
         priceYearly: 499,
         isActive: true,
+        updatedAt,
       },
     });
     planRepo.findOne.mockImplementation(async ({ where }: any) => ({
+      id: '55555555-5555-4555-8555-555555555555',
       code: where.code,
-      name: where.code,
+      name: planName,
       priceMonthly: monthlyPrice,
       priceYearly: 499,
       isActive: true,
+      updatedAt,
     }));
-    const { service } = await buildService({ planRepo });
+    const { service, transactionRepo } = await buildService({ planRepo });
 
     await service.createPlanCheckout(
       request.tenantId,
@@ -426,7 +601,10 @@ describe('Payment checkout idempotency', () => {
       'same-key-price-change',
     );
 
+    const originalTransaction = transactionRepo.rows[0];
     monthlyPrice = 59;
+    planName = 'Básico Novo';
+    updatedAt = new Date('2026-04-02T10:00:00.000Z');
 
     await expect(
       service.createPlanCheckout(
@@ -441,6 +619,12 @@ describe('Payment checkout idempotency', () => {
     ).rejects.toMatchObject({
       response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }),
     });
+
+    expect(originalTransaction).toEqual(expect.objectContaining({
+      planNameSnapshot: 'Básico',
+      unitAmountSnapshot: 49,
+      catalogUpdatedAtSnapshot: new Date('2026-04-01T10:00:00.000Z'),
+    }));
   });
 
   it('somente uma instância adquire token e chama provider', async () => {
