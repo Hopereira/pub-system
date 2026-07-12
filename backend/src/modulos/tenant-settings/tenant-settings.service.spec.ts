@@ -28,6 +28,36 @@ describe('TenantSettingsService', () => {
       { find: overrides.empresaFind ?? jest.fn() } as any,
     );
 
+  const expectedOrders = {
+    empresa: {
+      nomeFantasia: 'ASC',
+      id: 'ASC',
+    },
+    cardapio: {
+      nome: 'ASC',
+      id: 'ASC',
+    },
+    operacional: {
+      funcionarios: {
+        nome: 'ASC',
+        id: 'ASC',
+      },
+      mesas: {
+        ambienteId: 'ASC',
+        numero: 'ASC',
+        id: 'ASC',
+      },
+      eventos: {
+        dataEvento: 'ASC',
+        id: 'ASC',
+      },
+      paginasEvento: {
+        titulo: 'ASC',
+        id: 'ASC',
+      },
+    },
+  } as const;
+
   it('rejeita type invalido em chamadas internas ao service', async () => {
     const service = createService();
 
@@ -84,7 +114,10 @@ describe('TenantSettingsService', () => {
 
     if (type === TenantExportType.EMPRESA || type === TenantExportType.ALL) {
       expect(result.manifest.recordCounts.empresa).toBe(1);
-      expect(empresaFind).toHaveBeenCalledWith({ where: { tenantId: 'tenant-1' } });
+      expect(empresaFind).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        order: expectedOrders.empresa,
+      });
     } else {
       expect(result.manifest.recordCounts.empresa).toBeUndefined();
     }
@@ -92,8 +125,14 @@ describe('TenantSettingsService', () => {
     if (type === TenantExportType.CARDAPIO || type === TenantExportType.ALL) {
       expect(result.manifest.recordCounts['cardapio.ambientes']).toBe(2);
       expect(result.manifest.recordCounts['cardapio.produtos']).toBe(2);
-      expect(ambienteFind).toHaveBeenCalledWith({ where: { tenantId: 'tenant-1' } });
-      expect(produtoFind).toHaveBeenCalledWith({ where: { tenantId: 'tenant-1' } });
+      expect(ambienteFind).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        order: expectedOrders.cardapio,
+      });
+      expect(produtoFind).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        order: expectedOrders.cardapio,
+      });
     } else {
       expect(result.manifest.recordCounts['cardapio.ambientes']).toBeUndefined();
       expect(result.manifest.recordCounts['cardapio.produtos']).toBeUndefined();
@@ -104,10 +143,22 @@ describe('TenantSettingsService', () => {
       expect(result.manifest.recordCounts['operacional.mesas']).toBe(1);
       expect(result.manifest.recordCounts['operacional.eventos']).toBe(1);
       expect(result.manifest.recordCounts['operacional.paginasEvento']).toBe(1);
-      expect(funcionarioFind).toHaveBeenCalledWith({ where: { tenantId: 'tenant-1' } });
-      expect(mesaFind).toHaveBeenCalledWith({ where: { tenantId: 'tenant-1' } });
-      expect(eventoFind).toHaveBeenCalledWith({ where: { tenantId: 'tenant-1' } });
-      expect(paginaEventoFind).toHaveBeenCalledWith({ where: { tenantId: 'tenant-1' } });
+      expect(funcionarioFind).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        order: expectedOrders.operacional.funcionarios,
+      });
+      expect(mesaFind).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        order: expectedOrders.operacional.mesas,
+      });
+      expect(eventoFind).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        order: expectedOrders.operacional.eventos,
+      });
+      expect(paginaEventoFind).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        order: expectedOrders.operacional.paginasEvento,
+      });
     } else {
       expect(result.manifest.recordCounts['operacional.funcionarios']).toBeUndefined();
       expect(result.manifest.recordCounts['operacional.mesas']).toBeUndefined();
