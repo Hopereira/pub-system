@@ -73,4 +73,41 @@ describe('/api/proxy/plans/public', () => {
     expect(JSON.stringify(body)).not.toContain('backend.test');
     expect(JSON.stringify(body)).not.toContain('ECONNREFUSED');
   });
+
+  it('preserva credenciais e contrato das demais rotas do proxy', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const request = new NextRequest('http://localhost/api/proxy/payments/transactions', {
+      headers: {
+        cookie: 'access_token=secret',
+        authorization: 'Bearer session-token',
+        accept: 'application/json',
+      },
+    });
+
+    const response = await GET(request, {
+      params: Promise.resolve({ path: ['payments', 'transactions'] }),
+    });
+    const fetchOptions = (global.fetch as jest.Mock).mock.calls[0][1];
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'http://backend.test/payments/transactions',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          cookie: 'access_token=secret',
+          authorization: 'Bearer session-token',
+        }),
+      }),
+    );
+    expect(fetchOptions).not.toHaveProperty('cache');
+    expect(response.status).toBe(202);
+    expect(response.headers.get('cache-control')).toBeNull();
+    await expect(response.json()).resolves.toEqual({ ok: true });
+  });
 });

@@ -121,13 +121,17 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
 
     let response: Response;
     try {
-      response = await fetch(targetUrl, {
+      const fetchOptions: RequestInit = {
         method,
         headers,
         body,
-        cache: 'no-store',
         signal: controller.signal,
-      });
+      };
+      if (isPublicPlansRoute) {
+        fetchOptions.cache = 'no-store';
+      }
+
+      response = await fetch(targetUrl, fetchOptions);
     } finally {
       clearTimeout(timeoutId);
     }
