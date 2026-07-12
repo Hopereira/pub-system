@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-05-24",
+  "updatedAt": "2026-07-12",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -466,6 +466,14 @@
       "justification": "Reconciliação de pagamentos: queries sobre tabela de tenants para verificar status de planos e pagamentos. Operação de plataforma global gerenciada pelo Super Admin.",
       "owner": "backend",
       "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/payment/payment.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Checkout SaaS: usa TypeORM QueryBuilder para UPDATE ... RETURNING em aquisição/finalização de posse da criação externa. Ambas as atualizações filtram por id e tenantId, usam parâmetros bind, não interpolam SQL e preservam atomicidade entre múltiplas instâncias.",
+      "owner": "backend",
+      "reviewedAt": "2026-07-12"
     },
     {
       "file": "src/modulos/audit/audit.service.ts",

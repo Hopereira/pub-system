@@ -481,29 +481,25 @@ export class PaymentService {
     checkoutCreationToken: string,
   ): Promise<boolean> {
     const manager = (this.transactionRepository as any).manager;
-    if (manager?.query) {
-      const result = await manager.query(
-        `
-          UPDATE "payment_transactions"
-          SET
-            "checkoutCreationToken" = $1,
-            "checkoutCreationStartedAt" = NOW(),
-            "checkoutCreationState" = $2
-          WHERE "id" = $3
-            AND "tenantId" = $4
-            AND "checkoutCreationToken" IS NULL
-            AND "checkoutCreationState" = $5
-          RETURNING "id"
-        `,
-        [
+    if (manager?.createQueryBuilder) {
+      const result = await manager
+        .createQueryBuilder()
+        .update(PaymentTransaction)
+        .set({
           checkoutCreationToken,
-          CheckoutCreationState.CREATING,
-          transaction.id,
-          transaction.tenantId,
-          CheckoutCreationState.RESERVED,
-        ],
-      );
-      return result.length === 1;
+          checkoutCreationStartedAt: new Date(),
+          checkoutCreationState: CheckoutCreationState.CREATING,
+        })
+        .where('id = :id', { id: transaction.id })
+        .andWhere('tenantId = :tenantId', { tenantId: transaction.tenantId })
+        .andWhere('checkoutCreationToken IS NULL')
+        .andWhere('checkoutCreationState = :checkoutCreationState', {
+          checkoutCreationState: CheckoutCreationState.RESERVED,
+        })
+        .returning(['id'])
+        .execute();
+
+      return Array.isArray(result.raw) && result.raw.length === 1;
     }
 
     if (transaction.checkoutCreationToken || transaction.checkoutCreationState !== CheckoutCreationState.RESERVED) {
@@ -573,26 +569,18 @@ export class PaymentService {
     patch: Partial<PaymentTransaction>,
   ): Promise<void> {
     const manager = (this.transactionRepository as any).manager;
-    if (manager?.query) {
-      const sets: string[] = [];
-      const values: unknown[] = [];
-      for (const [key, value] of Object.entries(patch)) {
-        values.push(value);
-        sets.push(`"${key}" = $${values.length}`);
-      }
-      values.push(transaction.id, transaction.tenantId, checkoutCreationToken);
-      const result = await manager.query(
-        `
-          UPDATE "payment_transactions"
-          SET ${sets.join(', ')}
-          WHERE "id" = $${values.length - 2}
-            AND "tenantId" = $${values.length - 1}
-            AND "checkoutCreationToken" = $${values.length}
-          RETURNING "id"
-        `,
-        values,
-      );
-      if (result.length !== 1) {
+    if (manager?.createQueryBuilder) {
+      const result = await manager
+        .createQueryBuilder()
+        .update(PaymentTransaction)
+        .set(patch)
+        .where('id = :id', { id: transaction.id })
+        .andWhere('tenantId = :tenantId', { tenantId: transaction.tenantId })
+        .andWhere('checkoutCreationToken = :checkoutCreationToken', { checkoutCreationToken })
+        .returning(['id'])
+        .execute();
+
+      if (!Array.isArray(result.raw) || result.raw.length !== 1) {
         throw new ConflictException({
           code: CHECKOUT_ALREADY_IN_PROGRESS,
           message: 'Checkout foi atualizado por outra requisição.',
