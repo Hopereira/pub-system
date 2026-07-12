@@ -1,9 +1,23 @@
-import { Injectable, Logger, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
+import { createHash, randomUUID } from 'crypto';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+  Optional,
+  ConflictException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { PaymentConfig, PaymentGateway, GatewayHomologationStatus } from './entities/payment-config.entity';
 import { Subscription, SubscriptionStatus, BillingCycle } from './entities/subscription.entity';
-import { PaymentTransaction, TransactionStatus, TransactionType } from './entities/payment-transaction.entity';
+import {
+  CheckoutCreationState,
+  PaymentTransaction,
+  TransactionStatus,
+  TransactionType,
+} from './entities/payment-transaction.entity';
 import { Tenant, TenantPlano } from '../../common/tenant/entities/tenant.entity';
 import { MercadoPagoGateway } from './gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from './gateways/pagseguro.gateway';
@@ -28,6 +42,11 @@ export const PLAN_PRICES: Record<TenantPlano, { monthly: number; yearly: number 
   [TenantPlano.PRO]: { monthly: 199, yearly: 1990 },
   [TenantPlano.ENTERPRISE]: { monthly: 499, yearly: 4990 },
 };
+
+const ACTIVE_CHECKOUT_STATUSES = [TransactionStatus.PENDING, TransactionStatus.IN_PROCESS];
+const IDEMPOTENCY_KEY_REUSED = 'IDEMPOTENCY_KEY_REUSED';
+const CHECKOUT_ALREADY_IN_PROGRESS = 'CHECKOUT_ALREADY_IN_PROGRESS';
+const CHECKOUT_CREATION_UNCERTAIN = 'CHECKOUT_CREATION_UNCERTAIN';
 
 @Injectable()
 export class PaymentService {
@@ -175,6 +194,7 @@ export class PaymentService {
     gateway: PaymentGateway,
     customerData: { email: string; name: string; document?: string },
     urls: { success: string; failure: string; webhook: string },
+    clientIdempotencyKey?: string | null,
   ): Promise<PaymentResult> {
     // Validar tenant
     const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
@@ -210,19 +230,6 @@ export class PaymentService {
       throw new BadRequestException('Plano FREE não requer pagamento');
     }
 
-    // Criar transação pendente
-    const transaction = this.transactionRepository.create({
-      tenantId,
-      gateway,
-      type: TransactionType.UPGRADE,
-      status: TransactionStatus.PENDING,
-      amount: price,
-      description: `Upgrade para plano ${targetPlan} (${billingCycle})`,
-      metadata: { targetPlan, billingCycle },
-    });
-    await this.transactionRepository.save(transaction);
-
-    // Criar pagamento no gateway
     const gatewayInstance = this.gateways.get(gateway);
     if (!gatewayInstance) {
       throw new BadRequestException('Gateway não configurado');
@@ -236,12 +243,82 @@ export class PaymentService {
       sandbox: config.sandbox,
     });
 
+    const currency = 'BRL';
+    const idempotencyRequestHash = this.buildCheckoutRequestHash(
+      tenantId,
+      targetPlan,
+      billingCycle,
+      gateway,
+      price,
+      currency,
+    );
+    const checkoutIntentHash = this.buildCheckoutIntentHash(tenantId);
+
+    if (clientIdempotencyKey) {
+      const transactionByClientKey = await this.findCheckoutByClientKey(tenantId, clientIdempotencyKey);
+      if (transactionByClientKey) {
+        this.assertSameIdempotencyRequest(transactionByClientKey, idempotencyRequestHash);
+        return this.responseForExistingCheckout(transactionByClientKey, true);
+      }
+    }
+
+    let transaction = await this.findActiveTenantCheckout(tenantId);
+    if (transaction) {
+      return this.responseForExistingCheckout(transaction, false);
+    }
+
+    try {
+      transaction = this.transactionRepository.create({
+        tenantId,
+        gateway,
+        type: TransactionType.UPGRADE,
+        status: TransactionStatus.PENDING,
+        amount: price,
+        currency,
+        description: `Upgrade para plano ${targetPlan} (${billingCycle})`,
+        clientIdempotencyKey: clientIdempotencyKey || null,
+        idempotencyRequestHash,
+        checkoutIntentHash,
+        checkoutCreationState: CheckoutCreationState.RESERVED,
+        metadata: { targetPlan, billingCycle, idempotencyRequestHash, checkoutIntentHash },
+      });
+      await this.transactionRepository.save(transaction);
+    } catch (error) {
+      if (!this.isExpectedCheckoutUniqueViolation(error)) {
+        throw error;
+      }
+
+      transaction = clientIdempotencyKey
+        ? await this.findCheckoutByClientKey(tenantId, clientIdempotencyKey)
+        : await this.findActiveTenantCheckout(tenantId);
+      if (!transaction) {
+        throw new ConflictException({
+          code: CHECKOUT_ALREADY_IN_PROGRESS,
+          message: 'Checkout já está em criação. Tente novamente em instantes.',
+        });
+      }
+      if (clientIdempotencyKey) {
+        this.assertSameIdempotencyRequest(transaction, idempotencyRequestHash);
+      }
+      return this.responseForExistingCheckout(transaction, false);
+    }
+
+    const checkoutCreationToken = randomUUID();
+    const ownsCreation = await this.acquireCheckoutCreationOwnership(transaction, checkoutCreationToken);
+    if (!ownsCreation) {
+      const current = await this.findTransactionByIdForTenant(tenantId, transaction.id);
+      return this.responseForExistingCheckout(current || transaction, false);
+    }
+
     const paymentData: CreatePaymentData = {
       customer: customerData,
       amount: price,
       description: `PubSystem - Plano ${targetPlan} (${billingCycle === 'monthly' ? 'Mensal' : 'Anual'})`,
       metadata: {
         externalReference: transaction.id,
+        clientIdempotencyKey: this.maskIdempotencyKey(clientIdempotencyKey),
+        idempotencyRequestHash,
+        checkoutIntentHash,
         tenantId,
         targetPlan,
         billingCycle,
@@ -251,21 +328,290 @@ export class PaymentService {
       failureUrl: urls.failure,
     };
 
-    const result = await gatewayInstance.createPayment(paymentData);
-
-    // Atualizar transação com ID externo
-    if (result.success && result.paymentId) {
-      transaction.externalPaymentId = result.paymentId;
-      transaction.metadata = {
-        ...(transaction.metadata || {}),
-        ...(gateway === PaymentGateway.MERCADO_PAGO
-          ? { mercadoPagoPreferenceId: result.paymentId }
-          : {}),
-      };
-      await this.transactionRepository.save(transaction);
+    let result: PaymentResult;
+    try {
+      result = await gatewayInstance.createPayment(paymentData);
+    } catch (error) {
+      await this.markCheckoutCreationUncertain(transaction, checkoutCreationToken, error);
+      throw new ServiceUnavailableException({
+        code: CHECKOUT_CREATION_UNCERTAIN,
+        message: 'Criação do checkout ficou incerta. Aguarde reconciliação antes de tentar novamente.',
+      });
     }
 
-    return result;
+    if (!result.success) {
+      await this.markCheckoutCreationFailed(transaction, checkoutCreationToken, result.error || 'Gateway não criou checkout');
+      return {
+        ...result,
+        transactionId: transaction.id,
+        status: TransactionStatus.REJECTED,
+        error: result.error || 'Gateway não criou checkout',
+      };
+    }
+
+    await this.markCheckoutCreationCreated(transaction, checkoutCreationToken, result, gateway);
+    return { ...result, transactionId: transaction.id };
+  }
+
+  private buildCheckoutRequestHash(
+    tenantId: string,
+    targetPlan: TenantPlano,
+    billingCycle: BillingCycle,
+    gateway: PaymentGateway,
+    amount: number,
+    currency: string,
+  ): string {
+    return this.sha256({
+      amount,
+      billingCycle,
+      currency,
+      gateway,
+      operation: 'UPGRADE_CHECKOUT',
+      targetPlan,
+      tenantId,
+    });
+  }
+
+  private buildCheckoutIntentHash(tenantId: string): string {
+    return this.sha256({
+      operation: 'UPGRADE_CHECKOUT',
+      tenantId,
+    });
+  }
+
+  private sha256(value: Record<string, unknown>): string {
+    return createHash('sha256').update(JSON.stringify(value, Object.keys(value).sort())).digest('hex');
+  }
+
+  private async findCheckoutByClientKey(
+    tenantId: string,
+    clientIdempotencyKey: string,
+  ): Promise<PaymentTransaction | null> {
+    return this.transactionRepository.findOne({
+      where: {
+        tenantId,
+        clientIdempotencyKey,
+        type: TransactionType.UPGRADE,
+      },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  private async findActiveTenantCheckout(tenantId: string): Promise<PaymentTransaction | null> {
+    return this.transactionRepository.findOne({
+      where: {
+        tenantId,
+        type: TransactionType.UPGRADE,
+        status: In(ACTIVE_CHECKOUT_STATUSES),
+      },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  private async findTransactionByIdForTenant(tenantId: string, id: string): Promise<PaymentTransaction | null> {
+    return this.transactionRepository.findOne({
+      where: { id, tenantId, type: TransactionType.UPGRADE },
+    });
+  }
+
+  private assertSameIdempotencyRequest(transaction: PaymentTransaction, idempotencyRequestHash: string): void {
+    if (
+      transaction.idempotencyRequestHash &&
+      transaction.idempotencyRequestHash !== idempotencyRequestHash
+    ) {
+      throw new ConflictException({
+        code: IDEMPOTENCY_KEY_REUSED,
+        message: 'Idempotency-Key já foi usada com outro payload.',
+      });
+    }
+  }
+
+  private responseForExistingCheckout(transaction: PaymentTransaction, reused: boolean): PaymentResult {
+    const canReuseCreatedCheckout = reused || !transaction.clientIdempotencyKey;
+    if (
+      canReuseCreatedCheckout &&
+      transaction.checkoutCreationState === CheckoutCreationState.CREATED &&
+      transaction.metadata?.checkoutUrl
+    ) {
+      return this.paymentResultFromTransaction(transaction, reused);
+    }
+
+    if (transaction.checkoutCreationState === CheckoutCreationState.FAILED) {
+      return {
+        success: false,
+        paymentId: transaction.externalPaymentId,
+        transactionId: transaction.id,
+        status: transaction.status,
+        error: transaction.failureReason || 'Checkout não foi criado',
+      };
+    }
+
+    if (transaction.checkoutCreationState === CheckoutCreationState.UNCERTAIN) {
+      throw new ServiceUnavailableException({
+        code: CHECKOUT_CREATION_UNCERTAIN,
+        message: 'Criação do checkout ficou incerta. Aguarde reconciliação antes de tentar novamente.',
+      });
+    }
+
+    throw new ConflictException({
+      code: CHECKOUT_ALREADY_IN_PROGRESS,
+      message: 'Checkout já está em criação. Tente novamente em instantes.',
+    });
+  }
+
+  private paymentResultFromTransaction(transaction: PaymentTransaction, reused: boolean): PaymentResult & { reused?: boolean } {
+    return {
+      success: true,
+      paymentId: transaction.externalPaymentId,
+      transactionId: transaction.id,
+      status: transaction.status,
+      checkoutUrl: transaction.metadata?.checkoutUrl,
+      qrCode: transaction.metadata?.qrCode,
+      qrCodeBase64: transaction.metadata?.qrCodeBase64,
+      pixCode: transaction.metadata?.pixCode,
+      boletoUrl: transaction.metadata?.boletoUrl,
+      boletoBarcode: transaction.metadata?.boletoBarcode,
+      rawResponse: transaction.gatewayResponse,
+      reused,
+    };
+  }
+
+  private async acquireCheckoutCreationOwnership(
+    transaction: PaymentTransaction,
+    checkoutCreationToken: string,
+  ): Promise<boolean> {
+    const manager = (this.transactionRepository as any).manager;
+    if (manager?.createQueryBuilder) {
+      const result = await manager
+        .createQueryBuilder()
+        .update(PaymentTransaction)
+        .set({
+          checkoutCreationToken,
+          checkoutCreationStartedAt: new Date(),
+          checkoutCreationState: CheckoutCreationState.CREATING,
+        })
+        .where('id = :id', { id: transaction.id })
+        .andWhere('tenantId = :tenantId', { tenantId: transaction.tenantId })
+        .andWhere('checkoutCreationToken IS NULL')
+        .andWhere('checkoutCreationState = :checkoutCreationState', {
+          checkoutCreationState: CheckoutCreationState.RESERVED,
+        })
+        .returning(['id'])
+        .execute();
+
+      return Array.isArray(result.raw) && result.raw.length === 1;
+    }
+
+    if (transaction.checkoutCreationToken || transaction.checkoutCreationState !== CheckoutCreationState.RESERVED) {
+      return false;
+    }
+    transaction.checkoutCreationToken = checkoutCreationToken;
+    transaction.checkoutCreationStartedAt = new Date();
+    transaction.checkoutCreationState = CheckoutCreationState.CREATING;
+    await this.transactionRepository.save(transaction);
+    return true;
+  }
+
+  private async markCheckoutCreationCreated(
+    transaction: PaymentTransaction,
+    checkoutCreationToken: string,
+    result: PaymentResult,
+    gateway: PaymentGateway,
+  ): Promise<void> {
+    const metadata = {
+      ...(transaction.metadata || {}),
+      ...(gateway === PaymentGateway.MERCADO_PAGO && result.paymentId
+        ? { mercadoPagoPreferenceId: result.paymentId }
+        : {}),
+      checkoutUrl: result.checkoutUrl,
+      qrCode: result.qrCode,
+      qrCodeBase64: result.qrCodeBase64,
+      pixCode: result.pixCode,
+      boletoUrl: result.boletoUrl,
+      boletoBarcode: result.boletoBarcode,
+    };
+    await this.finalizeCheckoutCreation(transaction, checkoutCreationToken, {
+      externalPaymentId: result.paymentId,
+      gatewayResponse: result.rawResponse,
+      metadata,
+      checkoutCreationState: CheckoutCreationState.CREATED,
+      checkoutCreationToken: null,
+    });
+  }
+
+  private async markCheckoutCreationFailed(
+    transaction: PaymentTransaction,
+    checkoutCreationToken: string,
+    failureReason: string,
+  ): Promise<void> {
+    await this.finalizeCheckoutCreation(transaction, checkoutCreationToken, {
+      status: TransactionStatus.REJECTED,
+      checkoutCreationState: CheckoutCreationState.FAILED,
+      checkoutCreationToken: null,
+      failureReason: this.sanitizeFailureReason(failureReason),
+    });
+  }
+
+  private async markCheckoutCreationUncertain(
+    transaction: PaymentTransaction,
+    checkoutCreationToken: string,
+    error: unknown,
+  ): Promise<void> {
+    await this.finalizeCheckoutCreation(transaction, checkoutCreationToken, {
+      checkoutCreationState: CheckoutCreationState.UNCERTAIN,
+      failureReason: this.sanitizeFailureReason(error instanceof Error ? error.message : String(error)),
+    });
+  }
+
+  private async finalizeCheckoutCreation(
+    transaction: PaymentTransaction,
+    checkoutCreationToken: string,
+    patch: Partial<PaymentTransaction>,
+  ): Promise<void> {
+    const manager = (this.transactionRepository as any).manager;
+    if (manager?.createQueryBuilder) {
+      const result = await manager
+        .createQueryBuilder()
+        .update(PaymentTransaction)
+        .set(patch)
+        .where('id = :id', { id: transaction.id })
+        .andWhere('tenantId = :tenantId', { tenantId: transaction.tenantId })
+        .andWhere('checkoutCreationToken = :checkoutCreationToken', { checkoutCreationToken })
+        .returning(['id'])
+        .execute();
+
+      if (!Array.isArray(result.raw) || result.raw.length !== 1) {
+        throw new ConflictException({
+          code: CHECKOUT_ALREADY_IN_PROGRESS,
+          message: 'Checkout foi atualizado por outra requisição.',
+        });
+      }
+      return;
+    }
+
+    Object.assign(transaction, patch);
+    await this.transactionRepository.save(transaction);
+  }
+
+  private sanitizeFailureReason(value: string): string {
+    return value.replace(/\s+/g, ' ').slice(0, 240);
+  }
+
+  private maskIdempotencyKey(clientIdempotencyKey?: string | null): string | undefined {
+    if (!clientIdempotencyKey) return undefined;
+    return `${clientIdempotencyKey.slice(0, 8)}...${clientIdempotencyKey.slice(-4)}`;
+  }
+
+  private isExpectedCheckoutUniqueViolation(error: any): boolean {
+    const code = error?.code || error?.driverError?.code;
+    const constraint = String(error?.constraint || error?.driverError?.constraint || '');
+    return (
+      code === '23505' &&
+      [
+        'ux_payment_transactions_client_idempotency',
+        'ux_payment_transactions_active_upgrade_per_tenant',
+      ].includes(constraint)
+    );
   }
 
   /**
@@ -693,6 +1039,26 @@ export class PaymentService {
    * Ativa plano do tenant após pagamento aprovado
    */
   private async activatePlan(tenantId: string, plano: TenantPlano): Promise<void> {
+    const manager = (this.tenantRepository as any).manager;
+    const dataSource = manager?.connection || manager?.dataSource;
+
+    if (dataSource?.options?.type === 'postgres') {
+      await dataSource.transaction(async (transactionManager) => {
+        await transactionManager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `payment:activate-plan:${tenantId}`,
+        ]);
+        const tenantRepository = transactionManager.getRepository(Tenant);
+        const tenant = await tenantRepository.findOne({ where: { id: tenantId } });
+        if (tenant) {
+          tenant.plano = plano;
+          await tenantRepository.save(tenant);
+          FeatureGuard.invalidateCache(tenantId);
+          this.logger.log(`✅ Plano ${plano} ativado para tenant ${tenant.nome}`);
+        }
+      });
+      return;
+    }
+
     const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
     if (tenant) {
       tenant.plano = plano;

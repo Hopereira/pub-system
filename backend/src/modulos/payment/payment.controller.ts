@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Post,
@@ -116,6 +117,7 @@ export class PaymentController {
   async createCheckout(
     @Body() dto: CreateCheckoutDto,
     @Req() req: any,
+    @Headers('idempotency-key') idempotencyKeyHeader?: string,
   ) {
     const tenantId = this.tenantContext.getTenantId();
     if (!tenantId) {
@@ -136,7 +138,38 @@ export class PaymentController {
         failure: `${frontendUrl}/dashboard/configuracoes/plano?status=failure`,
         webhook: `${baseUrl}/payments/webhooks/${dto.gateway}`,
       },
+      this.normalizeIdempotencyKey(idempotencyKeyHeader),
     );
+  }
+
+  private normalizeIdempotencyKey(value?: string): string | null {
+    if (value === undefined || value === null) {
+      return null;
+    }
+
+    const trimmed = value.trim();
+    if (!trimmed) {
+      throw new BadRequestException({
+        code: 'INVALID_IDEMPOTENCY_KEY',
+        message: 'Idempotency-Key não pode ser vazio.',
+      });
+    }
+
+    if (trimmed.length > 128) {
+      throw new BadRequestException({
+        code: 'INVALID_IDEMPOTENCY_KEY',
+        message: 'Idempotency-Key deve ter no máximo 128 caracteres.',
+      });
+    }
+
+    if (!/^[A-Za-z0-9._:-]+$/.test(trimmed)) {
+      throw new BadRequestException({
+        code: 'INVALID_IDEMPOTENCY_KEY',
+        message: 'Idempotency-Key contém caracteres inválidos.',
+      });
+    }
+
+    return trimmed;
   }
 
   @Post('subscription')
