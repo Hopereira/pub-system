@@ -34,6 +34,18 @@ export enum TransactionType {
 }
 
 /**
+ * Estado operacional da criação do checkout externo.
+ * Não representa estado financeiro da transação.
+ */
+export enum CheckoutCreationState {
+  RESERVED = 'reserved',
+  CREATING = 'creating',
+  CREATED = 'created',
+  UNCERTAIN = 'uncertain',
+  FAILED = 'failed',
+}
+
+/**
  * PaymentTransaction - Registro de transações de pagamento
  */
 @Entity('payment_transactions')
@@ -81,6 +93,24 @@ export class PaymentTransaction {
 
   @Column({ nullable: true })
   externalTransactionId: string;
+
+  @Column({ length: 128, nullable: true })
+  clientIdempotencyKey: string;
+
+  @Column({ length: 64, nullable: true })
+  idempotencyRequestHash: string;
+
+  @Column({ length: 64, nullable: true })
+  checkoutIntentHash: string;
+
+  @Column({ type: 'uuid', nullable: true })
+  checkoutCreationToken: string;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  checkoutCreationStartedAt: Date;
+
+  @Column({ length: 16, nullable: true })
+  checkoutCreationState: CheckoutCreationState;
 
   @Column({ nullable: true })
   paymentMethod: string;

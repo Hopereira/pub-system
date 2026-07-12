@@ -4,7 +4,12 @@ import { BadGatewayException, BadRequestException, ServiceUnavailableException }
 import { PaymentService } from '../payment.service';
 import { PaymentConfig, PaymentGateway, GatewayHomologationStatus } from '../entities/payment-config.entity';
 import { Subscription, SubscriptionStatus } from '../entities/subscription.entity';
-import { PaymentTransaction, TransactionStatus, TransactionType } from '../entities/payment-transaction.entity';
+import {
+  CheckoutCreationState,
+  PaymentTransaction,
+  TransactionStatus,
+  TransactionType,
+} from '../entities/payment-transaction.entity';
 import { Tenant } from '../../../common/tenant/entities/tenant.entity';
 import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from '../gateways/pagseguro.gateway';
@@ -355,6 +360,135 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
         }),
       }),
     );
+  });
+
+  it('reutiliza checkout criado sem chamar o gateway novamente', async () => {
+    const transactionRepo = mockTransactionRepo();
+    const existingTransaction = {
+      id: 'tx-existing',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      type: TransactionType.UPGRADE,
+      status: TransactionStatus.PENDING,
+      amount: 199,
+      externalPaymentId: 'pref-existing',
+      checkoutCreationState: CheckoutCreationState.CREATED,
+      metadata: {
+        targetPlan: 'PRO',
+        billingCycle: 'monthly',
+        checkoutUrl: 'https://checkout.example/pref-existing',
+      },
+    };
+    (transactionRepo.findOne as jest.Mock).mockResolvedValue(existingTransaction);
+    const tenantRepo = {
+      ...mockTenantRepo(),
+      findOne: jest.fn().mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' }),
+    };
+    const gateway = {
+      ...makeGatewayMock(true),
+      createPayment: jest.fn(),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PaymentService,
+        { provide: getRepositoryToken(PaymentConfig), useValue: makeConfigRepo({}) },
+        { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
+        { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
+        { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: MercadoPagoGateway, useValue: gateway },
+        { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
+        { provide: PicPayGateway, useValue: makeGatewayMock(true) },
+      ],
+    }).compile();
+
+    const checkoutService = module.get<PaymentService>(PaymentService);
+
+    const result = await checkoutService.createPlanCheckout(
+      'tenant-1',
+      'PRO' as any,
+      'monthly' as any,
+      PaymentGateway.MERCADO_PAGO,
+      { email: 'a@b.com', name: 'Test' },
+      { success: '/', failure: '/', webhook: '/webhook' },
+      'checkout-key-1',
+    );
+
+    expect(gateway.createPayment).not.toHaveBeenCalled();
+    expect(transactionRepo.create).not.toHaveBeenCalled();
+    expect(result).toEqual(
+      expect.objectContaining({
+        success: true,
+        paymentId: 'pref-existing',
+        transactionId: 'tx-existing',
+        checkoutUrl: 'https://checkout.example/pref-existing',
+      }),
+    );
+  });
+
+  it('retorna em andamento após violação esperada de chave única sem chamar gateway', async () => {
+    const transactionRepo = mockTransactionRepo();
+    const concurrentTransaction = {
+      id: 'tx-concurrent',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      type: TransactionType.UPGRADE,
+      status: TransactionStatus.PENDING,
+      amount: 199,
+      checkoutCreationState: CheckoutCreationState.CREATING,
+      clientIdempotencyKey: 'checkout-key-1',
+      idempotencyRequestHash: 'will-be-set',
+      metadata: {
+        targetPlan: 'PRO',
+        billingCycle: 'monthly',
+      },
+    };
+    (transactionRepo.create as jest.Mock).mockImplementation((value) => value);
+    (transactionRepo.findOne as jest.Mock)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(concurrentTransaction);
+    (transactionRepo.save as jest.Mock).mockRejectedValueOnce({
+      code: '23505',
+      constraint: 'ux_payment_transactions_active_upgrade_per_tenant',
+    });
+    const tenantRepo = {
+      ...mockTenantRepo(),
+      findOne: jest.fn().mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' }),
+    };
+    const gateway = {
+      ...makeGatewayMock(true),
+      createPayment: jest.fn(),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PaymentService,
+        { provide: getRepositoryToken(PaymentConfig), useValue: makeConfigRepo({}) },
+        { provide: getRepositoryToken(Subscription), useValue: mockSubscriptionRepo() },
+        { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
+        { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
+        { provide: MercadoPagoGateway, useValue: gateway },
+        { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
+        { provide: PicPayGateway, useValue: makeGatewayMock(true) },
+      ],
+    }).compile();
+
+    const checkoutService = module.get<PaymentService>(PaymentService);
+
+    await expect(
+      checkoutService.createPlanCheckout(
+        'tenant-1',
+        'PRO' as any,
+        'monthly' as any,
+        PaymentGateway.MERCADO_PAGO,
+        { email: 'a@b.com', name: 'Test' },
+        { success: '/', failure: '/', webhook: '/webhook' },
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'CHECKOUT_ALREADY_IN_PROGRESS' }),
+    });
+
+    expect(gateway.createPayment).not.toHaveBeenCalled();
   });
 
   it('ativa o plano e invalida cache somente na transição real para APPROVED', async () => {

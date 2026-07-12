@@ -59,10 +59,13 @@ export interface CreateCheckoutDto {
 export interface CheckoutResult {
   success: boolean;
   paymentId?: string;
+  transactionId?: string;
   status: string;
   checkoutUrl?: string;
   qrCode?: string;
   qrCodeBase64?: string;
+  gateway?: PaymentGateway;
+  reused?: boolean;
   error?: string;
 }
 
@@ -113,8 +116,10 @@ const paymentService = {
   /**
    * Cria checkout para upgrade de plano
    */
-  async createCheckout(data: CreateCheckoutDto): Promise<CheckoutResult> {
-    const response = await api.post('/payments/checkout', data);
+  async createCheckout(data: CreateCheckoutDto, idempotencyKey?: string): Promise<CheckoutResult> {
+    const response = await api.post('/payments/checkout', data, {
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    });
     return response.data;
   },
 

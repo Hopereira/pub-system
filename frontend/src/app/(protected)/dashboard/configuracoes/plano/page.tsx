@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { usePlanFeatures, Feature, invalidatePlanFeaturesCache } from '@/hooks/usePlanFeatures';
 import api from '@/services/api';
 import planService, { Plan } from '@/services/planService';
 import paymentService, { PaymentGateway, PaymentConfig, GatewayHomologationStatus } from '@/services/paymentService';
+import { CheckoutIntentKey, getCheckoutIdempotencyKey } from '@/services/paymentCheckoutIdempotency';
 import {
   Crown,
   Check,
@@ -102,6 +103,7 @@ export default function PlanUpgradePage() {
   const [showGatewayModal, setShowGatewayModal] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<'success' | 'failure' | null>(null);
   const [plansData, setPlansData] = useState<Plan[]>([]);
+  const checkoutIntentRef = useRef<CheckoutIntentKey | null>(null);
 
   useEffect(() => {
     // Invalida o cache do plano para garantir dados frescos ao abrir a página
@@ -161,10 +163,17 @@ export default function PlanUpgradePage() {
   };
 
   const handleSelectGateway = async (gateway: PaymentGateway) => {
-    if (!selectedPlan || !user) return;
+    if (!selectedPlan || !user || upgrading) return;
     
     setUpgrading(true);
     setShowGatewayModal(false);
+
+    const checkoutIntent = getCheckoutIdempotencyKey(checkoutIntentRef.current, {
+      plan: selectedPlan,
+      billingCycle,
+      gateway,
+    });
+    checkoutIntentRef.current = checkoutIntent;
     
     try {
       const result = await paymentService.createCheckout({
@@ -175,17 +184,27 @@ export default function PlanUpgradePage() {
           email: user.email,
           name: user.nome,
         },
-      });
+      }, checkoutIntent.key);
 
       if (result.success && result.checkoutUrl) {
         // Redirecionar para o checkout do gateway
         window.location.href = result.checkoutUrl;
       } else {
+        checkoutIntentRef.current = null;
         alert(result.error || 'Erro ao criar checkout');
         setUpgrading(false);
       }
     } catch (error: any) {
-      alert(error.response?.data?.message || 'Erro ao processar pagamento');
+      const code = error.response?.data?.code;
+      const messages: Record<string, string> = {
+        IDEMPOTENCY_KEY_REUSED: 'Esta tentativa de checkout já foi usada com outros dados. Selecione o plano novamente.',
+        CHECKOUT_ALREADY_IN_PROGRESS: 'Já existe um checkout em criação para este tenant. Tente novamente em instantes.',
+        CHECKOUT_CREATION_UNCERTAIN: 'A criação do checkout está em reconciliação. Aguarde antes de tentar novamente.',
+      };
+      if (code === 'IDEMPOTENCY_KEY_REUSED') {
+        checkoutIntentRef.current = null;
+      }
+      alert(messages[code] || error.response?.data?.message || 'Erro ao processar pagamento');
       setUpgrading(false);
     }
   };
