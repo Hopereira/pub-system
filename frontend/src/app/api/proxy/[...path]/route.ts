@@ -53,18 +53,19 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
     const path = pathSegments.join('/');
     const queryString = request.url.split('?')[1] || '';
     const targetUrl = `${API_URL}/${path}${queryString ? '?' + queryString : ''}`;
+    const isPublicPlansRoute = method === 'GET' && path === 'plans/public';
 
     // Forward headers
     const headers: Record<string, string> = {};
     request.headers.forEach((value, key) => {
-      if (key !== 'host' && key !== 'cookie') {
+      if (key !== 'host' && key !== 'cookie' && !(isPublicPlansRoute && key === 'authorization')) {
         headers[key] = value;
       }
     });
 
     // Forward cookies + extract access_token as Bearer for backend JWT auth
     // The backend's JWT strategy reads Bearer header (fallback to cookie)
-    const cookie = request.headers.get('cookie');
+    const cookie = isPublicPlansRoute ? null : request.headers.get('cookie');
     if (cookie) {
       headers['cookie'] = cookie;
 
@@ -114,7 +115,7 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
     // Rotas de backup envolvem pg_dump + gzip + hash — podem demorar vários minutos.
     // Timeout diferenciado: 290s para backup (abaixo dos 300s do maxDuration) e 55s para o resto.
     const isBackupRoute = path.startsWith('super-admin/backups');
-    const fetchTimeoutMs = isBackupRoute ? 290_000 : 55_000;
+    const fetchTimeoutMs = isPublicPlansRoute ? 10_000 : isBackupRoute ? 290_000 : 55_000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), fetchTimeoutMs);
 
@@ -124,6 +125,7 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
         method,
         headers,
         body,
+        cache: 'no-store',
         signal: controller.signal,
       });
     } finally {
@@ -136,6 +138,7 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
       status: response.status,
       headers: {
         'content-type': response.headers.get('content-type') || 'application/json',
+        ...(isPublicPlansRoute ? { 'cache-control': 'no-store, max-age=0' } : {}),
       },
     });
 
@@ -149,21 +152,28 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
 
     return nextResponse;
   } catch (error: any) {
+    const safePath = pathSegments?.join('/') ?? '?';
+    const isPublicPlansRoute = method === 'GET' && safePath === 'plans/public';
     const isTimeout = error?.name === 'AbortError';
     const errorCode = error?.code ?? error?.cause?.code ?? 'unknown';
-    const safeMessage = isTimeout
+    const safeMessage = isPublicPlansRoute
+      ? 'Não foi possível carregar os planos agora.'
+      : isTimeout
       ? 'Proxy timeout ao enviar requisição — o backend não respondeu a tempo'
       : `Proxy error: ${error?.message ?? 'unknown'}`;
 
     console.error(
-      `[BFF Proxy] method=${method} path=${pathSegments?.join('/') ?? '?'} ` +
+      `[BFF Proxy] method=${method} path=${safePath} ` +
       `timeout=${isTimeout} errorCode=${errorCode} error=${error?.message ?? error} ` +
       `cause=${error?.cause?.message ?? error?.cause ?? 'none'}`,
     );
 
     return NextResponse.json(
       { statusCode: 500, message: safeMessage, timeout: isTimeout, errorCode },
-      { status: 500 },
+      {
+        status: isTimeout ? 504 : 500,
+        headers: isPublicPlansRoute ? { 'cache-control': 'no-store, max-age=0' } : undefined,
+      },
     );
   }
 }
