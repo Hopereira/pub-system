@@ -50,6 +50,16 @@ type ResolvedPlanPricing = {
   plan: Plan;
 };
 
+type BillingPlanSnapshot = {
+  planIdSnapshot: string | null;
+  planCodeSnapshot: string;
+  planNameSnapshot: string;
+  billingCycleSnapshot: BillingCycle;
+  unitAmountSnapshot: number;
+  currencySnapshot: string;
+  catalogUpdatedAtSnapshot: Date | null;
+};
+
 @Injectable()
 export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
@@ -253,6 +263,7 @@ export class PaymentService {
     });
 
     const currency = pricing.currency;
+    const planSnapshot = this.buildPlanSnapshot(pricing.plan, billingCycle, price, currency);
     const idempotencyRequestHash = this.buildCheckoutRequestHash(
       tenantId,
       targetPlan,
@@ -284,6 +295,7 @@ export class PaymentService {
         status: TransactionStatus.PENDING,
         amount: price,
         currency,
+        ...planSnapshot,
         description: `Upgrade para plano ${targetPlan} (${billingCycle})`,
         clientIdempotencyKey: clientIdempotencyKey || null,
         idempotencyRequestHash,
@@ -331,6 +343,9 @@ export class PaymentService {
         tenantId,
         targetPlan,
         billingCycle,
+        planCode: pricing.plan.code,
+        planName: pricing.plan.name,
+        catalogUpdatedAt: pricing.plan.updatedAt?.toISOString(),
         webhookUrl: urls.webhook,
       },
       successUrl: urls.success,
@@ -392,6 +407,23 @@ export class PaymentService {
       amount: this.normalizePlanAmount(rawAmount),
       currency: BILLING_CURRENCY,
       plan,
+    };
+  }
+
+  private buildPlanSnapshot(
+    plan: Plan,
+    billingCycle: BillingCycle,
+    amount: number,
+    currency: string,
+  ): BillingPlanSnapshot {
+    return {
+      planIdSnapshot: plan.id ?? null,
+      planCodeSnapshot: plan.code,
+      planNameSnapshot: plan.name,
+      billingCycleSnapshot: billingCycle,
+      unitAmountSnapshot: amount,
+      currencySnapshot: currency,
+      catalogUpdatedAtSnapshot: plan.updatedAt ?? null,
     };
   }
 
@@ -713,6 +745,8 @@ export class PaymentService {
 
     const pricing = await this.resolvePlanPricing(targetPlan, billingCycle);
     const price = pricing.amount;
+    const currency = pricing.currency;
+    const planSnapshot = this.buildPlanSnapshot(pricing.plan, billingCycle, price, currency);
 
     if (price === 0) {
       if (targetPlan !== TenantPlano.FREE) {
@@ -732,6 +766,7 @@ export class PaymentService {
       billingCycle,
       gateway,
       price,
+      ...planSnapshot,
     });
     await this.subscriptionRepository.save(subscription);
 
@@ -752,13 +787,15 @@ export class PaymentService {
     const subscriptionData: CreateSubscriptionData = {
       customer: customerData,
       planId: targetPlan,
-      planName: `PubSystem - Plano ${targetPlan}`,
+      planName: `PubSystem - Plano ${pricing.plan.name}`,
       price,
       billingCycle: billingCycle === BillingCycle.MONTHLY ? 'monthly' : 'yearly',
       metadata: {
         externalReference: subscription.id,
         tenantId,
         planCode: pricing.plan.code,
+        planName: pricing.plan.name,
+        catalogUpdatedAt: pricing.plan.updatedAt?.toISOString(),
         backUrl: urls.back,
         webhookUrl: urls.webhook,
       },
