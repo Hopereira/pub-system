@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { 
   Beer, 
@@ -31,8 +31,8 @@ interface PlanFromAPI {
   code: string;
   name: string;
   description: string;
-  priceMonthly: number;
-  priceYearly: number;
+  priceMonthly: number | string | null;
+  priceYearly: number | string | null;
   features: string[];
   limits: {
     maxMesas: number;
@@ -43,38 +43,57 @@ interface PlanFromAPI {
     storageGB: number;
   };
   isPopular: boolean;
+  isActive?: boolean;
 }
 
-const FEATURE_LABELS: Record<string, string> = {
-  pedidos: 'Sistema de Pedidos',
-  comandas: 'Comandas Digitais',
-  mesas: 'Gestão de Mesas',
-  produtos: 'Cardápio Digital',
-  cardapio_digital: 'Cardápio QR Code',
-  funcionarios: 'Gestão de Funcionários',
-  clientes: 'Cadastro de Clientes',
-  avaliacoes: 'Sistema de Avaliações',
-  eventos: 'Agenda de Eventos',
-  pontos_entrega: 'Pontos de Entrega',
-  turnos: 'Controle de Turnos',
-  analytics: 'Relatórios Avançados',
-  relatorios_avancados: 'Dashboards',
-  medalhas: 'Gamificação',
-  caixa_avancado: 'Caixa Avançado',
-  slug_url: 'URL Pública Personalizada',
-  backup_export: 'Exportação manual em JSON',
-  media_manager: 'Gerenciamento de Mídias',
-  api_externa: 'API de Integração',
-  webhooks: 'Webhooks',
-  white_label: 'White-label',
-  multi_unidade: 'Multi-unidades',
-  suporte_prioritario: 'Suporte 24/7',
-};
+const currencyFormatter = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+});
+
+function parsePlanPrice(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+
+  if (typeof value === 'string' && value.trim() !== '') {
+    const normalized = Number(value);
+    return Number.isFinite(normalized) && normalized >= 0 ? normalized : null;
+  }
+
+  return null;
+}
+
+function formatPlanPrice(value: unknown): string | null {
+  const price = parsePlanPrice(value);
+  return price === null ? null : currencyFormatter.format(price);
+}
+
+function normalizePublicPlans(data: unknown): PlanFromAPI[] {
+  if (!Array.isArray(data)) return [];
+
+  return data.filter((plan): plan is PlanFromAPI => {
+    if (!plan || typeof plan !== 'object') return false;
+
+    const candidate = plan as Partial<PlanFromAPI>;
+    if (candidate.isActive === false) return false;
+    if (typeof candidate.code !== 'string' || typeof candidate.name !== 'string') return false;
+    if (parsePlanPrice(candidate.priceMonthly) === null) {
+      console.error('[Landing] Plano público com preço mensal inválido omitido', {
+        code: candidate.code,
+      });
+      return false;
+    }
+
+    return true;
+  });
+}
 
 export default function LandingPage() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [apiPlans, setApiPlans] = useState<PlanFromAPI[]>([]);
   const [loadingPlans, setLoadingPlans] = useState(true);
+  const [plansError, setPlansError] = useState(false);
 
   useEffect(() => {
     // Carregar tema salvo
@@ -89,24 +108,32 @@ export default function LandingPage() {
     localStorage.setItem('landing-theme', theme);
   }, [theme]);
 
-  useEffect(() => {
-    // Carregar planos da API
-    const loadPlans = async () => {
-      try {
-        // Usa BFF proxy (same-origin) para evitar CORS
-        const response = await fetch('/api/proxy/plans/public');
-        if (response.ok) {
-          const data = await response.json();
-          setApiPlans(data);
-        }
-      } catch (error) {
-        console.error('Erro ao carregar planos:', error);
-      } finally {
-        setLoadingPlans(false);
+  const loadPlans = useCallback(async () => {
+    setLoadingPlans(true);
+    setPlansError(false);
+
+    try {
+      const response = await fetch('/api/proxy/plans/public', { cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error(`Falha ao carregar catálogo público: status ${response.status}`);
       }
-    };
-    loadPlans();
+
+      const data = await response.json();
+      setApiPlans(normalizePublicPlans(data));
+    } catch (error) {
+      console.error('[Landing] Erro sanitizado ao carregar planos públicos', {
+        message: error instanceof Error ? error.message : 'unknown',
+      });
+      setApiPlans([]);
+      setPlansError(true);
+    } finally {
+      setLoadingPlans(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadPlans();
+  }, [loadPlans]);
 
   const toggleTheme = () => {
     setTheme(theme === 'dark' ? 'light' : 'dark');
@@ -274,15 +301,7 @@ export default function LandingPage() {
     },
   ];
 
-  // Planos fallback caso API não responda (espelha syncDefaultPlans do backend)
-  const fallbackPlans = [
-    { code: 'FREE', name: 'Free', description: 'Para começar', priceMonthly: 0, priceYearly: 0, features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'turnos', 'avaliacoes'], limits: { maxMesas: 5, maxFuncionarios: 2, maxAmbientes: 1, maxProdutos: 30, maxEventos: 0, storageGB: 1 }, isPopular: false },
-    { code: 'BASIC', name: 'Basic', description: 'Para bares pequenos', priceMonthly: 49, priceYearly: 499, features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics'], limits: { maxMesas: 20, maxFuncionarios: 10, maxAmbientes: 3, maxProdutos: 100, maxEventos: 5, storageGB: 5 }, isPopular: false },
-    { code: 'PRO', name: 'Pro', description: 'Para bares em crescimento', priceMonthly: 199, priceYearly: 1990, features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics', 'relatorios_avancados', 'medalhas', 'caixa_avancado', 'slug_url', 'media_manager'], limits: { maxMesas: -1, maxFuncionarios: -1, maxAmbientes: -1, maxProdutos: -1, maxEventos: 20, storageGB: 20 }, isPopular: true },
-    { code: 'ENTERPRISE', name: 'Enterprise', description: 'Para redes e franquias', priceMonthly: 499, priceYearly: 4990, features: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios', 'cardapio_digital', 'clientes', 'avaliacoes', 'eventos', 'pontos_entrega', 'turnos', 'analytics', 'relatorios_avancados', 'medalhas', 'caixa_avancado', 'slug_url', 'media_manager', 'api_externa', 'webhooks', 'white_label', 'multi_unidade', 'suporte_prioritario'], limits: { maxMesas: -1, maxFuncionarios: -1, maxAmbientes: -1, maxProdutos: -1, maxEventos: -1, storageGB: 100 }, isPopular: false },
-  ] as PlanFromAPI[];
-
-  const displayPlans = apiPlans.length > 0 ? apiPlans : fallbackPlans;
+  const displayPlans = apiPlans;
 
   // Classes baseadas no tema
   const themeClasses = theme === 'dark' ? {
@@ -437,53 +456,82 @@ export default function LandingPage() {
             </p>
           </div>
           {loadingPlans ? (
-            <div className="flex justify-center py-12">
+            <div className="flex justify-center py-12" role="status" aria-label="Carregando planos">
               <Loader2 className="h-8 w-8 animate-spin text-amber-500" />
+            </div>
+          ) : plansError ? (
+            <div className={`max-w-xl mx-auto p-6 rounded-2xl border text-center ${themeClasses.card}`}>
+              <p className="font-semibold">Não foi possível carregar os planos agora.</p>
+              <p className={`text-sm ${themeClasses.textMuted} mt-2`}>
+                Tente novamente em instantes.
+              </p>
+              <button
+                type="button"
+                onClick={loadPlans}
+                className="mt-5 px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-black font-semibold rounded-lg transition"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : displayPlans.length === 0 ? (
+            <div className={`max-w-xl mx-auto p-6 rounded-2xl border text-center ${themeClasses.card}`}>
+              <p className="font-semibold">Nenhum plano disponível no momento.</p>
+              <p className={`text-sm ${themeClasses.textMuted} mt-2`}>
+                Consulte nossa equipe para mais informações.
+              </p>
             </div>
           ) : (
             <div className={`grid gap-6 ${displayPlans.length <= 4 ? 'md:grid-cols-2 lg:grid-cols-4' : 'md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'}`}>
-              {displayPlans.map((plan) => (
-                <div 
-                  key={plan.code}
-                  className={`p-6 rounded-2xl border ${
-                    plan.isPopular 
-                      ? themeClasses.cardHighlight
-                      : themeClasses.card
-                  } relative`}
-                >
-                  {plan.isPopular && (
-                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-amber-500 text-black text-xs font-bold rounded-full">
-                      MAIS POPULAR
-                    </div>
-                  )}
-                  <div className="text-center mb-6">
-                    <h3 className={`text-lg font-semibold ${themeClasses.textMuted}`}>{plan.name}</h3>
-                    <div className="mt-2">
-                      <span className="text-4xl font-bold">R$ {Number(plan.priceMonthly).toFixed(0)}</span>
-                      <span className={themeClasses.textMuted}>/mês</span>
-                    </div>
-                    <p className={`text-sm ${themeClasses.textSubtle} mt-1`}>{plan.description}</p>
-                  </div>
-                  <ul className="space-y-3 mb-6">
-                    {getPlanFeaturesList(plan).map((feature) => (
-                      <li key={feature} className="flex items-center gap-2 text-sm">
-                        <CheckCircle className="h-4 w-4 text-green-500 flex-shrink-0" />
-                        <span className={themeClasses.textMuted}>{feature}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <Link
-                    href={`/primeiro-acesso?plano=${plan.code.toLowerCase()}`}
-                    className={`w-full py-3 rounded-xl font-semibold transition flex items-center justify-center ${
+              {displayPlans.map((plan) => {
+                const monthlyPrice = formatPlanPrice(plan.priceMonthly);
+
+                return (
+                  <div
+                    key={plan.code}
+                    className={`p-6 rounded-2xl border ${
                       plan.isPopular
-                        ? 'bg-amber-500 hover:bg-amber-600 text-black'
-                        : themeClasses.button
-                    }`}
+                        ? themeClasses.cardHighlight
+                        : themeClasses.card
+                    } relative`}
                   >
-                    {getCTA(plan.code)}
-                  </Link>
-                </div>
-              ))}
+                    {plan.isPopular && (
+                      <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-amber-500 text-black text-xs font-bold rounded-full">
+                        MAIS POPULAR
+                      </div>
+                    )}
+                    <div className="text-center mb-6">
+                      <h3 className={`text-lg font-semibold ${themeClasses.textMuted}`}>{plan.name}</h3>
+                      <div className="mt-2">
+                        <span className="text-4xl font-bold">
+                          {parsePlanPrice(plan.priceMonthly) === 0 ? 'Grátis' : monthlyPrice}
+                        </span>
+                        {parsePlanPrice(plan.priceMonthly) !== 0 && (
+                          <span className={themeClasses.textMuted}>/mês</span>
+                        )}
+                      </div>
+                      <p className={`text-sm ${themeClasses.textSubtle} mt-1`}>{plan.description}</p>
+                    </div>
+                    <ul className="space-y-3 mb-6">
+                      {getPlanFeaturesList(plan).map((feature) => (
+                        <li key={feature} className="flex items-center gap-2 text-sm">
+                          <CheckCircle className="h-4 w-4 text-green-500 flex-shrink-0" />
+                          <span className={themeClasses.textMuted}>{feature}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <Link
+                      href={`/primeiro-acesso?plano=${plan.code.toLowerCase()}`}
+                      className={`w-full py-3 rounded-xl font-semibold transition flex items-center justify-center ${
+                        plan.isPopular
+                          ? 'bg-amber-500 hover:bg-amber-600 text-black'
+                          : themeClasses.button
+                      }`}
+                    >
+                      {getCTA(plan.code)}
+                    </Link>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
