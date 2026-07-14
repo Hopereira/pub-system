@@ -17,6 +17,7 @@ import { SuperAdminService } from './services/super-admin.service';
 import { TenantDeletionService } from './services/tenant-deletion.service';
 import { TenantHardDeleteAuthorizationService } from './services/tenant-hard-delete-authorization.service';
 import { PlanFeaturesService } from './services/plan-features.service';
+import { TenantEntitlementResolverService } from './services/tenant-entitlement-resolver.service';
 import { CloudflareDnsService } from './services/cloudflare-dns.service';
 import { SuperAdminController } from './controllers/super-admin.controller';
 import { SuperAdminHardDeleteAuthorizationController } from './controllers/super-admin-hard-delete-authorization.controller';
@@ -84,6 +85,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantDeletionService,
     TenantHardDeleteAuthorizationService,
     PlanFeaturesService,
+    TenantEntitlementResolverService,
     CloudflareDnsService,
     TenantRlsSubscriber,
     TenantRlsMiddleware,
@@ -123,6 +125,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantDeletionService,
     TenantHardDeleteAuthorizationService,
     PlanFeaturesService,
+    TenantEntitlementResolverService,
     CloudflareDnsService,
     TenantRlsSubscriber,
     TenantRlsMiddleware,
