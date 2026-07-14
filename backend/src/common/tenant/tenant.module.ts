@@ -18,8 +18,10 @@ import { TenantDeletionService } from './services/tenant-deletion.service';
 import { TenantHardDeleteAuthorizationService } from './services/tenant-hard-delete-authorization.service';
 import { PlanFeaturesService } from './services/plan-features.service';
 import { TenantEntitlementResolverService } from './services/tenant-entitlement-resolver.service';
+import { TenantEntitlementObservabilityService } from './services/tenant-entitlement-observability.service';
 import { CloudflareDnsService } from './services/cloudflare-dns.service';
 import { SuperAdminController } from './controllers/super-admin.controller';
+import { SuperAdminEntitlementController } from './controllers/super-admin-entitlement.controller';
 import { SuperAdminHardDeleteAuthorizationController } from './controllers/super-admin-hard-delete-authorization.controller';
 import { PlanFeaturesController } from './controllers/plan-features.controller';
 import { PublicRegistrationController } from './controllers/public-registration.controller';
@@ -71,7 +73,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
       inject: [ConfigService],
     }),
   ],
-  controllers: [SuperAdminController, SuperAdminHardDeleteAuthorizationController, PlanFeaturesController, PublicRegistrationController],
+  controllers: [SuperAdminController, SuperAdminEntitlementController, SuperAdminHardDeleteAuthorizationController, PlanFeaturesController, PublicRegistrationController],
   providers: [
     TenantContextService,
     TenantResolverService,
@@ -86,6 +88,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantHardDeleteAuthorizationService,
     PlanFeaturesService,
     TenantEntitlementResolverService,
+    TenantEntitlementObservabilityService,
     CloudflareDnsService,
     TenantRlsSubscriber,
     TenantRlsMiddleware,
@@ -126,6 +129,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantHardDeleteAuthorizationService,
     PlanFeaturesService,
     TenantEntitlementResolverService,
+    TenantEntitlementObservabilityService,
     CloudflareDnsService,
     TenantRlsSubscriber,
     TenantRlsMiddleware,

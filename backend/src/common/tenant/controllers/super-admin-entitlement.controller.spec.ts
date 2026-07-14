@@ -1,0 +1,179 @@
+import {
+  CanActivate,
+  ExecutionContext,
+  INestApplication,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import * as request from 'supertest';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { SuperAdminGuard } from '../../guards/super-admin.guard';
+import { SKIP_TENANT_GUARD } from '../guards/tenant.guard';
+import { SuperAdminEntitlementController } from './super-admin-entitlement.controller';
+import { TenantEntitlementObservabilityService } from '../services/tenant-entitlement-observability.service';
+import { TenantPlano } from '../entities/tenant.entity';
+import { TenantEntitlementSource } from '../services/tenant-entitlement-resolver.service';
+
+const TENANT_ID = '550e8400-e29b-41d4-a716-446655440001';
+
+class FakeJwtAuthGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const req = context.switchToHttp().getRequest();
+    const auth = req.headers.authorization;
+
+    if (!auth) throw new UnauthorizedException('missing token');
+
+    const roleByToken: Record<string, string> = {
+      'Bearer super': 'SUPER_ADMIN',
+      'Bearer admin': 'ADMIN',
+      'Bearer gerente': 'GERENTE',
+    };
+    const cargo = roleByToken[auth];
+    if (!cargo) throw new UnauthorizedException('invalid token');
+
+    req.user = {
+      id: `${cargo.toLowerCase()}-1`,
+      sub: `${cargo.toLowerCase()}-1`,
+      email: `${cargo.toLowerCase()}@example.com`,
+      cargo,
+    };
+    return true;
+  }
+}
+
+function diagnostic(overrides: Record<string, unknown> = {}) {
+  return {
+    tenantId: TENANT_ID,
+    tenantSlug: 'pub-demo',
+    tenantNome: 'Pub Demo',
+    declaredPlan: TenantPlano.PRO,
+    recommendedPlan: TenantPlano.PRO,
+    effectivePlanForAuthorization: TenantPlano.PRO,
+    source: TenantEntitlementSource.ACTIVE_SUBSCRIPTION,
+    reason: 'ACTIVE_SUBSCRIPTION_WITH_VALID_PERIOD',
+    isDivergent: false,
+    shouldEnforce: false,
+    mode: 'observe',
+    subscriptionId: 'sub-1',
+    currentPeriodEnd: '2026-08-14T12:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('SuperAdminEntitlementController', () => {
+  let app: INestApplication;
+  const observabilityService = {
+    getSummary: jest.fn(),
+    listTenantDiagnostics: jest.fn(),
+    getTenantDiagnostic: jest.fn(),
+  };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    observabilityService.getSummary.mockResolvedValue({
+      mode: 'observe',
+      summaryScope: 'PAGE',
+      totalAnalyzed: 1,
+      divergent: 0,
+    });
+    observabilityService.listTenantDiagnostics.mockResolvedValue({
+      mode: 'observe',
+      summaryScope: 'PAGE',
+      items: [diagnostic()],
+      page: 1,
+      limit: 25,
+      total: 1,
+      totalAnalyzed: 1,
+      filteredCount: 1,
+    });
+    observabilityService.getTenantDiagnostic.mockResolvedValue(diagnostic());
+
+    const moduleRef = await Test.createTestingModule({
+      controllers: [SuperAdminEntitlementController],
+      providers: [
+        SuperAdminGuard,
+        { provide: TenantEntitlementObservabilityService, useValue: observabilityService },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useClass(FakeJwtAuthGuard)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it('declara JwtAuthGuard, SuperAdminGuard e SkipTenantGuard', () => {
+    const guards = Reflect.getMetadata(GUARDS_METADATA, SuperAdminEntitlementController) ?? [];
+    const skipTenant = Reflect.getMetadata(SKIP_TENANT_GUARD, SuperAdminEntitlementController);
+
+    expect(guards).toContain(JwtAuthGuard);
+    expect(guards).toContain(SuperAdminGuard);
+    expect(skipTenant).toBe(true);
+  });
+
+  it('sem JWT retorna 401', async () => {
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/summary')
+      .expect(401);
+  });
+
+  it('ADMIN e GERENTE retornam 403', async () => {
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/summary')
+      .set('Authorization', 'Bearer admin')
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/summary')
+      .set('Authorization', 'Bearer gerente')
+      .expect(403);
+  });
+
+  it('SUPER_ADMIN acessa resumo e lista', async () => {
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/summary')
+      .set('Authorization', 'Bearer super')
+      .expect(200)
+      .expect((res) => {
+        expect(res.body.mode).toBe('observe');
+        expect(res.body.summaryScope).toBe('PAGE');
+      });
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/tenants?source=ACTIVE_SUBSCRIPTION&isDivergent=false')
+      .set('Authorization', 'Bearer super')
+      .expect(200)
+      .expect((res) => {
+        expect(res.body.items[0].tenantId).toBe(TENANT_ID);
+        expect(res.body.items[0].shouldEnforce).toBe(false);
+      });
+
+    expect(observabilityService.listTenantDiagnostics).toHaveBeenCalledWith(
+      expect.objectContaining({ source: 'ACTIVE_SUBSCRIPTION', isDivergent: 'false' }),
+      expect.objectContaining({ id: 'super_admin-1' }),
+    );
+  });
+
+  it('detalhe valida UUID e retorna 404 do service para tenant inexistente', async () => {
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/tenants/not-a-uuid')
+      .set('Authorization', 'Bearer super')
+      .expect(400);
+
+    observabilityService.getTenantDiagnostic.mockRejectedValueOnce(
+      new NotFoundException({ code: 'TENANT_NOT_FOUND' }),
+    );
+
+    await request(app.getHttpServer())
+      .get(`/super-admin/entitlements/tenants/${TENANT_ID}`)
+      .set('Authorization', 'Bearer super')
+      .expect(404);
+  });
+});
