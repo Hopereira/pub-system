@@ -34,6 +34,7 @@ import {
 import { SentryService } from '../../common/monitoring/sentry.service';
 import { FeatureGuard } from '../../common/tenant/guards/feature.guard';
 import { Plan } from '../plan/entities/plan.entity';
+import { calculateSubscriptionPeriod, parseProviderDate } from './subscription-period.util';
 
 const ACTIVE_CHECKOUT_STATUSES = [TransactionStatus.PENDING, TransactionStatus.IN_PROCESS];
 const IDEMPOTENCY_KEY_REUSED = 'IDEMPOTENCY_KEY_REUSED';
@@ -862,6 +863,68 @@ export class PaymentService {
     return allowedTransitions[current]?.includes(next) ?? false;
   }
 
+  private resolveActivationPeriod(
+    subscription: Subscription,
+    webhookData: WebhookData,
+    activatedAt: Date,
+  ): { currentPeriodStart: Date; currentPeriodEnd: Date } | null {
+    if (subscription.currentPeriodStart && subscription.currentPeriodEnd) {
+      return null;
+    }
+
+    const existingStart = parseProviderDate(subscription.currentPeriodStart);
+    const existingEnd = parseProviderDate(subscription.currentPeriodEnd);
+    const providerStart = parseProviderDate(webhookData.periodStart);
+    const providerEnd =
+      parseProviderDate(webhookData.periodEnd) ||
+      parseProviderDate(webhookData.nextBillingDate);
+
+    const currentPeriodStart = existingStart || providerStart || new Date(activatedAt.getTime());
+    let currentPeriodEnd = existingEnd || providerEnd;
+
+    if (currentPeriodEnd && currentPeriodEnd <= currentPeriodStart) {
+      this.logger.warn(
+        `Período oficial ignorado para subscription=${subscription.id}: fim <= início`,
+      );
+      currentPeriodEnd = null;
+    }
+
+    if (!currentPeriodEnd) {
+      currentPeriodEnd = calculateSubscriptionPeriod(
+        currentPeriodStart,
+        subscription.billingCycle,
+      ).currentPeriodEnd;
+    }
+
+    if (existingEnd && currentPeriodEnd < existingEnd) {
+      this.logger.warn(
+        `Período oficial ignorado para subscription=${subscription.id}: fim regressivo`,
+      );
+      currentPeriodEnd = existingEnd;
+    }
+
+    return {
+      currentPeriodStart,
+      currentPeriodEnd,
+    };
+  }
+
+  private applyActivationPeriodIfMissing(
+    subscription: Subscription,
+    webhookData: WebhookData,
+    activatedAt: Date,
+  ): void {
+    const period = this.resolveActivationPeriod(subscription, webhookData, activatedAt);
+    if (!period) return;
+
+    if (!subscription.currentPeriodStart) {
+      subscription.currentPeriodStart = period.currentPeriodStart;
+    }
+    if (!subscription.currentPeriodEnd) {
+      subscription.currentPeriodEnd = period.currentPeriodEnd;
+    }
+  }
+
   private shouldSyncMercadoPagoPaymentId(
     transaction: PaymentTransaction,
     nextStatus: TransactionStatus,
@@ -1125,6 +1188,9 @@ export class PaymentService {
             : statusMap[webhookData.status];
 
         if (nextStatus && this.canTransitionSubscriptionStatus(subscription.status, nextStatus)) {
+          if (nextStatus === SubscriptionStatus.ACTIVE) {
+            this.applyActivationPeriodIfMissing(subscription, webhookData, new Date());
+          }
           subscription.status = nextStatus;
           await this.subscriptionRepository.save(subscription);
 
