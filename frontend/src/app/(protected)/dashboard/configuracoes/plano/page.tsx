@@ -1,25 +1,22 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { usePlanFeatures, Feature, invalidatePlanFeaturesCache } from '@/hooks/usePlanFeatures';
+import { usePlanFeatures, invalidatePlanFeaturesCache } from '@/hooks/usePlanFeatures';
 import api from '@/services/api';
 import planService, { Plan } from '@/services/planService';
 import paymentService, { PaymentGateway, PaymentConfig, GatewayHomologationStatus } from '@/services/paymentService';
 import { CheckoutIntentKey, getCheckoutIdempotencyKey } from '@/services/paymentCheckoutIdempotency';
+import { normalizeTenantPlan, TenantPlan } from '@/utils/tenantPlan';
 import {
   Crown,
   Check,
   X,
   Zap,
   Building2,
-  Users,
-  Package,
-  BarChart3,
   Shield,
   Rocket,
-  Star,
   ArrowRight,
   Loader2,
   AlertCircle,
@@ -31,9 +28,9 @@ import {
 import Link from 'next/link';
 
 interface PlanComparison {
-  currentPlano: string;
+  currentPlano: TenantPlan;
   planos: {
-    plano: string;
+    plano: TenantPlan;
     isCurrent: boolean;
     features: Record<string, boolean>;
     limits: {
@@ -48,6 +45,12 @@ interface PlanComparison {
     upgradeFeatures: string[];
   }[];
 }
+
+type CurrentPlanState =
+  | { status: 'loading' }
+  | { status: 'ready'; plan: TenantPlan }
+  | { status: 'error'; message: string }
+  | { status: 'unknown' };
 
 const PLAN_DESCRIPTIONS: Record<string, string> = {
   FREE: 'Ideal para testar a plataforma',
@@ -90,12 +93,13 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 export default function PlanUpgradePage() {
-  const router = useRouter();
   const searchParams = useSearchParams();
+  const paymentStatusParam = searchParams.get('status');
   const { user } = useAuth();
-  const { currentPlan, planInfo, loading: planLoading } = usePlanFeatures();
+  const { currentPlan, planInfo } = usePlanFeatures();
   const [comparison, setComparison] = useState<PlanComparison | null>(null);
   const [loading, setLoading] = useState(true);
+  const [currentPlanState, setCurrentPlanState] = useState<CurrentPlanState>({ status: 'loading' });
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
   const [upgrading, setUpgrading] = useState(false);
@@ -113,11 +117,10 @@ export default function PlanUpgradePage() {
     loadPlansData();
     
     // Verificar status do pagamento na URL
-    const status = searchParams.get('status');
-    if (status === 'success' || status === 'failure') {
-      setPaymentStatus(status);
+    if (paymentStatusParam === 'success' || paymentStatusParam === 'failure') {
+      setPaymentStatus(paymentStatusParam);
     }
-  }, [searchParams]);
+  }, [paymentStatusParam]);
 
   const loadPlansData = async () => {
     try {
@@ -131,10 +134,47 @@ export default function PlanUpgradePage() {
   const loadComparison = async () => {
     try {
       setLoading(true);
+      setCurrentPlanState({ status: 'loading' });
       const response = await api.get('/plan/compare');
-      setComparison(response.data);
-    } catch (error) {
+      const normalizedCurrentPlan = normalizeTenantPlan(response.data?.currentPlano);
+      const rawPlans = Array.isArray(response.data?.planos) ? response.data.planos : [];
+
+      if (!normalizedCurrentPlan || rawPlans.length === 0) {
+        setComparison(null);
+        setCurrentPlanState({ status: 'unknown' });
+        return;
+      }
+
+      const normalizedPlans = rawPlans
+        .map((plan: any) => {
+          const plano = normalizeTenantPlan(plan?.plano);
+          if (!plano) return null;
+          return {
+            ...plan,
+            plano,
+            isCurrent: plano === normalizedCurrentPlan,
+          };
+        })
+        .filter(Boolean) as PlanComparison['planos'];
+
+      if (normalizedPlans.length === 0) {
+        setComparison(null);
+        setCurrentPlanState({ status: 'unknown' });
+        return;
+      }
+
+      setComparison({
+        currentPlano: normalizedCurrentPlan,
+        planos: normalizedPlans,
+      });
+      setCurrentPlanState({ status: 'ready', plan: normalizedCurrentPlan });
+    } catch (error: any) {
       console.error('Erro ao carregar comparação de planos:', error);
+      setComparison(null);
+      setCurrentPlanState({
+        status: 'error',
+        message: error.response?.data?.message || 'Não foi possível carregar seu plano atual.',
+      });
     } finally {
       setLoading(false);
     }
@@ -150,9 +190,12 @@ export default function PlanUpgradePage() {
   };
 
   const handleUpgrade = async (targetPlan: string) => {
-    if (targetPlan === currentPlan) return;
+    if (currentPlanState.status !== 'ready') return;
+    const normalizedTarget = normalizeTenantPlan(targetPlan);
+    if (!normalizedTarget || normalizedTarget === currentPlanState.plan) return;
+    if (!canUpgrade(normalizedTarget)) return;
     
-    setSelectedPlan(targetPlan);
+    setSelectedPlan(normalizedTarget);
     
     // Se há gateways disponíveis, mostrar modal de seleção
     if (gateways.length > 0) {
@@ -210,7 +253,7 @@ export default function PlanUpgradePage() {
   };
 
   // Plano atual: usa dado fresco do /plan/compare (não o hook que pode estar em cache)
-  const activePlan = comparison?.currentPlano || currentPlan || 'FREE';
+  const activePlan = currentPlanState.status === 'ready' ? currentPlanState.plan : null;
 
   const getPlanOrder = (plan: string): number => {
     const order: Record<string, number> = { FREE: 0, BASIC: 1, PRO: 2, ENTERPRISE: 3 };
@@ -218,11 +261,11 @@ export default function PlanUpgradePage() {
   };
 
   const canUpgrade = (targetPlan: string): boolean => {
-    return getPlanOrder(targetPlan) > getPlanOrder(activePlan);
+    return activePlan !== null && getPlanOrder(targetPlan) > getPlanOrder(activePlan);
   };
 
   const canDowngrade = (targetPlan: string): boolean => {
-    return getPlanOrder(targetPlan) < getPlanOrder(activePlan);
+    return activePlan !== null && getPlanOrder(targetPlan) < getPlanOrder(activePlan);
   };
 
   const handleRefresh = () => {
@@ -230,7 +273,7 @@ export default function PlanUpgradePage() {
     loadComparison();
   };
 
-  if (loading || planLoading) {
+  if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <Loader2 className="h-8 w-8 animate-spin text-purple-600" />
@@ -303,30 +346,57 @@ export default function PlanUpgradePage() {
       )}
 
       {/* Current Plan Banner */}
-      <div data-help-id="plano-resumo-atual" className="bg-gradient-to-r from-purple-600 to-blue-600 rounded-xl p-6 mb-8 text-white">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-purple-200 text-sm mb-1">Seu plano atual</p>
-            <h2 className="text-2xl font-bold flex items-center gap-2">
-              {React.createElement(PLAN_ICONS[activePlan] || Zap, { className: 'h-6 w-6' })}
-              {activePlan}
-            </h2>
-            <p className="text-purple-200 mt-1">{PLAN_DESCRIPTIONS[activePlan]}</p>
-          </div>
-          <div className="text-right">
-            <p className="text-3xl font-bold">
-              R$ {plansData.find(p => p.code === activePlan)?.priceMonthly ?? 0}
-              <span className="text-lg font-normal">/mês</span>
-            </p>
-            {planInfo?.limits && (
-              <p className="text-purple-200 text-sm mt-1">
-                {planInfo.limits.maxMesas === -1 ? '∞' : planInfo.limits.maxMesas} mesas • 
-                {planInfo.limits.maxFuncionarios === -1 ? '∞' : planInfo.limits.maxFuncionarios} funcionários
+      {currentPlanState.status === 'ready' ? (
+        <div data-help-id="plano-resumo-atual" className="bg-gradient-to-r from-purple-600 to-blue-600 rounded-xl p-6 mb-8 text-white">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-purple-200 text-sm mb-1">Seu plano atual</p>
+              <h2 className="text-2xl font-bold flex items-center gap-2">
+                {React.createElement(PLAN_ICONS[currentPlanState.plan] || Zap, { className: 'h-6 w-6' })}
+                {currentPlanState.plan}
+              </h2>
+              <p className="text-purple-200 mt-1">{PLAN_DESCRIPTIONS[currentPlanState.plan]}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-3xl font-bold">
+                R$ {plansData.find(p => normalizeTenantPlan(p.code) === currentPlanState.plan)?.priceMonthly ?? 0}
+                <span className="text-lg font-normal">/mês</span>
               </p>
-            )}
+              {planInfo?.limits && currentPlan === currentPlanState.plan && (
+                <p className="text-purple-200 text-sm mt-1">
+                  {planInfo.limits.maxMesas === -1 ? '∞' : planInfo.limits.maxMesas} mesas •
+                  {planInfo.limits.maxFuncionarios === -1 ? '∞' : planInfo.limits.maxFuncionarios} funcionários
+                </p>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="border border-amber-200 bg-amber-50 rounded-xl p-6 mb-8 text-amber-900">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 mt-0.5" />
+            <div>
+              <p className="font-semibold">
+                {currentPlanState.status === 'error'
+                  ? 'Não foi possível carregar seu plano atual'
+                  : 'Plano atual indisponível'}
+              </p>
+              <p className="text-sm mt-1">
+                {currentPlanState.status === 'error'
+                  ? currentPlanState.message
+                  : 'Atualize a página ou tente novamente para confirmar o plano antes de alterar a assinatura.'}
+              </p>
+              <button
+                onClick={handleRefresh}
+                className="mt-3 inline-flex items-center gap-2 text-sm font-medium underline"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Tentar novamente
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Billing Toggle */}
       <div className="flex justify-center mb-8">
@@ -359,11 +429,11 @@ export default function PlanUpgradePage() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
         {comparison?.planos.map((plan) => {
           const PlanIcon = PLAN_ICONS[plan.plano] || Zap;
-          const planDb = plansData.find(p => p.code === plan.plano);
+          const planDb = plansData.find(p => normalizeTenantPlan(p.code) === plan.plano);
           const price = billingCycle === 'monthly'
             ? (planDb?.priceMonthly ?? 0)
             : Math.round((planDb?.priceYearly ?? 0) / 12);
-          const isCurrentPlan = plan.isCurrent;
+          const isCurrentPlan = currentPlanState.status === 'ready' && plan.isCurrent;
           const isPopular = planDb?.isPopular ?? (plan.plano === 'PRO');
 
           return (
@@ -422,7 +492,7 @@ export default function PlanUpgradePage() {
                 </p>
                 {billingCycle === 'yearly' && price > 0 && (
                   <p className="text-sm text-green-600 mt-1">
-                    R$ {plansData.find(p => p.code === plan.plano)?.priceYearly ?? 0}/ano
+                    R$ {plansData.find(p => normalizeTenantPlan(p.code) === plan.plano)?.priceYearly ?? 0}/ano
                   </p>
                 )}
               </div>
@@ -477,8 +547,8 @@ export default function PlanUpgradePage() {
               {/* Action Button */}
               <button
                 {...(plan.plano === 'PRO' ? { 'data-help-id': 'plano-acao-assinar' } : {})}
-                onClick={() => handleUpgrade(plan.plano)}
-                disabled={isCurrentPlan || upgrading}
+                onClick={() => canUpgrade(plan.plano) ? handleUpgrade(plan.plano) : undefined}
+                disabled={isCurrentPlan || upgrading || !canUpgrade(plan.plano)}
                 className={`w-full py-3 px-4 rounded-lg font-medium transition flex items-center justify-center gap-2 ${
                   isCurrentPlan
                     ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
@@ -501,8 +571,10 @@ export default function PlanUpgradePage() {
                     Fazer Upgrade
                     <ArrowRight className="h-4 w-4" />
                   </>
+                ) : canDowngrade(plan.plano) ? (
+                  'Downgrade disponível em breve'
                 ) : (
-                  'Fazer Downgrade'
+                  'Plano indisponível'
                 )}
               </button>
 
@@ -607,8 +679,8 @@ export default function PlanUpgradePage() {
             <p className="text-gray-600 mb-4">
               Upgrade para <strong>{selectedPlan}</strong> - R$ {
                 billingCycle === 'monthly'
-                  ? (plansData.find(p => p.code === (selectedPlan || 'FREE'))?.priceMonthly ?? 0)
-                  : Math.round((plansData.find(p => p.code === (selectedPlan || 'FREE'))?.priceYearly ?? 0) / 12)
+                  ? (plansData.find(p => normalizeTenantPlan(p.code) === selectedPlan)?.priceMonthly ?? 0)
+                  : Math.round((plansData.find(p => normalizeTenantPlan(p.code) === selectedPlan)?.priceYearly ?? 0) / 12)
               }/mês
             </p>
 
