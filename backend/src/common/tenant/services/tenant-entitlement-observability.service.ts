@@ -1,0 +1,290 @@
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { Tenant, TenantPlano } from '../entities/tenant.entity';
+import { Subscription } from '../../../modulos/payment/entities/subscription.entity';
+import {
+  TenantEntitlementResolution,
+  TenantEntitlementResolverService,
+  TenantEntitlementSource,
+} from './tenant-entitlement-resolver.service';
+
+const DEFAULT_LIMIT = 25;
+const MAX_LIMIT = 100;
+
+export interface EntitlementObservabilityQuery {
+  page?: string | number;
+  limit?: string | number;
+  source?: TenantEntitlementSource;
+  isDivergent?: string | boolean;
+  declaredPlan?: TenantPlano;
+  recommendedPlan?: TenantPlano;
+  tenantId?: string;
+}
+
+export interface EntitlementDiagnosticItem {
+  tenantId: string;
+  tenantSlug: string;
+  tenantNome: string;
+  declaredPlan: TenantPlano | null;
+  recommendedPlan: TenantPlano | null;
+  effectivePlanForAuthorization: TenantPlano | null;
+  source: TenantEntitlementSource;
+  reason: string;
+  isDivergent: boolean;
+  shouldEnforce: false;
+  mode: 'observe';
+  subscriptionId?: string;
+  currentPeriodStart?: string | null;
+  currentPeriodEnd?: string | null;
+}
+
+@Injectable()
+export class TenantEntitlementObservabilityService {
+  private readonly logger = new Logger(TenantEntitlementObservabilityService.name);
+
+  constructor(
+    @InjectRepository(Tenant)
+    private readonly tenantRepository: Repository<Tenant>,
+    @InjectRepository(Subscription)
+    private readonly subscriptionRepository: Repository<Subscription>,
+    private readonly resolver: TenantEntitlementResolverService,
+  ) {}
+
+  async getSummary(query: EntitlementObservabilityQuery = {}, actor?: { id?: string; email?: string }) {
+    const startedAt = Date.now();
+    const result = await this.listTenantDiagnostics(query, actor);
+    const counts = this.countBySource(result.items);
+    const summary = {
+      mode: 'observe' as const,
+      summaryScope: 'PAGE' as const,
+      generatedAt: new Date().toISOString(),
+      page: result.page,
+      limit: result.limit,
+      totalTenantsMatchingBaseFilter: result.total,
+      totalAnalyzed: result.totalAnalyzed,
+      consistent: result.items.filter((item) => !item.isDivergent).length,
+      divergent: result.items.filter((item) => item.isDivergent).length,
+      legacy: this.countSources(result.items, [
+        TenantEntitlementSource.LEGACY_ACTIVE_SUBSCRIPTION,
+        TenantEntitlementSource.NO_SUBSCRIPTION_LEGACY,
+      ]),
+      expired: this.countSources(result.items, [
+        TenantEntitlementSource.EXPIRED_SUBSCRIPTION,
+        TenantEntitlementSource.CANCELLED_PERIOD_ENDED,
+      ]),
+      ambiguous: counts[TenantEntitlementSource.AMBIGUOUS_SUBSCRIPTION] ?? 0,
+      invalid: counts[TenantEntitlementSource.INVALID_STATE] ?? 0,
+      bySource: counts,
+    };
+
+    this.logObservation('summary', summary.totalAnalyzed, summary.divergent, Date.now() - startedAt, actor, query);
+    return summary;
+  }
+
+  async listTenantDiagnostics(query: EntitlementObservabilityQuery = {}, actor?: { id?: string; email?: string }) {
+    const startedAt = Date.now();
+    const { page, limit } = this.normalizePagination(query.page, query.limit);
+    const where = this.buildTenantWhere(query);
+
+    const [tenants, total] = await this.tenantRepository.findAndCount({
+      where,
+      select: ['id', 'nome', 'slug', 'plano', 'status', 'lifecycleType', 'billingEnabled', 'createdAt'],
+      order: { createdAt: 'DESC', id: 'ASC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+
+    const subscriptionsByTenant = await this.loadSubscriptionsByTenant(tenants.map((tenant) => tenant.id));
+    const now = new Date();
+    const allItems = tenants.map((tenant) =>
+      this.toDiagnosticItem(
+        tenant,
+        this.resolver.resolveFromData(
+          tenant.id,
+          tenant,
+          subscriptionsByTenant.get(tenant.id) ?? [],
+          now,
+          { emitDivergenceLog: false },
+        ),
+      ),
+    );
+    const items = this.applyResolutionFilters(allItems, query);
+
+    this.logObservation('list', allItems.length, items.filter((item) => item.isDivergent).length, Date.now() - startedAt, actor, query);
+
+    return {
+      mode: 'observe' as const,
+      summaryScope: 'PAGE' as const,
+      items,
+      page,
+      limit,
+      total,
+      totalAnalyzed: allItems.length,
+      filteredCount: items.length,
+    };
+  }
+
+  async getTenantDiagnostic(tenantId: string) {
+    const tenant = await this.tenantRepository.findOne({
+      where: { id: tenantId },
+      select: ['id', 'nome', 'slug', 'plano', 'status', 'lifecycleType', 'billingEnabled', 'createdAt'],
+    });
+
+    if (!tenant) {
+      throw new NotFoundException({
+        code: 'TENANT_NOT_FOUND',
+        message: 'Tenant não encontrado.',
+      });
+    }
+
+    const subscriptionsByTenant = await this.loadSubscriptionsByTenant([tenantId]);
+    return this.toDiagnosticItem(
+      tenant,
+      this.resolver.resolveFromData(
+        tenant.id,
+        tenant,
+        subscriptionsByTenant.get(tenant.id) ?? [],
+        new Date(),
+        { emitDivergenceLog: false },
+      ),
+    );
+  }
+
+  private buildTenantWhere(query: EntitlementObservabilityQuery) {
+    const where: Record<string, unknown> = {};
+    if (query.tenantId) where.id = query.tenantId;
+    if (query.declaredPlan) {
+      if (!Object.values(TenantPlano).includes(query.declaredPlan)) {
+        throw new BadRequestException({
+          code: 'INVALID_DECLARED_PLAN_FILTER',
+          message: 'Filtro declaredPlan inválido.',
+        });
+      }
+      where.plano = query.declaredPlan;
+    }
+    return where;
+  }
+
+  private normalizePagination(pageInput?: string | number, limitInput?: string | number) {
+    const page = Number(pageInput ?? 1);
+    const limit = Number(limitInput ?? DEFAULT_LIMIT);
+
+    if (!Number.isInteger(page) || page < 1) {
+      throw new BadRequestException({ code: 'INVALID_PAGE', message: 'page deve ser inteiro positivo.' });
+    }
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new BadRequestException({ code: 'INVALID_LIMIT', message: 'limit deve ser inteiro positivo.' });
+    }
+
+    return { page, limit: Math.min(limit, MAX_LIMIT) };
+  }
+
+  private async loadSubscriptionsByTenant(tenantIds: string[]) {
+    const grouped = new Map<string, Subscription[]>();
+    if (tenantIds.length === 0) return grouped;
+
+    const subscriptions = await this.subscriptionRepository.find({
+      where: { tenantId: In(tenantIds) },
+      order: { tenantId: 'ASC', currentPeriodEnd: 'DESC', createdAt: 'DESC', id: 'DESC' },
+    });
+
+    for (const subscription of subscriptions) {
+      const list = grouped.get(subscription.tenantId) ?? [];
+      list.push(subscription);
+      grouped.set(subscription.tenantId, list);
+    }
+
+    return grouped;
+  }
+
+  private applyResolutionFilters(
+    items: EntitlementDiagnosticItem[],
+    query: EntitlementObservabilityQuery,
+  ) {
+    return items.filter((item) => {
+      if (query.source && item.source !== query.source) return false;
+      const divergent = this.parseBoolean(query.isDivergent);
+      if (divergent !== null && item.isDivergent !== divergent) return false;
+      if (query.recommendedPlan) {
+        if (!Object.values(TenantPlano).includes(query.recommendedPlan)) {
+          throw new BadRequestException({
+            code: 'INVALID_RECOMMENDED_PLAN_FILTER',
+            message: 'Filtro recommendedPlan inválido.',
+          });
+        }
+        if (item.recommendedPlan !== query.recommendedPlan) return false;
+      }
+      return true;
+    });
+  }
+
+  private parseBoolean(value?: string | boolean): boolean | null {
+    if (value === undefined || value === null || value === '') return null;
+    if (value === true || value === 'true') return true;
+    if (value === false || value === 'false') return false;
+    throw new BadRequestException({
+      code: 'INVALID_IS_DIVERGENT_FILTER',
+      message: 'Filtro isDivergent deve ser true ou false.',
+    });
+  }
+
+  private toDiagnosticItem(
+    tenant: Tenant,
+    resolution: TenantEntitlementResolution,
+  ): EntitlementDiagnosticItem {
+    return {
+      tenantId: tenant.id,
+      tenantSlug: tenant.slug,
+      tenantNome: tenant.nome,
+      declaredPlan: resolution.declaredPlan,
+      recommendedPlan: resolution.recommendedPlan,
+      effectivePlanForAuthorization: resolution.effectivePlanForAuthorization,
+      source: resolution.source,
+      reason: resolution.reason,
+      isDivergent: resolution.isDivergent,
+      shouldEnforce: resolution.shouldEnforce,
+      mode: resolution.mode,
+      subscriptionId: resolution.subscriptionId,
+      currentPeriodStart: resolution.currentPeriodStart?.toISOString() ?? null,
+      currentPeriodEnd: resolution.currentPeriodEnd?.toISOString() ?? null,
+    };
+  }
+
+  private countBySource(items: EntitlementDiagnosticItem[]) {
+    return items.reduce<Record<string, number>>((acc, item) => {
+      acc[item.source] = (acc[item.source] ?? 0) + 1;
+      return acc;
+    }, {});
+  }
+
+  private countSources(items: EntitlementDiagnosticItem[], sources: TenantEntitlementSource[]) {
+    return items.filter((item) => sources.includes(item.source)).length;
+  }
+
+  private logObservation(
+    action: 'summary' | 'list',
+    totalAnalyzed: number,
+    divergent: number,
+    durationMs: number,
+    actor: { id?: string; email?: string } | undefined,
+    query: EntitlementObservabilityQuery,
+  ) {
+    this.logger.log({
+      event: 'TENANT_ENTITLEMENT_OBSERVABILITY_QUERY',
+      action,
+      mode: 'observe',
+      actorId: actor?.id,
+      filters: {
+        source: query.source,
+        isDivergent: query.isDivergent,
+        declaredPlan: query.declaredPlan,
+        recommendedPlan: query.recommendedPlan,
+        tenantId: query.tenantId,
+      },
+      totalAnalyzed,
+      divergent,
+      durationMs,
+    });
+  }
+}

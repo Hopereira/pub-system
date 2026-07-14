@@ -57,6 +57,37 @@ export class TenantEntitlementResolverService {
       select: ['id', 'plano', 'status', 'lifecycleType', 'billingEnabled'],
     });
 
+    const shouldLoadSubscriptions =
+      tenant &&
+      this.normalizePlan(tenant.plano) &&
+      !this.hasLifecycleOverride(tenant);
+
+    const subscriptions = shouldLoadSubscriptions
+      ? await this.subscriptionRepository.find({
+          where: { tenantId },
+          order: {
+            currentPeriodEnd: 'DESC',
+            createdAt: 'DESC',
+            id: 'DESC',
+          },
+          take: 10,
+        })
+      : [];
+
+    return this.resolveFromData(tenantId, tenant, subscriptions, resolutionNow, {
+      emitDivergenceLog: true,
+    });
+  }
+
+  resolveFromData(
+    tenantId: string,
+    tenant: Tenant | null,
+    subscriptions: Subscription[],
+    now: Date = new Date(),
+    options: { emitDivergenceLog?: boolean } = {},
+  ): TenantEntitlementResolution {
+    const resolutionNow = new Date(now.getTime());
+
     if (!tenant) {
       return this.buildResolution({
         tenantId,
@@ -64,6 +95,7 @@ export class TenantEntitlementResolverService {
         recommendedPlan: null,
         source: TenantEntitlementSource.INVALID_STATE,
         reason: 'TENANT_NOT_FOUND',
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
 
@@ -75,6 +107,7 @@ export class TenantEntitlementResolverService {
         recommendedPlan: null,
         source: TenantEntitlementSource.INVALID_STATE,
         reason: 'TENANT_PLAN_INVALID',
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
 
@@ -85,18 +118,9 @@ export class TenantEntitlementResolverService {
         recommendedPlan: declaredPlan,
         source: TenantEntitlementSource.LIFECYCLE_OVERRIDE,
         reason: 'TENANT_LIFECYCLE_COMPATIBLE',
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
-
-    const subscriptions = await this.subscriptionRepository.find({
-      where: { tenantId },
-      order: {
-        currentPeriodEnd: 'DESC',
-        createdAt: 'DESC',
-        id: 'DESC',
-      },
-      take: 10,
-    });
 
     if (this.hasAmbiguousSubscriptions(subscriptions, resolutionNow)) {
       const chosen = subscriptions[0];
@@ -108,6 +132,7 @@ export class TenantEntitlementResolverService {
         reason: 'MULTIPLE_ACTIVE_OR_OVERLAPPING_SUBSCRIPTIONS',
         subscription: chosen,
         forceDivergent: true,
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
 
@@ -127,6 +152,7 @@ export class TenantEntitlementResolverService {
             ? 'FREE_TENANT_WITHOUT_SUBSCRIPTION'
             : 'PAID_TENANT_WITHOUT_SUBSCRIPTION_COMPATIBLE',
         forceDivergent: declaredPlan !== TenantPlano.FREE,
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
 
@@ -140,6 +166,7 @@ export class TenantEntitlementResolverService {
         reason: 'SUBSCRIPTION_PLAN_INVALID',
         subscription,
         forceDivergent: true,
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
 
@@ -152,6 +179,7 @@ export class TenantEntitlementResolverService {
           source: TenantEntitlementSource.LEGACY_ACTIVE_SUBSCRIPTION,
           reason: 'ACTIVE_SUBSCRIPTION_WITHOUT_RELIABLE_PERIOD',
           subscription,
+          emitDivergenceLog: options.emitDivergenceLog,
         });
       }
 
@@ -163,6 +191,7 @@ export class TenantEntitlementResolverService {
           source: TenantEntitlementSource.ACTIVE_SUBSCRIPTION,
           reason: 'ACTIVE_SUBSCRIPTION_WITH_VALID_PERIOD',
           subscription,
+          emitDivergenceLog: options.emitDivergenceLog,
         });
       }
 
@@ -173,6 +202,7 @@ export class TenantEntitlementResolverService {
         source: TenantEntitlementSource.EXPIRED_SUBSCRIPTION,
         reason: 'ACTIVE_SUBSCRIPTION_PERIOD_ENDED',
         subscription,
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
 
@@ -184,6 +214,7 @@ export class TenantEntitlementResolverService {
         source: TenantEntitlementSource.EXPIRED_SUBSCRIPTION,
         reason: 'SUBSCRIPTION_STATUS_EXPIRED',
         subscription,
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
 
@@ -196,6 +227,7 @@ export class TenantEntitlementResolverService {
           source: TenantEntitlementSource.CANCELLED_BUT_PAID_PERIOD,
           reason: 'CANCELLED_SUBSCRIPTION_WITH_PAID_PERIOD',
           subscription,
+          emitDivergenceLog: options.emitDivergenceLog,
         });
       }
 
@@ -206,6 +238,7 @@ export class TenantEntitlementResolverService {
         source: TenantEntitlementSource.CANCELLED_PERIOD_ENDED,
         reason: 'CANCELLED_SUBSCRIPTION_PERIOD_ENDED',
         subscription,
+        emitDivergenceLog: options.emitDivergenceLog,
       });
     }
 
@@ -217,6 +250,7 @@ export class TenantEntitlementResolverService {
       reason: 'SUBSCRIPTION_STATUS_NOT_RESOLVABLE',
       subscription,
       forceDivergent: true,
+      emitDivergenceLog: options.emitDivergenceLog,
     });
   }
 
@@ -311,6 +345,7 @@ export class TenantEntitlementResolverService {
     reason: string;
     subscription?: Subscription;
     forceDivergent?: boolean;
+    emitDivergenceLog?: boolean;
   }): TenantEntitlementResolution {
     const isDivergent =
       params.forceDivergent === true || params.declaredPlan !== params.recommendedPlan;
@@ -329,7 +364,7 @@ export class TenantEntitlementResolverService {
       currentPeriodEnd: params.subscription?.currentPeriodEnd ?? null,
     };
 
-    if (isDivergent) {
+    if (isDivergent && params.emitDivergenceLog !== false) {
       this.logger.warn({
         event: 'TENANT_ENTITLEMENT_DIVERGENCE',
         tenantId: resolution.tenantId,

@@ -1,0 +1,274 @@
+import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
+import { TenantPlano, TenantStatus, LifecycleType } from '../entities/tenant.entity';
+import { SubscriptionStatus } from '../../../modulos/payment/entities/subscription.entity';
+import {
+  TenantEntitlementResolverService,
+  TenantEntitlementSource,
+} from './tenant-entitlement-resolver.service';
+import { TenantEntitlementObservabilityService } from './tenant-entitlement-observability.service';
+
+const TENANT_A = '550e8400-e29b-41d4-a716-446655440001';
+const TENANT_B = '550e8400-e29b-41d4-a716-446655440002';
+const FUTURE = new Date('2026-08-14T12:00:00.000Z');
+const PAST = new Date('2026-06-14T12:00:00.000Z');
+
+function tenant(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    nome: `Tenant ${id.slice(-1)}`,
+    slug: `tenant-${id.slice(-1)}`,
+    plano: TenantPlano.PRO,
+    status: TenantStatus.ATIVO,
+    lifecycleType: LifecycleType.NORMAL,
+    billingEnabled: true,
+    createdAt: PAST,
+    email: 'should-not-leak@example.com',
+    cnpj: '00000000000100',
+    ...overrides,
+  };
+}
+
+function subscription(tenantId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: `sub-${tenantId.slice(-1)}`,
+    tenantId,
+    plano: TenantPlano.PRO,
+    status: SubscriptionStatus.ACTIVE,
+    currentPeriodStart: PAST,
+    currentPeriodEnd: FUTURE,
+    createdAt: PAST,
+    metadata: { raw: 'secret' },
+    externalSubscriptionId: 'external-secret',
+    ...overrides,
+  };
+}
+
+function makeService(options?: {
+  tenants?: any[];
+  total?: number;
+  subscriptions?: any[];
+}) {
+  const tenantRepository = {
+    findAndCount: jest.fn().mockResolvedValue([
+      options?.tenants ?? [tenant(TENANT_A)],
+      options?.total ?? options?.tenants?.length ?? 1,
+    ]),
+    findOne: jest.fn().mockResolvedValue((options?.tenants ?? [tenant(TENANT_A)])[0] ?? null),
+  };
+  const subscriptionRepository = {
+    find: jest.fn().mockResolvedValue(options?.subscriptions ?? []),
+  };
+  const resolver = new TenantEntitlementResolverService({} as any, {} as any);
+  const service = new TenantEntitlementObservabilityService(
+    tenantRepository as any,
+    subscriptionRepository as any,
+    resolver,
+  );
+
+  return { service, tenantRepository, subscriptionRepository, resolver };
+}
+
+describe('TenantEntitlementObservabilityService', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('usa paginacao default e limite maximo', async () => {
+    const { service, tenantRepository } = makeService();
+
+    await service.listTenantDiagnostics({ page: '2', limit: '100000' });
+
+    expect(tenantRepository.findAndCount).toHaveBeenCalledWith(expect.objectContaining({
+      skip: 100,
+      take: 100,
+    }));
+  });
+
+  it('usa duas queries por pagina: tenants e assinaturas em lote', async () => {
+    const { service, tenantRepository, subscriptionRepository } = makeService({
+      tenants: [tenant(TENANT_A), tenant(TENANT_B)],
+      subscriptions: [subscription(TENANT_A), subscription(TENANT_B)],
+    });
+
+    await service.listTenantDiagnostics();
+
+    expect(tenantRepository.findAndCount).toHaveBeenCalledTimes(1);
+    expect(subscriptionRepository.find).toHaveBeenCalledTimes(1);
+    expect(subscriptionRepository.find).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        tenantId: expect.any(Object),
+      }),
+    }));
+  });
+
+  it('filtra por source e isDivergent na pagina analisada', async () => {
+    const { service } = makeService({
+      tenants: [
+        tenant(TENANT_A, { plano: TenantPlano.PRO }),
+        tenant(TENANT_B, { plano: TenantPlano.PRO }),
+      ],
+      subscriptions: [
+        subscription(TENANT_A, { currentPeriodEnd: FUTURE }),
+        subscription(TENANT_B, { currentPeriodEnd: PAST }),
+      ],
+    });
+
+    const result = await service.listTenantDiagnostics({
+      source: TenantEntitlementSource.EXPIRED_SUBSCRIPTION,
+      isDivergent: 'true',
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].tenantId).toBe(TENANT_B);
+    expect(result.items[0].recommendedPlan).toBe(TenantPlano.FREE);
+  });
+
+  it('filtra por plano declarado e recomendado', async () => {
+    const { service, tenantRepository } = makeService({
+      tenants: [
+        tenant(TENANT_A, { plano: TenantPlano.BASIC }),
+        tenant(TENANT_B, { plano: TenantPlano.PRO }),
+      ],
+      subscriptions: [
+        subscription(TENANT_A, { plano: TenantPlano.PRO }),
+        subscription(TENANT_B, { plano: TenantPlano.PRO }),
+      ],
+    });
+
+    const result = await service.listTenantDiagnostics({
+      declaredPlan: TenantPlano.BASIC,
+      recommendedPlan: TenantPlano.PRO,
+    });
+
+    expect(tenantRepository.findAndCount).toHaveBeenCalledWith(expect.objectContaining({
+      where: { plano: TenantPlano.BASIC },
+    }));
+    expect(result.items.every((item) => item.recommendedPlan === TenantPlano.PRO)).toBe(true);
+  });
+
+  it('retorna resposta sanitizada sem PII ou payload financeiro bruto', async () => {
+    const { service } = makeService({
+      tenants: [tenant(TENANT_A)],
+      subscriptions: [subscription(TENANT_A)],
+    });
+
+    const result = await service.listTenantDiagnostics();
+    const serialized = JSON.stringify(result);
+
+    expect(serialized).not.toContain('should-not-leak@example.com');
+    expect(serialized).not.toContain('00000000000100');
+    expect(serialized).not.toContain('external-secret');
+    expect(serialized).not.toContain('metadata');
+    expect(result.items[0]).toMatchObject({
+      tenantId: TENANT_A,
+      tenantSlug: 'tenant-1',
+      declaredPlan: TenantPlano.PRO,
+      effectivePlanForAuthorization: TenantPlano.PRO,
+      shouldEnforce: false,
+      mode: 'observe',
+    });
+  });
+
+  it('resumo informa escopo PAGE e contagens da pagina', async () => {
+    const { service } = makeService({
+      tenants: [
+        tenant(TENANT_A, { plano: TenantPlano.PRO }),
+        tenant(TENANT_B, { plano: TenantPlano.PRO }),
+      ],
+      subscriptions: [
+        subscription(TENANT_A, { currentPeriodEnd: FUTURE }),
+        subscription(TENANT_B, { currentPeriodEnd: PAST }),
+      ],
+    });
+
+    const summary = await service.getSummary();
+
+    expect(summary.summaryScope).toBe('PAGE');
+    expect(summary.totalAnalyzed).toBe(2);
+    expect(summary.consistent).toBe(1);
+    expect(summary.divergent).toBe(1);
+    expect(summary.expired).toBe(1);
+    expect(summary.bySource[TenantEntitlementSource.ACTIVE_SUBSCRIPTION]).toBe(1);
+  });
+
+  it('lida com lista vazia', async () => {
+    const { service } = makeService({ tenants: [], total: 0, subscriptions: [] });
+
+    const result = await service.listTenantDiagnostics();
+    const summary = await service.getSummary();
+
+    expect(result.items).toEqual([]);
+    expect(result.totalAnalyzed).toBe(0);
+    expect(summary.totalAnalyzed).toBe(0);
+  });
+
+  it('identifica lifecycle especial e ambiguidade', async () => {
+    const { service } = makeService({
+      tenants: [
+        tenant(TENANT_A, { lifecycleType: LifecycleType.DEMO_INTERNAL }),
+        tenant(TENANT_B),
+      ],
+      subscriptions: [
+        subscription(TENANT_B, { id: 'sub-1' }),
+        subscription(TENANT_B, { id: 'sub-2', plano: TenantPlano.ENTERPRISE }),
+      ],
+    });
+
+    const result = await service.listTenantDiagnostics();
+
+    expect(result.items.find((item) => item.tenantId === TENANT_A)?.source).toBe(
+      TenantEntitlementSource.LIFECYCLE_OVERRIDE,
+    );
+    expect(result.items.find((item) => item.tenantId === TENANT_B)?.source).toBe(
+      TenantEntitlementSource.AMBIGUOUS_SUBSCRIPTION,
+    );
+  });
+
+  it('detalhe retorna tenant especifico e 404 para inexistente', async () => {
+    const { service, tenantRepository } = makeService({
+      tenants: [tenant(TENANT_A)],
+      subscriptions: [subscription(TENANT_A)],
+    });
+
+    await expect(service.getTenantDiagnostic(TENANT_A)).resolves.toMatchObject({
+      tenantId: TENANT_A,
+      shouldEnforce: false,
+    });
+
+    tenantRepository.findOne.mockResolvedValueOnce(null);
+    await expect(service.getTenantDiagnostic(TENANT_A)).rejects.toThrow(NotFoundException);
+  });
+
+  it('rejeita filtros invalidos', async () => {
+    const { service } = makeService();
+
+    await expect(service.listTenantDiagnostics({ page: '0' })).rejects.toThrow(BadRequestException);
+    await expect(service.listTenantDiagnostics({ limit: '-1' })).rejects.toThrow(BadRequestException);
+    await expect(service.listTenantDiagnostics({ isDivergent: 'yes' })).rejects.toThrow(BadRequestException);
+    await expect(service.listTenantDiagnostics({ declaredPlan: 'CUSTOM' as TenantPlano })).rejects.toThrow(BadRequestException);
+    await expect(service.listTenantDiagnostics({ recommendedPlan: 'CUSTOM' as TenantPlano })).rejects.toThrow(BadRequestException);
+  });
+
+  it('nao chama FeatureGuard nem altera tenants ou assinaturas', async () => {
+    const { service, tenantRepository, subscriptionRepository } = makeService({
+      tenants: [tenant(TENANT_A)],
+      subscriptions: [subscription(TENANT_A, { currentPeriodEnd: PAST })],
+    });
+
+    const result = await service.listTenantDiagnostics();
+
+    expect(result.items[0]).toMatchObject({
+      declaredPlan: TenantPlano.PRO,
+      recommendedPlan: TenantPlano.FREE,
+      effectivePlanForAuthorization: TenantPlano.PRO,
+      shouldEnforce: false,
+    });
+    expect((tenantRepository as any).save).toBeUndefined();
+    expect((subscriptionRepository as any).save).toBeUndefined();
+  });
+});
