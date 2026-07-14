@@ -104,6 +104,9 @@ export interface WebhookData {
   rawStatus?: string;
   statusResolution?: ProviderStatusResolution;
   amount?: number;
+  periodStart?: Date | string;
+  periodEnd?: Date | string;
+  nextBillingDate?: Date | string;
   rawData?: any;
 }
 

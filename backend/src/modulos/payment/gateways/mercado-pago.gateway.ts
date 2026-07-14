@@ -369,11 +369,20 @@ export class MercadoPagoGateway implements IPaymentGateway {
       const subscriptionId = String(data.id);
       const subscriptionStatus = await this.getPreapprovalStatus(subscriptionId);
       const providerSubscription = subscriptionStatus.rawResponse;
+      const autoRecurring = providerSubscription?.auto_recurring;
       const statusResolution = this.classifySubscriptionStatus(
         typeof providerSubscription?.status === 'string'
           ? providerSubscription.status
           : subscriptionStatus.status,
       );
+      const periodStart =
+        typeof autoRecurring?.start_date === 'string'
+          ? autoRecurring.start_date
+          : undefined;
+      const nextBillingDate =
+        typeof providerSubscription?.next_payment_date === 'string'
+          ? providerSubscription.next_payment_date
+          : undefined;
 
       return {
         gateway: PaymentGateway.MERCADO_PAGO,
@@ -389,6 +398,10 @@ export class MercadoPagoGateway implements IPaymentGateway {
             ? providerSubscription.status
             : undefined,
         statusResolution,
+        periodStart,
+        periodEnd: nextBillingDate,
+        nextBillingDate,
+        rawData: providerSubscription,
       };
     }
 

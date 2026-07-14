@@ -3,7 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { PaymentReconciliationService } from '../payment-reconciliation.service';
 import { PaymentService } from '../payment.service';
 import { Subscription, SubscriptionStatus, BillingCycle } from '../entities/subscription.entity';
-import { PaymentTransaction, TransactionStatus } from '../entities/payment-transaction.entity';
+import { PaymentTransaction } from '../entities/payment-transaction.entity';
 import { Tenant, TenantStatus, TenantPlano } from '../../../common/tenant/entities/tenant.entity';
 import { Plan } from '../../plan/entities/plan.entity';
 import { PaymentConfig, PaymentGateway } from '../entities/payment-config.entity';
@@ -188,6 +188,7 @@ describe('PaymentReconciliationService', () => {
       expect(result.paymentStatus).toBe('active');
       expect(result.mrrContribution).toBe(199);
       expect(result.confiabilidade).toBe('real');
+      expect(result.nextBillingDate).toEqual(futureDate);
     });
 
     it('returns overdue when ACTIVE subscription but currentPeriodEnd in the past', async () => {
@@ -203,6 +204,7 @@ describe('PaymentReconciliationService', () => {
       const result = await service.getTenantPaymentStatus('tenant-1');
 
       expect(result.paymentStatus).toBe('overdue');
+      expect(result.nextBillingDate).toEqual(pastDate);
     });
 
     it('returns trial for TRIAL tenant without active subscription', async () => {

@@ -3,7 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { BadGatewayException, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { PaymentService } from '../payment.service';
 import { PaymentConfig, PaymentGateway, GatewayHomologationStatus } from '../entities/payment-config.entity';
-import { Subscription, SubscriptionStatus } from '../entities/subscription.entity';
+import { BillingCycle, Subscription, SubscriptionStatus } from '../entities/subscription.entity';
 import {
   CheckoutCreationState,
   PaymentTransaction,
@@ -729,12 +729,13 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
 
   it('ativa assinatura local Mercado Pago ao receber status oficial active', async () => {
     const { service, subscriptionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
-    const subscription = {
+    const subscription: any = {
       tenantId: 'tenant-1',
       gateway: PaymentGateway.MERCADO_PAGO,
       externalSubscriptionId: 'sub-456',
       status: SubscriptionStatus.PENDING,
       plano: 'PRO',
+      billingCycle: BillingCycle.MONTHLY,
     };
     subscriptionRepo.findOne.mockResolvedValue(subscription);
     tenantRepo.findOne.mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' });
@@ -748,14 +749,105 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
     await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
 
     expect(subscription.status).toBe(SubscriptionStatus.ACTIVE);
+    expect(subscription.currentPeriodStart).toBeInstanceOf(Date);
+    expect(subscription.currentPeriodEnd).toBeInstanceOf(Date);
     expect(subscriptionRepo.save).toHaveBeenCalledWith(subscription);
     expect(tenantRepo.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('usa datas oficiais do provider na primeira ativação quando disponíveis', async () => {
+    const { service, subscriptionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription: any = {
+      id: 'subscription-1',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'sub-456',
+      status: SubscriptionStatus.PENDING,
+      plano: 'PRO',
+      billingCycle: BillingCycle.MONTHLY,
+    };
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    tenantRepo.findOne.mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'subscription_preapproval',
+      subscriptionId: 'sub-456',
+      status: 'active',
+      periodStart: '2026-01-31T10:15:00.000Z',
+      periodEnd: '2026-02-28T10:15:00.000Z',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+
+    expect(subscription.currentPeriodStart.toISOString()).toBe('2026-01-31T10:15:00.000Z');
+    expect(subscription.currentPeriodEnd.toISOString()).toBe('2026-02-28T10:15:00.000Z');
+  });
+
+  it('não estende período quando webhook ACTIVE duplicado chega para assinatura já ativa', async () => {
+    const { service, subscriptionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const currentPeriodStart = new Date('2026-01-31T10:15:00.000Z');
+    const currentPeriodEnd = new Date('2026-02-28T10:15:00.000Z');
+    const subscription: any = {
+      id: 'subscription-1',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'sub-456',
+      status: SubscriptionStatus.ACTIVE,
+      plano: 'PRO',
+      billingCycle: BillingCycle.MONTHLY,
+      currentPeriodStart,
+      currentPeriodEnd,
+    };
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'subscription_preapproval',
+      subscriptionId: 'sub-456',
+      status: 'active',
+      periodStart: '2026-02-28T10:15:00.000Z',
+      periodEnd: '2026-03-28T10:15:00.000Z',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+
+    expect(subscription.currentPeriodStart).toBe(currentPeriodStart);
+    expect(subscription.currentPeriodEnd).toBe(currentPeriodEnd);
+    expect(subscriptionRepo.save).not.toHaveBeenCalled();
+    expect(tenantRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('ignora fim oficial regressivo e calcula fallback local na ativação', async () => {
+    const { service, subscriptionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription: any = {
+      id: 'subscription-1',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'sub-456',
+      status: SubscriptionStatus.PENDING,
+      plano: 'PRO',
+      billingCycle: BillingCycle.YEARLY,
+    };
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    tenantRepo.findOne.mockResolvedValue({ id: 'tenant-1', nome: 'Pub Teste', plano: 'BASIC' });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'subscription_preapproval',
+      subscriptionId: 'sub-456',
+      status: 'active',
+      periodStart: '2026-03-01T10:15:00.000Z',
+      periodEnd: '2026-02-01T10:15:00.000Z',
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+
+    expect(subscription.currentPeriodStart.toISOString()).toBe('2026-03-01T10:15:00.000Z');
+    expect(subscription.currentPeriodEnd.toISOString()).toBe('2027-03-01T10:15:00.000Z');
   });
 
   it('webhook de assinatura não altera snapshot financeiro da assinatura', async () => {
     const { service, subscriptionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
     const catalogUpdatedAt = new Date('2026-04-01T10:00:00.000Z');
-    const subscription = {
+    const subscription: any = {
       tenantId: 'tenant-1',
       gateway: PaymentGateway.MERCADO_PAGO,
       externalSubscriptionId: 'sub-456',
@@ -952,6 +1044,10 @@ describe('MercadoPagoGateway — processWebhook', () => {
         id: 'sub-456',
         status: 'authorized',
         external_reference: '11111111-1111-4111-8111-111111111111',
+        auto_recurring: {
+          start_date: '2026-01-31T10:15:00.000Z',
+        },
+        next_payment_date: '2026-02-28T10:15:00.000Z',
       }),
     } as unknown as Response);
 
@@ -968,10 +1064,22 @@ describe('MercadoPagoGateway — processWebhook', () => {
       externalReference: '11111111-1111-4111-8111-111111111111',
       status: 'authorized',
       rawStatus: 'authorized',
+      periodStart: '2026-01-31T10:15:00.000Z',
+      periodEnd: '2026-02-28T10:15:00.000Z',
+      nextBillingDate: '2026-02-28T10:15:00.000Z',
       statusResolution: {
         kind: 'mapped',
         rawStatus: 'authorized',
         status: SubscriptionStatus.ACTIVE,
+      },
+      rawData: {
+        id: 'sub-456',
+        status: 'authorized',
+        external_reference: '11111111-1111-4111-8111-111111111111',
+        auto_recurring: {
+          start_date: '2026-01-31T10:15:00.000Z',
+        },
+        next_payment_date: '2026-02-28T10:15:00.000Z',
       },
     });
   });

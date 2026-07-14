@@ -57,6 +57,7 @@ export interface TenantPaymentStatus {
   subscriptionPrice: number | null;
   billingCycle: BillingCycle | null;
   currentPeriodEnd: Date | null;
+  nextBillingDate: Date | null;
   lastApprovedAmount: number | null;
   lastApprovedAt: Date | null;
   gateway: string | null;
@@ -406,6 +407,7 @@ export class PaymentReconciliationService {
       subscriptionPrice: subscription ? Number(subscription.price) : null,
       billingCycle: subscription ? subscription.billingCycle : null,
       currentPeriodEnd: subscription?.currentPeriodEnd ?? null,
+      nextBillingDate: subscription?.currentPeriodEnd ?? null,
       lastApprovedAmount: lastTransaction ? Number(lastTransaction.amount) : null,
       lastApprovedAt: lastTransaction?.updatedAt ?? null,
       gateway: subscription?.gateway ?? null,
