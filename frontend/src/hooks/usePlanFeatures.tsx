@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import api from '@/services/api';
+import { normalizeTenantPlan, TenantPlan } from '@/utils/tenantPlan';
 
 /**
  * Features disponíveis na plataforma
@@ -51,12 +52,13 @@ export interface PlanLimits {
 }
 
 export interface PlanInfo {
-  plano: string;
+  plano: string | null;
   features: Record<string, boolean>;
   limits: PlanLimits;
   allFeatures: string[];
   tenantId?: string;
   tenantNome?: string;
+  source?: 'backend' | 'fallback';
 }
 
 const FEATURE_LABELS: Record<string, string> = {
@@ -69,43 +71,98 @@ const FEATURE_LABELS: Record<string, string> = {
   [Feature.SLUG_URL]: 'Slug e URL pública',
 };
 
-// Cache de módulo: evita que Sidebar + MobileMenu façam 2 chamadas simultâneas
-let _planFeaturesCache: { data: PlanInfo; timestamp: number } | null = null;
-let _planFeaturesInflight: Promise<PlanInfo> | null = null;
+interface PlanFeaturesCacheEntry {
+  data: PlanInfo;
+  timestamp: number;
+}
+
+// Cache de módulo: evita chamadas duplicadas, sem misturar tenants ou sessões.
+const _planFeaturesCache = new Map<string, PlanFeaturesCacheEntry>();
+const _planFeaturesInflight = new Map<string, Promise<PlanInfo>>();
 const PLAN_CACHE_TTL = 60000; // 60 segundos
 
 const PLAN_FALLBACK: PlanInfo = {
-  plano: 'FREE',
+  plano: null,
   features: { pedidos: true, comandas: true, mesas: true, produtos: true, funcionarios: true, cardapio_digital: true },
   limits: { maxMesas: 5, maxFuncionarios: 2, maxProdutos: 30, maxAmbientes: 1, maxEventos: 0, storageGB: 1 },
   allFeatures: ['pedidos', 'comandas', 'mesas', 'produtos', 'funcionarios'],
+  source: 'fallback',
 };
 
-/** Invalida o cache do plano — use na página de plano para garantir dado fresco */
-export function invalidatePlanFeaturesCache(): void {
-  _planFeaturesCache = null;
-  _planFeaturesInflight = null;
+function decodeJwtPayload(token: string | null): Record<string, any> | null {
+  if (!token) return null;
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return null;
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    return JSON.parse(atob(padded));
+  } catch {
+    return null;
+  }
 }
 
-async function fetchPlanFeatures(): Promise<PlanInfo> {
+function getTenantSlugFromHostname(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hostname = window.location.hostname;
+  if (hostname === 'localhost' || hostname === '127.0.0.1') return null;
+  const parts = hostname.split('.');
+  if (parts.length >= 3 && parts[0] !== 'www' && parts[0] !== 'api') {
+    return parts[0];
+  }
+  return null;
+}
+
+function getPlanFeaturesCacheKey(): string {
+  if (typeof window === 'undefined') return 'server';
+  const token = sessionStorage.getItem('access_token');
+  const payload = decodeJwtPayload(token);
+  const tenantId = payload?.tenantId ?? payload?.empresaId ?? null;
+  const principal = payload?.sub ?? payload?.id ?? payload?.email ?? 'anonymous';
+  const tokenVersion = payload?.iat ?? payload?.exp ?? 'no-token-version';
+  const tenantSlug = getTenantSlugFromHostname() ?? 'no-slug';
+  return `${tenantId ?? tenantSlug}:${principal}:${tokenVersion}`;
+}
+
+/** Invalida o cache do plano — use na página de plano para garantir dado fresco */
+export function invalidatePlanFeaturesCache(cacheKey?: string): void {
+  if (cacheKey) {
+    _planFeaturesCache.delete(cacheKey);
+    _planFeaturesInflight.delete(cacheKey);
+    return;
+  }
+  _planFeaturesCache.clear();
+  _planFeaturesInflight.clear();
+}
+
+async function fetchPlanFeatures(cacheKey: string): Promise<PlanInfo> {
   const now = Date.now();
-  if (_planFeaturesCache && (now - _planFeaturesCache.timestamp < PLAN_CACHE_TTL)) {
-    return _planFeaturesCache.data;
+  const cached = _planFeaturesCache.get(cacheKey);
+  if (cached && (now - cached.timestamp < PLAN_CACHE_TTL)) {
+    return cached.data;
   }
-  if (_planFeaturesInflight) {
-    return _planFeaturesInflight;
+  const inflight = _planFeaturesInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
   }
-  _planFeaturesInflight = api.get('/plan/features')
+  const request = api.get('/plan/features')
     .then(res => {
-      _planFeaturesCache = { data: res.data, timestamp: Date.now() };
-      _planFeaturesInflight = null;
-      return res.data as PlanInfo;
+      const normalizedPlan = normalizeTenantPlan(res.data?.plano);
+      const data = {
+        ...res.data,
+        plano: normalizedPlan,
+        source: 'backend',
+      } as PlanInfo;
+      _planFeaturesCache.set(cacheKey, { data, timestamp: Date.now() });
+      _planFeaturesInflight.delete(cacheKey);
+      return data;
     })
     .catch(err => {
-      _planFeaturesInflight = null;
+      _planFeaturesInflight.delete(cacheKey);
       throw err;
     });
-  return _planFeaturesInflight;
+  _planFeaturesInflight.set(cacheKey, request);
+  return request;
 }
 
 /**
@@ -119,10 +176,12 @@ async function fetchPlanFeatures(): Promise<PlanInfo> {
  * }
  */
 export function usePlanFeatures() {
+  const [cacheKey] = useState(() => getPlanFeaturesCacheKey());
+  const cached = _planFeaturesCache.get(cacheKey);
   const [planInfo, setPlanInfo] = useState<PlanInfo | null>(
-    _planFeaturesCache?.data ?? null // usa cache imediatamente se disponível
+    cached?.data ?? null // usa cache do tenant/sessão atual se disponível
   );
-  const [loading, setLoading] = useState(!_planFeaturesCache);
+  const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
 
   // Carregar features do plano
@@ -130,7 +189,7 @@ export function usePlanFeatures() {
     const loadFeatures = async () => {
       try {
         setLoading(true);
-        const data = await fetchPlanFeatures();
+        const data = await fetchPlanFeatures(cacheKey);
         setPlanInfo(data);
       } catch (err: any) {
         setError(err.response?.data?.message || 'Erro ao carregar plano');
@@ -141,6 +200,17 @@ export function usePlanFeatures() {
     };
 
     loadFeatures();
+  }, [cacheKey]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const clearCache = () => invalidatePlanFeaturesCache();
+    window.addEventListener('authTokenChanged', clearCache);
+    window.addEventListener('authTokenRefreshed', clearCache);
+    return () => {
+      window.removeEventListener('authTokenChanged', clearCache);
+      window.removeEventListener('authTokenRefreshed', clearCache);
+    };
   }, []);
 
   /**
@@ -181,7 +251,8 @@ export function usePlanFeatures() {
   /**
    * Retorna o plano atual
    */
-  const currentPlan = planInfo?.plano || 'FREE';
+  const currentPlan: TenantPlan | null = normalizeTenantPlan(planInfo?.plano);
+  const resolved = planInfo?.source === 'backend' && currentPlan !== null;
 
   /**
    * Verifica se é plano gratuito
@@ -191,12 +262,12 @@ export function usePlanFeatures() {
   /**
    * Verifica se é plano pago
    */
-  const isPaid = ['BASIC', 'PRO', 'ENTERPRISE'].includes(currentPlan);
+  const isPaid = currentPlan ? ['BASIC', 'PRO', 'ENTERPRISE'].includes(currentPlan) : false;
 
   /**
    * Verifica se é plano PRO ou superior
    */
-  const isPro = ['PRO', 'ENTERPRISE'].includes(currentPlan);
+  const isPro = currentPlan ? ['PRO', 'ENTERPRISE'].includes(currentPlan) : false;
 
   /**
    * Verifica se é plano ENTERPRISE
@@ -211,6 +282,7 @@ export function usePlanFeatures() {
     checkLimit,
     getLimit,
     currentPlan,
+    resolved,
     isFree,
     isPaid,
     isPro,

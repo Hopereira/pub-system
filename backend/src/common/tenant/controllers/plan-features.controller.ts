@@ -1,4 +1,12 @@
-import { Controller, Get, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  InternalServerErrorException,
+  NotFoundException,
+  Req,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
@@ -6,7 +14,7 @@ import { TenantContextService } from '../tenant-context.service';
 import { PlanFeaturesService } from '../services/plan-features.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Tenant } from '../entities/tenant.entity';
+import { Tenant, TenantPlano } from '../entities/tenant.entity';
 
 /**
  * PlanFeaturesController - Endpoint para obter features do plano atual
@@ -91,20 +99,36 @@ export class PlanFeaturesController {
   @Get('compare')
   @ApiOperation({ summary: 'Compara planos para upgrade' })
   @ApiResponse({ status: 200, description: 'Comparação retornada com sucesso' })
-  async comparePlans() {
-    const tenantId = this.tenantContext.getTenantIdOrNull();
-    let currentPlano = 'FREE';
+  async comparePlans(@Req() request: any) {
+    const tenantId = this.tenantContext.getTenantIdOrNull() ?? request?.user?.tenantId;
 
-    if (tenantId) {
-      const tenant = await this.tenantRepository.findOne({
-        where: { id: tenantId },
-        select: ['plano'],
+    if (!tenantId) {
+      throw new UnauthorizedException({
+        code: 'TENANT_NOT_RESOLVED',
+        message: 'Não foi possível identificar o tenant autenticado.',
       });
-      if (tenant) {
-        currentPlano = tenant.plano;
-      }
     }
 
+    const tenant = await this.tenantRepository.findOne({
+      where: { id: tenantId },
+      select: ['plano'],
+    });
+
+    if (!tenant) {
+      throw new NotFoundException({
+        code: 'TENANT_NOT_FOUND',
+        message: 'Tenant autenticado não encontrado.',
+      });
+    }
+
+    if (!Object.values(TenantPlano).includes(tenant.plano)) {
+      throw new InternalServerErrorException({
+        code: 'TENANT_PLAN_INVALID',
+        message: 'Plano do tenant está inválido.',
+      });
+    }
+
+    const currentPlano = tenant.plano;
     const planos = ['FREE', 'BASIC', 'PRO', 'ENTERPRISE'];
     const comparison = await Promise.all(
       planos.map(async (plano) => {
