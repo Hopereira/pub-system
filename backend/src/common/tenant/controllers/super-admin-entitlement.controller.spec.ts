@@ -14,7 +14,10 @@ import { SKIP_TENANT_GUARD } from '../guards/tenant.guard';
 import { SuperAdminEntitlementController } from './super-admin-entitlement.controller';
 import { TenantEntitlementObservabilityService } from '../services/tenant-entitlement-observability.service';
 import { TenantPlano } from '../entities/tenant.entity';
-import { TenantEntitlementSource } from '../services/tenant-entitlement-resolver.service';
+import {
+  LifecycleOverrideType,
+  TenantEntitlementSource,
+} from '../services/tenant-entitlement-resolver.service';
 
 const TENANT_ID = '550e8400-e29b-41d4-a716-446655440001';
 
@@ -147,7 +150,7 @@ describe('SuperAdminEntitlementController', () => {
       });
 
     await request(app.getHttpServer())
-      .get('/super-admin/entitlements/tenants?source=ACTIVE_SUBSCRIPTION&isDivergent=false')
+      .get('/super-admin/entitlements/tenants?source=ACTIVE_SUBSCRIPTION&isDivergent=false&overrideType=DEMO_INTERNAL')
       .set('Authorization', 'Bearer super')
       .expect(200)
       .expect((res) => {
@@ -156,9 +159,49 @@ describe('SuperAdminEntitlementController', () => {
       });
 
     expect(observabilityService.listTenantDiagnostics).toHaveBeenCalledWith(
-      expect.objectContaining({ source: 'ACTIVE_SUBSCRIPTION', isDivergent: 'false' }),
+      expect.objectContaining({
+        source: 'ACTIVE_SUBSCRIPTION',
+        isDivergent: 'false',
+        overrideType: LifecycleOverrideType.DEMO_INTERNAL,
+      }),
       expect.objectContaining({ id: 'super_admin-1' }),
     );
+  });
+
+  it('mantem contrato anterior e permite campos opcionais de lifecycle override', async () => {
+    observabilityService.listTenantDiagnostics.mockResolvedValueOnce({
+      mode: 'observe',
+      summaryScope: 'PAGE',
+      items: [
+        diagnostic({
+          source: TenantEntitlementSource.LIFECYCLE_OVERRIDE,
+          reason: 'TENANT_LIFECYCLE_OVERRIDE',
+          overrideType: LifecycleOverrideType.DEMO_INTERNAL,
+          overrideReason: 'LIFECYCLE_OVERRIDE_DEMO_INTERNAL',
+          matchedConditions: [LifecycleOverrideType.DEMO_INTERNAL],
+          lifecycle: 'DEMO_INTERNAL',
+          billingEnabled: false,
+        }),
+      ],
+      page: 1,
+      limit: 25,
+      total: 1,
+      totalAnalyzed: 1,
+      filteredCount: 1,
+    });
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/tenants?source=LIFECYCLE_OVERRIDE')
+      .set('Authorization', 'Bearer super')
+      .expect(200)
+      .expect((res) => {
+        expect(res.body.mode).toBe('observe');
+        expect(res.body.items[0]).toMatchObject({
+          source: TenantEntitlementSource.LIFECYCLE_OVERRIDE,
+          overrideType: LifecycleOverrideType.DEMO_INTERNAL,
+          shouldEnforce: false,
+        });
+      });
   });
 
   it('detalhe valida UUID e retorna 404 do service para tenant inexistente', async () => {

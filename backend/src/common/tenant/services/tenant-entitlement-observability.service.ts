@@ -4,6 +4,7 @@ import { In, Repository } from 'typeorm';
 import { Tenant, TenantPlano } from '../entities/tenant.entity';
 import { Subscription } from '../../../modulos/payment/entities/subscription.entity';
 import {
+  LifecycleOverrideType,
   TenantEntitlementResolution,
   TenantEntitlementResolverService,
   TenantEntitlementSource,
@@ -20,6 +21,7 @@ export interface EntitlementObservabilityQuery {
   declaredPlan?: TenantPlano;
   recommendedPlan?: TenantPlano;
   tenantId?: string;
+  overrideType?: LifecycleOverrideType;
 }
 
 export interface EntitlementDiagnosticItem {
@@ -37,6 +39,16 @@ export interface EntitlementDiagnosticItem {
   subscriptionId?: string;
   currentPeriodStart?: string | null;
   currentPeriodEnd?: string | null;
+  overrideType?: LifecycleOverrideType;
+  overrideReason?: string;
+  matchedConditions?: LifecycleOverrideType[];
+  lifecycle?: string | null;
+  billingEnabled?: boolean | null;
+  trialEndsAt?: string | null;
+  trialState?: string | null;
+  requiresManualReview?: boolean;
+  manualReviewReason?: string | null;
+  warnings?: string[];
 }
 
 @Injectable()
@@ -76,6 +88,7 @@ export class TenantEntitlementObservabilityService {
       ambiguous: counts[TenantEntitlementSource.AMBIGUOUS_SUBSCRIPTION] ?? 0,
       invalid: counts[TenantEntitlementSource.INVALID_STATE] ?? 0,
       bySource: counts,
+      byOverrideType: this.countByOverrideType(result.items),
     };
 
     this.logObservation('summary', summary.totalAnalyzed, summary.divergent, Date.now() - startedAt, actor, query);
@@ -89,7 +102,7 @@ export class TenantEntitlementObservabilityService {
 
     const [tenants, total] = await this.tenantRepository.findAndCount({
       where,
-      select: ['id', 'nome', 'slug', 'plano', 'status', 'lifecycleType', 'billingEnabled', 'createdAt'],
+      select: ['id', 'nome', 'slug', 'plano', 'status', 'lifecycleType', 'billingEnabled', 'trialEndsAt', 'createdAt'],
       order: { createdAt: 'DESC', id: 'ASC' },
       skip: (page - 1) * limit,
       take: limit,
@@ -128,7 +141,7 @@ export class TenantEntitlementObservabilityService {
   async getTenantDiagnostic(tenantId: string) {
     const tenant = await this.tenantRepository.findOne({
       where: { id: tenantId },
-      select: ['id', 'nome', 'slug', 'plano', 'status', 'lifecycleType', 'billingEnabled', 'createdAt'],
+      select: ['id', 'nome', 'slug', 'plano', 'status', 'lifecycleType', 'billingEnabled', 'trialEndsAt', 'createdAt'],
     });
 
     if (!tenant) {
@@ -215,6 +228,15 @@ export class TenantEntitlementObservabilityService {
         }
         if (item.recommendedPlan !== query.recommendedPlan) return false;
       }
+      if (query.overrideType) {
+        if (!Object.values(LifecycleOverrideType).includes(query.overrideType)) {
+          throw new BadRequestException({
+            code: 'INVALID_OVERRIDE_TYPE_FILTER',
+            message: 'Filtro overrideType inválido.',
+          });
+        }
+        if (item.overrideType !== query.overrideType) return false;
+      }
       return true;
     });
   }
@@ -233,7 +255,7 @@ export class TenantEntitlementObservabilityService {
     tenant: Tenant,
     resolution: TenantEntitlementResolution,
   ): EntitlementDiagnosticItem {
-    return {
+    const item: EntitlementDiagnosticItem = {
       tenantId: tenant.id,
       tenantSlug: tenant.slug,
       tenantNome: tenant.nome,
@@ -249,6 +271,21 @@ export class TenantEntitlementObservabilityService {
       currentPeriodStart: resolution.currentPeriodStart?.toISOString() ?? null,
       currentPeriodEnd: resolution.currentPeriodEnd?.toISOString() ?? null,
     };
+
+    if (resolution.lifecycleOverride) {
+      item.overrideType = resolution.lifecycleOverride.overrideType;
+      item.overrideReason = resolution.lifecycleOverride.overrideReason;
+      item.matchedConditions = resolution.lifecycleOverride.matchedConditions;
+      item.lifecycle = resolution.lifecycleOverride.lifecycle ?? null;
+      item.billingEnabled = resolution.lifecycleOverride.billingEnabled ?? null;
+      item.trialEndsAt = resolution.lifecycleOverride.trialEndsAt?.toISOString() ?? null;
+      item.trialState = resolution.lifecycleOverride.trialState ?? null;
+      item.requiresManualReview = resolution.lifecycleOverride.requiresManualReview ?? false;
+      item.manualReviewReason = resolution.lifecycleOverride.manualReviewReason ?? null;
+      item.warnings = resolution.lifecycleOverride.warnings ?? [];
+    }
+
+    return item;
   }
 
   private countBySource(items: EntitlementDiagnosticItem[]) {
@@ -260,6 +297,14 @@ export class TenantEntitlementObservabilityService {
 
   private countSources(items: EntitlementDiagnosticItem[], sources: TenantEntitlementSource[]) {
     return items.filter((item) => sources.includes(item.source)).length;
+  }
+
+  private countByOverrideType(items: EntitlementDiagnosticItem[]) {
+    return items.reduce<Record<string, number>>((acc, item) => {
+      if (!item.overrideType) return acc;
+      acc[item.overrideType] = (acc[item.overrideType] ?? 0) + 1;
+      return acc;
+    }, {});
   }
 
   private logObservation(
@@ -281,6 +326,7 @@ export class TenantEntitlementObservabilityService {
         declaredPlan: query.declaredPlan,
         recommendedPlan: query.recommendedPlan,
         tenantId: query.tenantId,
+        overrideType: query.overrideType,
       },
       totalAnalyzed,
       divergent,

@@ -5,6 +5,8 @@ import {
   Subscription,
 } from '../../../modulos/payment/entities/subscription.entity';
 import {
+  LifecycleOverrideType,
+  LifecycleOverrideTrialState,
   TenantEntitlementResolverService,
   TenantEntitlementSource,
 } from './tenant-entitlement-resolver.service';
@@ -210,18 +212,189 @@ describe('TenantEntitlementResolverService', () => {
 
     expect(result.recommendedPlan).toBe(TenantPlano.ENTERPRISE);
     expect(result.source).toBe(TenantEntitlementSource.LIFECYCLE_OVERRIDE);
+    expect(result.reason).toBe('TENANT_LIFECYCLE_OVERRIDE');
+    expect(result.lifecycleOverride).toMatchObject({
+      overrideType: LifecycleOverrideType.DEMO_INTERNAL,
+      overrideReason: 'LIFECYCLE_OVERRIDE_DEMO_INTERNAL',
+      lifecycle: LifecycleType.DEMO_INTERNAL,
+      billingEnabled: true,
+      matchedConditions: [LifecycleOverrideType.DEMO_INTERNAL],
+    });
     expect(subscriptionRepository.find).not.toHaveBeenCalled();
   });
 
   it('preserva tenant TRIAL por lifecycle override', async () => {
     const { resolver } = makeResolver({
-      tenant: makeTenant({ plano: TenantPlano.BASIC, status: TenantStatus.TRIAL }),
+      tenant: makeTenant({
+        plano: TenantPlano.BASIC,
+        status: TenantStatus.TRIAL,
+        trialEndsAt: FUTURE,
+      }),
     });
 
     const result = await resolver.resolveForTenant(TENANT_ID, NOW);
 
     expect(result.recommendedPlan).toBe(TenantPlano.BASIC);
     expect(result.source).toBe(TenantEntitlementSource.LIFECYCLE_OVERRIDE);
+    expect(result.lifecycleOverride).toMatchObject({
+      overrideType: LifecycleOverrideType.TRIAL,
+      overrideReason: 'LIFECYCLE_OVERRIDE_TRIAL',
+      matchedConditions: [LifecycleOverrideType.TRIAL],
+      trialEndsAt: FUTURE,
+      trialState: LifecycleOverrideTrialState.ACTIVE,
+      requiresManualReview: false,
+    });
+  });
+
+  it('diagnostica TRIAL vencido sem tratar como trial saudavel', async () => {
+    const { resolver } = makeResolver({
+      tenant: makeTenant({
+        status: TenantStatus.TRIAL,
+        trialEndsAt: PAST,
+      }),
+    });
+
+    const result = await resolver.resolveForTenant(TENANT_ID, NOW);
+
+    expect(result.source).toBe(TenantEntitlementSource.LIFECYCLE_OVERRIDE);
+    expect(result.recommendedPlan).toBe(result.declaredPlan);
+    expect(result.shouldEnforce).toBe(false);
+    expect(result.lifecycleOverride).toMatchObject({
+      overrideType: LifecycleOverrideType.TRIAL,
+      trialState: LifecycleOverrideTrialState.EXPIRED,
+      requiresManualReview: true,
+      manualReviewReason: 'TRIAL_PERIOD_EXPIRED',
+      warnings: ['TRIAL_PERIOD_EXPIRED'],
+    });
+  });
+
+  it('diagnostica TRIAL sem trialEndsAt como revisao manual', async () => {
+    const { resolver } = makeResolver({
+      tenant: makeTenant({
+        status: TenantStatus.TRIAL,
+        trialEndsAt: null,
+      }),
+    });
+
+    const result = await resolver.resolveForTenant(TENANT_ID, NOW);
+
+    expect(result.source).toBe(TenantEntitlementSource.LIFECYCLE_OVERRIDE);
+    expect(result.lifecycleOverride).toMatchObject({
+      overrideType: LifecycleOverrideType.TRIAL,
+      trialState: LifecycleOverrideTrialState.MISSING_END,
+      requiresManualReview: true,
+      manualReviewReason: 'TRIAL_WITHOUT_END_DATE',
+      warnings: ['TRIAL_WITHOUT_END_DATE'],
+    });
+  });
+
+  it('preserva tenant com billing desabilitado por lifecycle override', async () => {
+    const { resolver } = makeResolver({
+      tenant: makeTenant({ billingEnabled: false }),
+    });
+
+    const result = await resolver.resolveForTenant(TENANT_ID, NOW);
+
+    expect(result.recommendedPlan).toBe(TenantPlano.PRO);
+    expect(result.effectivePlanForAuthorization).toBe(TenantPlano.PRO);
+    expect(result.source).toBe(TenantEntitlementSource.LIFECYCLE_OVERRIDE);
+    expect(result.shouldEnforce).toBe(false);
+    expect(result.mode).toBe('observe');
+    expect(result.lifecycleOverride).toMatchObject({
+      overrideType: LifecycleOverrideType.BILLING_DISABLED,
+      overrideReason: 'LIFECYCLE_OVERRIDE_BILLING_DISABLED',
+      billingEnabled: false,
+      matchedConditions: [LifecycleOverrideType.BILLING_DISABLED],
+      requiresManualReview: true,
+      manualReviewReason: 'PAID_PLAN_WITH_BILLING_DISABLED',
+      warnings: ['PAID_PLAN_WITH_BILLING_DISABLED'],
+    });
+  });
+
+  it('diagnostica trialEndsAt futuro fora de TRIAL quando ha override por billing', async () => {
+    const { resolver } = makeResolver({
+      tenant: makeTenant({
+        status: TenantStatus.ATIVO,
+        billingEnabled: false,
+        trialEndsAt: FUTURE,
+      }),
+    });
+
+    const result = await resolver.resolveForTenant(TENANT_ID, NOW);
+
+    expect(result.source).toBe(TenantEntitlementSource.LIFECYCLE_OVERRIDE);
+    expect(result.lifecycleOverride).toMatchObject({
+      overrideType: LifecycleOverrideType.BILLING_DISABLED,
+      trialState: LifecycleOverrideTrialState.ENDS_WITHOUT_TRIAL,
+      requiresManualReview: true,
+      warnings: [
+        'TRIAL_ENDS_AT_WITHOUT_TRIAL_STATUS',
+        'PAID_PLAN_WITH_BILLING_DISABLED',
+      ],
+    });
+  });
+
+  it('reporta multiplas causas de lifecycle override sem escolher silenciosamente', async () => {
+    const { resolver } = makeResolver({
+      tenant: makeTenant({
+        lifecycleType: LifecycleType.DEMO_INTERNAL,
+        status: TenantStatus.TRIAL,
+        billingEnabled: false,
+        trialEndsAt: FUTURE,
+      }),
+    });
+
+    const result = await resolver.resolveForTenant(TENANT_ID, NOW);
+
+    expect(result.source).toBe(TenantEntitlementSource.LIFECYCLE_OVERRIDE);
+    expect(result.recommendedPlan).toBe(result.declaredPlan);
+    expect(result.effectivePlanForAuthorization).toBe(result.declaredPlan);
+    expect(result.shouldEnforce).toBe(false);
+    expect(result.mode).toBe('observe');
+    expect(result.lifecycleOverride).toMatchObject({
+      overrideType: LifecycleOverrideType.MULTIPLE_OVERRIDE_REASONS,
+      overrideReason: 'MULTIPLE_LIFECYCLE_OVERRIDE_REASONS',
+      matchedConditions: [
+        LifecycleOverrideType.DEMO_INTERNAL,
+        LifecycleOverrideType.TRIAL,
+        LifecycleOverrideType.BILLING_DISABLED,
+      ],
+      requiresManualReview: true,
+      warnings: ['PAID_PLAN_WITH_BILLING_DISABLED'],
+    });
+  });
+
+  it('nao anexa lifecycleOverride em ACTIVE_SUBSCRIPTION', async () => {
+    const { resolver } = makeResolver({
+      subscriptions: [makeSubscription()],
+    });
+
+    const result = await resolver.resolveForTenant(TENANT_ID, NOW);
+
+    expect(result.source).toBe(TenantEntitlementSource.ACTIVE_SUBSCRIPTION);
+    expect(result.lifecycleOverride).toBeUndefined();
+  });
+
+  it('nao anexa lifecycleOverride em NO_SUBSCRIPTION', async () => {
+    const { resolver } = makeResolver({
+      tenant: makeTenant({ plano: TenantPlano.FREE }),
+    });
+
+    const result = await resolver.resolveForTenant(TENANT_ID, NOW);
+
+    expect(result.source).toBe(TenantEntitlementSource.NO_SUBSCRIPTION);
+    expect(result.lifecycleOverride).toBeUndefined();
+  });
+
+  it('lifecycle invalido nao vira override silencioso', async () => {
+    const { resolver } = makeResolver({
+      tenant: makeTenant({ lifecycleType: 'CUSTOM' }),
+    });
+
+    const result = await resolver.resolveForTenant(TENANT_ID, NOW);
+
+    expect(result.source).toBe(TenantEntitlementSource.NO_SUBSCRIPTION_LEGACY);
+    expect(result.lifecycleOverride).toBeUndefined();
   });
 
   it('assinatura ACTIVE com fim exatamente igual a now recomenda FREE', async () => {

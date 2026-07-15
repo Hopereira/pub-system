@@ -21,6 +21,34 @@ export enum TenantEntitlementSource {
   LIFECYCLE_OVERRIDE = 'LIFECYCLE_OVERRIDE',
 }
 
+export enum LifecycleOverrideType {
+  DEMO_INTERNAL = 'DEMO_INTERNAL',
+  TRIAL = 'TRIAL',
+  BILLING_DISABLED = 'BILLING_DISABLED',
+  MULTIPLE_OVERRIDE_REASONS = 'MULTIPLE_OVERRIDE_REASONS',
+  OTHER = 'OTHER',
+}
+
+export enum LifecycleOverrideTrialState {
+  ACTIVE = 'ACTIVE',
+  EXPIRED = 'EXPIRED',
+  MISSING_END = 'MISSING_END',
+  ENDS_WITHOUT_TRIAL = 'ENDS_WITHOUT_TRIAL',
+}
+
+export interface LifecycleOverrideDiagnostic {
+  overrideType: LifecycleOverrideType;
+  overrideReason: string;
+  lifecycle?: LifecycleType | string | null;
+  billingEnabled?: boolean | null;
+  trialEndsAt?: Date | null;
+  trialState?: LifecycleOverrideTrialState | null;
+  matchedConditions: LifecycleOverrideType[];
+  requiresManualReview?: boolean;
+  manualReviewReason?: string | null;
+  warnings?: string[];
+}
+
 export interface TenantEntitlementResolution {
   tenantId: string;
   declaredPlan: TenantPlano | null;
@@ -34,6 +62,7 @@ export interface TenantEntitlementResolution {
   subscriptionId?: string;
   currentPeriodStart?: Date | null;
   currentPeriodEnd?: Date | null;
+  lifecycleOverride?: LifecycleOverrideDiagnostic;
 }
 
 @Injectable()
@@ -54,7 +83,7 @@ export class TenantEntitlementResolverService {
     const resolutionNow = new Date(now.getTime());
     const tenant = await this.tenantRepository.findOne({
       where: { id: tenantId },
-      select: ['id', 'plano', 'status', 'lifecycleType', 'billingEnabled'],
+      select: ['id', 'plano', 'status', 'lifecycleType', 'billingEnabled', 'trialEndsAt'],
     });
 
     const shouldLoadSubscriptions =
@@ -111,13 +140,15 @@ export class TenantEntitlementResolverService {
       });
     }
 
-    if (this.hasLifecycleOverride(tenant)) {
+    const lifecycleOverride = this.getLifecycleOverrideDiagnostic(tenant, declaredPlan, resolutionNow);
+    if (lifecycleOverride) {
       return this.buildResolution({
         tenantId,
         declaredPlan,
         recommendedPlan: declaredPlan,
         source: TenantEntitlementSource.LIFECYCLE_OVERRIDE,
-        reason: 'TENANT_LIFECYCLE_COMPATIBLE',
+        reason: 'TENANT_LIFECYCLE_OVERRIDE',
+        lifecycleOverride,
         emitDivergenceLog: options.emitDivergenceLog,
       });
     }
@@ -261,11 +292,86 @@ export class TenantEntitlementResolverService {
   }
 
   private hasLifecycleOverride(tenant: Tenant): boolean {
-    return (
-      tenant.lifecycleType === LifecycleType.DEMO_INTERNAL ||
-      tenant.status === TenantStatus.TRIAL ||
-      tenant.billingEnabled === false
-    );
+    return this.getLifecycleOverrideDiagnostic(tenant) !== null;
+  }
+
+  private getLifecycleOverrideDiagnostic(
+    tenant: Tenant,
+    declaredPlan?: TenantPlano | null,
+    now: Date = new Date(),
+  ): LifecycleOverrideDiagnostic | null {
+    const matchedConditions: LifecycleOverrideType[] = [];
+    const warnings: string[] = [];
+
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      matchedConditions.push(LifecycleOverrideType.DEMO_INTERNAL);
+    }
+    if (tenant.status === TenantStatus.TRIAL) {
+      matchedConditions.push(LifecycleOverrideType.TRIAL);
+    }
+    if (tenant.billingEnabled === false) {
+      matchedConditions.push(LifecycleOverrideType.BILLING_DISABLED);
+    }
+
+    if (matchedConditions.length === 0) return null;
+
+    const trialState = this.getTrialState(tenant, now);
+    if (trialState === LifecycleOverrideTrialState.EXPIRED) {
+      warnings.push('TRIAL_PERIOD_EXPIRED');
+    }
+    if (trialState === LifecycleOverrideTrialState.MISSING_END) {
+      warnings.push('TRIAL_WITHOUT_END_DATE');
+    }
+    if (trialState === LifecycleOverrideTrialState.ENDS_WITHOUT_TRIAL) {
+      warnings.push('TRIAL_ENDS_AT_WITHOUT_TRIAL_STATUS');
+    }
+    if (
+      tenant.billingEnabled === false &&
+      declaredPlan &&
+      declaredPlan !== TenantPlano.FREE
+    ) {
+      warnings.push('PAID_PLAN_WITH_BILLING_DISABLED');
+    }
+
+    const overrideType =
+      matchedConditions.length > 1
+        ? LifecycleOverrideType.MULTIPLE_OVERRIDE_REASONS
+        : matchedConditions[0] ?? LifecycleOverrideType.OTHER;
+
+    return {
+      overrideType,
+      overrideReason:
+        overrideType === LifecycleOverrideType.MULTIPLE_OVERRIDE_REASONS
+          ? 'MULTIPLE_LIFECYCLE_OVERRIDE_REASONS'
+          : `LIFECYCLE_OVERRIDE_${overrideType}`,
+      lifecycle: tenant.lifecycleType ?? null,
+      billingEnabled:
+        typeof tenant.billingEnabled === 'boolean' ? tenant.billingEnabled : null,
+      trialEndsAt: tenant.trialEndsAt ?? null,
+      trialState,
+      matchedConditions,
+      requiresManualReview: warnings.length > 0,
+      manualReviewReason: warnings.length > 0 ? warnings.join('|') : null,
+      warnings,
+    };
+  }
+
+  private getTrialState(
+    tenant: Tenant,
+    now: Date,
+  ): LifecycleOverrideTrialState | null {
+    if (tenant.status === TenantStatus.TRIAL) {
+      if (!tenant.trialEndsAt) return LifecycleOverrideTrialState.MISSING_END;
+      return tenant.trialEndsAt > now
+        ? LifecycleOverrideTrialState.ACTIVE
+        : LifecycleOverrideTrialState.EXPIRED;
+    }
+
+    if (tenant.trialEndsAt && tenant.trialEndsAt > now) {
+      return LifecycleOverrideTrialState.ENDS_WITHOUT_TRIAL;
+    }
+
+    return null;
   }
 
   private chooseRelevantSubscription(subscriptions: Subscription[]): Subscription | null {
@@ -344,6 +450,7 @@ export class TenantEntitlementResolverService {
     source: TenantEntitlementSource;
     reason: string;
     subscription?: Subscription;
+    lifecycleOverride?: LifecycleOverrideDiagnostic;
     forceDivergent?: boolean;
     emitDivergenceLog?: boolean;
   }): TenantEntitlementResolution {
@@ -362,6 +469,7 @@ export class TenantEntitlementResolverService {
       subscriptionId: params.subscription?.id,
       currentPeriodStart: params.subscription?.currentPeriodStart ?? null,
       currentPeriodEnd: params.subscription?.currentPeriodEnd ?? null,
+      lifecycleOverride: params.lifecycleOverride,
     };
 
     if (isDivergent && params.emitDivergenceLog !== false) {
