@@ -44,6 +44,20 @@ export class TrialLifecycleJob {
     @Optional() private readonly alertService?: SuperAdminAlertService,
   ) {}
 
+  private isAutomationEnabled(): boolean {
+    return process.env.TRIAL_LIFECYCLE_AUTOMATION_ENABLED === 'true';
+  }
+
+  private logSuppressed(job: string, candidateCount: number): void {
+    this.logger.warn({
+      event: 'trial lifecycle automation suppressed',
+      job,
+      candidateCount,
+      mode: 'observe',
+      automationEnabled: false,
+    });
+  }
+
   /**
    * Roda uma vez por dia às 08:00.
    * Envia e-mails de aviso 3 dias antes e no dia de vencimento do trial.
@@ -77,6 +91,11 @@ export class TrialLifecycleJob {
         .getMany();
 
       this.logger.log(`📧 [TrialLifecycle] ${expirando.length} tenant(s) com trial expirando`);
+
+      if (!this.isAutomationEnabled()) {
+        this.logSuppressed('sendTrialExpirationWarnings', expirando.length);
+        return;
+      }
 
       for (const tenant of expirando) {
         const admin = await this.getAdminEmail(tenant);
@@ -160,6 +179,11 @@ export class TrialLifecycleJob {
         .andWhere('t.trial_ends_at IS NOT NULL')
         .andWhere('t.trial_ends_at <= :now', { now })
         .getMany();
+
+      if (!this.isAutomationEnabled()) {
+        this.logSuppressed('autoSuspendExpiredTrials', expired.length);
+        return;
+      }
 
       if (expired.length === 0) return;
 
@@ -248,6 +272,11 @@ export class TrialLifecycleJob {
         .andWhere('t.suspended_at <= :cutoff', { cutoff: thirtyDaysAgo })
         .andWhere('t.scheduled_deletion_at IS NULL')
         .getMany();
+
+      if (!this.isAutomationEnabled()) {
+        this.logSuppressed('scheduleDeletionForLongSuspended', candidates.length);
+        return;
+      }
 
       if (candidates.length === 0) return;
 

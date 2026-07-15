@@ -155,6 +155,10 @@ import { ExternalAlertsModule } from './modulos/external-alerts/external-alerts.
         // Alert system
         ALERT_ENABLED: Joi.string().valid('true', 'false').default('true'),
 
+        // Trial lifecycle automation is opt-in. The job itself treats any value other than
+        // the literal string "true" as disabled so invalid values fail closed.
+        TRIAL_LIFECYCLE_AUTOMATION_ENABLED: Joi.string().default('false'),
+
         // Email (opcional)
         EMAIL_ENABLED: Joi.string().valid('true', 'false').default('false'),
         SMTP_HOST: Joi.string().optional(),
