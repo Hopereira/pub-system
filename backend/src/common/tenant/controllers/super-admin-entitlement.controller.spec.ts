@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   CanActivate,
   ExecutionContext,
   INestApplication,
@@ -150,7 +151,7 @@ describe('SuperAdminEntitlementController', () => {
       });
 
     await request(app.getHttpServer())
-      .get('/super-admin/entitlements/tenants?source=ACTIVE_SUBSCRIPTION&isDivergent=false&overrideType=DEMO_INTERNAL')
+      .get('/super-admin/entitlements/tenants?source=ACTIVE_SUBSCRIPTION&isDivergent=false&overrideType=DEMO_INTERNAL&trialStatus=ACTIVE')
       .set('Authorization', 'Bearer super')
       .expect(200)
       .expect((res) => {
@@ -163,6 +164,7 @@ describe('SuperAdminEntitlementController', () => {
         source: 'ACTIVE_SUBSCRIPTION',
         isDivergent: 'false',
         overrideType: LifecycleOverrideType.DEMO_INTERNAL,
+        trialStatus: 'ACTIVE',
       }),
       expect.objectContaining({ id: 'super_admin-1' }),
     );
@@ -218,5 +220,16 @@ describe('SuperAdminEntitlementController', () => {
       .get(`/super-admin/entitlements/tenants/${TENANT_ID}`)
       .set('Authorization', 'Bearer super')
       .expect(404);
+  });
+
+  it('retorna 400 quando trialStatus e invalido', async () => {
+    observabilityService.listTenantDiagnostics.mockRejectedValueOnce(
+      new BadRequestException({ code: 'INVALID_TRIAL_STATUS_FILTER' }),
+    );
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/tenants?trialStatus=INVALID')
+      .set('Authorization', 'Bearer super')
+      .expect(400);
   });
 });
