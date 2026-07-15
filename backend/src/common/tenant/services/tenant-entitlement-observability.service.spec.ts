@@ -2,6 +2,8 @@ import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import { TenantPlano, TenantStatus, LifecycleType } from '../entities/tenant.entity';
 import { SubscriptionStatus } from '../../../modulos/payment/entities/subscription.entity';
 import {
+  LifecycleOverrideType,
+  LifecycleOverrideTrialState,
   TenantEntitlementResolverService,
   TenantEntitlementSource,
 } from './tenant-entitlement-resolver.service';
@@ -21,6 +23,7 @@ function tenant(id: string, overrides: Record<string, unknown> = {}) {
     status: TenantStatus.ATIVO,
     lifecycleType: LifecycleType.NORMAL,
     billingEnabled: true,
+    trialEndsAt: null,
     createdAt: PAST,
     email: 'should-not-leak@example.com',
     cnpj: '00000000000100',
@@ -172,6 +175,7 @@ describe('TenantEntitlementObservabilityService', () => {
       shouldEnforce: false,
       mode: 'observe',
     });
+    expect(serialized).not.toContain('externalSubscriptionId');
   });
 
   it('resumo informa escopo PAGE e contagens da pagina', async () => {
@@ -194,6 +198,7 @@ describe('TenantEntitlementObservabilityService', () => {
     expect(summary.divergent).toBe(1);
     expect(summary.expired).toBe(1);
     expect(summary.bySource[TenantEntitlementSource.ACTIVE_SUBSCRIPTION]).toBe(1);
+    expect(summary.byOverrideType).toEqual({});
   });
 
   it('lida com lista vazia', async () => {
@@ -224,9 +229,90 @@ describe('TenantEntitlementObservabilityService', () => {
     expect(result.items.find((item) => item.tenantId === TENANT_A)?.source).toBe(
       TenantEntitlementSource.LIFECYCLE_OVERRIDE,
     );
+    expect(result.items.find((item) => item.tenantId === TENANT_A)).toMatchObject({
+      overrideType: LifecycleOverrideType.DEMO_INTERNAL,
+      overrideReason: 'LIFECYCLE_OVERRIDE_DEMO_INTERNAL',
+      matchedConditions: [LifecycleOverrideType.DEMO_INTERNAL],
+      lifecycle: LifecycleType.DEMO_INTERNAL,
+      billingEnabled: true,
+      requiresManualReview: false,
+      warnings: [],
+    });
     expect(result.items.find((item) => item.tenantId === TENANT_B)?.source).toBe(
       TenantEntitlementSource.AMBIGUOUS_SUBSCRIPTION,
     );
+  });
+
+  it('detalhe retorna diagnostico de lifecycle override sanitizado', async () => {
+    const { service } = makeService({
+      tenants: [
+        tenant(TENANT_A, {
+          status: TenantStatus.TRIAL,
+          billingEnabled: false,
+          trialEndsAt: FUTURE,
+        }),
+      ],
+    });
+
+    const result = await service.getTenantDiagnostic(TENANT_A);
+
+    expect(result).toMatchObject({
+      tenantId: TENANT_A,
+      source: TenantEntitlementSource.LIFECYCLE_OVERRIDE,
+      overrideType: LifecycleOverrideType.MULTIPLE_OVERRIDE_REASONS,
+      overrideReason: 'MULTIPLE_LIFECYCLE_OVERRIDE_REASONS',
+      matchedConditions: [
+        LifecycleOverrideType.TRIAL,
+        LifecycleOverrideType.BILLING_DISABLED,
+      ],
+      billingEnabled: false,
+      trialEndsAt: FUTURE.toISOString(),
+      trialState: LifecycleOverrideTrialState.ACTIVE,
+      requiresManualReview: true,
+      manualReviewReason: 'PAID_PLAN_WITH_BILLING_DISABLED',
+      warnings: ['PAID_PLAN_WITH_BILLING_DISABLED'],
+      shouldEnforce: false,
+      mode: 'observe',
+    });
+    expect(JSON.stringify(result)).not.toContain('should-not-leak@example.com');
+  });
+
+  it('summary agrega byOverrideType no escopo PAGE', async () => {
+    const { service } = makeService({
+      tenants: [
+        tenant(TENANT_A, { lifecycleType: LifecycleType.DEMO_INTERNAL }),
+        tenant(TENANT_B, { billingEnabled: false }),
+      ],
+    });
+
+    const summary = await service.getSummary();
+
+    expect(summary.summaryScope).toBe('PAGE');
+    expect(summary.totalAnalyzed).toBe(2);
+    expect(summary.byOverrideType).toEqual({
+      [LifecycleOverrideType.DEMO_INTERNAL]: 1,
+      [LifecycleOverrideType.BILLING_DISABLED]: 1,
+    });
+  });
+
+  it('filtra por overrideType quando informado', async () => {
+    const { service } = makeService({
+      tenants: [
+        tenant(TENANT_A, { lifecycleType: LifecycleType.DEMO_INTERNAL }),
+        tenant(TENANT_B, { billingEnabled: false }),
+      ],
+    });
+
+    const result = await service.listTenantDiagnostics({
+      source: TenantEntitlementSource.LIFECYCLE_OVERRIDE,
+      overrideType: LifecycleOverrideType.BILLING_DISABLED,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      tenantId: TENANT_B,
+      overrideType: LifecycleOverrideType.BILLING_DISABLED,
+    });
   });
 
   it('detalhe retorna tenant especifico e 404 para inexistente', async () => {
@@ -252,6 +338,7 @@ describe('TenantEntitlementObservabilityService', () => {
     await expect(service.listTenantDiagnostics({ isDivergent: 'yes' })).rejects.toThrow(BadRequestException);
     await expect(service.listTenantDiagnostics({ declaredPlan: 'CUSTOM' as TenantPlano })).rejects.toThrow(BadRequestException);
     await expect(service.listTenantDiagnostics({ recommendedPlan: 'CUSTOM' as TenantPlano })).rejects.toThrow(BadRequestException);
+    await expect(service.listTenantDiagnostics({ overrideType: 'CUSTOM' as LifecycleOverrideType })).rejects.toThrow(BadRequestException);
   });
 
   it('nao chama FeatureGuard nem altera tenants ou assinaturas', async () => {
