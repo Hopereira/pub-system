@@ -13,6 +13,11 @@ import {
   resolveTrialDiagnostic,
   TrialDiagnosticStatus,
 } from './trial-diagnostic.util';
+import {
+  evaluateTrialExpirationPolicy,
+  TrialExpirationPolicyResult,
+  TrialPolicyDecision,
+} from './trial-expiration-policy.util';
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
@@ -27,6 +32,7 @@ export interface EntitlementObservabilityQuery {
   tenantId?: string;
   overrideType?: LifecycleOverrideType;
   trialStatus?: TrialDiagnosticStatus;
+  trialPolicyDecision?: TrialPolicyDecision;
 }
 
 export interface EntitlementDiagnosticItem {
@@ -63,6 +69,10 @@ export interface EntitlementDiagnosticItem {
     isExpired: boolean;
     requiresReview: boolean;
     reason: string;
+  };
+  trialPolicy: Omit<TrialExpirationPolicyResult, 'evaluatedAt' | 'currentPeriodEnd'> & {
+    evaluatedAt: string;
+    currentPeriodEnd: string | null;
   };
 }
 
@@ -105,6 +115,7 @@ export class TenantEntitlementObservabilityService {
       bySource: counts,
       byOverrideType: this.countByOverrideType(result.items),
       byTrialStatus: this.countByTrialStatus(result.items),
+      byTrialPolicyDecision: this.countByTrialPolicyDecision(result.items),
     };
 
     this.logObservation('summary', summary.totalAnalyzed, summary.divergent, Date.now() - startedAt, actor, query);
@@ -137,6 +148,7 @@ export class TenantEntitlementObservabilityService {
           { emitDivergenceLog: false },
         ),
         evaluatedAt,
+        subscriptionsByTenant.get(tenant.id) ?? [],
       ),
     );
     const items = this.applyResolutionFilters(allItems, query);
@@ -182,6 +194,7 @@ export class TenantEntitlementObservabilityService {
         { emitDivergenceLog: false },
       ),
       evaluatedAt,
+      subscriptionsByTenant.get(tenant.id) ?? [],
     );
   }
 
@@ -267,6 +280,15 @@ export class TenantEntitlementObservabilityService {
         }
         if (item.trialDiagnostic.status !== query.trialStatus) return false;
       }
+      if (query.trialPolicyDecision) {
+        if (!Object.values(TrialPolicyDecision).includes(query.trialPolicyDecision)) {
+          throw new BadRequestException({
+            code: 'INVALID_TRIAL_POLICY_DECISION_FILTER',
+            message: 'Filtro trialPolicyDecision inválido.',
+          });
+        }
+        if (item.trialPolicy.decision !== query.trialPolicyDecision) return false;
+      }
       return true;
     });
   }
@@ -285,8 +307,10 @@ export class TenantEntitlementObservabilityService {
     tenant: Tenant,
     resolution: TenantEntitlementResolution,
     evaluatedAt: Date,
+    subscriptions: Subscription[],
   ): EntitlementDiagnosticItem {
     const trialDiagnostic = resolveTrialDiagnostic(tenant, evaluatedAt);
+    const policy = evaluateTrialExpirationPolicy(tenant, subscriptions, evaluatedAt);
     const item: EntitlementDiagnosticItem = {
       tenantId: tenant.id,
       tenantSlug: tenant.slug,
@@ -306,6 +330,11 @@ export class TenantEntitlementObservabilityService {
         ...trialDiagnostic,
         trialEndsAt: trialDiagnostic.trialEndsAt?.toISOString() ?? null,
         evaluatedAt: trialDiagnostic.evaluatedAt.toISOString(),
+      },
+      trialPolicy: {
+        ...policy,
+        evaluatedAt: policy.evaluatedAt.toISOString(),
+        currentPeriodEnd: policy.currentPeriodEnd?.toISOString() ?? null,
       },
     };
 
@@ -351,6 +380,13 @@ export class TenantEntitlementObservabilityService {
     }, {});
   }
 
+  private countByTrialPolicyDecision(items: EntitlementDiagnosticItem[]) {
+    return items.reduce<Record<string, number>>((acc, item) => {
+      acc[item.trialPolicy.decision] = (acc[item.trialPolicy.decision] ?? 0) + 1;
+      return acc;
+    }, {});
+  }
+
   private logObservation(
     action: 'summary' | 'list',
     totalAnalyzed: number,
@@ -372,6 +408,7 @@ export class TenantEntitlementObservabilityService {
         tenantId: query.tenantId,
         overrideType: query.overrideType,
         trialStatus: query.trialStatus,
+        trialPolicyDecision: query.trialPolicyDecision,
       },
       totalAnalyzed,
       divergent,
