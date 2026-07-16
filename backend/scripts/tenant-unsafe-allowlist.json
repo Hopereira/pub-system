@@ -546,6 +546,14 @@
       "justification": "SELECT 1 para health check de conectividade do banco — operação de infra de plataforma sem tenant_id. Usado pelo painel de operações Super Admin para verificar latência do DB.",
       "owner": "backend",
       "reviewedAt": "2026-05-30"
+    },
+    {
+      "file": "src/common/tenant/services/trial-end-date-cleanup.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "Saneamento administrativo global de trialEndsAt residual. A query roda somente em rota protegida por SUPER_ADMIN, dentro de transação com lock pessimista e predicados status <> TRIAL e trial_ends_at IS NOT NULL; a escrita condicional posterior repete os mesmos predicados.",
+      "owner": "backend",
+      "reviewedAt": "2026-07-15"
     }
   ]
 }

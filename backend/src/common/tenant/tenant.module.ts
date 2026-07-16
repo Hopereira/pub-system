@@ -19,6 +19,7 @@ import { TenantHardDeleteAuthorizationService } from './services/tenant-hard-del
 import { PlanFeaturesService } from './services/plan-features.service';
 import { TenantEntitlementResolverService } from './services/tenant-entitlement-resolver.service';
 import { TenantEntitlementObservabilityService } from './services/tenant-entitlement-observability.service';
+import { TrialEndDateCleanupService } from './services/trial-end-date-cleanup.service';
 import { CloudflareDnsService } from './services/cloudflare-dns.service';
 import { SuperAdminController } from './controllers/super-admin.controller';
 import { SuperAdminEntitlementController } from './controllers/super-admin-entitlement.controller';
@@ -89,6 +90,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     PlanFeaturesService,
     TenantEntitlementResolverService,
     TenantEntitlementObservabilityService,
+    TrialEndDateCleanupService,
     CloudflareDnsService,
     TenantRlsSubscriber,
     TenantRlsMiddleware,
@@ -130,6 +132,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     PlanFeaturesService,
     TenantEntitlementResolverService,
     TenantEntitlementObservabilityService,
+    TrialEndDateCleanupService,
     CloudflareDnsService,
     TenantRlsSubscriber,
     TenantRlsMiddleware,

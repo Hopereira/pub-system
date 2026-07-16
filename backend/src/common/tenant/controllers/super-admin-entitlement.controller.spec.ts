@@ -14,6 +14,7 @@ import { SuperAdminGuard } from '../../guards/super-admin.guard';
 import { SKIP_TENANT_GUARD } from '../guards/tenant.guard';
 import { SuperAdminEntitlementController } from './super-admin-entitlement.controller';
 import { TenantEntitlementObservabilityService } from '../services/tenant-entitlement-observability.service';
+import { TrialEndDateCleanupService, TRIAL_END_DATE_CLEANUP_CONFIRMATION } from '../services/trial-end-date-cleanup.service';
 import { TenantPlano } from '../entities/tenant.entity';
 import {
   LifecycleOverrideType,
@@ -73,6 +74,10 @@ describe('SuperAdminEntitlementController', () => {
     listTenantDiagnostics: jest.fn(),
     getTenantDiagnostic: jest.fn(),
   };
+  const cleanupService = {
+    preview: jest.fn(),
+    execute: jest.fn(),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -93,12 +98,15 @@ describe('SuperAdminEntitlementController', () => {
       filteredCount: 1,
     });
     observabilityService.getTenantDiagnostic.mockResolvedValue(diagnostic());
+    cleanupService.preview.mockResolvedValue({ mode: 'dry-run', candidateCount: 0, candidates: [] });
+    cleanupService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
 
     const moduleRef = await Test.createTestingModule({
       controllers: [SuperAdminEntitlementController],
       providers: [
         SuperAdminGuard,
         { provide: TenantEntitlementObservabilityService, useValue: observabilityService },
+        { provide: TrialEndDateCleanupService, useValue: cleanupService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -231,5 +239,33 @@ describe('SuperAdminEntitlementController', () => {
       .get('/super-admin/entitlements/tenants?trialStatus=INVALID')
       .set('Authorization', 'Bearer super')
       .expect(400);
+  });
+
+  it('protege preview e execucao para SUPER_ADMIN', async () => {
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/trial-end-date-cleanup/preview')
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/trial-end-date-cleanup/preview')
+      .set('Authorization', 'Bearer admin')
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/trial-end-date-cleanup/preview')
+      .set('Authorization', 'Bearer super')
+      .expect(200)
+      .expect({ mode: 'dry-run', candidateCount: 0, candidates: [] });
+
+    await request(app.getHttpServer())
+      .post('/super-admin/entitlements/trial-end-date-cleanup/execute')
+      .set('Authorization', 'Bearer super')
+      .send({ confirmation: TRIAL_END_DATE_CLEANUP_CONFIRMATION, expectedCandidateCount: 0 })
+      .expect(201);
+
+    expect(cleanupService.execute).toHaveBeenCalledWith(
+      { confirmation: TRIAL_END_DATE_CLEANUP_CONFIRMATION, expectedCandidateCount: 0 },
+      { id: 'super_admin-1' },
+    );
   });
 });
