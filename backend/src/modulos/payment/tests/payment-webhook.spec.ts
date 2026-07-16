@@ -10,11 +10,13 @@ import {
   TransactionStatus,
   TransactionType,
 } from '../entities/payment-transaction.entity';
-import { Tenant } from '../../../common/tenant/entities/tenant.entity';
+import { LifecycleType, Tenant, TenantStatus } from '../../../common/tenant/entities/tenant.entity';
 import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from '../gateways/pagseguro.gateway';
 import { PicPayGateway } from '../gateways/picpay.gateway';
 import { Plan } from '../../plan/entities/plan.entity';
+import { TenantTimelineEvent } from '../../tenant-timeline/entities/tenant-timeline-event.entity';
+import { FeatureGuard } from '../../../common/tenant/guards/feature.guard';
 
 // ─── Mocks de repositório ─────────────────────────────────────────────────────
 
@@ -59,6 +61,12 @@ const mockPlanRepo = () => ({
   }),
 });
 
+const mockTimelineRepo = () => ({
+  findOne: jest.fn().mockResolvedValue(null),
+  create: jest.fn((event) => event),
+  save: jest.fn(),
+});
+
 // ─── Gateway mock ─────────────────────────────────────────────────────────────
 
 const makeGatewayMock = (signatureValid = true) => ({
@@ -90,6 +98,7 @@ async function buildModule(configOverride?: Partial<PaymentConfig>) {
       { provide: getRepositoryToken(PaymentTransaction), useValue: mockTransactionRepo() },
       { provide: getRepositoryToken(Tenant), useValue: mockTenantRepo() },
       { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
+      { provide: getRepositoryToken(TenantTimelineEvent), useValue: mockTimelineRepo() },
       { provide: MercadoPagoGateway, useValue: makeGatewayMock(true) },
       { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
       { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -160,6 +169,7 @@ describe('PaymentService — processWebhook — validação de assinatura', () =
         { provide: getRepositoryToken(PaymentTransaction), useValue: mockTransactionRepo() },
         { provide: getRepositoryToken(Tenant), useValue: mockTenantRepo() },
         { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
+        { provide: getRepositoryToken(TenantTimelineEvent), useValue: mockTimelineRepo() },
         { provide: MercadoPagoGateway, useValue: makeGatewayMock(false) },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(false) },
         { provide: PicPayGateway, useValue: makeGatewayMock(false) },
@@ -257,6 +267,7 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
     const transactionRepo = mockTransactionRepo();
     const subscriptionRepo = mockSubscriptionRepo();
     const tenantRepo = mockTenantRepo();
+    const timelineRepo = mockTimelineRepo();
     const mercadoPagoGateway = makeGatewayMock(true);
 
     const module = await Test.createTestingModule({
@@ -267,6 +278,7 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
         { provide: getRepositoryToken(PaymentTransaction), useValue: transactionRepo },
         { provide: getRepositoryToken(Tenant), useValue: tenantRepo },
         { provide: getRepositoryToken(Plan), useValue: mockPlanRepo() },
+        { provide: getRepositoryToken(TenantTimelineEvent), useValue: timelineRepo },
         { provide: MercadoPagoGateway, useValue: mercadoPagoGateway },
         { provide: PagSeguroGateway, useValue: makeGatewayMock(true) },
         { provide: PicPayGateway, useValue: makeGatewayMock(true) },
@@ -278,6 +290,7 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
       transactionRepo,
       subscriptionRepo,
       tenantRepo,
+      timelineRepo,
       mercadoPagoGateway,
     };
   }
@@ -753,6 +766,140 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
     expect(subscription.currentPeriodEnd).toBeInstanceOf(Date);
     expect(subscriptionRepo.save).toHaveBeenCalledWith(subscription);
     expect(tenantRepo.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('converte trial NORMAL para ATIVO somente após assinatura paga ativa com período vigente', async () => {
+    const { service, subscriptionRepo, transactionRepo, tenantRepo, timelineRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription: any = {
+      id: 'subscription-paid-trial', tenantId: 'tenant-1', gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'sub-paid-trial', status: SubscriptionStatus.PENDING, plano: 'PRO',
+      billingCycle: BillingCycle.MONTHLY,
+    };
+    const tenant: any = {
+      id: 'tenant-1', nome: 'Pub Trial', plano: 'FREE', status: TenantStatus.TRIAL,
+      lifecycleType: LifecycleType.NORMAL, trialEndsAt: new Date(Date.now() + 86_400_000),
+    };
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    transactionRepo.findOne.mockResolvedValue({ id: 'payment-approved', status: TransactionStatus.APPROVED });
+    tenantRepo.findOne.mockResolvedValue(tenant);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO, event: 'subscription_preapproval', subscriptionId: 'sub-paid-trial', status: 'active',
+      periodStart: new Date().toISOString(), periodEnd: new Date(Date.now() + 2_592_000_000).toISOString(),
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+
+    expect(subscription.status).toBe(SubscriptionStatus.ACTIVE);
+    expect(tenant.plano).toBe('PRO');
+    expect(tenant.status).toBe(TenantStatus.ATIVO);
+    expect(tenant.trialEndsAt).toBeNull();
+    expect(tenant.lifecycleType).toBe(LifecycleType.NORMAL);
+    expect(timelineRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'paid_subscription_activated',
+      source: 'PAYMENT_WEBHOOK',
+      metadata: expect.objectContaining({
+        paymentTransactionId: 'payment-approved', previousStatus: TenantStatus.TRIAL,
+        newStatus: TenantStatus.ATIVO, newTrialEndsAt: null,
+      }),
+    }));
+  });
+
+  it('não converte DEMO_INTERNAL mesmo com pagamento aprovado e assinatura ativa', async () => {
+    const { service, subscriptionRepo, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription: any = {
+      id: 'subscription-demo', tenantId: 'tenant-1', gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'sub-demo', status: SubscriptionStatus.PENDING, plano: 'PRO', billingCycle: BillingCycle.MONTHLY,
+    };
+    const tenant: any = {
+      id: 'tenant-1', nome: 'Demo', plano: 'FREE', status: TenantStatus.TRIAL,
+      lifecycleType: LifecycleType.DEMO_INTERNAL, trialEndsAt: new Date(Date.now() + 86_400_000),
+    };
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    transactionRepo.findOne.mockResolvedValue({ id: 'payment-approved', status: TransactionStatus.APPROVED });
+    tenantRepo.findOne.mockResolvedValue(tenant);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO, event: 'subscription_preapproval', subscriptionId: 'sub-demo', status: 'active',
+      periodStart: new Date().toISOString(), periodEnd: new Date(Date.now() + 2_592_000_000).toISOString(),
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+
+    expect(tenant.status).toBe(TenantStatus.TRIAL);
+    expect(tenant.trialEndsAt).not.toBeNull();
+    expect(tenant.lifecycleType).toBe(LifecycleType.DEMO_INTERNAL);
+  });
+
+  it('faz rollback da ativação se o evento obrigatório falha e recupera no retry sem duplicar evento', async () => {
+    const { service, subscriptionRepo, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const state: any = {
+      subscription: {
+        id: 'subscription-atomic', tenantId: 'tenant-1', gateway: PaymentGateway.MERCADO_PAGO,
+        externalSubscriptionId: 'sub-atomic', status: SubscriptionStatus.PENDING, plano: 'PRO', billingCycle: BillingCycle.MONTHLY,
+        currentPeriodStart: null, currentPeriodEnd: null,
+      },
+      tenant: {
+        id: 'tenant-1', nome: 'Pub Atomic', plano: 'FREE', status: TenantStatus.TRIAL,
+        lifecycleType: LifecycleType.NORMAL, trialEndsAt: new Date(Date.now() + 86_400_000),
+      },
+      events: [] as any[],
+    };
+    let failEvent = true;
+    const clone = <T>(value: T): T => structuredClone(value);
+    const dataSource: any = {
+      options: { type: 'postgres' },
+      transaction: async (work: (manager: any) => Promise<void>) => {
+        const staged = clone(state);
+        const manager = {
+          query: jest.fn(),
+          getRepository: (entity: any) => ({
+            findOne: jest.fn().mockImplementation(({ where }: any) =>
+              entity === Subscription && where.id === staged.subscription.id ? staged.subscription
+                : entity === Tenant && where.id === staged.tenant.id ? staged.tenant : null),
+            save: jest.fn().mockImplementation((value: any) => value),
+          }),
+          findOne: jest.fn().mockImplementation((_entity: any, { where }: any) =>
+            staged.events.find((event) => event.tenantId === where.tenantId && event.sourceId === where.sourceId) ?? null),
+          save: jest.fn().mockImplementation((_entity: any, event: any) => {
+            if (failEvent) throw new Error('timeline write failed');
+            staged.events.push(event);
+          }),
+        };
+        await work(manager);
+        Object.assign(state, staged);
+      },
+    };
+    (tenantRepo as any).manager = { connection: dataSource };
+    subscriptionRepo.findOne.mockImplementation(async () => state.subscription);
+    transactionRepo.findOne.mockResolvedValue({ id: 'payment-approved', status: TransactionStatus.APPROVED });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO, event: 'subscription_preapproval', subscriptionId: 'sub-atomic', status: 'active',
+      periodStart: new Date().toISOString(), periodEnd: new Date(Date.now() + 2_592_000_000).toISOString(),
+    });
+    const cacheSpy = jest.spyOn(FeatureGuard, 'invalidateCache');
+    cacheSpy.mockClear();
+
+    await expect(service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' })).rejects.toThrow('timeline write failed');
+    expect(state.subscription.status).toBe(SubscriptionStatus.PENDING);
+    expect(state.subscription.currentPeriodStart).toBeNull();
+    expect(state.tenant.status).toBe(TenantStatus.TRIAL);
+    expect(state.tenant.trialEndsAt).not.toBeNull();
+    expect(state.tenant.plano).toBe('FREE');
+    expect(state.events).toHaveLength(0);
+    expect(cacheSpy).not.toHaveBeenCalled();
+
+    failEvent = false;
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+    expect(state.subscription.status).toBe(SubscriptionStatus.ACTIVE);
+    expect(state.subscription.currentPeriodStart).toBeInstanceOf(Date);
+    expect(state.tenant.status).toBe(TenantStatus.ATIVO);
+    expect(state.tenant.trialEndsAt).toBeNull();
+    expect(state.tenant.plano).toBe('PRO');
+    expect(state.events).toHaveLength(1);
+    expect(cacheSpy).toHaveBeenCalledTimes(1);
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'subscription_preapproval' });
+    expect(state.events).toHaveLength(1);
+    expect(cacheSpy).toHaveBeenCalledTimes(1);
   });
 
   it('usa datas oficiais do provider na primeira ativação quando disponíveis', async () => {
