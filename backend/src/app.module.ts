@@ -158,6 +158,7 @@ import { ExternalAlertsModule } from './modulos/external-alerts/external-alerts.
         // Trial lifecycle automation is opt-in. The job itself treats any value other than
         // the literal string "true" as disabled so invalid values fail closed.
         TRIAL_LIFECYCLE_AUTOMATION_ENABLED: Joi.string().default('false'),
+        TRIAL_LIFECYCLE_BATCH_SIZE: Joi.number().integer().min(1).max(500).optional(),
 
         // Email (opcional)
         EMAIL_ENABLED: Joi.string().valid('true', 'false').default('false'),
