@@ -1,5 +1,6 @@
 import {
   Controller,
+  Body,
   Get,
   Param,
   ParseUUIDPipe,
@@ -7,6 +8,7 @@ import {
   Req,
   UseGuards,
   ForbiddenException,
+  Post,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
@@ -20,6 +22,10 @@ import {
   EntitlementObservabilityQuery,
   TenantEntitlementObservabilityService,
 } from '../services/tenant-entitlement-observability.service';
+import {
+  ExecuteTrialEndDateCleanupDto,
+  TrialEndDateCleanupService,
+} from '../services/trial-end-date-cleanup.service';
 
 @ApiTags('Super Admin Entitlements')
 @ApiBearerAuth()
@@ -31,7 +37,25 @@ import {
 export class SuperAdminEntitlementController {
   constructor(
     private readonly observabilityService: TenantEntitlementObservabilityService,
+    private readonly trialEndDateCleanupService: TrialEndDateCleanupService,
   ) {}
+
+  @Get('trial-end-date-cleanup/preview')
+  @ApiOperation({ summary: 'Dry-run de saneamento de trialEndsAt residual' })
+  async previewTrialEndDateCleanup(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+    return this.trialEndDateCleanupService.preview();
+  }
+
+  @Post('trial-end-date-cleanup/execute')
+  @ApiOperation({ summary: 'Executa saneamento confirmado de trialEndsAt residual' })
+  async executeTrialEndDateCleanup(
+    @CurrentUser() user: any,
+    @Body() dto: ExecuteTrialEndDateCleanupDto,
+  ) {
+    this.checkSuperAdmin(user);
+    return this.trialEndDateCleanupService.execute(dto, { id: user?.id ?? user?.sub });
+  }
 
   @Get('summary')
   @ApiOperation({ summary: 'Resumo paginado de diagnóstico de entitlement dos tenants' })
