@@ -9,6 +9,10 @@ import {
   TenantEntitlementResolverService,
   TenantEntitlementSource,
 } from './tenant-entitlement-resolver.service';
+import {
+  resolveTrialDiagnostic,
+  TrialDiagnosticStatus,
+} from './trial-diagnostic.util';
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
@@ -22,6 +26,7 @@ export interface EntitlementObservabilityQuery {
   recommendedPlan?: TenantPlano;
   tenantId?: string;
   overrideType?: LifecycleOverrideType;
+  trialStatus?: TrialDiagnosticStatus;
 }
 
 export interface EntitlementDiagnosticItem {
@@ -49,6 +54,16 @@ export interface EntitlementDiagnosticItem {
   requiresManualReview?: boolean;
   manualReviewReason?: string | null;
   warnings?: string[];
+  trialDiagnostic: {
+    status: TrialDiagnosticStatus;
+    trialEndsAt: string | null;
+    evaluatedAt: string;
+    daysRemaining: number | null;
+    isActive: boolean;
+    isExpired: boolean;
+    requiresReview: boolean;
+    reason: string;
+  };
 }
 
 @Injectable()
@@ -89,6 +104,7 @@ export class TenantEntitlementObservabilityService {
       invalid: counts[TenantEntitlementSource.INVALID_STATE] ?? 0,
       bySource: counts,
       byOverrideType: this.countByOverrideType(result.items),
+      byTrialStatus: this.countByTrialStatus(result.items),
     };
 
     this.logObservation('summary', summary.totalAnalyzed, summary.divergent, Date.now() - startedAt, actor, query);
@@ -109,7 +125,7 @@ export class TenantEntitlementObservabilityService {
     });
 
     const subscriptionsByTenant = await this.loadSubscriptionsByTenant(tenants.map((tenant) => tenant.id));
-    const now = new Date();
+    const evaluatedAt = new Date();
     const allItems = tenants.map((tenant) =>
       this.toDiagnosticItem(
         tenant,
@@ -117,9 +133,10 @@ export class TenantEntitlementObservabilityService {
           tenant.id,
           tenant,
           subscriptionsByTenant.get(tenant.id) ?? [],
-          now,
+          evaluatedAt,
           { emitDivergenceLog: false },
         ),
+        evaluatedAt,
       ),
     );
     const items = this.applyResolutionFilters(allItems, query);
@@ -129,10 +146,12 @@ export class TenantEntitlementObservabilityService {
     return {
       mode: 'observe' as const,
       summaryScope: 'PAGE' as const,
+      filterScope: 'PAGE' as const,
       items,
       page,
       limit,
       total,
+      totalScope: 'BASE_FILTER' as const,
       totalAnalyzed: allItems.length,
       filteredCount: items.length,
     };
@@ -152,15 +171,17 @@ export class TenantEntitlementObservabilityService {
     }
 
     const subscriptionsByTenant = await this.loadSubscriptionsByTenant([tenantId]);
+    const evaluatedAt = new Date();
     return this.toDiagnosticItem(
       tenant,
       this.resolver.resolveFromData(
         tenant.id,
         tenant,
         subscriptionsByTenant.get(tenant.id) ?? [],
-        new Date(),
+        evaluatedAt,
         { emitDivergenceLog: false },
       ),
+      evaluatedAt,
     );
   }
 
@@ -237,6 +258,15 @@ export class TenantEntitlementObservabilityService {
         }
         if (item.overrideType !== query.overrideType) return false;
       }
+      if (query.trialStatus) {
+        if (!Object.values(TrialDiagnosticStatus).includes(query.trialStatus)) {
+          throw new BadRequestException({
+            code: 'INVALID_TRIAL_STATUS_FILTER',
+            message: 'Filtro trialStatus inválido.',
+          });
+        }
+        if (item.trialDiagnostic.status !== query.trialStatus) return false;
+      }
       return true;
     });
   }
@@ -254,7 +284,9 @@ export class TenantEntitlementObservabilityService {
   private toDiagnosticItem(
     tenant: Tenant,
     resolution: TenantEntitlementResolution,
+    evaluatedAt: Date,
   ): EntitlementDiagnosticItem {
+    const trialDiagnostic = resolveTrialDiagnostic(tenant, evaluatedAt);
     const item: EntitlementDiagnosticItem = {
       tenantId: tenant.id,
       tenantSlug: tenant.slug,
@@ -270,6 +302,11 @@ export class TenantEntitlementObservabilityService {
       subscriptionId: resolution.subscriptionId,
       currentPeriodStart: resolution.currentPeriodStart?.toISOString() ?? null,
       currentPeriodEnd: resolution.currentPeriodEnd?.toISOString() ?? null,
+      trialDiagnostic: {
+        ...trialDiagnostic,
+        trialEndsAt: trialDiagnostic.trialEndsAt?.toISOString() ?? null,
+        evaluatedAt: trialDiagnostic.evaluatedAt.toISOString(),
+      },
     };
 
     if (resolution.lifecycleOverride) {
@@ -307,6 +344,13 @@ export class TenantEntitlementObservabilityService {
     }, {});
   }
 
+  private countByTrialStatus(items: EntitlementDiagnosticItem[]) {
+    return items.reduce<Record<string, number>>((acc, item) => {
+      acc[item.trialDiagnostic.status] = (acc[item.trialDiagnostic.status] ?? 0) + 1;
+      return acc;
+    }, {});
+  }
+
   private logObservation(
     action: 'summary' | 'list',
     totalAnalyzed: number,
@@ -327,6 +371,7 @@ export class TenantEntitlementObservabilityService {
         recommendedPlan: query.recommendedPlan,
         tenantId: query.tenantId,
         overrideType: query.overrideType,
+        trialStatus: query.trialStatus,
       },
       totalAnalyzed,
       divergent,
