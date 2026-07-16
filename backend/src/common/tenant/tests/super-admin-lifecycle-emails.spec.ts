@@ -93,6 +93,109 @@ const makeService = ({
 };
 
 describe('SuperAdminService tenant lifecycle emails', () => {
+  describe('trial end-date semantics', () => {
+    const trialEndsAt = new Date('2026-07-23T12:00:00.000Z');
+
+    it('clears and audits the end date when ending a trial manually', async () => {
+      const { service, tenantRepository, auditService, timeline } = makeService({
+        tenant: makeTenant({ status: TenantStatus.TRIAL, trialEndsAt }),
+      });
+
+      await service.endTrial('tenant-1', 'Encerramento solicitado', actor);
+
+      expect(tenantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        status: TenantStatus.INATIVO,
+        trialEndsAt: null,
+      }));
+      expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({
+        oldData: expect.objectContaining({ status: TenantStatus.TRIAL, trialEndsAt }),
+        newData: expect.objectContaining({ trialEndDateCleared: true }),
+      }));
+      expect(timeline.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+        metadata: expect.objectContaining({ previousTrialEndsAt: trialEndsAt, trialEndDateCleared: true }),
+      }));
+    });
+
+    it('clears the date when suspending an expired trial', async () => {
+      const expiredAt = new Date(Date.now() - 1);
+      const { service, tenantRepository } = makeService({
+        tenant: makeTenant({ status: TenantStatus.TRIAL, trialEndsAt: expiredAt }),
+      });
+
+      await service.suspendByTrial('tenant-1', 'Trial vencido', actor);
+
+      expect(tenantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        status: TenantStatus.SUSPENSO,
+        trialEndsAt: null,
+      }));
+    });
+
+    it('clears the date in generic suspension and soft delete of a trial', async () => {
+      const suspended = makeService({
+        tenant: makeTenant({ status: TenantStatus.TRIAL, trialEndsAt }),
+      });
+      await suspended.service.suspendTenant('tenant-1', 'Suspensão administrativa', actor);
+      expect(suspended.tenantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        status: TenantStatus.SUSPENSO,
+        trialEndsAt: null,
+      }));
+
+      const deleted = makeService({
+        tenant: makeTenant({ status: TenantStatus.TRIAL, trialEndsAt }),
+      });
+      await deleted.service.deleteTenant('tenant-1', 'Encerramento administrativo', actor);
+      expect(deleted.tenantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        status: TenantStatus.INATIVO,
+        trialEndsAt: null,
+      }));
+    });
+
+    it('clears a residual date while reactivating and cancelling deletion', async () => {
+      const { service, tenantRepository } = makeService({
+        tenant: makeTenant({
+          status: TenantStatus.SUSPENSO,
+          trialEndsAt,
+          scheduledDeletionAt: new Date('2026-08-01T12:00:00.000Z'),
+        }),
+      });
+
+      await service.reactivateTenant('tenant-1', 'Reativação aprovada', actor);
+
+      expect(tenantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        status: TenantStatus.ATIVO,
+        trialEndsAt: null,
+        scheduledDeletionAt: null,
+      }));
+    });
+
+    it('converts a trial to an active DEMO_INTERNAL and clears its date', async () => {
+      const { service, tenantRepository } = makeService({
+        tenant: makeTenant({ status: TenantStatus.TRIAL, trialEndsAt }),
+      });
+
+      await service.markAsDemo('tenant-1', 'Uso interno', actor);
+
+      expect(tenantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        status: TenantStatus.ATIVO,
+        lifecycleType: LifecycleType.DEMO_INTERNAL,
+        trialEndsAt: null,
+      }));
+    });
+
+    it('keeps the current trial and updates its end date when extending it', async () => {
+      const { service, tenantRepository } = makeService({
+        tenant: makeTenant({ status: TenantStatus.TRIAL, trialEndsAt }),
+      });
+
+      await service.extendTrial('tenant-1', 3, 'Extensão aprovada', actor);
+
+      expect(tenantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        status: TenantStatus.TRIAL,
+        trialEndsAt: expect.any(Date),
+      }));
+    });
+  });
+
   describe('suspendTenant', () => {
     it('envia e-mail para o admin do tenant quando suspensão é bem-sucedida', async () => {
       const { service, emailService } = makeService();

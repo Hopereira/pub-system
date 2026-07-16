@@ -10,6 +10,7 @@ import { EmailService } from '../common/email/email.service';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { Cargo } from '../modulos/funcionario/enums/cargo.enum';
 import { SuperAdminAlertService, SuperAdminAlertType } from '../modulos/support/super-admin-alert.service';
+import { applyTenantStatusTransition } from '../common/tenant/services/tenant-status-transition.util';
 
 /**
  * TrialLifecycleJob — Jobs automáticos de lifecycle de trial.
@@ -190,8 +191,7 @@ export class TrialLifecycleJob {
       this.logger.warn(`🔒 [TrialLifecycle] Auto-suspendendo ${expired.length} tenant(s) com trial vencido`);
 
       for (const tenant of expired) {
-        const oldStatus = tenant.status;
-        tenant.status = TenantStatus.SUSPENSO;
+        const transition = applyTenantStatusTransition(tenant, TenantStatus.SUSPENSO);
         tenant.suspendedAt = now;
         tenant.suspensionReason = `TRIAL_EXPIRED: auto-suspend job`;
         (tenant.config as any) = {
@@ -207,8 +207,8 @@ export class TrialLifecycleJob {
           action: AuditAction.TENANT_SUSPENDED,
           entityName: 'Tenant',
           entityId: tenant.id,
-          oldData: { status: oldStatus },
-          newData: { status: TenantStatus.SUSPENSO, suspensionReason: 'TRIAL_EXPIRED', autoSuspended: true },
+          oldData: { status: transition.previousStatus, trialEndsAt: transition.previousTrialEndsAt },
+          newData: { status: TenantStatus.SUSPENSO, suspensionReason: 'TRIAL_EXPIRED', autoSuspended: true, trialEndDateCleared: transition.trialEndDateCleared },
           description: `Tenant ${tenant.slug} suspenso automaticamente por trial vencido.`,
           tenantId: tenant.id,
           source: 'TrialLifecycleJob',
@@ -221,7 +221,7 @@ export class TrialLifecycleJob {
           title: 'Suspenso automaticamente por trial vencido',
           description: 'Job automático: autoSuspendEnabled=true, trial vencido.',
           actorType: 'system',
-          metadata: { trialEndsAt: tenant.trialEndsAt, autoSuspended: true },
+          metadata: { previousTrialEndsAt: transition.previousTrialEndsAt, trialEndDateCleared: transition.trialEndDateCleared, autoSuspended: true },
         });
 
         const admin = await this.getAdminEmail(tenant);

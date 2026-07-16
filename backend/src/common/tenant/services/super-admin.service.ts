@@ -20,6 +20,7 @@ import { Subscription, SubscriptionStatus, BillingCycle } from '../../../modulos
 import { FeatureGuard } from '../guards/feature.guard';
 import { EmailService } from '../../email/email.service';
 import { isHardDeleteKillSwitchActive } from './tenant-deletion.service';
+import { applyTenantStatusTransition } from './tenant-status-transition.util';
 
 /**
  * Métricas globais da plataforma
@@ -624,9 +625,8 @@ export class SuperAdminService {
       );
     }
 
-    const oldStatus = tenant.status;
+    const transition = applyTenantStatusTransition(tenant, TenantStatus.SUSPENSO);
     const now = new Date();
-    tenant.status = TenantStatus.SUSPENSO;
     tenant.suspendedAt = now;
     tenant.suspensionReason = motivo;
     (tenant.config as any) = {
@@ -641,8 +641,8 @@ export class SuperAdminService {
       action: AuditAction.TENANT_SUSPENDED,
       entityName: 'Tenant',
       entityId: tenantId,
-      oldData: { status: oldStatus },
-      newData: { status: TenantStatus.SUSPENSO, motivo },
+      oldData: { status: transition.previousStatus, trialEndsAt: transition.previousTrialEndsAt },
+      newData: { status: TenantStatus.SUSPENSO, motivo, trialEndDateCleared: transition.trialEndDateCleared },
       description: `Tenant ${tenant.slug} suspenso. Motivo: ${motivo}`,
       reason: motivo,
       tenantId,
@@ -653,7 +653,7 @@ export class SuperAdminService {
     });
 
     this.logger.log(`🔒 Tenant ${tenant.slug} suspenso com sucesso`);
-    this.timeline.recordEvent({ tenantId, type: 'tenant_suspended', severity: 'warning', title: `Tenant suspenso`, description: motivo, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { motivo } });
+    this.timeline.recordEvent({ tenantId, type: 'tenant_suspended', severity: 'warning', title: `Tenant suspenso`, description: motivo, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { motivo, previousTrialEndsAt: transition.previousTrialEndsAt, trialEndDateCleared: transition.trialEndDateCleared } });
     await this.notifyTenantLifecycleEmail(tenant, 'suspended', { reason: motivo, actor });
 
     return tenant;
@@ -677,8 +677,7 @@ export class SuperAdminService {
       throw new ForbiddenException('Tenant não encontrado');
     }
 
-    const oldStatus = tenant.status;
-    tenant.status = TenantStatus.ATIVO;
+    const transition = applyTenantStatusTransition(tenant, TenantStatus.ATIVO);
     tenant.suspendedAt = null;
     tenant.suspensionReason = null;
     tenant.scheduledDeletionAt = null;
@@ -694,8 +693,8 @@ export class SuperAdminService {
       action: AuditAction.TENANT_REACTIVATED,
       entityName: 'Tenant',
       entityId: tenantId,
-      oldData: { status: oldStatus },
-      newData: { status: TenantStatus.ATIVO },
+      oldData: { status: transition.previousStatus, trialEndsAt: transition.previousTrialEndsAt },
+      newData: { status: TenantStatus.ATIVO, trialEndDateCleared: transition.trialEndDateCleared },
       description: `Tenant ${tenant.slug} reativado. Motivo: ${reason}`,
       reason,
       tenantId,
@@ -706,7 +705,7 @@ export class SuperAdminService {
     });
 
     this.logger.log(`🔓 Tenant ${tenant.slug} reativado com sucesso`);
-    this.timeline.recordEvent({ tenantId, type: 'tenant_reactivated', severity: 'success', title: `Tenant reativado`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { reason } });
+    this.timeline.recordEvent({ tenantId, type: 'tenant_reactivated', severity: 'success', title: `Tenant reativado`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { reason, previousTrialEndsAt: transition.previousTrialEndsAt, trialEndDateCleared: transition.trialEndDateCleared } });
 
     return tenant;
   }
@@ -946,9 +945,8 @@ export class SuperAdminService {
       );
     }
 
-    const oldStatus = tenant.status;
+    const transition = applyTenantStatusTransition(tenant, TenantStatus.INATIVO);
     const now = new Date();
-    tenant.status = TenantStatus.INATIVO;
     tenant.deletedAt = now;
     (tenant.config as any) = {
       ...tenant.config,
@@ -961,8 +959,8 @@ export class SuperAdminService {
       action: AuditAction.TENANT_SOFT_DELETED,
       entityName: 'Tenant',
       entityId: tenantId,
-      oldData: { status: oldStatus },
-      newData: { status: TenantStatus.INATIVO },
+      oldData: { status: transition.previousStatus, trialEndsAt: transition.previousTrialEndsAt },
+      newData: { status: TenantStatus.INATIVO, trialEndDateCleared: transition.trialEndDateCleared },
       description: `Tenant ${tenant.slug} marcado como INATIVO (soft delete). Motivo: ${reason}`,
       reason,
       tenantId,
@@ -973,7 +971,7 @@ export class SuperAdminService {
     });
 
     this.logger.log(`🗑️ Tenant ${tenant.slug} marcado como INATIVO`);
-    this.timeline.recordEvent({ tenantId, type: 'tenant_soft_deleted', severity: 'error', title: `Tenant excluído (soft delete)`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { reason } });
+    this.timeline.recordEvent({ tenantId, type: 'tenant_soft_deleted', severity: 'error', title: `Tenant excluído (soft delete)`, description: reason, actorType: 'super_admin', actorId: actor?.id, actorEmail: actor?.email, metadata: { reason, previousTrialEndsAt: transition.previousTrialEndsAt, trialEndDateCleared: transition.trialEndDateCleared } });
     await this.notifyTenantLifecycleEmail(tenant, 'deactivated', { reason, actor });
 
     const dnsRemoved = await this.cloudflareDnsService.deleteSubdomain(tenant.slug);
@@ -1615,10 +1613,8 @@ export class SuperAdminService {
       throw new BadRequestException(`Tenant não está em TRIAL (status atual: ${tenant.status}).`);
     }
 
-    const oldStatus = tenant.status;
+    const transition = applyTenantStatusTransition(tenant, TenantStatus.INATIVO);
     const now = new Date();
-    tenant.status = TenantStatus.INATIVO;
-    tenant.trialEndsAt = now;
     tenant.deletedAt = now;
     (tenant.config as any) = {
       ...tenant.config,
@@ -1632,8 +1628,8 @@ export class SuperAdminService {
       action: AuditAction.TENANT_UPDATED,
       entityName: 'Tenant',
       entityId: tenantId,
-      oldData: { status: oldStatus },
-      newData: { status: TenantStatus.INATIVO, trialEndedManually: true },
+      oldData: { status: transition.previousStatus, trialEndsAt: transition.previousTrialEndsAt },
+      newData: { status: TenantStatus.INATIVO, trialEndedManually: true, trialEndDateCleared: transition.trialEndDateCleared },
       description: `Trial do tenant ${tenant.slug} encerrado manualmente. Motivo: ${reason}`,
       reason,
       tenantId,
@@ -1652,7 +1648,7 @@ export class SuperAdminService {
       actorType: 'super_admin',
       actorId: actor?.id,
       actorEmail: actor?.email,
-      metadata: { reason, trialEndedAt: now.toISOString() },
+      metadata: { reason, trialEndedAt: now.toISOString(), previousTrialEndsAt: transition.previousTrialEndsAt, trialEndDateCleared: transition.trialEndDateCleared },
     });
 
     this.logger.warn(`✅ Trial do tenant ${tenant.slug} encerrado manualmente`);
@@ -1689,8 +1685,7 @@ export class SuperAdminService {
       );
     }
 
-    const oldStatus = tenant.status;
-    tenant.status = TenantStatus.SUSPENSO;
+    const transition = applyTenantStatusTransition(tenant, TenantStatus.SUSPENSO);
     tenant.suspendedAt = now;
     tenant.suspensionReason = `TRIAL_EXPIRED: ${reason}`;
     (tenant.config as any) = {
@@ -1706,8 +1701,8 @@ export class SuperAdminService {
       action: AuditAction.TENANT_SUSPENDED,
       entityName: 'Tenant',
       entityId: tenantId,
-      oldData: { status: oldStatus },
-      newData: { status: TenantStatus.SUSPENSO, suspensionReason: 'TRIAL_EXPIRED' },
+      oldData: { status: transition.previousStatus, trialEndsAt: transition.previousTrialEndsAt },
+      newData: { status: TenantStatus.SUSPENSO, suspensionReason: 'TRIAL_EXPIRED', trialEndDateCleared: transition.trialEndDateCleared },
       description: `Tenant ${tenant.slug} suspenso por trial vencido. Motivo: ${reason}`,
       reason,
       tenantId,
@@ -1726,7 +1721,7 @@ export class SuperAdminService {
       actorType: 'super_admin',
       actorId: actor?.id,
       actorEmail: actor?.email,
-      metadata: { reason, suspendedByTrialExpiration: true, trialEndsAt: tenant.trialEndsAt },
+      metadata: { reason, suspendedByTrialExpiration: true, previousTrialEndsAt: transition.previousTrialEndsAt, trialEndDateCleared: transition.trialEndDateCleared },
     });
 
     this.logger.warn(`✅ Tenant ${tenant.slug} suspenso por trial vencido`);
@@ -1795,6 +1790,10 @@ export class SuperAdminService {
     }
 
     const oldLifecycle = tenant.lifecycleType;
+    const transition = applyTenantStatusTransition(
+      tenant,
+      tenant.status === TenantStatus.TRIAL ? TenantStatus.ATIVO : tenant.status,
+    );
     tenant.lifecycleType = LifecycleType.DEMO_INTERNAL;
     tenant.billingEnabled = false;
     tenant.autoSuspendEnabled = false;
@@ -1806,8 +1805,8 @@ export class SuperAdminService {
       action: AuditAction.TENANT_UPDATED,
       entityName: 'Tenant',
       entityId: tenantId,
-      oldData: { lifecycleType: oldLifecycle },
-      newData: { lifecycleType: LifecycleType.DEMO_INTERNAL, billingEnabled: false, autoSuspendEnabled: false, autoDeleteEnabled: false },
+      oldData: { lifecycleType: oldLifecycle, status: transition.previousStatus, trialEndsAt: transition.previousTrialEndsAt },
+      newData: { lifecycleType: LifecycleType.DEMO_INTERNAL, status: tenant.status, billingEnabled: false, autoSuspendEnabled: false, autoDeleteEnabled: false, trialEndDateCleared: transition.trialEndDateCleared },
       description: `Tenant ${tenant.slug} marcado como DEMO_INTERNAL. Motivo: ${reason}`,
       reason,
       tenantId,
@@ -1826,7 +1825,7 @@ export class SuperAdminService {
       actorType: 'super_admin',
       actorId: actor?.id,
       actorEmail: actor?.email,
-      metadata: { lifecycleType: LifecycleType.DEMO_INTERNAL, billingEnabled: false, reason },
+      metadata: { lifecycleType: LifecycleType.DEMO_INTERNAL, status: tenant.status, billingEnabled: false, reason, previousTrialEndsAt: transition.previousTrialEndsAt, trialEndDateCleared: transition.trialEndDateCleared },
     });
 
     this.logger.log(`✅ Tenant ${tenant.slug} marcado como DEMO_INTERNAL`);
@@ -1852,6 +1851,7 @@ export class SuperAdminService {
     }
 
     const oldLifecycle = tenant.lifecycleType;
+    const transition = applyTenantStatusTransition(tenant, tenant.status);
     tenant.lifecycleType = LifecycleType.NORMAL;
     tenant.billingEnabled = true;
     tenant.autoSuspendEnabled = true;
@@ -1862,8 +1862,8 @@ export class SuperAdminService {
       action: AuditAction.TENANT_UPDATED,
       entityName: 'Tenant',
       entityId: tenantId,
-      oldData: { lifecycleType: oldLifecycle },
-      newData: { lifecycleType: LifecycleType.NORMAL, billingEnabled: true, autoSuspendEnabled: true },
+      oldData: { lifecycleType: oldLifecycle, trialEndsAt: transition.previousTrialEndsAt },
+      newData: { lifecycleType: LifecycleType.NORMAL, billingEnabled: true, autoSuspendEnabled: true, trialEndDateCleared: transition.trialEndDateCleared },
       description: `Tenant ${tenant.slug} removido de DEMO_INTERNAL → NORMAL. Motivo: ${reason}`,
       reason,
       tenantId,
@@ -1882,7 +1882,7 @@ export class SuperAdminService {
       actorType: 'super_admin',
       actorId: actor?.id,
       actorEmail: actor?.email,
-      metadata: { lifecycleType: LifecycleType.NORMAL, billingEnabled: true, reason },
+      metadata: { lifecycleType: LifecycleType.NORMAL, billingEnabled: true, reason, previousTrialEndsAt: transition.previousTrialEndsAt, trialEndDateCleared: transition.trialEndDateCleared },
     });
 
     this.logger.log(`✅ Tenant ${tenant.slug} voltou para lifecycle NORMAL`);
