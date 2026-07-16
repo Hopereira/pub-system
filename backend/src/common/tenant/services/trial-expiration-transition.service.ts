@@ -23,6 +23,12 @@ export class ExecuteTrialExpirationTransitionDto {
   expectedCandidateCount: number;
 }
 
+export interface InternalTrialExpirationTransitionInput {
+  tenantId: string;
+  source: 'TRIAL_LIFECYCLE_JOB';
+  now?: Date;
+}
+
 @Injectable()
 export class TrialExpirationTransitionService {
   constructor(@InjectRepository(Tenant) private readonly tenants: Repository<Tenant>, @InjectDataSource() private readonly dataSource: DataSource) {}
@@ -48,16 +54,74 @@ export class TrialExpirationTransitionService {
       const candidates = tenants.filter((tenant) => { const p = evaluateTrialExpirationPolicy(tenant, subscriptions.get(tenant.id) ?? [], now); return p.decision === TrialPolicyDecision.EXPIRE_TO_FREE && !p.requiresManualReview; });
       if (candidates.length !== dto.expectedCandidateCount) throw new ConflictException({ code: 'TRIAL_EXPIRATION_TRANSITION_CANDIDATE_COUNT_MISMATCH', expectedCandidateCount: dto.expectedCandidateCount, currentCandidateCount: candidates.length });
       if (!candidates.length) return [] as string[];
-      const operationId = randomUUID(); const timeline = manager.getRepository(TenantTimelineEvent);
       for (const tenant of candidates) {
-        const previousPlanCode = tenant.plano; const previousTrialEndsAt = tenant.trialEndsAt; const transition = applyTenantStatusTransition(tenant, TenantStatus.ATIVO); tenant.plano = TenantPlano.FREE;
-        await manager.getRepository(Tenant).save(tenant);
-        await timeline.save(timeline.create({ tenantId: tenant.id, type: 'trial_expired_to_free', severity: 'info', title: 'Trial vencido convertido para plano FREE', actorType: 'super_admin', actorId: actor.id ?? null, source: 'SUPER_ADMIN_CONTROLLED_TRANSITION', sourceId: operationId, metadata: { operationId, tenantId: tenant.id, source: 'SUPER_ADMIN_CONTROLLED_TRANSITION', previousStatus: transition.previousStatus, newStatus: TenantStatus.ATIVO, previousPlanCode, newPlanId: freePlan.id, newPlanCode: freePlan.code, previousTrialEndsAt: previousTrialEndsAt?.toISOString() ?? null, newTrialEndsAt: null, evaluatedAt: now.toISOString(), executedAt: now.toISOString(), actorId: actor.id ?? null } }));
+        await this.persistExpiredTrialTransition(manager, tenant, freePlan, now, 'SUPER_ADMIN_CONTROLLED_TRANSITION', actor.id);
       }
       return candidates.map((t) => t.id);
     });
     updated.forEach((id) => FeatureGuard.invalidateCache(id));
     return { mode: 'executed' as const, shouldEnforce: false, expectedCandidateCount: dto.expectedCandidateCount, updatedCount: updated.length, alreadyClean: updated.length === 0, operationId: null, executedAt: new Date() };
+  }
+
+  /** Fails before a batch starts when the mandatory FREE plan is unavailable. */
+  async assertFreePlanAvailable(): Promise<void> {
+    if (!await this.freePlan(this.dataSource.manager)) {
+      throw new ConflictException({ code: 'FREE_PLAN_NOT_AVAILABLE' });
+    }
+  }
+
+  /** Internal-only entry point for the lifecycle job; no HTTP confirmation is involved. */
+  async expireEligibleTrialToFreeInternally(input: InternalTrialExpirationTransitionInput): Promise<{ updated: boolean; reason?: string }> {
+    const updated = await this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['trial-expiration-controlled-free-transition']);
+      const now = input.now ? new Date(input.now.getTime()) : new Date();
+      const freePlan = await this.freePlan(manager);
+      if (!freePlan) throw new ConflictException({ code: 'FREE_PLAN_NOT_AVAILABLE' });
+      const tenant = await manager.getRepository(Tenant).createQueryBuilder('tenant').setLock('pessimistic_write').where('tenant.id = :tenantId', { tenantId: input.tenantId }).getOne();
+      if (!tenant) return false;
+      const subscriptions = await this.subscriptions(manager, [tenant.id]);
+      const policy = evaluateTrialExpirationPolicy(tenant, subscriptions.get(tenant.id) ?? [], now);
+      if (policy.decision !== TrialPolicyDecision.EXPIRE_TO_FREE || policy.requiresManualReview) return false;
+      await this.persistExpiredTrialTransition(manager, tenant, freePlan, now, input.source);
+      return true;
+    });
+    if (updated) FeatureGuard.invalidateCache(input.tenantId);
+    return updated ? { updated: true } : { updated: false, reason: 'NO_LONGER_ELIGIBLE' };
+  }
+
+  private async persistExpiredTrialTransition(
+    manager: EntityManager,
+    tenant: Tenant,
+    freePlan: Plan,
+    now: Date,
+    source: 'SUPER_ADMIN_CONTROLLED_TRANSITION' | 'TRIAL_LIFECYCLE_JOB',
+    actorId?: string,
+  ): Promise<void> {
+    const operationId = randomUUID();
+    const previousPlanCode = tenant.plano;
+    const previousTrialEndsAt = tenant.trialEndsAt;
+    const transition = applyTenantStatusTransition(tenant, TenantStatus.ATIVO);
+    tenant.plano = TenantPlano.FREE;
+    await manager.getRepository(Tenant).save(tenant);
+    const timeline = manager.getRepository(TenantTimelineEvent);
+    await timeline.save(timeline.create({
+      tenantId: tenant.id,
+      type: 'trial_expired_to_free',
+      severity: 'info',
+      title: 'Trial vencido convertido para plano FREE',
+      actorType: source === 'TRIAL_LIFECYCLE_JOB' ? 'system' : 'super_admin',
+      actorId: actorId ?? null,
+      source,
+      sourceId: operationId,
+      metadata: {
+        operationId, tenantId: tenant.id, source,
+        previousStatus: transition.previousStatus, newStatus: TenantStatus.ATIVO,
+        previousPlanCode, newPlanId: freePlan.id, newPlanCode: freePlan.code,
+        previousTrialEndsAt: previousTrialEndsAt?.toISOString() ?? null,
+        newTrialEndsAt: null, evaluatedAt: now.toISOString(), executedAt: now.toISOString(),
+        actorId: actorId ?? null,
+      },
+    }));
   }
 
   private async freePlan(manager: EntityManager) { return manager.getRepository(Plan).findOne({ where: { code: TenantPlano.FREE, isActive: true } }); }
