@@ -15,6 +15,7 @@ import { SuperAdminGuard } from '../../guards/super-admin.guard';
 import { SKIP_TENANT_GUARD } from '../guards/tenant.guard';
 import { SuperAdminEntitlementController } from './super-admin-entitlement.controller';
 import { TenantEntitlementObservabilityService } from '../services/tenant-entitlement-observability.service';
+import { TenantLifecycleNotificationObservabilityService } from '../services/tenant-lifecycle-notification-observability.service';
 import { TrialEndDateCleanupService, TRIAL_END_DATE_CLEANUP_CONFIRMATION } from '../services/trial-end-date-cleanup.service';
 import { DemoTrialStatusRepairService, DEMO_TRIAL_STATUS_REPAIR_CONFIRMATION } from '../services/demo-trial-status-repair.service';
 import {
@@ -92,6 +93,7 @@ describe('SuperAdminEntitlementController', () => {
     preview: jest.fn(),
     execute: jest.fn(),
   };
+  const lifecycleNotificationObservability = { preview: jest.fn() };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -118,6 +120,7 @@ describe('SuperAdminEntitlementController', () => {
     demoRepairService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
     trialExpirationTransitionService.preview.mockResolvedValue({ mode: 'dry-run', candidateCount: 0, candidates: [] });
     trialExpirationTransitionService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
+    lifecycleNotificationObservability.preview.mockResolvedValue({ mode: 'observe', shouldSend: false, summaryScope: 'PAGE', summary: {}, items: [] });
 
     const moduleRef = await Test.createTestingModule({
       controllers: [SuperAdminEntitlementController],
@@ -127,6 +130,7 @@ describe('SuperAdminEntitlementController', () => {
         { provide: TrialEndDateCleanupService, useValue: cleanupService },
         { provide: DemoTrialStatusRepairService, useValue: demoRepairService },
         { provide: TrialExpirationTransitionService, useValue: trialExpirationTransitionService },
+        { provide: TenantLifecycleNotificationObservabilityService, useValue: lifecycleNotificationObservability },
       ],
     })
       .overrideGuard(JwtAuthGuard)
