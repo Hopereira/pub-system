@@ -10,7 +10,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { PaymentConfig, PaymentGateway, GatewayHomologationStatus } from './entities/payment-config.entity';
 import { Subscription, SubscriptionStatus, BillingCycle } from './entities/subscription.entity';
 import {
@@ -19,7 +19,7 @@ import {
   TransactionStatus,
   TransactionType,
 } from './entities/payment-transaction.entity';
-import { Tenant, TenantPlano } from '../../common/tenant/entities/tenant.entity';
+import { LifecycleType, Tenant, TenantPlano, TenantStatus } from '../../common/tenant/entities/tenant.entity';
 import { MercadoPagoGateway } from './gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from './gateways/pagseguro.gateway';
 import { PicPayGateway } from './gateways/picpay.gateway';
@@ -35,6 +35,8 @@ import { SentryService } from '../../common/monitoring/sentry.service';
 import { FeatureGuard } from '../../common/tenant/guards/feature.guard';
 import { Plan } from '../plan/entities/plan.entity';
 import { calculateSubscriptionPeriod, parseProviderDate } from './subscription-period.util';
+import { applyTenantStatusTransition } from '../../common/tenant/services/tenant-status-transition.util';
+import { TenantTimelineEvent } from '../tenant-timeline/entities/tenant-timeline-event.entity';
 
 const ACTIVE_CHECKOUT_STATUSES = [TransactionStatus.PENDING, TransactionStatus.IN_PROCESS];
 const IDEMPOTENCY_KEY_REUSED = 'IDEMPOTENCY_KEY_REUSED';
@@ -81,6 +83,8 @@ export class PaymentService {
     private readonly pagSeguroGateway: PagSeguroGateway,
     private readonly picPayGateway: PicPayGateway,
     @Optional() private readonly sentryService?: SentryService,
+    @Optional() @InjectRepository(TenantTimelineEvent)
+    private readonly timelineRepository?: Repository<TenantTimelineEvent>,
   ) {
     this.gateways.set(PaymentGateway.MERCADO_PAGO, mercadoPagoGateway);
     this.gateways.set(PaymentGateway.PAGSEGURO, pagSeguroGateway);
@@ -1189,14 +1193,10 @@ export class PaymentService {
 
         if (nextStatus && this.canTransitionSubscriptionStatus(subscription.status, nextStatus)) {
           if (nextStatus === SubscriptionStatus.ACTIVE) {
-            this.applyActivationPeriodIfMissing(subscription, webhookData, new Date());
-          }
-          subscription.status = nextStatus;
-          await this.subscriptionRepository.save(subscription);
-
-          // Se ativada, atualizar plano do tenant
-          if (nextStatus === SubscriptionStatus.ACTIVE) {
-            await this.activatePlan(subscription.tenantId, subscription.plano);
+            await this.activatePaidSubscription(subscription, webhookData);
+          } else {
+            subscription.status = nextStatus;
+            await this.subscriptionRepository.save(subscription);
           }
         } else if (nextStatus) {
           this.logger.log(`Webhook ${gateway} ignorado: transição de assinatura ${subscription.status} -> ${nextStatus}`);
@@ -1205,6 +1205,208 @@ export class PaymentService {
         this.logger.warn(`Webhook ${gateway} ignorado: assinatura de gateway divergente`);
       }
     }
+  }
+
+  /**
+   * The subscription activation boundary: the paid period, the tenant plan and
+   * the prospective trial conversion are committed under the existing tenant
+   * advisory lock.  This deliberately does not inspect or repair old tenants.
+   */
+  private async activatePaidSubscription(
+    subscription: Subscription,
+    webhookData: WebhookData,
+  ): Promise<void> {
+    const manager = (this.tenantRepository as any).manager;
+    const dataSource = manager?.connection || manager?.dataSource;
+    const activate = async (
+      subscriptionRepository: Repository<Subscription>,
+      tenantRepository: Repository<Tenant>,
+      transactionManager?: EntityManager,
+    ) => {
+      const lockedSubscription =
+        (await subscriptionRepository.findOne({ where: { id: subscription.id } })) || subscription;
+      this.applyActivationPeriodIfMissing(lockedSubscription, webhookData, new Date());
+      lockedSubscription.status = SubscriptionStatus.ACTIVE;
+
+      const plan = await this.planRepository.findOne({
+        where: { code: lockedSubscription.plano, isActive: true },
+      });
+      if (!plan || plan.code !== lockedSubscription.plano) {
+        this.logger.warn({
+          event: 'paid_trial_conversion_skipped',
+          reason: 'INVALID_SUBSCRIPTION_PLAN',
+          tenantId: lockedSubscription.tenantId,
+          subscriptionId: lockedSubscription.id,
+        });
+        await subscriptionRepository.save(lockedSubscription);
+        return;
+      }
+
+      const hasInvalidPaidPeriod =
+        !lockedSubscription.currentPeriodStart ||
+        !lockedSubscription.currentPeriodEnd ||
+        lockedSubscription.currentPeriodEnd <= new Date();
+      if (hasInvalidPaidPeriod) {
+        this.logger.warn({
+          event: 'paid_trial_conversion_skipped',
+          reason: 'INVALID_SUBSCRIPTION_PERIOD',
+          tenantId: lockedSubscription.tenantId,
+          subscriptionId: lockedSubscription.id,
+        });
+      }
+
+      const tenant = await tenantRepository.findOne({ where: { id: lockedSubscription.tenantId } });
+      if (!tenant) {
+        await subscriptionRepository.save(lockedSubscription);
+        return;
+      }
+
+      // Payment and subscription webhooks may arrive independently.  Re-check
+      // the durable final payment state here, after the subscription period is
+      // complete, before changing a TRIAL tenant's lifecycle semantics.
+      const approvedPayment = await this.transactionRepository.findOne({
+        where: {
+          tenantId: lockedSubscription.tenantId,
+          status: TransactionStatus.APPROVED,
+        },
+      });
+
+      await subscriptionRepository.save(lockedSubscription);
+      const previousPlanCode = tenant.plano;
+      tenant.plano = lockedSubscription.plano;
+
+      if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+        this.logger.log({
+          event: 'paid_trial_conversion_skipped',
+          reason: 'LIFECYCLE_OVERRIDE',
+          tenantId: tenant.id,
+          subscriptionId: lockedSubscription.id,
+        });
+      } else if (tenant.status === TenantStatus.TRIAL && approvedPayment && !hasInvalidPaidPeriod) {
+        const transition = applyTenantStatusTransition(tenant, TenantStatus.ATIVO);
+        await this.recordPaidSubscriptionActivation(transactionManager, {
+          operationId: `paid-subscription-activated:${tenant.id}:${lockedSubscription.id}`,
+          tenantId: tenant.id,
+          subscriptionId: lockedSubscription.id,
+          paymentTransactionId: approvedPayment.id,
+          previousStatus: transition.previousStatus,
+          previousTrialEndsAt: transition.previousTrialEndsAt,
+          previousPlanCode,
+          newPlanCode: lockedSubscription.plano,
+          currentPeriodStart: lockedSubscription.currentPeriodStart,
+          currentPeriodEnd: lockedSubscription.currentPeriodEnd,
+        });
+        this.logger.log({
+          event: 'paid_trial_conversion_applied',
+          tenantId: tenant.id,
+          subscriptionId: lockedSubscription.id,
+          previousStatus: transition.previousStatus,
+          newStatus: tenant.status,
+        });
+      } else {
+        this.logger.log({
+          event: 'paid_trial_conversion_not_required',
+          reason: !approvedPayment
+            ? 'PAYMENT_NOT_APPROVED'
+            : hasInvalidPaidPeriod
+              ? 'INVALID_SUBSCRIPTION_PERIOD'
+              : 'TENANT_NOT_IN_TRIAL',
+          tenantId: tenant.id,
+          subscriptionId: lockedSubscription.id,
+        });
+      }
+
+      await tenantRepository.save(tenant);
+      return tenant.id;
+    };
+
+    if (dataSource?.options?.type === 'postgres') {
+      let updatedTenantId: string | undefined;
+      await dataSource.transaction(async (transactionManager) => {
+        await transactionManager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `payment:activate-plan:${subscription.tenantId}`,
+        ]);
+        updatedTenantId = await activate(
+          transactionManager.getRepository(Subscription),
+          transactionManager.getRepository(Tenant),
+          transactionManager,
+        );
+      });
+      if (updatedTenantId) FeatureGuard.invalidateCache(updatedTenantId);
+      return;
+    }
+
+    const updatedTenantId = await activate(this.subscriptionRepository, this.tenantRepository);
+    if (updatedTenantId) FeatureGuard.invalidateCache(updatedTenantId);
+  }
+
+  private async recordPaidSubscriptionActivation(
+    manager: EntityManager | undefined,
+    data: {
+      operationId: string;
+      tenantId: string;
+      subscriptionId: string;
+      paymentTransactionId: string;
+      previousStatus: TenantStatus;
+      previousTrialEndsAt: Date | null;
+      previousPlanCode: TenantPlano;
+      newPlanCode: TenantPlano;
+      currentPeriodStart: Date;
+      currentPeriodEnd: Date;
+    },
+  ): Promise<void> {
+    const repository = manager?.getRepository(TenantTimelineEvent) || this.timelineRepository;
+    if (!repository) {
+      throw new InternalServerErrorException('Repositório de timeline indisponível para ativação paga');
+    }
+    const existing = manager
+      ? await manager.findOne(TenantTimelineEvent, {
+          where: {
+            tenantId: data.tenantId,
+            type: 'paid_subscription_activated',
+            sourceId: data.subscriptionId,
+          },
+        })
+      : await repository.findOne({
+      where: {
+        tenantId: data.tenantId,
+        type: 'paid_subscription_activated',
+        sourceId: data.subscriptionId,
+      },
+      });
+    if (existing) return;
+
+    const occurredAt = new Date();
+    const eventData: Partial<TenantTimelineEvent> = {
+      tenantId: data.tenantId,
+      type: 'paid_subscription_activated',
+      severity: 'success',
+      title: 'Assinatura paga ativada durante trial',
+      actorType: 'system',
+      source: 'PAYMENT_WEBHOOK',
+      sourceId: data.subscriptionId,
+      metadata: {
+        operationId: data.operationId,
+        tenantId: data.tenantId,
+        subscriptionId: data.subscriptionId,
+        paymentTransactionId: data.paymentTransactionId,
+        source: 'PAYMENT_WEBHOOK',
+        previousStatus: data.previousStatus,
+        newStatus: TenantStatus.ATIVO,
+        previousTrialEndsAt: data.previousTrialEndsAt?.toISOString() ?? null,
+        newTrialEndsAt: null,
+        previousPlanCode: data.previousPlanCode,
+        newPlanCode: data.newPlanCode,
+        currentPeriodStart: data.currentPeriodStart.toISOString(),
+        currentPeriodEnd: data.currentPeriodEnd.toISOString(),
+        occurredAt: occurredAt.toISOString(),
+      },
+    };
+    if (manager) {
+      await manager.save(TenantTimelineEvent, eventData);
+      return;
+    }
+    await repository.save(repository.create(eventData));
   }
 
   /**

@@ -5,6 +5,7 @@ import { Subscription } from './entities/subscription.entity';
 import { PaymentTransaction } from './entities/payment-transaction.entity';
 import { Tenant } from '../../common/tenant/entities/tenant.entity';
 import { Plan } from '../plan/entities/plan.entity';
+import { TenantTimelineEvent } from '../tenant-timeline/entities/tenant-timeline-event.entity';
 import { PaymentService } from './payment.service';
 import { PaymentReconciliationService } from './payment-reconciliation.service';
 import { PaymentController } from './payment.controller';
@@ -20,6 +21,7 @@ import { PicPayGateway } from './gateways/picpay.gateway';
       PaymentTransaction,
       Tenant,
       Plan,
+      TenantTimelineEvent,
     ]),
   ],
   controllers: [PaymentController],
