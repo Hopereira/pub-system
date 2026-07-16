@@ -4,6 +4,22 @@
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
+      "file": "src/common/tenant/services/trial-expiration-transition.service.ts",
+      "pattern": "manager.query",
+      "reason": "SUPER_ADMIN_CONTROLLED_TRANSITION",
+      "justification": "A query chama apenas pg_advisory_xact_lock com uma chave constante para serializar a execução administrativa global. Não lê nem altera dados de tenant diretamente; as escritas subsequentes são revalidadas na mesma transação.",
+      "owner": "backend",
+      "reviewedAt": "2026-07-16"
+    },
+    {
+      "file": "src/common/tenant/services/trial-expiration-transition.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_CONTROLLED_TRANSITION",
+      "justification": "A seleção plataforma-wide é exclusiva do endpoint Super Admin controlado e filtra lifecycle NORMAL, status TRIAL e trialEndsAt vencido. Usa pessimistic_write e reavalia a policy antes de qualquer escrita.",
+      "owner": "backend",
+      "reviewedAt": "2026-07-16"
+    },
+    {
       "file": "src/modulos/turno/turno.service.ts",
       "pattern": "rawRepository",
       "reason": "TENANT_DATA_REPAIR",
