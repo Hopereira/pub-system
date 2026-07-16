@@ -96,12 +96,13 @@ describe('TrialLifecycleJob automation kill switch', () => {
 
   it('keeps automation opt-in when explicitly enabled', async () => {
     process.env.TRIAL_LIFECYCLE_AUTOMATION_ENABLED = 'true';
+    const trialEndsAt = new Date(NOW.getTime() - 1);
     const candidate = {
       id: 'tenant-1',
       slug: 'tenant-1',
       status: TenantStatus.TRIAL,
       lifecycleType: LifecycleType.NORMAL,
-      trialEndsAt: new Date(NOW.getTime() - 1),
+      trialEndsAt,
       config: {},
     };
     const { job, tenantRepository, auditService, timeline, email, alertService } = makeJob([candidate]);
@@ -110,9 +111,18 @@ describe('TrialLifecycleJob automation kill switch', () => {
 
     expect(tenantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
       status: TenantStatus.SUSPENSO,
+      trialEndsAt: null,
     }));
-    expect(auditService.log).toHaveBeenCalledTimes(1);
-    expect(timeline.recordEvent).toHaveBeenCalledTimes(1);
+    expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({
+      oldData: expect.objectContaining({ trialEndsAt }),
+      newData: expect.objectContaining({ trialEndDateCleared: true }),
+    }));
+    expect(timeline.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({
+        previousTrialEndsAt: trialEndsAt,
+        trialEndDateCleared: true,
+      }),
+    }));
     expect(email.sendTrialSuspendedEmail).not.toHaveBeenCalled();
     expect(alertService.alert).toHaveBeenCalledTimes(1);
   });
