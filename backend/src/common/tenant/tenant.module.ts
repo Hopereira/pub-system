@@ -19,6 +19,8 @@ import { TenantHardDeleteAuthorizationService } from './services/tenant-hard-del
 import { PlanFeaturesService } from './services/plan-features.service';
 import { TenantEntitlementResolverService } from './services/tenant-entitlement-resolver.service';
 import { TenantEntitlementObservabilityService } from './services/tenant-entitlement-observability.service';
+import { TenantLifecycleNotificationObservabilityService } from './services/tenant-lifecycle-notification-observability.service';
+import { TenantTimelineEvent } from '../../modulos/tenant-timeline/entities/tenant-timeline-event.entity';
 import { TrialEndDateCleanupService } from './services/trial-end-date-cleanup.service';
 import { DemoTrialStatusRepairService } from './services/demo-trial-status-repair.service';
 import { TrialExpirationTransitionService } from './services/trial-expiration-transition.service';
@@ -62,7 +64,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Empresa, Tenant, TenantHardDeleteAuthorization, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription]),
+    TypeOrmModule.forFeature([Empresa, Tenant, TenantHardDeleteAuthorization, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription, TenantTimelineEvent]),
     LegalModule,
     TenantTimelineModule,
     CommercialLeadModule,
@@ -92,6 +94,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     PlanFeaturesService,
     TenantEntitlementResolverService,
     TenantEntitlementObservabilityService,
+    TenantLifecycleNotificationObservabilityService,
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
     TrialExpirationTransitionService,
@@ -136,6 +139,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     PlanFeaturesService,
     TenantEntitlementResolverService,
     TenantEntitlementObservabilityService,
+    TenantLifecycleNotificationObservabilityService,
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
     TrialExpirationTransitionService,

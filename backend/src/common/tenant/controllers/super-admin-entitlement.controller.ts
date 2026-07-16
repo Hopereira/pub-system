@@ -31,6 +31,7 @@ import {
   ExecuteDemoTrialStatusRepairDto,
 } from '../services/demo-trial-status-repair.service';
 import { ExecuteTrialExpirationTransitionDto, TrialExpirationTransitionService } from '../services/trial-expiration-transition.service';
+import { LifecycleNotificationPreviewQuery, TenantLifecycleNotificationObservabilityService } from '../services/tenant-lifecycle-notification-observability.service';
 
 @ApiTags('Super Admin Entitlements')
 @ApiBearerAuth()
@@ -45,7 +46,14 @@ export class SuperAdminEntitlementController {
     private readonly trialEndDateCleanupService: TrialEndDateCleanupService,
     private readonly demoTrialStatusRepairService: DemoTrialStatusRepairService,
     private readonly trialExpirationTransitionService: TrialExpirationTransitionService,
+    private readonly lifecycleNotificationObservability: TenantLifecycleNotificationObservabilityService,
   ) {}
+
+  @Get('lifecycle-notifications/preview')
+  async previewLifecycleNotifications(@CurrentUser() user: any, @Query() query: LifecycleNotificationPreviewQuery) {
+    this.checkSuperAdmin(user);
+    return this.lifecycleNotificationObservability.preview(query);
+  }
 
   @Get('trial-end-date-cleanup/preview')
   @ApiOperation({ summary: 'Dry-run de saneamento de trialEndsAt residual' })
