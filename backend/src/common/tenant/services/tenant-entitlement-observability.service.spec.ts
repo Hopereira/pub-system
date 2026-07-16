@@ -9,6 +9,7 @@ import {
 } from './tenant-entitlement-resolver.service';
 import { TenantEntitlementObservabilityService } from './tenant-entitlement-observability.service';
 import { TrialDiagnosticStatus } from './trial-diagnostic.util';
+import { TrialPolicyDecision } from './trial-expiration-policy.util';
 
 const TENANT_A = '550e8400-e29b-41d4-a716-446655440001';
 const TENANT_B = '550e8400-e29b-41d4-a716-446655440002';
@@ -349,6 +350,35 @@ describe('TenantEntitlementObservabilityService', () => {
     expect((subscriptionRepository as any).save).toBeUndefined();
   });
 
+  it('retorna, filtra e agrega trialPolicy no escopo PAGE sem alterar entitlement', async () => {
+    const { service, tenantRepository, subscriptionRepository } = makeService({
+      tenants: [
+        tenant(TENANT_A, { status: TenantStatus.TRIAL, trialEndsAt: FUTURE }),
+        tenant(TENANT_B, { status: TenantStatus.TRIAL, trialEndsAt: PAST }),
+      ],
+    });
+
+    const result = await service.listTenantDiagnostics({
+      trialPolicyDecision: TrialPolicyDecision.KEEP_TRIAL_ACTIVE,
+    });
+    const summary = await service.getSummary();
+
+    expect(result).toMatchObject({ filterScope: 'PAGE', total: 2, filteredCount: 1 });
+    expect(result.items[0].trialPolicy).toMatchObject({
+      mode: 'observe',
+      shouldEnforce: false,
+      decision: TrialPolicyDecision.KEEP_TRIAL_ACTIVE,
+      recommendedStatus: TenantStatus.TRIAL,
+      recommendedPlan: TenantPlano.PRO,
+    });
+    expect(summary.byTrialPolicyDecision).toMatchObject({
+      [TrialPolicyDecision.KEEP_TRIAL_ACTIVE]: 1,
+      [TrialPolicyDecision.EXPIRE_TO_FREE]: 1,
+    });
+    expect((tenantRepository as any).save).toBeUndefined();
+    expect((subscriptionRepository as any).save).toBeUndefined();
+  });
+
   it('sempre expõe trialDiagnostic, inclusive com assinatura ativa', async () => {
     const trialTenant = tenant('550e8400-e29b-41d4-a716-446655440004', {
       status: TenantStatus.TRIAL,
@@ -393,6 +423,7 @@ describe('TenantEntitlementObservabilityService', () => {
     const detail = await service.getTenantDiagnostic(TENANT_A);
 
     expect(page.items[0].trialDiagnostic.evaluatedAt).toBe(page.items[1].trialDiagnostic.evaluatedAt);
+    expect(page.items[0].trialPolicy.evaluatedAt).toBe(page.items[1].trialPolicy.evaluatedAt);
     expect(detail.trialDiagnostic).toMatchObject({
       status: TrialDiagnosticStatus.ACTIVE,
       evaluatedAt: expect.any(String),
@@ -424,6 +455,7 @@ describe('TenantEntitlementObservabilityService', () => {
     await expect(service.listTenantDiagnostics({ recommendedPlan: 'CUSTOM' as TenantPlano })).rejects.toThrow(BadRequestException);
     await expect(service.listTenantDiagnostics({ overrideType: 'CUSTOM' as LifecycleOverrideType })).rejects.toThrow(BadRequestException);
     await expect(service.listTenantDiagnostics({ trialStatus: 'CUSTOM' as TrialDiagnosticStatus })).rejects.toThrow(BadRequestException);
+    await expect(service.listTenantDiagnostics({ trialPolicyDecision: 'CUSTOM' as TrialPolicyDecision })).rejects.toThrow(BadRequestException);
   });
 
   it('nao chama FeatureGuard nem altera tenants ou assinaturas', async () => {
