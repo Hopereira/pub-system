@@ -15,6 +15,7 @@ import { SKIP_TENANT_GUARD } from '../guards/tenant.guard';
 import { SuperAdminEntitlementController } from './super-admin-entitlement.controller';
 import { TenantEntitlementObservabilityService } from '../services/tenant-entitlement-observability.service';
 import { TrialEndDateCleanupService, TRIAL_END_DATE_CLEANUP_CONFIRMATION } from '../services/trial-end-date-cleanup.service';
+import { DemoTrialStatusRepairService, DEMO_TRIAL_STATUS_REPAIR_CONFIRMATION } from '../services/demo-trial-status-repair.service';
 import { TenantPlano } from '../entities/tenant.entity';
 import {
   LifecycleOverrideType,
@@ -78,6 +79,10 @@ describe('SuperAdminEntitlementController', () => {
     preview: jest.fn(),
     execute: jest.fn(),
   };
+  const demoRepairService = {
+    preview: jest.fn(),
+    execute: jest.fn(),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -100,6 +105,8 @@ describe('SuperAdminEntitlementController', () => {
     observabilityService.getTenantDiagnostic.mockResolvedValue(diagnostic());
     cleanupService.preview.mockResolvedValue({ mode: 'dry-run', candidateCount: 0, candidates: [] });
     cleanupService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
+    demoRepairService.preview.mockResolvedValue({ mode: 'dry-run', candidateCount: 0, candidates: [] });
+    demoRepairService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
 
     const moduleRef = await Test.createTestingModule({
       controllers: [SuperAdminEntitlementController],
@@ -107,6 +114,7 @@ describe('SuperAdminEntitlementController', () => {
         SuperAdminGuard,
         { provide: TenantEntitlementObservabilityService, useValue: observabilityService },
         { provide: TrialEndDateCleanupService, useValue: cleanupService },
+        { provide: DemoTrialStatusRepairService, useValue: demoRepairService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -267,5 +275,23 @@ describe('SuperAdminEntitlementController', () => {
       { confirmation: TRIAL_END_DATE_CLEANUP_CONFIRMATION, expectedCandidateCount: 0 },
       { id: 'super_admin-1' },
     );
+  });
+
+  it('protege o reparo historico de DEMO para SUPER_ADMIN', async () => {
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/demo-trial-status-repair/preview')
+      .set('Authorization', 'Bearer gerente')
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/demo-trial-status-repair/preview')
+      .set('Authorization', 'Bearer super')
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/super-admin/entitlements/demo-trial-status-repair/execute')
+      .set('Authorization', 'Bearer super')
+      .send({ confirmation: DEMO_TRIAL_STATUS_REPAIR_CONFIRMATION, expectedCandidateCount: 2 })
+      .expect(201);
   });
 });

@@ -26,6 +26,10 @@ import {
   ExecuteTrialEndDateCleanupDto,
   TrialEndDateCleanupService,
 } from '../services/trial-end-date-cleanup.service';
+import {
+  DemoTrialStatusRepairService,
+  ExecuteDemoTrialStatusRepairDto,
+} from '../services/demo-trial-status-repair.service';
 
 @ApiTags('Super Admin Entitlements')
 @ApiBearerAuth()
@@ -38,6 +42,7 @@ export class SuperAdminEntitlementController {
   constructor(
     private readonly observabilityService: TenantEntitlementObservabilityService,
     private readonly trialEndDateCleanupService: TrialEndDateCleanupService,
+    private readonly demoTrialStatusRepairService: DemoTrialStatusRepairService,
   ) {}
 
   @Get('trial-end-date-cleanup/preview')
@@ -55,6 +60,23 @@ export class SuperAdminEntitlementController {
   ) {
     this.checkSuperAdmin(user);
     return this.trialEndDateCleanupService.execute(dto, { id: user?.id ?? user?.sub });
+  }
+
+  @Get('demo-trial-status-repair/preview')
+  @ApiOperation({ summary: 'Dry-run de reparacao historica de DEMO_INTERNAL em TRIAL' })
+  async previewDemoTrialStatusRepair(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+    return this.demoTrialStatusRepairService.preview();
+  }
+
+  @Post('demo-trial-status-repair/execute')
+  @ApiOperation({ summary: 'Executa reparacao confirmada de DEMO_INTERNAL em TRIAL' })
+  async executeDemoTrialStatusRepair(
+    @CurrentUser() user: any,
+    @Body() dto: ExecuteDemoTrialStatusRepairDto,
+  ) {
+    this.checkSuperAdmin(user);
+    return this.demoTrialStatusRepairService.execute(dto, { id: user?.id ?? user?.sub });
   }
 
   @Get('summary')
