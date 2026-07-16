@@ -20,6 +20,7 @@ export const TIMELINE_EVENT_TYPES = [
   'client_error_reported', 'client_error_linked_to_ticket',
   'payment_failed', 'payment_succeeded', 'payment_status_changed',
   'paid_subscription_activated',
+  'trial_expired_to_free',
   'backup_warning', 'backup_failed', 'backup_completed',
   'manual_note',
   'incident_created', 'incident_updated', 'incident_resolved',

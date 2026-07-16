@@ -105,6 +105,9 @@ jobs:
       - name: Sync schema (criar estrutura completa)
         run: npm run typeorm -- schema:sync
 
+      - name: PostgreSQL integration tests
+        run: npm run test:integration:postgres
+
       - name: Tenant unsafe usage check
         run: npm run tenant:unsafe-check
 

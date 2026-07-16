@@ -30,6 +30,7 @@ import {
   DemoTrialStatusRepairService,
   ExecuteDemoTrialStatusRepairDto,
 } from '../services/demo-trial-status-repair.service';
+import { ExecuteTrialExpirationTransitionDto, TrialExpirationTransitionService } from '../services/trial-expiration-transition.service';
 
 @ApiTags('Super Admin Entitlements')
 @ApiBearerAuth()
@@ -43,6 +44,7 @@ export class SuperAdminEntitlementController {
     private readonly observabilityService: TenantEntitlementObservabilityService,
     private readonly trialEndDateCleanupService: TrialEndDateCleanupService,
     private readonly demoTrialStatusRepairService: DemoTrialStatusRepairService,
+    private readonly trialExpirationTransitionService: TrialExpirationTransitionService,
   ) {}
 
   @Get('trial-end-date-cleanup/preview')
@@ -77,6 +79,18 @@ export class SuperAdminEntitlementController {
   ) {
     this.checkSuperAdmin(user);
     return this.demoTrialStatusRepairService.execute(dto, { id: user?.id ?? user?.sub });
+  }
+
+  @Get('trial-expiration-transition/preview')
+  async previewTrialExpirationTransition(@CurrentUser() user: any) {
+    this.checkSuperAdmin(user);
+    return this.trialExpirationTransitionService.preview();
+  }
+
+  @Post('trial-expiration-transition/execute')
+  async executeTrialExpirationTransition(@CurrentUser() user: any, @Body() dto: ExecuteTrialExpirationTransitionDto) {
+    this.checkSuperAdmin(user);
+    return this.trialExpirationTransitionService.execute(dto, { id: user?.id ?? user?.sub });
   }
 
   @Get('summary')

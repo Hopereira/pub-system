@@ -21,6 +21,7 @@ import { TenantEntitlementResolverService } from './services/tenant-entitlement-
 import { TenantEntitlementObservabilityService } from './services/tenant-entitlement-observability.service';
 import { TrialEndDateCleanupService } from './services/trial-end-date-cleanup.service';
 import { DemoTrialStatusRepairService } from './services/demo-trial-status-repair.service';
+import { TrialExpirationTransitionService } from './services/trial-expiration-transition.service';
 import { CloudflareDnsService } from './services/cloudflare-dns.service';
 import { SuperAdminController } from './controllers/super-admin.controller';
 import { SuperAdminEntitlementController } from './controllers/super-admin-entitlement.controller';
@@ -93,6 +94,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantEntitlementObservabilityService,
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
+    TrialExpirationTransitionService,
     CloudflareDnsService,
     TenantRlsSubscriber,
     TenantRlsMiddleware,
@@ -136,6 +138,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantEntitlementObservabilityService,
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
+    TrialExpirationTransitionService,
     CloudflareDnsService,
     TenantRlsSubscriber,
     TenantRlsMiddleware,

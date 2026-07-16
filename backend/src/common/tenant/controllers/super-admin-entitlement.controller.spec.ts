@@ -5,6 +5,7 @@ import {
   INestApplication,
   NotFoundException,
   UnauthorizedException,
+  ValidationPipe,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
@@ -16,6 +17,10 @@ import { SuperAdminEntitlementController } from './super-admin-entitlement.contr
 import { TenantEntitlementObservabilityService } from '../services/tenant-entitlement-observability.service';
 import { TrialEndDateCleanupService, TRIAL_END_DATE_CLEANUP_CONFIRMATION } from '../services/trial-end-date-cleanup.service';
 import { DemoTrialStatusRepairService, DEMO_TRIAL_STATUS_REPAIR_CONFIRMATION } from '../services/demo-trial-status-repair.service';
+import {
+  TRIAL_EXPIRATION_TRANSITION_CONFIRMATION,
+  TrialExpirationTransitionService,
+} from '../services/trial-expiration-transition.service';
 import { TenantPlano } from '../entities/tenant.entity';
 import {
   LifecycleOverrideType,
@@ -83,6 +88,10 @@ describe('SuperAdminEntitlementController', () => {
     preview: jest.fn(),
     execute: jest.fn(),
   };
+  const trialExpirationTransitionService = {
+    preview: jest.fn(),
+    execute: jest.fn(),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -107,6 +116,8 @@ describe('SuperAdminEntitlementController', () => {
     cleanupService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
     demoRepairService.preview.mockResolvedValue({ mode: 'dry-run', candidateCount: 0, candidates: [] });
     demoRepairService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
+    trialExpirationTransitionService.preview.mockResolvedValue({ mode: 'dry-run', candidateCount: 0, candidates: [] });
+    trialExpirationTransitionService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
 
     const moduleRef = await Test.createTestingModule({
       controllers: [SuperAdminEntitlementController],
@@ -115,6 +126,7 @@ describe('SuperAdminEntitlementController', () => {
         { provide: TenantEntitlementObservabilityService, useValue: observabilityService },
         { provide: TrialEndDateCleanupService, useValue: cleanupService },
         { provide: DemoTrialStatusRepairService, useValue: demoRepairService },
+        { provide: TrialExpirationTransitionService, useValue: trialExpirationTransitionService },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -122,6 +134,7 @@ describe('SuperAdminEntitlementController', () => {
       .compile();
 
     app = moduleRef.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
     await app.init();
   });
 
@@ -293,5 +306,58 @@ describe('SuperAdminEntitlementController', () => {
       .set('Authorization', 'Bearer super')
       .send({ confirmation: DEMO_TRIAL_STATUS_REPAIR_CONFIRMATION, expectedCandidateCount: 2 })
       .expect(201);
+  });
+
+  it('protege preview e execute da transição de trial vencido', async () => {
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/trial-expiration-transition/preview')
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/trial-expiration-transition/preview')
+      .set('Authorization', 'Bearer admin')
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/trial-expiration-transition/preview')
+      .set('Authorization', 'Bearer gerente')
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/trial-expiration-transition/preview')
+      .set('Authorization', 'Bearer super')
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/super-admin/entitlements/trial-expiration-transition/execute')
+      .set('Authorization', 'Bearer super')
+      .send({
+        confirmation: TRIAL_EXPIRATION_TRANSITION_CONFIRMATION,
+        expectedCandidateCount: 0,
+      })
+      .expect(201);
+
+    expect(trialExpirationTransitionService.execute).toHaveBeenCalledWith(
+      {
+        confirmation: TRIAL_EXPIRATION_TRANSITION_CONFIRMATION,
+        expectedCandidateCount: 0,
+      },
+      { id: 'super_admin-1' },
+    );
+  });
+
+  it.each([
+    {},
+    { confirmation: 'wrong', expectedCandidateCount: 0 },
+    { confirmation: TRIAL_EXPIRATION_TRANSITION_CONFIRMATION },
+    { confirmation: TRIAL_EXPIRATION_TRANSITION_CONFIRMATION, expectedCandidateCount: -1 },
+    { confirmation: TRIAL_EXPIRATION_TRANSITION_CONFIRMATION, expectedCandidateCount: 0.5 },
+    { confirmation: TRIAL_EXPIRATION_TRANSITION_CONFIRMATION, expectedCandidateCount: 0, tenantId: TENANT_ID },
+  ])('rejeita DTO inválido da transição de trial vencido', async (body) => {
+    await request(app.getHttpServer())
+      .post('/super-admin/entitlements/trial-expiration-transition/execute')
+      .set('Authorization', 'Bearer super')
+      .send(body)
+      .expect(400);
   });
 });
