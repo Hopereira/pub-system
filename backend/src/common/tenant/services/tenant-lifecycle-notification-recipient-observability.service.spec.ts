@@ -56,7 +56,8 @@ describe('TenantLifecycleNotificationRecipientObservabilityService', () => {
 
     const result = await service.managementState(TENANT_ID);
 
-    expect(result.assignments.primaryOwner).toMatchObject({ assignmentId: 'a', funcionarioId: 'f-a', role: 'PRIMARY_OWNER', isActive: true });
+    expect(result.assignments.primaryOwners).toEqual([expect.objectContaining({ assignmentId: 'a', funcionarioId: 'f-a', role: 'PRIMARY_OWNER', isActive: true, recipientState: 'RESOLVED' })]);
+    expect(result.assignments.currentPrimaryOwnerAssignmentId).toBe('a');
     expect(result.assignments.billingContacts.map((item) => item.assignmentId)).toEqual(['b', 'c']);
     expect(result.eligibleCandidates.primaryOwner.map((item) => item.funcionarioId)).toEqual(['admin', 'f-b', 'f-a']);
     expect(result.eligibleCandidates.billingContact.map((item) => item.funcionarioId)).toEqual(['admin', 'f-b', 'f-a', 'f-c', 'manager']);
@@ -71,8 +72,51 @@ describe('TenantLifecycleNotificationRecipientObservabilityService', () => {
 
     const result = await service.managementState(TENANT_ID);
 
-    expect(result.assignments).toEqual({ primaryOwner: null, billingContacts: [], securityContacts: [] });
+    expect(result.assignments).toEqual({ primaryOwners: [], currentPrimaryOwnerAssignmentId: null, billingContacts: [], securityContacts: [] });
     expect(result.readiness.primaryOwner).toMatchObject({ readiness: 'NOT_CONFIGURED', blockers: ['PRIMARY_OWNER_NOT_DEFINED'] });
     expect(configs.find).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: TENANT_ID, isActive: true } }));
+  });
+
+  it('preserva todos os PRIMARY_OWNER conflitantes sem indicar owner corrente', async () => {
+    tenants.findOne.mockResolvedValue({ id: TENANT_ID });
+    configs.find.mockResolvedValue([
+      { id: 'owner-b', funcionarioId: 'f-b', role: 'PRIMARY_OWNER', assignedAt: new Date('2026-07-17T12:00:00.000Z') },
+      { id: 'owner-a', funcionarioId: 'f-a', role: 'PRIMARY_OWNER', assignedAt: new Date('2026-07-17T11:00:00.000Z') },
+    ]);
+    funcionarios.find.mockResolvedValue([
+      { id: 'f-a', nome: 'Ana', email: 'ana@example.test', cargo: 'ADMIN', status: 'ATIVO' },
+      { id: 'f-b', nome: 'Bruno', email: 'bruno@example.test', cargo: 'ADMIN', status: 'ATIVO' },
+    ]);
+    resolver.resolveMany.mockResolvedValue([
+      { tenantId: TENANT_ID, policy: 'PRIMARY_OWNER', resolved: false, recipients: [], blockers: ['MULTIPLE_PRIMARY_OWNERS'], warnings: [], readiness: 'CONFIGURED_INVALID', legacyResolutionActive: false },
+      ...[TenantNotificationRecipientRole.BILLING_CONTACT, TenantNotificationRecipientRole.SECURITY_CONTACT, 'ALL_ACTIVE_ADMINS'].map((policy) => ({ tenantId: TENANT_ID, policy, resolved: true, recipients: [], blockers: [], warnings: [], readiness: 'CONFIGURED_VALID', legacyResolutionActive: false })),
+    ]);
+
+    const result = await service.managementState(TENANT_ID);
+
+    expect(result.assignments.primaryOwners.map((item) => item.assignmentId)).toEqual(['owner-a', 'owner-b']);
+    expect(result.assignments.currentPrimaryOwnerAssignmentId).toBeNull();
+    expect(result.readiness.primaryOwner).toMatchObject({ readiness: 'CONFIGURED_INVALID', blockers: ['MULTIPLE_PRIMARY_OWNERS'] });
+  });
+
+  it('preserva assignment órfão sem PII e mantém readiness inválido', async () => {
+    tenants.findOne.mockResolvedValue({ id: TENANT_ID });
+    configs.find.mockResolvedValue([{ id: 'orphan', funcionarioId: 'missing', role: 'SECURITY_CONTACT', assignedAt: new Date('2026-07-17T11:00:00.000Z') }]);
+    funcionarios.find.mockResolvedValue([]);
+    resolver.resolveMany.mockResolvedValue([TenantNotificationRecipientRole.PRIMARY_OWNER, TenantNotificationRecipientRole.BILLING_CONTACT, TenantNotificationRecipientRole.SECURITY_CONTACT, 'ALL_ACTIVE_ADMINS'].map((policy) => ({ tenantId: TENANT_ID, policy, resolved: false, recipients: [], blockers: policy === TenantNotificationRecipientRole.SECURITY_CONTACT ? ['RECIPIENT_TENANT_MISMATCH'] : [], warnings: [], readiness: policy === TenantNotificationRecipientRole.SECURITY_CONTACT ? 'CONFIGURED_INVALID' : 'NOT_CONFIGURED', legacyResolutionActive: false })));
+
+    const result = await service.managementState(TENANT_ID);
+
+    expect(result.assignments.securityContacts).toEqual([expect.objectContaining({ assignmentId: 'orphan', funcionarioId: 'missing', recipientState: 'MISSING_FUNCIONARIO', display: { name: null, cargo: null, status: null } })]);
+    expect(result.readiness.securityContact.readiness).toBe('CONFIGURED_INVALID');
+    expect(JSON.stringify(result.assignments.securityContacts)).not.toMatch(/email|cpf|telefone|senha|token/i);
+  });
+
+  it.each([
+    [null, undefined], [undefined, undefined], ['', undefined], ['a@', undefined], ['sem-arroba', undefined], ['ana@example.test', 'a***@example.test'], ['a@example.test', 'a***@example.test'],
+  ])('mascara email com segurança: %p', (email, expected) => {
+    expect(() => (service as any).maskEmail(email)).not.toThrow();
+    expect((service as any).maskEmail(email)).toBe(expected);
+    if (expected) expect((service as any).maskEmail(email)).not.toBe(email);
   });
 });

@@ -129,7 +129,7 @@ describe('SuperAdminEntitlementController', () => {
     lifecycleNotificationObservability.preview.mockResolvedValue({ mode: 'observe', shouldSend: false, summaryScope: 'PAGE', summary: {}, items: [] });
     lifecycleNotificationOutbox.preview.mockResolvedValue({ summaryScope: 'PAGE', summary: { total: 0, byStatus: {}, byDomain: {}, byType: {}, oldestPendingAt: null }, items: [] });
     lifecycleNotificationRecipients.preview.mockResolvedValue({ summaryScope: 'PAGE', summary: { tenantCount: 0 }, items: [] });
-    lifecycleNotificationRecipients.managementState.mockResolvedValue({ tenantId: TENANT_ID, readiness: {}, assignments: { primaryOwner: null, billingContacts: [], securityContacts: [] }, eligibleCandidates: { primaryOwner: [], billingContact: [], securityContact: [] } });
+    lifecycleNotificationRecipients.managementState.mockResolvedValue({ tenantId: TENANT_ID, readiness: {}, assignments: { primaryOwners: [], currentPrimaryOwnerAssignmentId: null, billingContacts: [], securityContacts: [] }, eligibleCandidates: { primaryOwner: [], billingContact: [], securityContact: [] } });
     lifecycleNotificationRecipientManagement.assignRecipient.mockResolvedValue({ status: 'ASSIGNED', tenantId: TENANT_ID, assignmentId: '550e8400-e29b-41d4-a716-446655440099', role: 'BILLING_CONTACT', funcionarioId: '550e8400-e29b-41d4-a716-446655440098', readiness: 'CONFIGURED_VALID' });
 
     const moduleRef = await Test.createTestingModule({
@@ -426,11 +426,17 @@ describe('SuperAdminEntitlementController', () => {
   });
 
   it('permite management-state somente para SUPER_ADMIN, valida tenantId e não chama escrita', async () => {
+    lifecycleNotificationRecipients.managementState.mockResolvedValueOnce({ tenantId: TENANT_ID, readiness: { primaryOwner: { readiness: 'CONFIGURED_INVALID', blockers: ['MULTIPLE_PRIMARY_OWNERS'] } }, assignments: { primaryOwners: [{ assignmentId: 'owner-a' }, { assignmentId: 'owner-b' }], currentPrimaryOwnerAssignmentId: null, billingContacts: [], securityContacts: [{ assignmentId: 'orphan', funcionarioId: 'missing', recipientState: 'MISSING_FUNCIONARIO', display: { name: null, cargo: null, status: null } }] }, eligibleCandidates: { primaryOwner: [], billingContact: [], securityContact: [] } });
     await request(app.getHttpServer())
       .get(`/super-admin/entitlements/lifecycle-notifications/recipients/management-state?tenantId=${TENANT_ID}`)
       .set('Authorization', 'Bearer super')
       .expect(200)
-      .expect((res) => expect(res.body).toMatchObject({ tenantId: TENANT_ID, assignments: { primaryOwner: null }, eligibleCandidates: expect.any(Object), readiness: expect.any(Object) }));
+      .expect((res) => {
+        expect(res.body).toMatchObject({ tenantId: TENANT_ID, assignments: { currentPrimaryOwnerAssignmentId: null }, eligibleCandidates: expect.any(Object), readiness: expect.any(Object) });
+        expect(res.body.assignments.primaryOwners).toHaveLength(2);
+        expect(res.body.assignments.securityContacts[0]).toMatchObject({ assignmentId: 'orphan', recipientState: 'MISSING_FUNCIONARIO', display: { name: null, cargo: null, status: null } });
+        expect(JSON.stringify(res.body)).not.toMatch(/cpf|telefone|senha|token|hash|payload|recipientReferenceHashes/i);
+      });
     expect(lifecycleNotificationRecipients.managementState).toHaveBeenCalledWith(TENANT_ID);
     expect(lifecycleNotificationRecipientManagement.assignRecipient).not.toHaveBeenCalled();
     expect(lifecycleNotificationRecipientManagement.revokeRecipient).not.toHaveBeenCalled();

@@ -5,7 +5,9 @@ import { Tenant } from '../entities/tenant.entity';
 import { TenantLifecycleNotificationRecipient, TenantNotificationRecipientRole } from '../entities/tenant-lifecycle-notification-recipient.entity';
 import { OfficialRecipientPolicy, RecipientPolicyReadiness, snapshotRecipient, TenantLifecycleNotificationRecipientResolver } from './tenant-lifecycle-notification-recipient-resolver.service';
 import { Funcionario } from '../../../modulos/funcionario/entities/funcionario.entity';
-import { recipientEligibilityIssue } from './tenant-lifecycle-notification-recipient-eligibility.policy';
+import { Cargo } from '../../../modulos/funcionario/enums/cargo.enum';
+import { FuncionarioStatus } from '../../../modulos/funcionario/enums/funcionario-status.enum';
+import { normalizeRecipientEmail, recipientEligibilityIssue } from './tenant-lifecycle-notification-recipient-eligibility.policy';
 
 export interface RecipientPreviewQuery { tenantId?: string; policy?: string; resolved?: string; blocker?: string; }
 export interface ManageableRecipientAssignment {
@@ -14,7 +16,8 @@ export interface ManageableRecipientAssignment {
   role: TenantNotificationRecipientRole;
   assignedAt: string;
   isActive: true;
-  display: { name: string; emailMasked?: string; cargo: string; status: string };
+  recipientState: 'RESOLVED' | 'MISSING_FUNCIONARIO';
+  display: { name: string | null; emailMasked?: string; cargo: Cargo | null; status: FuncionarioStatus | null };
 }
 export interface EligibleRecipientCandidate {
   funcionarioId: string;
@@ -46,10 +49,7 @@ export class TenantLifecycleNotificationRecipientObservabilityService {
       this.funcionarios.find({ where: { tenantId }, select: { id: true, nome: true, email: true, cargo: true, status: true } }),
     ]);
     const employeesById = new Map(employees.map((employee) => [employee.id, employee]));
-    const assignments = activeAssignments.flatMap((assignment) => {
-      const employee = employeesById.get(assignment.funcionarioId);
-      return employee ? [this.assignment(assignment, employee)] : [];
-    });
+    const assignments = activeAssignments.map((assignment) => this.assignment(assignment, employeesById.get(assignment.funcionarioId)));
     const byRole = (role: TenantNotificationRecipientRole) => assignments.filter((item) => item.role === role).sort(this.byName);
     const candidates = (role: TenantNotificationRecipientRole) => employees
       .filter((employee) => !recipientEligibilityIssue(employee, role))
@@ -62,7 +62,10 @@ export class TenantLifecycleNotificationRecipientObservabilityService {
     return {
       tenantId,
       readiness,
-      assignments: { primaryOwner: byRole(TenantNotificationRecipientRole.PRIMARY_OWNER)[0] ?? null, billingContacts: byRole(TenantNotificationRecipientRole.BILLING_CONTACT), securityContacts: byRole(TenantNotificationRecipientRole.SECURITY_CONTACT) },
+      assignments: (() => {
+        const primaryOwners = byRole(TenantNotificationRecipientRole.PRIMARY_OWNER);
+        return { primaryOwners, currentPrimaryOwnerAssignmentId: primaryOwners.length === 1 ? primaryOwners[0].assignmentId : null, billingContacts: byRole(TenantNotificationRecipientRole.BILLING_CONTACT), securityContacts: byRole(TenantNotificationRecipientRole.SECURITY_CONTACT) };
+      })(),
       eligibleCandidates: { primaryOwner: candidates(TenantNotificationRecipientRole.PRIMARY_OWNER), billingContact: candidates(TenantNotificationRecipientRole.BILLING_CONTACT), securityContact: candidates(TenantNotificationRecipientRole.SECURITY_CONTACT) },
     };
   }
@@ -118,22 +121,26 @@ export class TenantLifecycleNotificationRecipientObservabilityService {
     if (query.blocker && query.blocker.length > 80) throw new BadRequestException('blocker invalid');
   }
 
-  private assignment(assignment: TenantLifecycleNotificationRecipient, employee: Funcionario): ManageableRecipientAssignment {
-    return { assignmentId: assignment.id, funcionarioId: assignment.funcionarioId, role: assignment.role, assignedAt: assignment.assignedAt.toISOString(), isActive: true,
-      display: { name: employee.nome, ...(this.maskEmail(employee.email) ? { emailMasked: this.maskEmail(employee.email) } : {}), cargo: employee.cargo, status: employee.status } };
+  private assignment(assignment: TenantLifecycleNotificationRecipient, employee: Funcionario | undefined): ManageableRecipientAssignment {
+    if (!employee) return { assignmentId: assignment.id, funcionarioId: assignment.funcionarioId, role: assignment.role, assignedAt: assignment.assignedAt.toISOString(), isActive: true, recipientState: 'MISSING_FUNCIONARIO', display: { name: null, cargo: null, status: null } };
+    const emailMasked = this.maskEmail(employee.email);
+    return { assignmentId: assignment.id, funcionarioId: assignment.funcionarioId, role: assignment.role, assignedAt: assignment.assignedAt.toISOString(), isActive: true, recipientState: 'RESOLVED',
+      display: { name: employee.nome, ...(emailMasked ? { emailMasked } : {}), cargo: employee.cargo, status: employee.status } };
   }
 
   private candidate(employee: Funcionario): EligibleRecipientCandidate {
-    return { funcionarioId: employee.id, name: employee.nome, ...(this.maskEmail(employee.email) ? { emailMasked: this.maskEmail(employee.email) } : {}), cargo: employee.cargo, status: employee.status };
+    const emailMasked = this.maskEmail(employee.email);
+    return { funcionarioId: employee.id, name: employee.nome, ...(emailMasked ? { emailMasked } : {}), cargo: employee.cargo, status: employee.status };
   }
 
   private maskEmail(email: string | null | undefined): string | undefined {
-    const [local, domain] = email?.trim().split('@') ?? [];
+    const normalized = normalizeRecipientEmail(email);
+    const [local, domain] = normalized?.split('@') ?? [];
     return local && domain ? `${local[0]}***@${domain}` : undefined;
   }
 
-  private byName = <T extends { display?: { name: string }; name?: string; funcionarioId: string }>(a: T, b: T) =>
-    (a.display?.name ?? a.name ?? '').normalize('NFKD').localeCompare((b.display?.name ?? b.name ?? '').normalize('NFKD'), 'pt-BR', { sensitivity: 'base' }) || a.funcionarioId.localeCompare(b.funcionarioId);
+  private byName = <T extends { recipientState?: string; display?: { name: string | null }; name?: string; funcionarioId: string; assignmentId?: string }>(a: T, b: T) =>
+    (a.recipientState ?? 'RESOLVED').localeCompare(b.recipientState ?? 'RESOLVED') || (a.display?.name ?? a.name ?? '').normalize('NFKD').localeCompare((b.display?.name ?? b.name ?? '').normalize('NFKD'), 'pt-BR', { sensitivity: 'base' }) || a.funcionarioId.localeCompare(b.funcionarioId) || (a.assignmentId ?? '').localeCompare(b.assignmentId ?? '');
 
   private readinessKey(policy: OfficialRecipientPolicy): 'primaryOwner' | 'billingContact' | 'securityContact' | 'allActiveAdmins' {
     return ({ PRIMARY_OWNER: 'primaryOwner', BILLING_CONTACT: 'billingContact', SECURITY_CONTACT: 'securityContact', ALL_ACTIVE_ADMINS: 'allActiveAdmins' } as const)[policy];
