@@ -16,6 +16,7 @@ import { SKIP_TENANT_GUARD } from '../guards/tenant.guard';
 import { SuperAdminEntitlementController } from './super-admin-entitlement.controller';
 import { TenantEntitlementObservabilityService } from '../services/tenant-entitlement-observability.service';
 import { TenantLifecycleNotificationObservabilityService } from '../services/tenant-lifecycle-notification-observability.service';
+import { TenantLifecycleNotificationOutboxService } from '../services/tenant-lifecycle-notification-outbox.service';
 import { TrialEndDateCleanupService, TRIAL_END_DATE_CLEANUP_CONFIRMATION } from '../services/trial-end-date-cleanup.service';
 import { DemoTrialStatusRepairService, DEMO_TRIAL_STATUS_REPAIR_CONFIRMATION } from '../services/demo-trial-status-repair.service';
 import {
@@ -94,6 +95,7 @@ describe('SuperAdminEntitlementController', () => {
     execute: jest.fn(),
   };
   const lifecycleNotificationObservability = { preview: jest.fn() };
+  const lifecycleNotificationOutbox = { preview: jest.fn() };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -121,6 +123,7 @@ describe('SuperAdminEntitlementController', () => {
     trialExpirationTransitionService.preview.mockResolvedValue({ mode: 'dry-run', candidateCount: 0, candidates: [] });
     trialExpirationTransitionService.execute.mockResolvedValue({ mode: 'executed', updatedCount: 0, alreadyClean: true });
     lifecycleNotificationObservability.preview.mockResolvedValue({ mode: 'observe', shouldSend: false, summaryScope: 'PAGE', summary: {}, items: [] });
+    lifecycleNotificationOutbox.preview.mockResolvedValue({ summaryScope: 'PAGE', summary: { total: 0, byStatus: {}, byDomain: {}, byType: {}, oldestPendingAt: null }, items: [] });
 
     const moduleRef = await Test.createTestingModule({
       controllers: [SuperAdminEntitlementController],
@@ -131,6 +134,7 @@ describe('SuperAdminEntitlementController', () => {
         { provide: DemoTrialStatusRepairService, useValue: demoRepairService },
         { provide: TrialExpirationTransitionService, useValue: trialExpirationTransitionService },
         { provide: TenantLifecycleNotificationObservabilityService, useValue: lifecycleNotificationObservability },
+        { provide: TenantLifecycleNotificationOutboxService, useValue: lifecycleNotificationOutbox },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -159,6 +163,10 @@ describe('SuperAdminEntitlementController', () => {
     await request(app.getHttpServer())
       .get('/super-admin/entitlements/summary')
       .expect(401);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/lifecycle-notifications/outbox')
+      .expect(401);
   });
 
   it('ADMIN e GERENTE retornam 403', async () => {
@@ -171,6 +179,21 @@ describe('SuperAdminEntitlementController', () => {
       .get('/super-admin/entitlements/summary')
       .set('Authorization', 'Bearer gerente')
       .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/super-admin/entitlements/lifecycle-notifications/outbox')
+      .set('Authorization', 'Bearer admin')
+      .expect(403);
+  });
+
+  it('permite preview read-only da outbox para SUPER_ADMIN', async () => {
+    await request(app.getHttpServer())
+      .get(`/super-admin/entitlements/lifecycle-notifications/outbox?tenantId=${TENANT_ID}&status=PENDING_OBSERVE`)
+      .set('Authorization', 'Bearer super')
+      .expect(200)
+      .expect((res) => expect(res.body.items).toEqual([]));
+
+    expect(lifecycleNotificationOutbox.preview).toHaveBeenCalledWith({ tenantId: TENANT_ID, status: 'PENDING_OBSERVE' });
   });
 
   it('SUPER_ADMIN acessa resumo e lista', async () => {

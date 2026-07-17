@@ -578,6 +578,14 @@
       "justification": "Reparo administrativo global de DEMO_INTERNAL historicamente preso em TRIAL. A rota exige SUPER_ADMIN, confirmação literal e contagem esperada; a seleção bloqueada e o update condicional repetem lifecycle_type=DEMO_INTERNAL e status=TRIAL dentro da mesma transação.",
       "owner": "backend",
       "reviewedAt": "2026-07-16"
+    },
+    {
+      "file": "src/common/tenant/services/tenant-lifecycle-notification-outbox.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "Outbox de lifecycle é infraestrutura plataforma-wide: INSERT em lote usa ON CONFLICT DO NOTHING para idempotência persistida, e preview é somente leitura, protegido pelo controller SUPER_ADMIN. Não existe operação de delivery; filtros usam parâmetros bind e tenant_id_snapshot quando fornecido.",
+      "owner": "backend",
+      "reviewedAt": "2026-07-17"
     }
   ]
 }

@@ -32,6 +32,7 @@ import {
 } from '../services/demo-trial-status-repair.service';
 import { ExecuteTrialExpirationTransitionDto, TrialExpirationTransitionService } from '../services/trial-expiration-transition.service';
 import { LifecycleNotificationPreviewQuery, TenantLifecycleNotificationObservabilityService } from '../services/tenant-lifecycle-notification-observability.service';
+import { LifecycleNotificationOutboxPreviewFilters, TenantLifecycleNotificationOutboxService } from '../services/tenant-lifecycle-notification-outbox.service';
 
 @ApiTags('Super Admin Entitlements')
 @ApiBearerAuth()
@@ -47,12 +48,19 @@ export class SuperAdminEntitlementController {
     private readonly demoTrialStatusRepairService: DemoTrialStatusRepairService,
     private readonly trialExpirationTransitionService: TrialExpirationTransitionService,
     private readonly lifecycleNotificationObservability: TenantLifecycleNotificationObservabilityService,
+    private readonly lifecycleNotificationOutbox: TenantLifecycleNotificationOutboxService,
   ) {}
 
   @Get('lifecycle-notifications/preview')
   async previewLifecycleNotifications(@CurrentUser() user: any, @Query() query: LifecycleNotificationPreviewQuery) {
     this.checkSuperAdmin(user);
     return this.lifecycleNotificationObservability.preview(query);
+  }
+
+  @Get('lifecycle-notifications/outbox')
+  async previewLifecycleNotificationOutbox(@CurrentUser() user: any, @Query() query: LifecycleNotificationOutboxPreviewFilters) {
+    this.checkSuperAdmin(user);
+    return this.lifecycleNotificationOutbox.preview(query);
   }
 
   @Get('trial-end-date-cleanup/preview')
