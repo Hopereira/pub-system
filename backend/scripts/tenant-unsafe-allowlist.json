@@ -586,6 +586,14 @@
       "justification": "Outbox de lifecycle é infraestrutura plataforma-wide: INSERT em lote usa ON CONFLICT DO NOTHING para idempotência persistida, e preview é somente leitura, protegido pelo controller SUPER_ADMIN. Não existe operação de delivery; filtros usam parâmetros bind e tenant_id_snapshot quando fornecido.",
       "owner": "backend",
       "reviewedAt": "2026-07-17"
+    },
+    {
+      "file": "src/common/tenant/services/tenant-lifecycle-notification-recipient-management.service.ts",
+      "pattern": "manager.query",
+      "reason": "SUPER_ADMIN_TENANT_RECIPIENT_MANAGEMENT",
+      "justification": "As mutações são exclusivas de SUPER_ADMIN, usam parâmetros bind e tenant_id explícito em cada leitura/escrita. A transação bloqueia a linha do tenant antes de alterar assignments, preserva histórico e registra idempotência/timeline no mesmo commit.",
+      "owner": "backend",
+      "reviewedAt": "2026-07-17"
     }
   ]
 }

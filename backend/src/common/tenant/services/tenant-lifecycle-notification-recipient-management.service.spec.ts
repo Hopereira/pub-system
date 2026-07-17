@@ -1,0 +1,30 @@
+import { BadRequestException } from '@nestjs/common';
+import { TenantLifecycleNotificationRecipientManagementService } from './tenant-lifecycle-notification-recipient-management.service';
+
+describe('TenantLifecycleNotificationRecipientManagementService', () => {
+  const employee = (overrides: Record<string, unknown> = {}) => ({ id: 'employee', tenant_id: 'tenant', cargo: 'ADMIN', status: 'ATIVO', email: 'admin@example.test', ...overrides });
+  const validate = async (value: Record<string, unknown>, role: any, tenantId = 'tenant') => {
+    const sut = new TenantLifecycleNotificationRecipientManagementService({} as any, { log: jest.fn() } as any) as any;
+    return sut.validateEmployee({ query: jest.fn().mockResolvedValue([value]) }, tenantId, 'employee', role);
+  };
+
+  it.each([
+    ['billing ADMIN', employee(), 'BILLING_CONTACT', undefined],
+    ['billing GERENTE', employee({ cargo: 'GERENTE' }), 'BILLING_CONTACT', undefined],
+    ['security ADMIN', employee(), 'SECURITY_CONTACT', undefined],
+    ['security GERENTE', employee({ cargo: 'GERENTE' }), 'SECURITY_CONTACT', 'RECIPIENT_ROLE_NOT_ALLOWED'],
+    ['operational', employee({ cargo: 'GARCOM' }), 'BILLING_CONTACT', 'RECIPIENT_ROLE_NOT_ALLOWED'],
+    ['inactive', employee({ status: 'INATIVO' }), 'BILLING_CONTACT', 'RECIPIENT_INACTIVE'],
+    ['wrong tenant', employee({ tenant_id: 'other' }), 'BILLING_CONTACT', 'RECIPIENT_TENANT_MISMATCH'],
+    ['invalid email', employee({ email: 'invalid' }), 'BILLING_CONTACT', 'RECIPIENT_EMAIL_INVALID'],
+  ])('%s follows the recipient policy', async (_name, value: any, role: any, code?: string) => {
+    if (!code) await expect(validate(value, role)).resolves.toBeUndefined();
+    else await expect(validate(value, role)).rejects.toMatchObject({ response: { code } });
+  });
+
+  it('requires explicit primary owner confirmation before any transaction', async () => {
+    const transaction = jest.fn(); const sut = new TenantLifecycleNotificationRecipientManagementService({ transaction } as any, { log: jest.fn() } as any);
+    await expect(sut.transferPrimaryOwner({ tenantId: 'tenant', newFuncionarioId: 'employee', confirmation: 'wrong' as any, idempotencyKey: 'key' }, { id: 'actor' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+});

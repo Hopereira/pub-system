@@ -23,6 +23,8 @@ import { TenantLifecycleNotificationObservabilityService } from './services/tena
 import { TenantLifecycleNotificationOutboxService } from './services/tenant-lifecycle-notification-outbox.service';
 import { TenantLifecycleNotificationRecipientResolver } from './services/tenant-lifecycle-notification-recipient-resolver.service';
 import { TenantLifecycleNotificationRecipientObservabilityService } from './services/tenant-lifecycle-notification-recipient-observability.service';
+import { TenantLifecycleNotificationRecipientManagementService } from './services/tenant-lifecycle-notification-recipient-management.service';
+import { TenantLifecycleNotificationRecipientOperation } from './entities/tenant-lifecycle-notification-recipient-operation.entity';
 import { TenantTimelineEvent } from '../../modulos/tenant-timeline/entities/tenant-timeline-event.entity';
 import { TrialEndDateCleanupService } from './services/trial-end-date-cleanup.service';
 import { DemoTrialStatusRepairService } from './services/demo-trial-status-repair.service';
@@ -69,7 +71,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Empresa, Tenant, TenantHardDeleteAuthorization, TenantLifecycleNotificationOutbox, TenantLifecycleNotificationRecipient, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription, TenantTimelineEvent]),
+    TypeOrmModule.forFeature([Empresa, Tenant, TenantHardDeleteAuthorization, TenantLifecycleNotificationOutbox, TenantLifecycleNotificationRecipient, TenantLifecycleNotificationRecipientOperation, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription, TenantTimelineEvent]),
     LegalModule,
     TenantTimelineModule,
     CommercialLeadModule,
@@ -103,6 +105,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantLifecycleNotificationOutboxService,
     TenantLifecycleNotificationRecipientResolver,
     TenantLifecycleNotificationRecipientObservabilityService,
+    TenantLifecycleNotificationRecipientManagementService,
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
     TrialExpirationTransitionService,
@@ -151,6 +154,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantLifecycleNotificationOutboxService,
     TenantLifecycleNotificationRecipientResolver,
     TenantLifecycleNotificationRecipientObservabilityService,
+    TenantLifecycleNotificationRecipientManagementService,
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
     TrialExpirationTransitionService,
