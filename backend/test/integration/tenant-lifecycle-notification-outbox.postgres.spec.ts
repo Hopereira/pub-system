@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { CreateTenantLifecycleNotificationOutbox1752000000000 } from '../../src/database/migrations/1752000000000-CreateTenantLifecycleNotificationOutbox';
+import { Tenant, TenantPlano, TenantStatus } from '../../src/common/tenant/entities/tenant.entity';
 import { LifecycleNotificationOutboxStatus, TenantLifecycleNotificationOutbox } from '../../src/common/tenant/entities/tenant-lifecycle-notification-outbox.entity';
 import { TenantLifecycleNotificationDecision } from '../../src/common/tenant/services/tenant-lifecycle-notification-policy.util';
 import { TenantLifecycleNotificationOutboxService } from '../../src/common/tenant/services/tenant-lifecycle-notification-outbox.service';
@@ -14,32 +15,59 @@ function decision(tenantId: string, key = `outbox:${tenantId}:window`): TenantLi
 describe('TenantLifecycleNotificationOutbox (PostgreSQL)', () => {
   let context: PostgresIntegrationContext;
   let tenantId: string;
+  const createdTenantIds: string[] = [];
 
   beforeAll(async () => {
     context = await createPostgresIntegrationContext();
-    await context.observer.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
-    await context.observer.query('CREATE TABLE IF NOT EXISTS "tenants" ("id" uuid PRIMARY KEY)');
-    tenantId = randomUUID();
-    await context.observer.query('INSERT INTO "tenants" ("id") VALUES ($1)', [tenantId]);
     const runner = context.observer.createQueryRunner();
     await runner.connect();
-    try { await migration.up(runner); } finally { await runner.release(); }
+    try {
+      const [{ table }] = await runner.query(`SELECT to_regclass('public.tenant_lifecycle_notification_outbox') AS table`);
+      if (table) await migration.down(runner);
+      await migration.up(runner);
+    } finally {
+      if (!runner.isReleased) await runner.release();
+    }
+  });
+
+  beforeEach(async () => {
+    tenantId = randomUUID();
+    createdTenantIds.push(tenantId);
+    await context.observer.getRepository(Tenant).save({
+      id: tenantId,
+      nome: 'Outbox Integration Test',
+      slug: `outbox-test-${tenantId}`,
+      status: TenantStatus.ATIVO,
+      plano: TenantPlano.FREE,
+    });
   });
 
   afterEach(async () => {
-    if (context) {
-      await context.observer.query('DELETE FROM "tenant_lifecycle_notification_outbox"');
-      await context.observer.query('DELETE FROM "tenants"');
-      await context.observer.query('INSERT INTO "tenants" ("id") VALUES ($1)', [tenantId]);
+    if (!context) return;
+    try {
+      await context.observer.query(`DELETE FROM tenant_lifecycle_notification_outbox WHERE tenant_id_snapshot = $1`, [tenantId]);
+    } catch {
+      // A failed migration scenario can remove the outbox table before cleanup.
+    }
+    try {
+      await context.observer.getRepository(Tenant).delete({ id: tenantId });
+    } catch {
+      // Keep the primary test failure visible while making cleanup best effort.
     }
   });
 
   afterAll(async () => {
-    if (context) {
-      const runner = context.observer.createQueryRunner();
-      await runner.connect();
-      try { await migration.down(runner); } finally { await runner.release(); }
-      await context.observer.query('DROP TABLE IF EXISTS "tenants"');
+    if (!context) return;
+    try {
+      await context.observer.query(`DELETE FROM tenant_lifecycle_notification_outbox WHERE tenant_id_snapshot = ANY($1::uuid[])`, [createdTenantIds]);
+    } catch {
+      // The migration scenario may have removed the outbox table after a failed assertion.
+    }
+    try {
+      await context.observer.getRepository(Tenant).delete(createdTenantIds);
+    } catch {
+      // Do not let best-effort cleanup obscure the primary test failure.
+    } finally {
       await context.cleanup();
     }
   });
@@ -73,7 +101,11 @@ describe('TenantLifecycleNotificationOutbox (PostgreSQL)', () => {
     try {
       await runner.manager.insert(TenantLifecycleNotificationOutbox, { tenantId, tenantIdSnapshot: tenantId, tenantSlugSnapshot: null, domain: input.domain, type: input.type, sourceEventType: null, sourceEventId: null, idempotencyKeyHash: 'b'.repeat(64), status: LifecycleNotificationOutboxStatus.PENDING_OBSERVE, recipientPolicy: input.recipientPolicy, scheduledFor: null, occurredAt: null, decisionSnapshot: { domain: input.domain, type: input.type, reason: input.reason, blockerCodes: [], sourceEventType: null, sourceEventId: null, scheduledFor: null, occurredAt: null, recipientPolicy: input.recipientPolicy, deliveryMode: input.deliveryMode, communicationExists: false, timelineBacked: false, evaluatedAt: input.evaluatedAt.toISOString() }, lastErrorCode: null });
       throw new Error('force rollback');
-    } catch { await runner.rollbackTransaction(); } finally { await runner.release(); }
+    } catch {
+      await runner.rollbackTransaction();
+    } finally {
+      if (!runner.isReleased) await runner.release();
+    }
     expect(await context.observer.getRepository(TenantLifecycleNotificationOutbox).count()).toBe(0);
     expect((await new TenantLifecycleNotificationOutboxService(context.dataSourceB.getRepository(TenantLifecycleNotificationOutbox)).recordDecisions([input])).insertedCount).toBe(1);
   });
@@ -82,7 +114,7 @@ describe('TenantLifecycleNotificationOutbox (PostgreSQL)', () => {
     const service = new TenantLifecycleNotificationOutboxService(context.dataSourceA.getRepository(TenantLifecycleNotificationOutbox));
     await service.recordDecisions([decision(tenantId, `outbox:${tenantId}:delete`)]);
     const before = await context.observer.getRepository(TenantLifecycleNotificationOutbox).findOneByOrFail({ tenantIdSnapshot: tenantId });
-    await context.observer.query('DELETE FROM "tenants" WHERE "id" = $1', [tenantId]);
+    await context.observer.getRepository(Tenant).delete({ id: tenantId });
     const after = await context.observer.getRepository(TenantLifecycleNotificationOutbox).findOneByOrFail({ id: before.id });
     expect(after.tenantId).toBeNull();
     expect(after.tenantIdSnapshot).toBe(tenantId);
@@ -98,8 +130,11 @@ describe('TenantLifecycleNotificationOutbox (PostgreSQL)', () => {
     try {
       await migration.down(runner);
       expect((await context.observer.query(`SELECT to_regclass('public.tenant_lifecycle_notification_outbox') AS table`))[0].table).toBeNull();
+      expect(await context.observer.getRepository(Tenant).exist({ where: { id: tenantId } })).toBe(true);
       await migration.up(runner);
       expect(await context.observer.getRepository(TenantLifecycleNotificationOutbox).count()).toBe(0);
-    } finally { await runner.release(); }
+    } finally {
+      if (!runner.isReleased) await runner.release();
+    }
   });
 });
