@@ -20,6 +20,7 @@ import { PlanFeaturesService } from './services/plan-features.service';
 import { TenantEntitlementResolverService } from './services/tenant-entitlement-resolver.service';
 import { TenantEntitlementObservabilityService } from './services/tenant-entitlement-observability.service';
 import { TenantLifecycleNotificationObservabilityService } from './services/tenant-lifecycle-notification-observability.service';
+import { TenantLifecycleNotificationOutboxService } from './services/tenant-lifecycle-notification-outbox.service';
 import { TenantTimelineEvent } from '../../modulos/tenant-timeline/entities/tenant-timeline-event.entity';
 import { TrialEndDateCleanupService } from './services/trial-end-date-cleanup.service';
 import { DemoTrialStatusRepairService } from './services/demo-trial-status-repair.service';
@@ -33,6 +34,7 @@ import { PublicRegistrationController } from './controllers/public-registration.
 import { Empresa } from '../../modulos/empresa/entities/empresa.entity';
 import { Tenant } from './entities/tenant.entity';
 import { TenantHardDeleteAuthorization } from './entities/tenant-hard-delete-authorization.entity';
+import { TenantLifecycleNotificationOutbox } from './entities/tenant-lifecycle-notification-outbox.entity';
 import { Ambiente } from '../../modulos/ambiente/entities/ambiente.entity';
 import { Mesa } from '../../modulos/mesa/entities/mesa.entity';
 import { Funcionario } from '../../modulos/funcionario/entities/funcionario.entity';
@@ -64,7 +66,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Empresa, Tenant, TenantHardDeleteAuthorization, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription, TenantTimelineEvent]),
+    TypeOrmModule.forFeature([Empresa, Tenant, TenantHardDeleteAuthorization, TenantLifecycleNotificationOutbox, Ambiente, Mesa, Funcionario, Pedido, Comanda, Plan, Produto, PasswordReset, Subscription, TenantTimelineEvent]),
     LegalModule,
     TenantTimelineModule,
     CommercialLeadModule,
@@ -95,6 +97,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantEntitlementResolverService,
     TenantEntitlementObservabilityService,
     TenantLifecycleNotificationObservabilityService,
+    TenantLifecycleNotificationOutboxService,
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
     TrialExpirationTransitionService,
@@ -140,6 +143,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantEntitlementResolverService,
     TenantEntitlementObservabilityService,
     TenantLifecycleNotificationObservabilityService,
+    TenantLifecycleNotificationOutboxService,
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
     TrialExpirationTransitionService,

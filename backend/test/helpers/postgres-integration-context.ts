@@ -4,9 +4,10 @@ import { Tenant } from '../../src/common/tenant/entities/tenant.entity';
 import { Plan } from '../../src/modulos/plan/entities/plan.entity';
 import { Subscription } from '../../src/modulos/payment/entities/subscription.entity';
 import { TenantTimelineEvent } from '../../src/modulos/tenant-timeline/entities/tenant-timeline-event.entity';
+import { TenantLifecycleNotificationOutbox } from '../../src/common/tenant/entities/tenant-lifecycle-notification-outbox.entity';
 import { assertSafeTestDatabase } from './assert-safe-test-database';
 
-const integrationEntities = [Tenant, Plan, Subscription, TenantTimelineEvent];
+const integrationEntities = [Tenant, Plan, Subscription, TenantTimelineEvent, TenantLifecycleNotificationOutbox];
 
 export interface PostgresIntegrationContext {
   dataSourceA: DataSource;
