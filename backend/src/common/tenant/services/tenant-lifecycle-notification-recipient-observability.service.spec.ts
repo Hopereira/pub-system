@@ -77,6 +77,29 @@ describe('TenantLifecycleNotificationRecipientObservabilityService', () => {
     expect(configs.find).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: TENANT_ID, isActive: true } }));
   });
 
+  it('não retorna assignment revogado, mantendo o assignment ativo equivalente', async () => {
+    tenants.findOne.mockResolvedValue({ id: TENANT_ID });
+    const assignments = [
+      { id: 'billing-active', tenantId: TENANT_ID, funcionarioId: 'active', role: 'BILLING_CONTACT', isActive: true, revokedAt: null, assignedAt: new Date('2026-07-17T11:00:00.000Z') },
+      { id: 'billing-revoked', tenantId: TENANT_ID, funcionarioId: 'revoked', role: 'BILLING_CONTACT', isActive: false, revokedAt: new Date('2026-07-17T12:00:00.000Z'), assignedAt: new Date('2026-07-17T10:00:00.000Z') },
+    ];
+    configs.find.mockImplementation(({ where }: any) => Promise.resolve(assignments.filter((assignment) => assignment.tenantId === where.tenantId && assignment.isActive === where.isActive)));
+    funcionarios.find.mockResolvedValue([
+      { id: 'active', nome: 'Ativo', email: 'active@example.test', cargo: 'ADMIN', status: 'ATIVO' },
+      { id: 'revoked', nome: 'Revogado', email: 'revoked@example.test', cargo: 'ADMIN', status: 'ATIVO' },
+    ]);
+    resolver.resolveMany.mockResolvedValue([
+      ...[TenantNotificationRecipientRole.PRIMARY_OWNER, TenantNotificationRecipientRole.SECURITY_CONTACT, 'ALL_ACTIVE_ADMINS'].map((policy) => ({ tenantId: TENANT_ID, policy, resolved: false, recipients: [], blockers: [], warnings: [], readiness: 'NOT_CONFIGURED', legacyResolutionActive: false })),
+      { tenantId: TENANT_ID, policy: TenantNotificationRecipientRole.BILLING_CONTACT, resolved: true, recipients: [{ source: 'CONFIGURED_ROLE' }], blockers: [], warnings: [], readiness: 'CONFIGURED_VALID', legacyResolutionActive: false },
+    ]);
+
+    const result = await service.managementState(TENANT_ID);
+
+    expect(result.assignments.billingContacts.map((item) => item.assignmentId)).toEqual(['billing-active']);
+    expect(result.assignments.billingContacts.map((item) => item.assignmentId)).not.toContain('billing-revoked');
+    expect(result.readiness.billingContact).toMatchObject({ recipientCount: 1, readiness: 'CONFIGURED_VALID' });
+  });
+
   it('preserva todos os PRIMARY_OWNER conflitantes sem indicar owner corrente', async () => {
     tenants.findOne.mockResolvedValue({ id: TENANT_ID });
     configs.find.mockResolvedValue([
