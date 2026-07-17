@@ -34,6 +34,8 @@ import { ExecuteTrialExpirationTransitionDto, TrialExpirationTransitionService }
 import { LifecycleNotificationPreviewQuery, TenantLifecycleNotificationObservabilityService } from '../services/tenant-lifecycle-notification-observability.service';
 import { LifecycleNotificationOutboxPreviewFilters, TenantLifecycleNotificationOutboxService } from '../services/tenant-lifecycle-notification-outbox.service';
 import { RecipientPreviewQuery, TenantLifecycleNotificationRecipientObservabilityService } from '../services/tenant-lifecycle-notification-recipient-observability.service';
+import { TenantLifecycleNotificationRecipientManagementService } from '../services/tenant-lifecycle-notification-recipient-management.service';
+import { AssignLifecycleNotificationRecipientDto, RevokeLifecycleNotificationRecipientDto, TransferPrimaryOwnerDto } from '../dto/tenant-lifecycle-notification-recipient-management.dto';
 
 @ApiTags('Super Admin Entitlements')
 @ApiBearerAuth()
@@ -51,6 +53,7 @@ export class SuperAdminEntitlementController {
     private readonly lifecycleNotificationObservability: TenantLifecycleNotificationObservabilityService,
     private readonly lifecycleNotificationOutbox: TenantLifecycleNotificationOutboxService,
     private readonly lifecycleNotificationRecipients: TenantLifecycleNotificationRecipientObservabilityService,
+    private readonly lifecycleNotificationRecipientManagement: TenantLifecycleNotificationRecipientManagementService,
   ) {}
 
   @Get('lifecycle-notifications/preview')
@@ -69,6 +72,21 @@ export class SuperAdminEntitlementController {
   async previewLifecycleNotificationRecipients(@CurrentUser() user: any, @Query() query: RecipientPreviewQuery) {
     this.checkSuperAdmin(user);
     return this.lifecycleNotificationRecipients.preview(query);
+  }
+
+  @Post('lifecycle-notifications/recipients')
+  async assignLifecycleNotificationRecipient(@CurrentUser() user: any, @Req() request: Request, @Body() dto: AssignLifecycleNotificationRecipientDto) {
+    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.assignRecipient(dto, { id: user?.id ?? user?.sub, requestId: (request as any).requestId });
+  }
+
+  @Post('lifecycle-notifications/recipients/revoke')
+  async revokeLifecycleNotificationRecipient(@CurrentUser() user: any, @Req() request: Request, @Body() dto: RevokeLifecycleNotificationRecipientDto) {
+    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.revokeRecipient(dto, { id: user?.id ?? user?.sub, requestId: (request as any).requestId });
+  }
+
+  @Post('lifecycle-notifications/recipients/primary-owner/transfer')
+  async transferLifecycleNotificationPrimaryOwner(@CurrentUser() user: any, @Req() request: Request, @Body() dto: TransferPrimaryOwnerDto) {
+    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.transferPrimaryOwner(dto, { id: user?.id ?? user?.sub, requestId: (request as any).requestId });
   }
 
   @Get('trial-end-date-cleanup/preview')

@@ -18,6 +18,7 @@ import { TenantEntitlementObservabilityService } from '../services/tenant-entitl
 import { TenantLifecycleNotificationObservabilityService } from '../services/tenant-lifecycle-notification-observability.service';
 import { TenantLifecycleNotificationOutboxService } from '../services/tenant-lifecycle-notification-outbox.service';
 import { TenantLifecycleNotificationRecipientObservabilityService } from '../services/tenant-lifecycle-notification-recipient-observability.service';
+import { TenantLifecycleNotificationRecipientManagementService } from '../services/tenant-lifecycle-notification-recipient-management.service';
 import { TrialEndDateCleanupService, TRIAL_END_DATE_CLEANUP_CONFIRMATION } from '../services/trial-end-date-cleanup.service';
 import { DemoTrialStatusRepairService, DEMO_TRIAL_STATUS_REPAIR_CONFIRMATION } from '../services/demo-trial-status-repair.service';
 import {
@@ -98,6 +99,7 @@ describe('SuperAdminEntitlementController', () => {
   const lifecycleNotificationObservability = { preview: jest.fn() };
   const lifecycleNotificationOutbox = { preview: jest.fn() };
   const lifecycleNotificationRecipients = { preview: jest.fn() };
+  const lifecycleNotificationRecipientManagement = { assignRecipient: jest.fn(), revokeRecipient: jest.fn(), transferPrimaryOwner: jest.fn() };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -127,6 +129,7 @@ describe('SuperAdminEntitlementController', () => {
     lifecycleNotificationObservability.preview.mockResolvedValue({ mode: 'observe', shouldSend: false, summaryScope: 'PAGE', summary: {}, items: [] });
     lifecycleNotificationOutbox.preview.mockResolvedValue({ summaryScope: 'PAGE', summary: { total: 0, byStatus: {}, byDomain: {}, byType: {}, oldestPendingAt: null }, items: [] });
     lifecycleNotificationRecipients.preview.mockResolvedValue({ summaryScope: 'PAGE', summary: { tenantCount: 0 }, items: [] });
+    lifecycleNotificationRecipientManagement.assignRecipient.mockResolvedValue({ status: 'ASSIGNED', tenantId: TENANT_ID, assignmentId: '550e8400-e29b-41d4-a716-446655440099', role: 'BILLING_CONTACT', funcionarioId: '550e8400-e29b-41d4-a716-446655440098', readiness: 'CONFIGURED_VALID' });
 
     const moduleRef = await Test.createTestingModule({
       controllers: [SuperAdminEntitlementController],
@@ -139,6 +142,7 @@ describe('SuperAdminEntitlementController', () => {
         { provide: TenantLifecycleNotificationObservabilityService, useValue: lifecycleNotificationObservability },
         { provide: TenantLifecycleNotificationOutboxService, useValue: lifecycleNotificationOutbox },
         { provide: TenantLifecycleNotificationRecipientObservabilityService, useValue: lifecycleNotificationRecipients },
+        { provide: TenantLifecycleNotificationRecipientManagementService, useValue: lifecycleNotificationRecipientManagement },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -409,5 +413,41 @@ describe('SuperAdminEntitlementController', () => {
       .set('Authorization', 'Bearer super')
       .send(body)
       .expect(400);
+  });
+
+  it.each([
+    '/super-admin/entitlements/lifecycle-notifications/recipients',
+    '/super-admin/entitlements/lifecycle-notifications/recipients/revoke',
+    '/super-admin/entitlements/lifecycle-notifications/recipients/primary-owner/transfer',
+  ])('protege mutações de destinatários (%s)', async (path) => {
+    await request(app.getHttpServer()).post(path).send({}).expect(401);
+    await request(app.getHttpServer()).post(path).set('Authorization', 'Bearer admin').send({}).expect(403);
+    await request(app.getHttpServer()).post(path).set('Authorization', 'Bearer gerente').send({}).expect(403);
+  });
+
+  it('aceita a atribuição por SUPER_ADMIN e não expõe PII', async () => {
+    const body = { tenantId: TENANT_ID, funcionarioId: '550e8400-e29b-41d4-a716-446655440098', role: 'BILLING_CONTACT', idempotencyKey: 'assign-1' };
+    await request(app.getHttpServer()).post('/super-admin/entitlements/lifecycle-notifications/recipients').set('Authorization', 'Bearer super').send(body).expect(201).expect((res) => {
+      expect(res.body).toMatchObject({ status: 'ASSIGNED', tenantId: TENANT_ID, readiness: 'CONFIGURED_VALID' });
+      expect(JSON.stringify(res.body)).not.toMatch(/email|nome|telefone/i);
+    });
+    expect(lifecycleNotificationRecipientManagement.assignRecipient).toHaveBeenCalledWith(body, expect.objectContaining({ id: 'super_admin-1' }));
+  });
+
+  it.each([
+    {},
+    { tenantId: 'invalid', funcionarioId: 'invalid', role: 'NOPE', idempotencyKey: 'x' },
+    { tenantId: TENANT_ID, funcionarioId: '550e8400-e29b-41d4-a716-446655440098', role: 'PRIMARY_OWNER', idempotencyKey: 'x' },
+    { tenantId: TENANT_ID, funcionarioId: '550e8400-e29b-41d4-a716-446655440098', role: 'BILLING_CONTACT', idempotencyKey: 'x', actor: 'forged' },
+  ])('valida atribuição HTTP real', async (body) => {
+    await request(app.getHttpServer()).post('/super-admin/entitlements/lifecycle-notifications/recipients').set('Authorization', 'Bearer super').send(body).expect(400);
+  });
+
+  it.each([
+    {},
+    { tenantId: 'invalid', newFuncionarioId: 'invalid', confirmation: 'wrong', idempotencyKey: 'x' },
+    { tenantId: TENANT_ID, newFuncionarioId: '550e8400-e29b-41d4-a716-446655440098', confirmation: 'wrong', idempotencyKey: 'x' },
+  ])('valida transferência HTTP real', async (body) => {
+    await request(app.getHttpServer()).post('/super-admin/entitlements/lifecycle-notifications/recipients/primary-owner/transfer').set('Authorization', 'Bearer super').send(body).expect(400);
   });
 });
