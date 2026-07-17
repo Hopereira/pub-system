@@ -33,6 +33,7 @@ import {
 import { ExecuteTrialExpirationTransitionDto, TrialExpirationTransitionService } from '../services/trial-expiration-transition.service';
 import { LifecycleNotificationPreviewQuery, TenantLifecycleNotificationObservabilityService } from '../services/tenant-lifecycle-notification-observability.service';
 import { LifecycleNotificationOutboxPreviewFilters, TenantLifecycleNotificationOutboxService } from '../services/tenant-lifecycle-notification-outbox.service';
+import { RecipientPreviewQuery, TenantLifecycleNotificationRecipientObservabilityService } from '../services/tenant-lifecycle-notification-recipient-observability.service';
 
 @ApiTags('Super Admin Entitlements')
 @ApiBearerAuth()
@@ -49,6 +50,7 @@ export class SuperAdminEntitlementController {
     private readonly trialExpirationTransitionService: TrialExpirationTransitionService,
     private readonly lifecycleNotificationObservability: TenantLifecycleNotificationObservabilityService,
     private readonly lifecycleNotificationOutbox: TenantLifecycleNotificationOutboxService,
+    private readonly lifecycleNotificationRecipients: TenantLifecycleNotificationRecipientObservabilityService,
   ) {}
 
   @Get('lifecycle-notifications/preview')
@@ -61,6 +63,12 @@ export class SuperAdminEntitlementController {
   async previewLifecycleNotificationOutbox(@CurrentUser() user: any, @Query() query: LifecycleNotificationOutboxPreviewFilters) {
     this.checkSuperAdmin(user);
     return this.lifecycleNotificationOutbox.preview(query);
+  }
+
+  @Get('lifecycle-notifications/recipients/preview')
+  async previewLifecycleNotificationRecipients(@CurrentUser() user: any, @Query() query: RecipientPreviewQuery) {
+    this.checkSuperAdmin(user);
+    return this.lifecycleNotificationRecipients.preview(query);
   }
 
   @Get('trial-end-date-cleanup/preview')
