@@ -35,7 +35,7 @@ import { LifecycleNotificationPreviewQuery, TenantLifecycleNotificationObservabi
 import { LifecycleNotificationOutboxPreviewFilters, TenantLifecycleNotificationOutboxService } from '../services/tenant-lifecycle-notification-outbox.service';
 import { RecipientPreviewQuery, TenantLifecycleNotificationRecipientObservabilityService } from '../services/tenant-lifecycle-notification-recipient-observability.service';
 import { TenantLifecycleNotificationRecipientManagementService } from '../services/tenant-lifecycle-notification-recipient-management.service';
-import { AssignLifecycleNotificationRecipientDto, RevokeLifecycleNotificationRecipientDto, TransferPrimaryOwnerDto } from '../dto/tenant-lifecycle-notification-recipient-management.dto';
+import { AssignLifecycleNotificationRecipientDto, RecipientManagementStateQuery, RevokeLifecycleNotificationRecipientDto, TransferPrimaryOwnerDto } from '../dto/tenant-lifecycle-notification-recipient-management.dto';
 
 @ApiTags('Super Admin Entitlements')
 @ApiBearerAuth()
@@ -72,6 +72,12 @@ export class SuperAdminEntitlementController {
   async previewLifecycleNotificationRecipients(@CurrentUser() user: any, @Query() query: RecipientPreviewQuery) {
     this.checkSuperAdmin(user);
     return this.lifecycleNotificationRecipients.preview(query);
+  }
+
+  @Get('lifecycle-notifications/recipients/management-state')
+  async getLifecycleNotificationRecipientManagementState(@CurrentUser() user: any, @Query() query: RecipientManagementStateQuery) {
+    this.checkSuperAdmin(user);
+    return this.lifecycleNotificationRecipients.managementState(query.tenantId);
   }
 
   @Post('lifecycle-notifications/recipients')

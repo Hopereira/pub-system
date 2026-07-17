@@ -6,6 +6,9 @@ import { Funcionario } from '../../../modulos/funcionario/entities/funcionario.e
 import { Cargo } from '../../../modulos/funcionario/enums/cargo.enum';
 import { FuncionarioStatus } from '../../../modulos/funcionario/enums/funcionario-status.enum';
 import { TenantLifecycleNotificationRecipient, TenantNotificationRecipientRole } from '../entities/tenant-lifecycle-notification-recipient.entity';
+import { normalizeRecipientEmail } from './tenant-lifecycle-notification-recipient-eligibility.policy';
+
+export { normalizeRecipientEmail } from './tenant-lifecycle-notification-recipient-eligibility.policy';
 
 export type OfficialRecipientPolicy = TenantNotificationRecipientRole | 'ALL_ACTIVE_ADMINS';
 export type RecipientPolicyReadiness = 'NOT_CONFIGURED' | 'CONFIGURED_VALID' | 'CONFIGURED_INVALID' | 'LEGACY_ONLY';
@@ -34,11 +37,6 @@ export interface RecipientSnapshot {
   source: 'CONFIGURED_ROLE' | 'ALL_ACTIVE_ADMINS';
   recipientReferenceId: string | null;
   emailHash: string;
-}
-
-export function normalizeRecipientEmail(value: string | null | undefined): string | null {
-  const normalized = value?.trim().toLowerCase() ?? '';
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ? normalized : null;
 }
 
 export function snapshotRecipient(recipient: ResolvedNotificationRecipient): RecipientSnapshot {
