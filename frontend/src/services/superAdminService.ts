@@ -255,6 +255,17 @@ export type RecipientReadiness = z.infer<typeof recipientReadinessSchema>;
 export type LifecycleNotificationRecipientAssignment = z.infer<typeof lifecycleNotificationRecipientAssignmentSchema>;
 export type LifecycleNotificationRecipientCandidate = z.infer<typeof lifecycleNotificationRecipientCandidateSchema>;
 export type LifecycleNotificationRecipientManagementState = z.infer<typeof lifecycleNotificationRecipientManagementStateSchema>;
+const lifecycleNotificationRecipientMutationSchema = z.object({
+  status: z.string(),
+  tenantId: z.string(),
+  assignmentId: z.string().optional(),
+  role: recipientRoleSchema.optional(),
+  funcionarioId: z.string().optional(),
+  previousOwnerAssignmentId: z.string().nullable().optional(),
+  newOwnerAssignmentId: z.string().optional(),
+  readiness: recipientReadinessSchema,
+}).strict();
+export type LifecycleNotificationRecipientMutationResult = z.infer<typeof lifecycleNotificationRecipientMutationSchema>;
 
 export interface BackupStatus {
   status: 'ok' | 'warning' | 'critical' | 'unavailable';
@@ -570,6 +581,37 @@ const superAdminService = {
   async getLifecycleNotificationRecipientManagementState(tenantId: string): Promise<LifecycleNotificationRecipientManagementState> {
     const response = await api.get('/super-admin/entitlements/lifecycle-notifications/recipients/management-state', { params: { tenantId } });
     return lifecycleNotificationRecipientManagementStateSchema.parse(response.data);
+  },
+
+  async assignLifecycleNotificationRecipient(data: {
+    tenantId: string;
+    funcionarioId: string;
+    role: 'BILLING_CONTACT' | 'SECURITY_CONTACT';
+    idempotencyKey: string;
+  }): Promise<LifecycleNotificationRecipientMutationResult> {
+    const response = await api.post('/super-admin/entitlements/lifecycle-notifications/recipients', data);
+    return lifecycleNotificationRecipientMutationSchema.parse(response.data);
+  },
+
+  async revokeLifecycleNotificationRecipient(data: {
+    tenantId: string;
+    recipientAssignmentId: string;
+    expectedRole: 'PRIMARY_OWNER' | 'BILLING_CONTACT' | 'SECURITY_CONTACT';
+    idempotencyKey: string;
+  }): Promise<LifecycleNotificationRecipientMutationResult> {
+    const response = await api.post('/super-admin/entitlements/lifecycle-notifications/recipients/revoke', data);
+    return lifecycleNotificationRecipientMutationSchema.parse(response.data);
+  },
+
+  async transferPrimaryOwner(data: {
+    tenantId: string;
+    newFuncionarioId: string;
+    expectedCurrentOwnerAssignmentId?: string | null;
+    confirmation: 'TRANSFER_PRIMARY_OWNER';
+    idempotencyKey: string;
+  }): Promise<LifecycleNotificationRecipientMutationResult> {
+    const response = await api.post('/super-admin/entitlements/lifecycle-notifications/recipients/primary-owner/transfer', data);
+    return lifecycleNotificationRecipientMutationSchema.parse(response.data);
   },
 
   /**

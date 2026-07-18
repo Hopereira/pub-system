@@ -21,6 +21,10 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './e2e',
   testMatch: ['**/*.spec.ts'],
+  globalSetup: './e2e/next-server.setup.cjs',
+  globalTeardown: './e2e/next-server.teardown.cjs',
+  timeout: 30_000,
+  globalTimeout: 90_000,
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
@@ -64,19 +68,4 @@ export default defineConfig({
       use: { ...devices['Desktop Safari'] },
     },
   ],
-
-  webServer: {
-    // Usar next start em CI (mais próximo de produção), next dev localmente
-    command: process.env.CI
-      ? 'next start --port 3001'
-      : 'next dev --port 3001',
-    url: 'http://localhost:3001',
-    reuseExistingServer: !process.env.CI,
-    timeout: 180 * 1000,
-    // Em CI, aguardar explicitamente a rota raiz responder
-    ...(process.env.CI && {
-      stdout: 'pipe',
-      stderr: 'pipe',
-    }),
-  },
 });

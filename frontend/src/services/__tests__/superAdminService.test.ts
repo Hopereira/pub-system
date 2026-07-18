@@ -64,6 +64,65 @@ describe('superAdminService hard delete authorization', () => {
     expect(api.delete).not.toHaveBeenCalled();
   });
 
+  it('atribui recipient no endpoint Super Admin com idempotencyKey', async () => {
+    const response = { status: 'ASSIGNED', tenantId: 'tenant-1', assignmentId: 'assignment-1', role: 'BILLING_CONTACT', funcionarioId: 'employee-1', readiness: 'CONFIGURED_VALID' };
+    (api.post as jest.Mock).mockResolvedValue({ data: response });
+
+    await expect(superAdminService.assignLifecycleNotificationRecipient({
+      tenantId: 'tenant-1',
+      funcionarioId: 'employee-1',
+      role: 'BILLING_CONTACT',
+      idempotencyKey: 'key-1',
+    })).resolves.toEqual(response);
+
+    expect(api.post).toHaveBeenCalledWith('/super-admin/entitlements/lifecycle-notifications/recipients', {
+      tenantId: 'tenant-1',
+      funcionarioId: 'employee-1',
+      role: 'BILLING_CONTACT',
+      idempotencyKey: 'key-1',
+    });
+  });
+
+  it('revoga recipient no endpoint Super Admin com assignment e role esperada', async () => {
+    const response = { status: 'REVOKED', tenantId: 'tenant-1', assignmentId: 'assignment-1', role: 'PRIMARY_OWNER', funcionarioId: 'employee-1', readiness: 'NOT_CONFIGURED' };
+    (api.post as jest.Mock).mockResolvedValue({ data: response });
+
+    await expect(superAdminService.revokeLifecycleNotificationRecipient({
+      tenantId: 'tenant-1',
+      recipientAssignmentId: 'assignment-1',
+      expectedRole: 'PRIMARY_OWNER',
+      idempotencyKey: 'key-2',
+    })).resolves.toEqual(response);
+
+    expect(api.post).toHaveBeenCalledWith('/super-admin/entitlements/lifecycle-notifications/recipients/revoke', {
+      tenantId: 'tenant-1',
+      recipientAssignmentId: 'assignment-1',
+      expectedRole: 'PRIMARY_OWNER',
+      idempotencyKey: 'key-2',
+    });
+  });
+
+  it('transfere primary owner no endpoint Super Admin com expected owner', async () => {
+    const response = { status: 'TRANSFERRED', tenantId: 'tenant-1', previousOwnerAssignmentId: 'owner-1', newOwnerAssignmentId: 'owner-2', readiness: 'CONFIGURED_VALID' };
+    (api.post as jest.Mock).mockResolvedValue({ data: response });
+
+    await expect(superAdminService.transferPrimaryOwner({
+      tenantId: 'tenant-1',
+      newFuncionarioId: 'employee-2',
+      expectedCurrentOwnerAssignmentId: 'owner-1',
+      confirmation: 'TRANSFER_PRIMARY_OWNER',
+      idempotencyKey: 'key-3',
+    })).resolves.toEqual(response);
+
+    expect(api.post).toHaveBeenCalledWith('/super-admin/entitlements/lifecycle-notifications/recipients/primary-owner/transfer', {
+      tenantId: 'tenant-1',
+      newFuncionarioId: 'employee-2',
+      expectedCurrentOwnerAssignmentId: 'owner-1',
+      confirmation: 'TRANSFER_PRIMARY_OWNER',
+      idempotencyKey: 'key-3',
+    });
+  });
+
   it.each([
     ['readiness desconhecido', { ...managementState, readiness: { ...managementState.readiness, primaryOwner: { ...managementState.readiness.primaryOwner, readiness: 'UNKNOWN' } } }],
     ['assignment órfão com e-mail', { ...managementState, assignments: { ...managementState.assignments, securityContacts: [{ ...managementState.assignments.securityContacts[0], display: { name: null, cargo: null, status: null, emailMasked: 'x***@example.com' } }] } }],
