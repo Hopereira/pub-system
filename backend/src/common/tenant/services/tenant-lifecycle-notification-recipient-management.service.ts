@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../../../modulos/audit/audit.service';
@@ -6,11 +6,12 @@ import { TenantNotificationRecipientRole } from '../entities/tenant-lifecycle-no
 import { recipientEligibilityIssue } from './tenant-lifecycle-notification-recipient-eligibility.policy';
 
 type ContactRole = 'BILLING_CONTACT' | 'SECURITY_CONTACT';
-export interface RecipientManagementActor { id: string; requestId?: string; }
+type RecipientRole = 'PRIMARY_OWNER' | ContactRole;
+export interface RecipientManagementActor { id: string; cargo: string; requestId?: string; }
 export interface AssignRecipientInput { tenantId: string; funcionarioId: string; role: ContactRole; idempotencyKey: string; }
-export interface RevokeRecipientInput { tenantId: string; recipientAssignmentId: string; expectedRole: ContactRole; idempotencyKey: string; }
+export interface RevokeRecipientInput { tenantId: string; recipientAssignmentId: string; expectedRole: RecipientRole; idempotencyKey: string; }
 export interface TransferPrimaryOwnerInput { tenantId: string; newFuncionarioId: string; expectedCurrentOwnerAssignmentId?: string | null; confirmation: 'TRANSFER_PRIMARY_OWNER'; idempotencyKey: string; }
-export interface RecipientMutationResult { status: 'ASSIGNED' | 'REVOKED'; tenantId: string; assignmentId: string; role: ContactRole; funcionarioId: string; readiness: 'CONFIGURED_VALID'; }
+export interface RecipientMutationResult { status: 'ASSIGNED' | 'REVOKED'; tenantId: string; assignmentId: string; role: RecipientRole; funcionarioId: string; readiness: 'CONFIGURED_VALID'; }
 export interface PrimaryOwnerTransferResult { status: 'TRANSFERRED'; tenantId: string; previousOwnerAssignmentId: string | null; newOwnerAssignmentId: string; readiness: 'CONFIGURED_VALID'; }
 
 @Injectable()
@@ -20,6 +21,7 @@ export class TenantLifecycleNotificationRecipientManagementService {
   constructor(private readonly dataSource: DataSource, private readonly audit: AuditService) {}
 
   async assignRecipient(input: AssignRecipientInput, actor: RecipientManagementActor): Promise<RecipientMutationResult> {
+    this.assertSuperAdmin(actor);
     if (!(['BILLING_CONTACT', 'SECURITY_CONTACT'] as string[]).includes(input.role)) throw new BadRequestException({ code: 'RECIPIENT_ROLE_NOT_ALLOWED' });
     const result = await this.runIdempotent('ASSIGN_RECIPIENT', input, actor, async (manager, operationId) => {
       await this.lockTenant(manager, input.tenantId); await this.validateEmployee(manager, input.tenantId, input.funcionarioId, input.role);
@@ -35,6 +37,7 @@ export class TenantLifecycleNotificationRecipientManagementService {
   }
 
   async revokeRecipient(input: RevokeRecipientInput, actor: RecipientManagementActor): Promise<RecipientMutationResult> {
+    this.assertSuperAdmin(actor);
     const result = await this.runIdempotent('REVOKE_RECIPIENT', input, actor, async (manager, operationId) => {
       await this.lockTenant(manager, input.tenantId);
       const rows = await manager.query(`SELECT id, role, funcionario_id, is_active FROM tenant_lifecycle_notification_recipients WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, [input.recipientAssignmentId, input.tenantId]);
@@ -46,6 +49,7 @@ export class TenantLifecycleNotificationRecipientManagementService {
   }
 
   async transferPrimaryOwner(input: TransferPrimaryOwnerInput, actor: RecipientManagementActor): Promise<PrimaryOwnerTransferResult> {
+    this.assertSuperAdmin(actor);
     if (input.confirmation !== 'TRANSFER_PRIMARY_OWNER') throw new BadRequestException({ code: 'PRIMARY_OWNER_TRANSFER_CONFIRMATION_REQUIRED' });
     const result = await this.runIdempotent('TRANSFER_PRIMARY_OWNER', input, actor, async (manager, operationId) => {
       await this.lockTenant(manager, input.tenantId); await this.validateEmployee(manager, input.tenantId, input.newFuncionarioId, TenantNotificationRecipientRole.PRIMARY_OWNER);
@@ -66,12 +70,14 @@ export class TenantLifecycleNotificationRecipientManagementService {
   private async runIdempotent<T>(operation: string, input: object, actor: RecipientManagementActor, mutation: (manager: EntityManager, operationId: string) => Promise<T>): Promise<T> {
     const key = (input as any).idempotencyKey; const keyHash = this.hash(key); const fingerprint = this.hash(this.canonicalize({ operation, ...input, idempotencyKey: undefined }));
     return this.dataSource.transaction(async (manager) => {
+      await this.lockTenant(manager, (input as any).tenantId);
       const inserted = await manager.query(`INSERT INTO tenant_lifecycle_notification_recipient_operations (actor_id, tenant_id, operation, idempotency_key_hash, request_fingerprint, status) VALUES ($1,$2,$3,$4,$5,'PENDING') ON CONFLICT (actor_id,operation,idempotency_key_hash) DO NOTHING RETURNING id`, [actor.id, (input as any).tenantId, operation, keyHash, fingerprint]);
       if (!inserted[0]) { const [existing] = await manager.query(`SELECT id, request_fingerprint, result_snapshot FROM tenant_lifecycle_notification_recipient_operations WHERE actor_id=$1 AND operation=$2 AND idempotency_key_hash=$3 FOR UPDATE`, [actor.id, operation, keyHash]); if (existing.request_fingerprint !== fingerprint) throw new ConflictException({ code: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST' }); return existing.result_snapshot as T; }
       const result = await mutation(manager, inserted[0].id); await manager.query(`UPDATE tenant_lifecycle_notification_recipient_operations SET status='COMPLETED', result_snapshot=$2 WHERE id=$1`, [inserted[0].id, result]); return result;
     });
   }
   private async lockTenant(manager: EntityManager, tenantId: string) { const rows = await manager.query(`SELECT id FROM tenants WHERE id=$1 FOR UPDATE`, [tenantId]); if (!rows[0]) throw new NotFoundException({ code: 'TENANT_NOT_FOUND' }); }
+  private assertSuperAdmin(actor: RecipientManagementActor) { if (actor.cargo !== 'SUPER_ADMIN') throw new ForbiddenException({ code: 'SUPER_ADMIN_REQUIRED' }); }
   private async validateEmployee(manager: EntityManager, tenantId: string, funcionarioId: string, role: TenantNotificationRecipientRole | ContactRole) { const [employee] = await manager.query(`SELECT id, tenant_id, cargo, status, email FROM funcionarios WHERE id=$1`, [funcionarioId]); if (!employee || employee.tenant_id !== tenantId) throw new BadRequestException({ code: 'RECIPIENT_TENANT_MISMATCH' }); const issue = recipientEligibilityIssue(employee, role as TenantNotificationRecipientRole); if (issue) throw new BadRequestException({ code: issue }); }
   private async timeline(manager: EntityManager, operationId: string, tenantId: string, type: string, actor: RecipientManagementActor, metadata: Record<string, unknown>) { await manager.query(`INSERT INTO tenant_timeline_events (tenant_id,type,severity,title,actor_type,actor_id,source,source_id,request_id,metadata) VALUES ($1,$2,'info',$3,'SUPER_ADMIN',$4,'TENANT_RECIPIENT_MANAGEMENT',$5,$6,$7) ON CONFLICT (source,source_id) WHERE source='TENANT_RECIPIENT_MANAGEMENT' DO NOTHING`, [tenantId, type, type, actor.id, operationId, actor.requestId ?? null, metadata]); }
   private auditBestEffort(operation: string, result: any, actor: RecipientManagementActor) { void this.audit.log({ action: 'UPDATE' as any, entityName: 'tenant_lifecycle_notification_recipient', entityId: result.assignmentId ?? result.newOwnerAssignmentId, tenantId: result.tenantId, actorId: actor.id, requestId: actor.requestId, source: 'SUPER_ADMIN', newData: { operation, role: result.role ?? 'PRIMARY_OWNER', assignmentId: result.assignmentId ?? result.newOwnerAssignmentId } } as any); }
