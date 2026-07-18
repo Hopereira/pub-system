@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsString, Matches, MinLength, MaxLength } from 'class-validator';
 
 const RESERVED_SLUGS = [
@@ -7,11 +8,14 @@ const RESERVED_SLUGS = [
   'ftp', 'dev', 'stage', 'staging', 'test', 'demo',
 ];
 
+export const normalizeSlug = (value: string): string => value.toLowerCase().trim();
+
 export class UpdateSlugDto {
   @ApiProperty({
     description: 'Novo slug — lowercase, letras, números e hífen. Ex: bar-do-ze',
     example: 'bar-do-ze-123',
   })
+  @Transform(({ value }) => typeof value === 'string' ? normalizeSlug(value) : value)
   @IsString()
   @MinLength(3)
   @MaxLength(100)

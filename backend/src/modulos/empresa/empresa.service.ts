@@ -5,11 +5,18 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { CreateEmpresaDto } from './dto/create-empresa.dto';
 import { UpdateEmpresaDto } from './dto/update-empresa.dto';
-import { UpdateSlugDto, RESERVED_SLUGS } from './dto/update-slug.dto';
+import { UpdateSlugDto, RESERVED_SLUGS, normalizeSlug } from './dto/update-slug.dto';
 import { Empresa } from './entities/empresa.entity';
 import { EmpresaRepository } from './empresa.repository';
+import { Tenant } from '../../common/tenant/entities/tenant.entity';
+import { TenantContextService } from '../../common/tenant/tenant-context.service';
+import { TenantResolverService } from '../../common/tenant/tenant-resolver.service';
+import { CacheInvalidationService } from '../../cache/cache-invalidation.service';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction } from '../audit/entities/audit-log.entity';
 
 @Injectable()
 export class EmpresaService {
@@ -17,6 +24,11 @@ export class EmpresaService {
 
   constructor(
     private readonly empresaRepository: EmpresaRepository,
+    private readonly dataSource: DataSource,
+    private readonly tenantContext: TenantContextService,
+    private readonly tenantResolver: TenantResolverService,
+    private readonly cacheInvalidation: CacheInvalidationService,
+    private readonly auditService: AuditService,
   ) {}
 
   async create(createEmpresaDto: CreateEmpresaDto): Promise<Empresa> {
@@ -79,28 +91,122 @@ export class EmpresaService {
     return { slug, publicUrl };
   }
 
-  async updateSlug(dto: UpdateSlugDto): Promise<{ slug: string; publicUrl: string }> {
-    const normalized = dto.slug.toLowerCase().trim();
+  async updateSlug(
+    dto: UpdateSlugDto,
+    actor?: { id?: string },
+  ): Promise<{ slug: string; publicUrl: string }> {
+    const normalized = normalizeSlug(dto.slug);
+    const tenantId = this.tenantContext.getTenantId();
 
     if (RESERVED_SLUGS.includes(normalized)) {
-      throw new BadRequestException(
-        `O slug "${normalized}" é reservado e não pode ser usado.`,
-      );
+      throw new BadRequestException({
+        code: 'SLUG_RESERVED',
+        message: `O slug "${normalized}" é reservado e não pode ser usado.`,
+      });
     }
 
-    const empresa = await this.findOne();
+    let result: {
+      changed: boolean;
+      previousTenantSlug: string;
+      previousEmpresaSlug: string | null;
+    };
 
-    empresa.slug = normalized;
     try {
-      await this.empresaRepository.save(empresa);
-    } catch (error) {
-      if (error.code === '23505') {
-        throw new ConflictException('Este slug já está em uso por outra empresa.');
+      result = await this.dataSource.transaction(async (manager) => {
+        const tenant = await manager.findOne(Tenant, {
+          where: { id: tenantId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!tenant) {
+          throw new NotFoundException({
+            code: 'TENANT_NOT_FOUND',
+            message: 'Tenant autenticado não encontrado.',
+          });
+        }
+
+        const empresa = await manager.findOne(Empresa, {
+          where: { tenantId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!empresa) {
+          throw new NotFoundException({
+            code: 'EMPRESA_NOT_FOUND_FOR_TENANT',
+            message: 'Empresa não encontrada para o tenant autenticado.',
+          });
+        }
+
+        const previousTenantSlug = tenant.slug;
+        const previousEmpresaSlug = empresa.slug ?? null;
+        if (previousTenantSlug === normalized && previousEmpresaSlug === normalized) {
+          return { changed: false, previousTenantSlug, previousEmpresaSlug };
+        }
+
+        const tenantSlugOwner = await manager.findOne(Tenant, {
+          where: { slug: normalized },
+          select: { id: true },
+        });
+        if (tenantSlugOwner && tenantSlugOwner.id !== tenantId) {
+          throw new ConflictException({
+            code: 'SLUG_ALREADY_IN_USE_BY_TENANT',
+            message: 'Este slug já está em uso por outro tenant.',
+          });
+        }
+
+        const empresaSlugOwner = await manager.findOne(Empresa, {
+          where: { slug: normalized },
+          select: { id: true, tenantId: true },
+        });
+        if (empresaSlugOwner && empresaSlugOwner.id !== empresa.id) {
+          throw new ConflictException({
+            code: 'SLUG_ALREADY_IN_USE_BY_EMPRESA',
+            message: 'Este slug já está em uso por outra empresa.',
+          });
+        }
+
+        tenant.slug = normalized;
+        empresa.slug = normalized;
+        await manager.save(Tenant, tenant);
+        await manager.save(Empresa, empresa);
+
+        return { changed: true, previousTenantSlug, previousEmpresaSlug };
+      });
+    } catch (error: any) {
+      const code = error?.code ?? error?.driverError?.code;
+      if (code === '23505') {
+        throw new ConflictException({
+          code: 'SLUG_ALREADY_IN_USE',
+          message: 'Este slug já está em uso.',
+        });
       }
       throw error;
     }
 
-    this.logger.log(`🔗 Slug atualizado: ${normalized} (empresa ${empresa.id})`);
+    if (result.changed) {
+      this.tenantResolver.invalidateCache(tenantId, result.previousTenantSlug);
+      if (result.previousEmpresaSlug !== result.previousTenantSlug) {
+        this.tenantResolver.invalidateCache(tenantId, result.previousEmpresaSlug ?? undefined);
+      }
+      this.tenantResolver.invalidateCache(tenantId, normalized);
+      await this.cacheInvalidation.invalidateTenantCache(tenantId);
+      await this.auditService.log({
+        action: AuditAction.UPDATE,
+        entityName: 'tenant_slug',
+        entityId: tenantId,
+        tenantId,
+        actorId: actor?.id,
+        endpoint: '/empresa/slug',
+        method: 'PATCH',
+        source: 'TENANT_ADMIN',
+        oldData: {
+          tenantSlug: result.previousTenantSlug,
+          empresaSlug: result.previousEmpresaSlug,
+        },
+        newData: { slug: normalized, synchronized: true },
+        description: 'Slug de tenant e empresa sincronizado.',
+      });
+      this.logger.log(`🔗 Slug de tenant e empresa sincronizado para tenant ${tenantId}`);
+    }
+
     return {
       slug: normalized,
       publicUrl: `https://${normalized}.pubsystem.com.br`,
