@@ -30,6 +30,52 @@ describe('superAdminService hard delete authorization', () => {
     expect(api.get).toHaveBeenCalledWith('/super-admin/tenants/tenant-1/hard-delete/eligibility');
   });
 
+  const managementState = {
+    tenantId: 'tenant-1',
+    readiness: {
+      primaryOwner: { readiness: 'CONFIGURED_VALID', blockers: [], warnings: [], recipientCount: 1, resolved: true, source: 'CONFIGURED_ROLE', legacyResolutionActive: false },
+      billingContact: { readiness: 'NOT_CONFIGURED', blockers: [], warnings: [], recipientCount: 0, resolved: false, source: null, legacyResolutionActive: false },
+      securityContact: { readiness: 'LEGACY_ONLY', blockers: [], warnings: [], recipientCount: 0, resolved: false, source: null, legacyResolutionActive: true },
+      allActiveAdmins: { readiness: 'CONFIGURED_VALID', blockers: [], warnings: [], recipientCount: 1, resolved: true, source: 'ALL_ACTIVE_ADMINS', legacyResolutionActive: false },
+    },
+    assignments: {
+      primaryOwners: [{ assignmentId: 'owner-1', funcionarioId: 'employee-1', role: 'PRIMARY_OWNER', assignedAt: '2026-01-01T00:00:00.000Z', isActive: true, recipientState: 'RESOLVED', display: { name: 'Owner', emailMasked: 'o***@example.com', cargo: 'ADMIN', status: 'ATIVO' } }],
+      currentPrimaryOwnerAssignmentId: 'owner-1',
+      billingContacts: [],
+      securityContacts: [{ assignmentId: 'orphan-1', funcionarioId: 'missing-1', role: 'SECURITY_CONTACT', assignedAt: '2026-01-01T00:00:00.000Z', isActive: true, recipientState: 'MISSING_FUNCIONARIO', display: { name: null, cargo: null, status: null } }],
+    },
+    eligibleCandidates: {
+      primaryOwner: [{ funcionarioId: 'employee-1', name: 'Owner', emailMasked: 'o***@example.com', cargo: 'ADMIN', status: 'ATIVO' }],
+      billingContact: [],
+      securityContact: [],
+    },
+  };
+
+  it('consulta management-state somente por GET com tenantId como query', async () => {
+    (api.get as jest.Mock).mockResolvedValue({ data: managementState });
+
+    await expect(superAdminService.getLifecycleNotificationRecipientManagementState('tenant-1')).resolves.toEqual(managementState);
+
+    expect(api.get).toHaveBeenCalledWith(
+      '/super-admin/entitlements/lifecycle-notifications/recipients/management-state',
+      { params: { tenantId: 'tenant-1' } },
+    );
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['readiness desconhecido', { ...managementState, readiness: { ...managementState.readiness, primaryOwner: { ...managementState.readiness.primaryOwner, readiness: 'UNKNOWN' } } }],
+    ['assignment órfão com e-mail', { ...managementState, assignments: { ...managementState.assignments, securityContacts: [{ ...managementState.assignments.securityContacts[0], display: { name: null, cargo: null, status: null, emailMasked: 'x***@example.com' } }] } }],
+    ['currentPrimaryOwnerAssignmentId ausente', { ...managementState, assignments: { primaryOwners: [], billingContacts: [], securityContacts: [] } }],
+    ['arrays ausentes', { ...managementState, eligibleCandidates: { primaryOwner: [] } }],
+    ['campo adicional inventado', { ...managementState, correctedByFrontend: true }],
+  ])('rejeita contrato inválido: %s', async (_scenario, response) => {
+    (api.get as jest.Mock).mockResolvedValue({ data: response });
+
+    await expect(superAdminService.getLifecycleNotificationRecipientManagementState('tenant-1')).rejects.toBeDefined();
+  });
+
   it('envia confirmação forte para criar autorização temporária', async () => {
     (api.post as jest.Mock).mockResolvedValue({ data: { activeAuthorization: { id: 'auth-1' } } });
 

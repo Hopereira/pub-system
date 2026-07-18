@@ -28,6 +28,7 @@ import superAdminAuditService, {
   AUDIT_ACTION_LABELS,
   AUDIT_SEVERITY_CONFIG,
 } from '@/services/superAdminAuditService';
+import { RecipientManagementSection } from '@/components/super-admin/RecipientManagementSection';
 import {
   X,
   Building2,
@@ -78,6 +79,8 @@ type ConfirmModalConfig = {
 
 const ACTIVE_HARD_DELETE_AUTHORIZATION_REASON = 'Já existe autorização ativa para este tenant.';
 
+type TenantDetailsTab = 'info' | 'saude' | 'destinatarios' | 'acoes' | 'empresa' | 'funcionarios' | 'senha' | 'timeline' | 'auditoria';
+
 interface TenantDetailsModalProps {
   tenantId: string;
   onClose: () => void;
@@ -89,7 +92,8 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   const [saving, setSaving] = useState(false);
   const [tenant, setTenant] = useState<TenantDetails | null>(null);
   const [funcionarios, setFuncionarios] = useState<TenantFuncionario[]>([]);
-  const [activeTab, setActiveTab] = useState<'info' | 'saude' | 'acoes' | 'empresa' | 'funcionarios' | 'senha' | 'timeline' | 'auditoria'>('info');
+  const [activeTab, setActiveTab] = useState<TenantDetailsTab>('info');
+  const [recipientTabVisited, setRecipientTabVisited] = useState(false);
 
   // Timeline state
   const [timelineItems, setTimelineItems] = useState<TenantTimelineEvent[]>([]);
@@ -209,6 +213,8 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
   };
 
   useEffect(() => {
+    setActiveTab('info');
+    setRecipientTabVisited(false);
     loadData();
   }, [tenantId]);
 
@@ -842,10 +848,11 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
         </div>
 
         {/* Tabs */}
-        <div className="flex overflow-x-auto border-b dark:border-gray-700">
+        <div role="tablist" aria-label="Detalhes do tenant" className="flex overflow-x-auto border-b dark:border-gray-700">
           {([
             { key: 'info', label: 'Informações', icon: Building2 },
             { key: 'saude', label: 'Saúde', icon: Heart },
+            { key: 'destinatarios', label: 'Destinatários', icon: Mail },
             { key: 'acoes', label: 'Ações', icon: Zap },
             { key: 'funcionarios', label: `Funcionários (${funcionarios.length})`, icon: Users },
             { key: 'empresa', label: 'Empresa', icon: Building2 },
@@ -855,8 +862,11 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
           ] as const).map(({ key, label, icon: Icon }) => (
             <button
               key={key}
+              role="tab"
+              aria-selected={activeTab === key}
               onClick={() => {
-                setActiveTab(key as any);
+                setActiveTab(key);
+                if (key === 'destinatarios') setRecipientTabVisited(true);
                 if (key === 'saude') loadHealth();
                 if (key === 'timeline') loadTimeline(1);
                 if (key === 'auditoria') loadAuditLogs(1, {}, '');
@@ -881,6 +891,8 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
               {error}
             </div>
           )}
+
+          {recipientTabVisited && <div hidden={activeTab !== 'destinatarios'}><RecipientManagementSection tenantId={tenant.id} /></div>}
 
           {/* Tab: Informações */}
           {activeTab === 'info' && (
