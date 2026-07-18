@@ -23,6 +23,7 @@ import { TenantLifecycleNotificationObservabilityService } from './services/tena
 import { TenantLifecycleNotificationOutboxService } from './services/tenant-lifecycle-notification-outbox.service';
 import { TenantLifecycleNotificationRecipientResolver } from './services/tenant-lifecycle-notification-recipient-resolver.service';
 import { TenantLifecycleNotificationRecipientObservabilityService } from './services/tenant-lifecycle-notification-recipient-observability.service';
+import { TENANT_RECIPIENT_MANAGEMENT_SERVICE } from './services/tenant-lifecycle-notification-recipient-management.constants';
 import { TenantLifecycleNotificationRecipientManagementService } from './services/tenant-lifecycle-notification-recipient-management.service';
 import { TenantLifecycleNotificationRecipientOperation } from './entities/tenant-lifecycle-notification-recipient-operation.entity';
 import { TenantTimelineEvent } from '../../modulos/tenant-timeline/entities/tenant-timeline-event.entity';
@@ -33,6 +34,7 @@ import { CloudflareDnsService } from './services/cloudflare-dns.service';
 import { SuperAdminController } from './controllers/super-admin.controller';
 import { SuperAdminEntitlementController } from './controllers/super-admin-entitlement.controller';
 import { SuperAdminHardDeleteAuthorizationController } from './controllers/super-admin-hard-delete-authorization.controller';
+import { TenantLifecycleNotificationRecipientManagementController } from './controllers/tenant-lifecycle-notification-recipient-management.controller';
 import { PlanFeaturesController } from './controllers/plan-features.controller';
 import { PublicRegistrationController } from './controllers/public-registration.controller';
 import { Empresa } from '../../modulos/empresa/entities/empresa.entity';
@@ -85,7 +87,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
       inject: [ConfigService],
     }),
   ],
-  controllers: [SuperAdminController, SuperAdminEntitlementController, SuperAdminHardDeleteAuthorizationController, PlanFeaturesController, PublicRegistrationController],
+  controllers: [SuperAdminController, SuperAdminEntitlementController, SuperAdminHardDeleteAuthorizationController, TenantLifecycleNotificationRecipientManagementController, PlanFeaturesController, PublicRegistrationController],
   providers: [
     TenantContextService,
     TenantResolverService,
@@ -106,6 +108,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TenantLifecycleNotificationRecipientResolver,
     TenantLifecycleNotificationRecipientObservabilityService,
     TenantLifecycleNotificationRecipientManagementService,
+    { provide: TENANT_RECIPIENT_MANAGEMENT_SERVICE, useExisting: TenantLifecycleNotificationRecipientManagementService },
     TrialEndDateCleanupService,
     DemoTrialStatusRepairService,
     TrialExpirationTransitionService,

@@ -8,6 +8,8 @@ import { AddTenantLifecycleNotificationRecipientManagement1752200000000 } from '
 import { createPostgresIntegrationContext, PostgresIntegrationContext } from '../helpers/postgres-integration-context';
 
 const actor = { id: randomUUID(), cargo: 'SUPER_ADMIN', requestId: 'recipient-management-postgres' };
+const tenantAdminActor = { id: randomUUID(), cargo: 'ADMIN', requestId: 'recipient-management-postgres-admin' };
+const tenantManagerActor = { id: randomUUID(), cargo: 'GERENTE', requestId: 'recipient-management-postgres-manager' };
 const audit = { log: jest.fn().mockResolvedValue(undefined) } as any;
 const service = (dataSource: DataSource) => new TenantLifecycleNotificationRecipientManagementService(dataSource, audit);
 
@@ -57,7 +59,7 @@ describe('TenantLifecycleNotificationRecipientManagement (PostgreSQL)', () => {
     expect(await context.observer.query(`SELECT COUNT(*)::int AS count, bool_or(is_active) AS any_active, bool_and(revoked_at IS NOT NULL AND revoked_by=$2) AS revoked FROM tenant_lifecycle_notification_recipients WHERE id=$1`, [initial.newOwnerAssignmentId, actor.id])).toEqual([{ count: 1, any_active: false, revoked: true }]);
     const [operation] = await operationByKey(tenantId, 'REVOKE_RECIPIENT', revokeInput.idempotencyKey);
     expect(await events(operation.id)).toEqual([{ event_count: 1 }]);
-    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ source: 'SUPER_ADMIN', tenantId, entityName: 'tenant_lifecycle_notification_recipient', newData: expect.objectContaining({ operation: 'RECIPIENT_REVOKED', role: 'PRIMARY_OWNER', assignmentId: initial.newOwnerAssignmentId }) }));
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ source: 'SUPER_ADMIN_RECIPIENT_MANAGEMENT', tenantId, entityName: 'tenant_lifecycle_notification_recipient', newData: expect.objectContaining({ operation: 'RECIPIENT_REVOKED', role: 'PRIMARY_OWNER', assignmentId: initial.newOwnerAssignmentId }) }));
     expect(JSON.stringify((audit.log as jest.Mock).mock.calls)).not.toMatch(/cpf|telefone|senha|token|hash|payload|@example\.test/i);
     await expect(sut.revokeRecipient({ ...revokeInput, expectedRole: 'BILLING_CONTACT', idempotencyKey: `role-mismatch-${randomUUID()}` }, actor)).rejects.toMatchObject({ response: { code: 'RECIPIENT_TENANT_MISMATCH' } });
     await expect(sut.revokeRecipient({ ...revokeInput, recipientAssignmentId: randomUUID(), idempotencyKey: `missing-${randomUUID()}` }, actor)).rejects.toMatchObject({ response: { code: 'RECIPIENT_ASSIGNMENT_NOT_FOUND' } });
@@ -73,6 +75,28 @@ describe('TenantLifecycleNotificationRecipientManagement (PostgreSQL)', () => {
     const funcionarios = { find: jest.fn().mockImplementation(({ where }: any) => context.observer.query(`SELECT id,nome,email,cargo,status FROM funcionarios WHERE tenant_id=$1`, [where.tenantId])) };
     const management = new TenantLifecycleNotificationRecipientObservabilityService(context.observer.getRepository(Tenant), context.observer.getRepository(TenantLifecycleNotificationRecipient), funcionarios as any, resolver as any);
     await expect(management.managementState(tenantId)).resolves.toMatchObject({ assignments: { primaryOwners: [], currentPrimaryOwnerAssignmentId: null }, readiness: { primaryOwner: { readiness: 'NOT_CONFIGURED', blockers: ['PRIMARY_OWNER_NOT_DEFINED'] } } });
+  });
+
+  it('uses the same transactional flow for tenant GERENTE mutations with tenant source', async () => {
+    (audit.log as jest.Mock).mockClear();
+    const tenantId = await createTenant(); const owner = await employee(tenantId); const billing = await employee(tenantId, 'GERENTE'); const security = await employee(tenantId); const sut = service(context.observer);
+
+    const ownerResult = await sut.transferPrimaryOwner({ tenantId, newFuncionarioId: owner, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `manager-owner-${randomUUID()}` }, tenantManagerActor);
+    const billingResult = await sut.assignRecipient({ tenantId, funcionarioId: billing, role: 'BILLING_CONTACT', idempotencyKey: `manager-billing-${randomUUID()}` }, tenantManagerActor);
+    const securityResult = await sut.assignRecipient({ tenantId, funcionarioId: security, role: 'SECURITY_CONTACT', idempotencyKey: `manager-security-${randomUUID()}` }, tenantManagerActor);
+    const revokedBilling = await sut.revokeRecipient({ tenantId, recipientAssignmentId: billingResult.assignmentId, expectedRole: 'BILLING_CONTACT', idempotencyKey: `manager-revoke-billing-${randomUUID()}` }, tenantManagerActor);
+    const revokedSecurity = await sut.revokeRecipient({ tenantId, recipientAssignmentId: securityResult.assignmentId, expectedRole: 'SECURITY_CONTACT', idempotencyKey: `manager-revoke-security-${randomUUID()}` }, tenantManagerActor);
+    const revokedOwner = await sut.revokeRecipient({ tenantId, recipientAssignmentId: ownerResult.newOwnerAssignmentId, expectedRole: 'PRIMARY_OWNER', idempotencyKey: `manager-revoke-owner-${randomUUID()}` }, tenantManagerActor);
+
+    expect(ownerResult).toMatchObject({ status: 'TRANSFERRED', tenantId });
+    expect(securityResult).toMatchObject({ status: 'ASSIGNED', tenantId, role: 'SECURITY_CONTACT' });
+    expect(revokedBilling).toMatchObject({ status: 'REVOKED', tenantId, role: 'BILLING_CONTACT' });
+    expect(revokedSecurity).toMatchObject({ status: 'REVOKED', tenantId, role: 'SECURITY_CONTACT' });
+    expect(revokedOwner).toMatchObject({ status: 'REVOKED', tenantId, role: 'PRIMARY_OWNER' });
+    expect(await activeOwners(tenantId)).toEqual([{ active_count: 0 }]);
+    expect(await context.observer.query(`SELECT DISTINCT actor_type, metadata->>'source' AS metadata_source FROM tenant_timeline_events WHERE tenant_id=$1 AND actor_id=$2`, [tenantId, tenantManagerActor.id])).toEqual([{ actor_type: 'TENANT_ADMIN', metadata_source: 'TENANT_RECIPIENT_MANAGEMENT' }]);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ source: 'TENANT_RECIPIENT_MANAGEMENT', actorId: tenantManagerActor.id, tenantId }));
+    expect(JSON.stringify((audit.log as jest.Mock).mock.calls)).not.toMatch(/cpf|telefone|senha|token|hash|payload|@example\.test/i);
   });
 
   it('serializes concurrent primary owner revocations with one effective timeline write', async () => {
@@ -119,5 +143,48 @@ describe('TenantLifecycleNotificationRecipientManagement (PostgreSQL)', () => {
     const [operation] = await context.observer.query(`SELECT id FROM tenant_lifecycle_notification_recipient_operations WHERE actor_id=$1 AND operation='ASSIGN_RECIPIENT' AND idempotency_key_hash=encode(digest('retry-key','sha256'),'hex')`, [actor.id]);
     expect(await context.observer.query(`SELECT COUNT(*)::int AS operation_count FROM tenant_lifecycle_notification_recipient_operations WHERE id=$1`, [operation.id])).toEqual([{ operation_count: 1 }]); expect(await events(operation.id)).toEqual([{ event_count: 1 }]);
     await expect(sut.assignRecipient({ ...retriedInput, role: 'SECURITY_CONTACT' }, actor)).rejects.toMatchObject({ response: { code: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST' } });
+  });
+
+  it('serializes concurrent GERENTE and SUPER_ADMIN owner transfer on the same tenant lock', async () => {
+    const tenantId = await createTenant(); const oldOwner = await employee(tenantId); const adminCandidate = await employee(tenantId); const superCandidate = await employee(tenantId);
+    const initial = await service(context.observer).transferPrimaryOwner({ tenantId, newFuncionarioId: oldOwner, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `mixed-initial-${randomUUID()}` }, actor);
+
+    const results = await Promise.allSettled([
+      service(context.dataSourceA).transferPrimaryOwner({ tenantId, newFuncionarioId: adminCandidate, expectedCurrentOwnerAssignmentId: initial.newOwnerAssignmentId, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `mixed-manager-${randomUUID()}` }, tenantManagerActor),
+      service(context.dataSourceB).transferPrimaryOwner({ tenantId, newFuncionarioId: superCandidate, expectedCurrentOwnerAssignmentId: initial.newOwnerAssignmentId, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `mixed-super-${randomUUID()}` }, actor),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')[0]).toMatchObject({ reason: { response: { code: 'PRIMARY_OWNER_EXPECTATION_MISMATCH' } } });
+    expect(await activeOwners(tenantId)).toEqual([{ active_count: 1 }]);
+    expect(await context.observer.query(`SELECT COUNT(*)::int AS count FROM tenant_timeline_events WHERE tenant_id=$1 AND type='tenant_primary_owner_transferred'`, [tenantId])).toEqual([{ count: 2 }]);
+  });
+
+  it('serializes ADMIN and GERENTE owner transfers on the same tenant lock', async () => {
+    const tenantId = await createTenant(); const oldOwner = await employee(tenantId); const candidateA = await employee(tenantId); const candidateB = await employee(tenantId);
+    const initial = await service(context.observer).transferPrimaryOwner({ tenantId, newFuncionarioId: oldOwner, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `admin-lock-initial-${randomUUID()}` }, tenantAdminActor);
+
+    const results = await Promise.allSettled([
+      service(context.dataSourceA).transferPrimaryOwner({ tenantId, newFuncionarioId: candidateA, expectedCurrentOwnerAssignmentId: initial.newOwnerAssignmentId, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `admin-lock-a-${randomUUID()}` }, tenantAdminActor),
+      service(context.dataSourceB).transferPrimaryOwner({ tenantId, newFuncionarioId: candidateB, expectedCurrentOwnerAssignmentId: initial.newOwnerAssignmentId, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `manager-lock-b-${randomUUID()}` }, tenantManagerActor),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')[0]).toMatchObject({ reason: { response: { code: 'PRIMARY_OWNER_EXPECTATION_MISMATCH' } } });
+    expect(await activeOwners(tenantId)).toEqual([{ active_count: 1 }]);
+  });
+
+  it('classifies same actor and idempotency key across tenants as safe conservative conflict', async () => {
+    const tenantA = await createTenant(); const tenantB = await createTenant(); const employeeA = await employee(tenantA); const employeeB = await employee(tenantB); const sut = service(context.observer);
+    const key = `same-actor-cross-tenant-${randomUUID()}`;
+
+    const first = await sut.assignRecipient({ tenantId: tenantA, funcionarioId: employeeA, role: 'BILLING_CONTACT', idempotencyKey: key }, tenantAdminActor);
+    await expect(sut.assignRecipient({ tenantId: tenantB, funcionarioId: employeeB, role: 'BILLING_CONTACT', idempotencyKey: key }, tenantAdminActor)).rejects.toMatchObject({ response: { code: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST' } });
+
+    expect(await context.observer.query(`SELECT COUNT(*)::int AS count FROM tenant_lifecycle_notification_recipients WHERE tenant_id=$1`, [tenantB])).toEqual([{ count: 0 }]);
+    expect(await context.observer.query(`SELECT result_snapshot->>'tenantId' AS tenant_id FROM tenant_lifecycle_notification_recipient_operations WHERE actor_id=$1 AND operation='ASSIGN_RECIPIENT' AND idempotency_key_hash=encode(digest($2,'sha256'),'hex')`, [tenantAdminActor.id, key])).toEqual([{ tenant_id: first.tenantId }]);
+
+    const otherActor = { ...tenantManagerActor, id: randomUUID() };
+    await expect(sut.assignRecipient({ tenantId: tenantB, funcionarioId: employeeB, role: 'BILLING_CONTACT', idempotencyKey: key }, otherActor)).resolves.toMatchObject({ tenantId: tenantB, role: 'BILLING_CONTACT' });
   });
 });
