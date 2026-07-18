@@ -131,6 +131,7 @@ describe('SuperAdminEntitlementController', () => {
     lifecycleNotificationRecipients.preview.mockResolvedValue({ summaryScope: 'PAGE', summary: { tenantCount: 0 }, items: [] });
     lifecycleNotificationRecipients.managementState.mockResolvedValue({ tenantId: TENANT_ID, readiness: {}, assignments: { primaryOwners: [], currentPrimaryOwnerAssignmentId: null, billingContacts: [], securityContacts: [] }, eligibleCandidates: { primaryOwner: [], billingContact: [], securityContact: [] } });
     lifecycleNotificationRecipientManagement.assignRecipient.mockResolvedValue({ status: 'ASSIGNED', tenantId: TENANT_ID, assignmentId: '550e8400-e29b-41d4-a716-446655440099', role: 'BILLING_CONTACT', funcionarioId: '550e8400-e29b-41d4-a716-446655440098', readiness: 'CONFIGURED_VALID' });
+    lifecycleNotificationRecipientManagement.revokeRecipient.mockResolvedValue({ status: 'REVOKED', tenantId: TENANT_ID, assignmentId: '550e8400-e29b-41d4-a716-446655440099', role: 'PRIMARY_OWNER', funcionarioId: '550e8400-e29b-41d4-a716-446655440098', readiness: 'CONFIGURED_VALID' });
 
     const moduleRef = await Test.createTestingModule({
       controllers: [SuperAdminEntitlementController],
@@ -473,6 +474,15 @@ describe('SuperAdminEntitlementController', () => {
     expect(lifecycleNotificationRecipientManagement.assignRecipient).toHaveBeenCalledWith(body, expect.objectContaining({ id: 'super_admin-1' }));
   });
 
+  it('aceita revogação de PRIMARY_OWNER no endpoint existente sem expor PII', async () => {
+    const body = { tenantId: TENANT_ID, recipientAssignmentId: '550e8400-e29b-41d4-a716-446655440099', expectedRole: 'PRIMARY_OWNER', idempotencyKey: 'revoke-owner-1' };
+    await request(app.getHttpServer()).post('/super-admin/entitlements/lifecycle-notifications/recipients/revoke').set('Authorization', 'Bearer super').send(body).expect(201).expect((res) => {
+      expect(res.body).toMatchObject({ status: 'REVOKED', tenantId: TENANT_ID, role: 'PRIMARY_OWNER', readiness: 'CONFIGURED_VALID' });
+      expect(JSON.stringify(res.body)).not.toMatch(/email|nome|telefone/i);
+    });
+    expect(lifecycleNotificationRecipientManagement.revokeRecipient).toHaveBeenCalledWith(body, expect.objectContaining({ id: 'super_admin-1' }));
+  });
+
   it.each([
     {},
     { tenantId: 'invalid', funcionarioId: 'invalid', role: 'NOPE', idempotencyKey: 'x' },
@@ -488,5 +498,14 @@ describe('SuperAdminEntitlementController', () => {
     { tenantId: TENANT_ID, newFuncionarioId: '550e8400-e29b-41d4-a716-446655440098', confirmation: 'wrong', idempotencyKey: 'x' },
   ])('valida transferência HTTP real', async (body) => {
     await request(app.getHttpServer()).post('/super-admin/entitlements/lifecycle-notifications/recipients/primary-owner/transfer').set('Authorization', 'Bearer super').send(body).expect(400);
+  });
+
+  it.each([
+    {},
+    { tenantId: 'invalid', recipientAssignmentId: 'invalid', expectedRole: 'PRIMARY_OWNER', idempotencyKey: 'x' },
+    { tenantId: TENANT_ID, recipientAssignmentId: '550e8400-e29b-41d4-a716-446655440099', expectedRole: 'NOPE', idempotencyKey: 'x' },
+    { tenantId: TENANT_ID, recipientAssignmentId: '550e8400-e29b-41d4-a716-446655440099', expectedRole: 'PRIMARY_OWNER', idempotencyKey: '' },
+  ])('valida revogação HTTP real', async (body) => {
+    await request(app.getHttpServer()).post('/super-admin/entitlements/lifecycle-notifications/recipients/revoke').set('Authorization', 'Bearer super').send(body).expect(400);
   });
 });

@@ -1,11 +1,13 @@
 import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { Tenant, TenantPlano, TenantStatus } from '../../src/common/tenant/entities/tenant.entity';
+import { TenantLifecycleNotificationRecipient } from '../../src/common/tenant/entities/tenant-lifecycle-notification-recipient.entity';
 import { TenantLifecycleNotificationRecipientManagementService } from '../../src/common/tenant/services/tenant-lifecycle-notification-recipient-management.service';
+import { TenantLifecycleNotificationRecipientObservabilityService } from '../../src/common/tenant/services/tenant-lifecycle-notification-recipient-observability.service';
 import { AddTenantLifecycleNotificationRecipientManagement1752200000000 } from '../../src/database/migrations/1752200000000-AddTenantLifecycleNotificationRecipientManagement';
 import { createPostgresIntegrationContext, PostgresIntegrationContext } from '../helpers/postgres-integration-context';
 
-const actor = { id: randomUUID(), requestId: 'recipient-management-postgres' };
+const actor = { id: randomUUID(), cargo: 'SUPER_ADMIN', requestId: 'recipient-management-postgres' };
 const audit = { log: jest.fn().mockResolvedValue(undefined) } as any;
 const service = (dataSource: DataSource) => new TenantLifecycleNotificationRecipientManagementService(dataSource, audit);
 
@@ -16,6 +18,7 @@ describe('TenantLifecycleNotificationRecipientManagement (PostgreSQL)', () => {
   const employee = async (tenantId: string, cargo = 'ADMIN', status = 'ATIVO', email?: string) => { const id = randomUUID(); employeeIds.push(id); await context.observer.query(`INSERT INTO funcionarios (id,tenant_id,nome,email,senha,cargo,status) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [id, tenantId, 'Recipient', email ?? `${id}@example.test`, 'not-a-secret', cargo, status]); return id; };
   const activeOwners = (tenantId: string) => context.observer.query(`SELECT COUNT(*)::int AS active_count FROM tenant_lifecycle_notification_recipients WHERE tenant_id=$1 AND role='PRIMARY_OWNER' AND is_active=true`, [tenantId]);
   const events = (operationId: string) => context.observer.query(`SELECT COUNT(*)::int AS event_count FROM tenant_timeline_events WHERE source='TENANT_RECIPIENT_MANAGEMENT' AND source_id=$1`, [operationId]);
+  const operationByKey = (tenantId: string, operation: string, key: string) => context.observer.query(`SELECT id FROM tenant_lifecycle_notification_recipient_operations WHERE tenant_id=$1 AND operation=$2 AND idempotency_key_hash=encode(digest($3,'sha256'),'hex')`, [tenantId, operation, key]);
 
   beforeAll(async () => { context = await createPostgresIntegrationContext(); const runner = context.observer.createQueryRunner(); await runner.connect(); try { await new AddTenantLifecycleNotificationRecipientManagement1752200000000().up(runner); } finally { if (!runner.isReleased) await runner.release(); } });
   afterAll(async () => { if (!context) return; try { await context.observer.query(`DELETE FROM tenant_timeline_events WHERE source='TENANT_RECIPIENT_MANAGEMENT' AND tenant_id=ANY($1::uuid[])`, [tenantIds]); await context.observer.query(`DELETE FROM tenant_lifecycle_notification_recipient_operations WHERE tenant_id=ANY($1::uuid[])`, [tenantIds]); await context.observer.query(`DELETE FROM tenant_lifecycle_notification_recipients WHERE tenant_id=ANY($1::uuid[])`, [tenantIds]); await context.observer.query(`DELETE FROM funcionarios WHERE id=ANY($1::uuid[])`, [employeeIds]); await context.observer.query(`DELETE FROM tenants WHERE id=ANY($1::uuid[])`, [tenantIds]); } finally { await context.cleanup(); } });
@@ -36,6 +39,64 @@ describe('TenantLifecycleNotificationRecipientManagement (PostgreSQL)', () => {
     const restored = await assign(admin, 'BILLING_CONTACT', 'restore'); expect(restored.assignmentId).toBe(first.assignmentId);
     expect(await context.observer.query(`SELECT revoked_at,revoked_by FROM tenant_lifecycle_notification_recipients WHERE id=$1`, [first.assignmentId])).toEqual([{ revoked_at: null, revoked_by: null }]);
     expect(await context.observer.query(`SELECT COUNT(*)::int AS count FROM tenant_lifecycle_notification_outbox WHERE tenant_id=$1`, [tenantId])).toEqual([{ count: 0 }]);
+  });
+
+  it('revokes primary owner through the generic transactional revoke flow', async () => {
+    (audit.log as jest.Mock).mockClear();
+    const tenantId = await createTenant(); const owner = await employee(tenantId); const foreignTenant = await createTenant(); const foreignOwner = await employee(foreignTenant); const sut = service(context.observer);
+    const initial = await sut.transferPrimaryOwner({ tenantId, newFuncionarioId: owner, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `owner-initial-${randomUUID()}` }, actor);
+    await sut.transferPrimaryOwner({ tenantId: foreignTenant, newFuncionarioId: foreignOwner, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `foreign-owner-${randomUUID()}` }, actor);
+    const revokeInput = { tenantId, recipientAssignmentId: initial.newOwnerAssignmentId, expectedRole: 'PRIMARY_OWNER' as const, idempotencyKey: `revoke-owner-${randomUUID()}` };
+
+    const revoked = await sut.revokeRecipient(revokeInput, actor);
+    const replay = await sut.revokeRecipient(revokeInput, actor);
+
+    expect(replay).toEqual(revoked);
+    expect(revoked).toMatchObject({ status: 'REVOKED', tenantId, assignmentId: initial.newOwnerAssignmentId, role: 'PRIMARY_OWNER', funcionarioId: owner });
+    expect(await activeOwners(tenantId)).toEqual([{ active_count: 0 }]);
+    expect(await context.observer.query(`SELECT COUNT(*)::int AS count, bool_or(is_active) AS any_active, bool_and(revoked_at IS NOT NULL AND revoked_by=$2) AS revoked FROM tenant_lifecycle_notification_recipients WHERE id=$1`, [initial.newOwnerAssignmentId, actor.id])).toEqual([{ count: 1, any_active: false, revoked: true }]);
+    const [operation] = await operationByKey(tenantId, 'REVOKE_RECIPIENT', revokeInput.idempotencyKey);
+    expect(await events(operation.id)).toEqual([{ event_count: 1 }]);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ source: 'SUPER_ADMIN', tenantId, entityName: 'tenant_lifecycle_notification_recipient', newData: expect.objectContaining({ operation: 'RECIPIENT_REVOKED', role: 'PRIMARY_OWNER', assignmentId: initial.newOwnerAssignmentId }) }));
+    expect(JSON.stringify((audit.log as jest.Mock).mock.calls)).not.toMatch(/cpf|telefone|senha|token|hash|payload|@example\.test/i);
+    await expect(sut.revokeRecipient({ ...revokeInput, expectedRole: 'BILLING_CONTACT', idempotencyKey: `role-mismatch-${randomUUID()}` }, actor)).rejects.toMatchObject({ response: { code: 'RECIPIENT_TENANT_MISMATCH' } });
+    await expect(sut.revokeRecipient({ ...revokeInput, recipientAssignmentId: randomUUID(), idempotencyKey: `missing-${randomUUID()}` }, actor)).rejects.toMatchObject({ response: { code: 'RECIPIENT_ASSIGNMENT_NOT_FOUND' } });
+    const foreign = await context.observer.query(`SELECT id FROM tenant_lifecycle_notification_recipients WHERE tenant_id=$1 AND role='PRIMARY_OWNER'`, [foreignTenant]);
+    await expect(sut.revokeRecipient({ tenantId, recipientAssignmentId: foreign[0].id, expectedRole: 'PRIMARY_OWNER', idempotencyKey: `foreign-${randomUUID()}` }, actor)).rejects.toMatchObject({ response: { code: 'RECIPIENT_ASSIGNMENT_NOT_FOUND' } });
+    await expect(sut.revokeRecipient({ ...revokeInput, idempotencyKey: `different-payload-${randomUUID()}` }, actor)).resolves.toMatchObject({ status: 'REVOKED' });
+    await expect(sut.revokeRecipient({ ...revokeInput, expectedRole: 'SECURITY_CONTACT' }, actor)).rejects.toMatchObject({ response: { code: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST' } });
+
+    const resolver = { resolveMany: jest.fn().mockResolvedValue([
+      { tenantId, policy: 'PRIMARY_OWNER', resolved: false, recipients: [], blockers: ['PRIMARY_OWNER_NOT_DEFINED'], warnings: [], readiness: 'NOT_CONFIGURED', legacyResolutionActive: false },
+      ...['BILLING_CONTACT', 'SECURITY_CONTACT', 'ALL_ACTIVE_ADMINS'].map((policy) => ({ tenantId, policy, resolved: false, recipients: [], blockers: [], warnings: [], readiness: 'NOT_CONFIGURED', legacyResolutionActive: false })),
+    ]) };
+    const funcionarios = { find: jest.fn().mockImplementation(({ where }: any) => context.observer.query(`SELECT id,nome,email,cargo,status FROM funcionarios WHERE tenant_id=$1`, [where.tenantId])) };
+    const management = new TenantLifecycleNotificationRecipientObservabilityService(context.observer.getRepository(Tenant), context.observer.getRepository(TenantLifecycleNotificationRecipient), funcionarios as any, resolver as any);
+    await expect(management.managementState(tenantId)).resolves.toMatchObject({ assignments: { primaryOwners: [], currentPrimaryOwnerAssignmentId: null }, readiness: { primaryOwner: { readiness: 'NOT_CONFIGURED', blockers: ['PRIMARY_OWNER_NOT_DEFINED'] } } });
+  });
+
+  it('serializes concurrent primary owner revocations with one effective timeline write', async () => {
+    const tenantId = await createTenant(); const owner = await employee(tenantId); const initial = await service(context.observer).transferPrimaryOwner({ tenantId, newFuncionarioId: owner, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `concurrent-owner-${randomUUID()}` }, actor);
+    const results = await Promise.allSettled([
+      service(context.dataSourceA).revokeRecipient({ tenantId, recipientAssignmentId: initial.newOwnerAssignmentId, expectedRole: 'PRIMARY_OWNER', idempotencyKey: `revoke-a-${randomUUID()}` }, actor),
+      service(context.dataSourceB).revokeRecipient({ tenantId, recipientAssignmentId: initial.newOwnerAssignmentId, expectedRole: 'PRIMARY_OWNER', idempotencyKey: `revoke-b-${randomUUID()}` }, actor),
+    ]);
+
+    expect(results).toEqual([expect.objectContaining({ status: 'fulfilled' }), expect.objectContaining({ status: 'fulfilled' })]);
+    expect(await activeOwners(tenantId)).toEqual([{ active_count: 0 }]);
+    expect(await context.observer.query(`SELECT COUNT(*)::int AS event_count FROM tenant_timeline_events WHERE tenant_id=$1 AND type='tenant_notification_recipient_revoked'`, [tenantId])).toEqual([{ event_count: 1 }]);
+    expect(await context.observer.query(`SELECT COUNT(*)::int AS outbox_count FROM tenant_lifecycle_notification_outbox WHERE tenant_id=$1`, [tenantId])).toEqual([{ outbox_count: 0 }]);
+  });
+
+  it('revoking an owner transferred away does not revoke the replacement owner', async () => {
+    const tenantId = await createTenant(); const first = await employee(tenantId); const second = await employee(tenantId); const sut = service(context.observer);
+    const initial = await sut.transferPrimaryOwner({ tenantId, newFuncionarioId: first, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `first-owner-${randomUUID()}` }, actor);
+    const replacement = await sut.transferPrimaryOwner({ tenantId, newFuncionarioId: second, expectedCurrentOwnerAssignmentId: initial.newOwnerAssignmentId, confirmation: 'TRANSFER_PRIMARY_OWNER', idempotencyKey: `second-owner-${randomUUID()}` }, actor);
+
+    await expect(sut.revokeRecipient({ tenantId, recipientAssignmentId: initial.newOwnerAssignmentId, expectedRole: 'PRIMARY_OWNER', idempotencyKey: `old-owner-revoke-${randomUUID()}` }, actor)).resolves.toMatchObject({ status: 'REVOKED', assignmentId: initial.newOwnerAssignmentId });
+
+    expect(await activeOwners(tenantId)).toEqual([{ active_count: 1 }]);
+    expect(await context.observer.query(`SELECT id FROM tenant_lifecycle_notification_recipients WHERE tenant_id=$1 AND role='PRIMARY_OWNER' AND is_active=true`, [tenantId])).toEqual([{ id: replacement.newOwnerAssignmentId }]);
   });
 
   it('serializes concurrent owner transfer, rolls back injected failure, and deduplicates retry', async () => {

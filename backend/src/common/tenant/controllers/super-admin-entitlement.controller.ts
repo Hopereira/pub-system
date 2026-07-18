@@ -82,17 +82,17 @@ export class SuperAdminEntitlementController {
 
   @Post('lifecycle-notifications/recipients')
   async assignLifecycleNotificationRecipient(@CurrentUser() user: any, @Req() request: Request, @Body() dto: AssignLifecycleNotificationRecipientDto) {
-    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.assignRecipient(dto, { id: user?.id ?? user?.sub, requestId: (request as any).requestId });
+    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.assignRecipient(dto, { id: user?.id ?? user?.sub, cargo: user?.cargo, requestId: (request as any).requestId });
   }
 
   @Post('lifecycle-notifications/recipients/revoke')
   async revokeLifecycleNotificationRecipient(@CurrentUser() user: any, @Req() request: Request, @Body() dto: RevokeLifecycleNotificationRecipientDto) {
-    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.revokeRecipient(dto, { id: user?.id ?? user?.sub, requestId: (request as any).requestId });
+    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.revokeRecipient(dto, { id: user?.id ?? user?.sub, cargo: user?.cargo, requestId: (request as any).requestId });
   }
 
   @Post('lifecycle-notifications/recipients/primary-owner/transfer')
   async transferLifecycleNotificationPrimaryOwner(@CurrentUser() user: any, @Req() request: Request, @Body() dto: TransferPrimaryOwnerDto) {
-    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.transferPrimaryOwner(dto, { id: user?.id ?? user?.sub, requestId: (request as any).requestId });
+    this.checkSuperAdmin(user); return this.lifecycleNotificationRecipientManagement.transferPrimaryOwner(dto, { id: user?.id ?? user?.sub, cargo: user?.cargo, requestId: (request as any).requestId });
   }
 
   @Get('trial-end-date-cleanup/preview')
