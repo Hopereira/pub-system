@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import api from './api';
 
 /**
@@ -170,6 +171,90 @@ export interface TenantHealth {
   alerts: TenantAlert[];
   healthScore: number;
 }
+
+const recipientReadinessSchema = z.enum(['NOT_CONFIGURED', 'CONFIGURED_VALID', 'CONFIGURED_INVALID', 'LEGACY_ONLY']);
+const recipientRoleSchema = z.enum(['PRIMARY_OWNER', 'BILLING_CONTACT', 'SECURITY_CONTACT']);
+const recipientCargoSchema = z.enum(['SUPER_ADMIN', 'ADMIN', 'GERENTE', 'CAIXA', 'GARCOM', 'COZINHEIRO', 'COZINHA', 'BARTENDER']);
+const recipientStatusSchema = z.enum(['ATIVO', 'INATIVO', 'PENDENTE', 'FERIAS']);
+const recipientSourceSchema = z.enum(['CONFIGURED_ROLE', 'ALL_ACTIVE_ADMINS']).nullable();
+
+const resolvedRecipientAssignmentSchema = z.object({
+  assignmentId: z.string(),
+  funcionarioId: z.string(),
+  role: recipientRoleSchema,
+  assignedAt: z.string(),
+  isActive: z.literal(true),
+  recipientState: z.literal('RESOLVED'),
+  display: z.object({
+    name: z.string(),
+    emailMasked: z.string().optional(),
+    cargo: recipientCargoSchema,
+    status: recipientStatusSchema,
+  }).strict(),
+}).strict();
+
+const missingRecipientAssignmentSchema = z.object({
+  assignmentId: z.string(),
+  funcionarioId: z.string(),
+  role: recipientRoleSchema,
+  assignedAt: z.string(),
+  isActive: z.literal(true),
+  recipientState: z.literal('MISSING_FUNCIONARIO'),
+  display: z.object({
+    name: z.null(),
+    cargo: z.null(),
+    status: z.null(),
+  }).strict(),
+}).strict();
+
+const lifecycleNotificationRecipientAssignmentSchema = z.discriminatedUnion('recipientState', [
+  resolvedRecipientAssignmentSchema,
+  missingRecipientAssignmentSchema,
+]);
+
+const lifecycleNotificationRecipientCandidateSchema = z.object({
+  funcionarioId: z.string(),
+  name: z.string(),
+  emailMasked: z.string().optional(),
+  cargo: recipientCargoSchema,
+  status: recipientStatusSchema,
+}).strict();
+
+const recipientReadinessDetailSchema = z.object({
+  readiness: recipientReadinessSchema,
+  blockers: z.array(z.string()),
+  warnings: z.array(z.string()),
+  recipientCount: z.number().int().nonnegative(),
+  resolved: z.boolean(),
+  source: recipientSourceSchema,
+  legacyResolutionActive: z.boolean(),
+}).strict();
+
+const lifecycleNotificationRecipientManagementStateSchema = z.object({
+  tenantId: z.string(),
+  readiness: z.object({
+    primaryOwner: recipientReadinessDetailSchema,
+    billingContact: recipientReadinessDetailSchema,
+    securityContact: recipientReadinessDetailSchema,
+    allActiveAdmins: recipientReadinessDetailSchema,
+  }).strict(),
+  assignments: z.object({
+    primaryOwners: z.array(lifecycleNotificationRecipientAssignmentSchema),
+    currentPrimaryOwnerAssignmentId: z.string().nullable(),
+    billingContacts: z.array(lifecycleNotificationRecipientAssignmentSchema),
+    securityContacts: z.array(lifecycleNotificationRecipientAssignmentSchema),
+  }).strict(),
+  eligibleCandidates: z.object({
+    primaryOwner: z.array(lifecycleNotificationRecipientCandidateSchema),
+    billingContact: z.array(lifecycleNotificationRecipientCandidateSchema),
+    securityContact: z.array(lifecycleNotificationRecipientCandidateSchema),
+  }).strict(),
+}).strict();
+
+export type RecipientReadiness = z.infer<typeof recipientReadinessSchema>;
+export type LifecycleNotificationRecipientAssignment = z.infer<typeof lifecycleNotificationRecipientAssignmentSchema>;
+export type LifecycleNotificationRecipientCandidate = z.infer<typeof lifecycleNotificationRecipientCandidateSchema>;
+export type LifecycleNotificationRecipientManagementState = z.infer<typeof lifecycleNotificationRecipientManagementStateSchema>;
 
 export interface BackupStatus {
   status: 'ok' | 'warning' | 'critical' | 'unavailable';
@@ -480,6 +565,11 @@ const superAdminService = {
   async getTenantHealth(tenantId: string): Promise<TenantHealth> {
     const response = await api.get(`/super-admin/tenants/${tenantId}/health`);
     return response.data;
+  },
+
+  async getLifecycleNotificationRecipientManagementState(tenantId: string): Promise<LifecycleNotificationRecipientManagementState> {
+    const response = await api.get('/super-admin/entitlements/lifecycle-notifications/recipients/management-state', { params: { tenantId } });
+    return lifecycleNotificationRecipientManagementStateSchema.parse(response.data);
   },
 
   /**
