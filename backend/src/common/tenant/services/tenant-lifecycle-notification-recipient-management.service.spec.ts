@@ -52,12 +52,37 @@ describe('TenantLifecycleNotificationRecipientManagementService', () => {
 
     expect(manager.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE tenant_lifecycle_notification_recipients SET is_active=false'), ['assignment', 'actor']);
     expect(manager.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO tenant_timeline_events'), expect.arrayContaining(['tenant_notification_recipient_revoked', 'tenant', 'actor', 'operation', 'request']));
-    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ source: 'SUPER_ADMIN', newData: { operation: 'RECIPIENT_REVOKED', role: 'PRIMARY_OWNER', assignmentId: 'assignment' } }));
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ source: 'SUPER_ADMIN_RECIPIENT_MANAGEMENT', newData: { operation: 'RECIPIENT_REVOKED', role: 'PRIMARY_OWNER', assignmentId: 'assignment' } }));
   });
 
-  it('rejects direct service mutation without SUPER_ADMIN actor', async () => {
+  it.each(['ADMIN', 'GERENTE'])('allows %s actor through the same idempotent transaction', async (cargo) => {
+    const manager = { query: jest.fn()
+      .mockResolvedValueOnce([{ id: 'tenant' }])
+      .mockResolvedValueOnce([{ id: 'operation' }])
+      .mockResolvedValueOnce([{ id: 'tenant' }])
+      .mockResolvedValueOnce([{ id: 'employee', tenant_id: 'tenant', cargo: 'GERENTE', status: 'ATIVO', email: 'billing@example.test' }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'assignment' }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]) };
+    const transaction = jest.fn((fn) => fn(manager));
+    const audit = { log: jest.fn() };
+    const sut = new TenantLifecycleNotificationRecipientManagementService({ transaction } as any, audit as any);
+
+    await expect(sut.assignRecipient({ tenantId: 'tenant', funcionarioId: 'employee', role: 'BILLING_CONTACT', idempotencyKey: 'key' }, { id: 'actor', cargo, requestId: 'request' })).resolves.toMatchObject({
+      status: 'ASSIGNED',
+      tenantId: 'tenant',
+      assignmentId: 'assignment',
+      role: 'BILLING_CONTACT',
+    });
+
+    expect(manager.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO tenant_timeline_events'), expect.arrayContaining(['tenant_notification_recipient_assigned', 'tenant', 'TENANT_ADMIN', 'actor', 'operation', 'request']));
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ source: 'TENANT_RECIPIENT_MANAGEMENT' }));
+  });
+
+  it('rejects direct service mutation without management actor', async () => {
     const transaction = jest.fn(); const sut = new TenantLifecycleNotificationRecipientManagementService({ transaction } as any, { log: jest.fn() } as any);
-    await expect(sut.revokeRecipient({ tenantId: 'tenant', recipientAssignmentId: 'assignment', expectedRole: 'PRIMARY_OWNER', idempotencyKey: 'key' }, { id: 'actor', cargo: 'ADMIN' })).rejects.toMatchObject({ response: { code: 'SUPER_ADMIN_REQUIRED' } });
+    await expect(sut.revokeRecipient({ tenantId: 'tenant', recipientAssignmentId: 'assignment', expectedRole: 'PRIMARY_OWNER', idempotencyKey: 'key' }, { id: 'actor', cargo: 'CAIXA' })).rejects.toMatchObject({ response: { code: 'RECIPIENT_MANAGEMENT_ADMIN_REQUIRED' } });
     expect(transaction).not.toHaveBeenCalled();
   });
 });
