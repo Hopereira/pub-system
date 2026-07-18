@@ -24,6 +24,7 @@ import { Roles } from '../../auth/decorators/roles.decorator';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { FeatureGuard, RequireFeature } from '../../common/tenant';
 import { Feature } from '../../common/tenant/services/plan-features.service';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 
 @ApiTags('Empresa')
 @ApiBearerAuth()
@@ -75,8 +76,8 @@ export class EmpresaController {
   @ApiResponse({ status: 400, description: 'Slug inválido ou reservado.' })
   @ApiResponse({ status: 409, description: 'Slug já em uso.' })
   @ApiResponse({ status: 403, description: 'Feature slug_url não disponível no plano atual.' })
-  updateSlug(@Body() dto: UpdateSlugDto) {
-    return this.empresaService.updateSlug(dto);
+  updateSlug(@Body() dto: UpdateSlugDto, @CurrentUser() user: { id?: string }) {
+    return this.empresaService.updateSlug(dto, { id: user?.id });
   }
 
   // PATCH /empresa/:id  — dynamic, sempre depois das rotas estáticas
