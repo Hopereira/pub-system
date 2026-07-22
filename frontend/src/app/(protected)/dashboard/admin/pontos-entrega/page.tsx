@@ -46,6 +46,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
+import { RoleGuard } from '@/components/guards/RoleGuard';
 
 const formSchema = z.object({
   nome: z.string().min(3, { message: 'O nome deve ter pelo menos 3 caracteres.' }),
@@ -455,9 +456,11 @@ const GestaoPontosEntregaPageContent = () => {
 };
 
 const GestaoPontosEntregaPage = () => (
-  <FeatureGate feature={Feature.PONTOS_ENTREGA}>
-    <GestaoPontosEntregaPageContent />
-  </FeatureGate>
+  <RoleGuard allowedRoles={['ADMIN']}>
+    <FeatureGate feature={Feature.PONTOS_ENTREGA}>
+      <GestaoPontosEntregaPageContent />
+    </FeatureGate>
+  </RoleGuard>
 );
 
 export default GestaoPontosEntregaPage;

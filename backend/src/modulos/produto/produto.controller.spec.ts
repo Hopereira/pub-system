@@ -5,6 +5,7 @@ import { ProdutoService } from './produto.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { ROLES_KEY } from '../../auth/decorators/roles.decorator';
+import { Feature, FeatureGuard, REQUIRE_FEATURE_KEY } from '../../common/tenant';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 
 describe('ProdutoController', () => {
@@ -33,6 +34,8 @@ describe('ProdutoController', () => {
       .useValue({ canActivate: () => true })
       .overrideGuard(RolesGuard)
       .useValue({ canActivate: () => true })
+      .overrideGuard(FeatureGuard)
+      .useValue({ canActivate: () => true })
       .compile();
 
     controller = module.get<ProdutoController>(ProdutoController);
@@ -47,42 +50,50 @@ describe('ProdutoController', () => {
   // ── Metadados de roles (Sprint 1.5) ──────────────────────────────────────
 
   describe('POST /produtos — roles metadata', () => {
-    it('deve exigir apenas Cargo.ADMIN', () => {
+    it('deve permitir Cargo.ADMIN e Cargo.GERENTE', () => {
       const reflector = new Reflector();
       const roles: Cargo[] = reflector.getAllAndOverride<Cargo[]>(ROLES_KEY, [
         controller.create,
         ProdutoController,
       ]);
-      expect(roles).toEqual([Cargo.ADMIN]);
-    });
-
-    it('não deve incluir Cargo.GERENTE na lista de roles permitidos', () => {
-      const reflector = new Reflector();
-      const roles: Cargo[] = reflector.getAllAndOverride<Cargo[]>(ROLES_KEY, [
+      expect(roles).toEqual([Cargo.ADMIN, Cargo.GERENTE]);
+      const features = reflector.getAllAndOverride<Feature[]>(REQUIRE_FEATURE_KEY, [
         controller.create,
         ProdutoController,
       ]);
-      expect(roles).not.toContain(Cargo.GERENTE);
+      expect(features).toEqual([Feature.PRODUTOS]);
     });
   });
 
   describe('PATCH /produtos/:id — roles metadata', () => {
-    it('deve exigir apenas Cargo.ADMIN', () => {
+    it('deve permitir Cargo.ADMIN e Cargo.GERENTE', () => {
       const reflector = new Reflector();
       const roles: Cargo[] = reflector.getAllAndOverride<Cargo[]>(ROLES_KEY, [
         controller.update,
         ProdutoController,
       ]);
-      expect(roles).toEqual([Cargo.ADMIN]);
+      expect(roles).toEqual([Cargo.ADMIN, Cargo.GERENTE]);
+      const features = reflector.getAllAndOverride<Feature[]>(REQUIRE_FEATURE_KEY, [
+        controller.update,
+        ProdutoController,
+      ]);
+      expect(features).toEqual([Feature.PRODUTOS]);
     });
+  });
 
-    it('não deve incluir Cargo.GERENTE na lista de roles permitidos', () => {
+  describe('DELETE /produtos/:id — roles metadata', () => {
+    it('deve permitir Cargo.ADMIN e Cargo.GERENTE', () => {
       const reflector = new Reflector();
       const roles: Cargo[] = reflector.getAllAndOverride<Cargo[]>(ROLES_KEY, [
-        controller.update,
+        controller.remove,
         ProdutoController,
       ]);
-      expect(roles).not.toContain(Cargo.GERENTE);
+      expect(roles).toEqual([Cargo.ADMIN, Cargo.GERENTE]);
+      const features = reflector.getAllAndOverride<Feature[]>(REQUIRE_FEATURE_KEY, [
+        controller.remove,
+        ProdutoController,
+      ]);
+      expect(features).toEqual([Feature.PRODUTOS]);
     });
   });
 

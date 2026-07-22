@@ -43,6 +43,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const { hasFeature, loading: planLoading } = usePlanFeatures();
   const { subscribe, unsubscribe } = useSocket();
+  const normalizedRole = String(user?.cargo || user?.role || '').toUpperCase();
   // Redirecionar SUPER_ADMIN para /super-admin
   useEffect(() => {
     if (user?.cargo === 'SUPER_ADMIN') {
@@ -96,6 +97,7 @@ export default function DashboardPage() {
     try {
       const hasAnalytics = hasFeature(Feature.ANALYTICS);
       const hasCaixaAvancado = hasFeature(Feature.CAIXA_AVANCADO);
+      const canLoadFullAnalytics = normalizedRole === 'ADMIN' && hasAnalytics;
       // Busca dados do dia atual
       const hoje = new Date();
       hoje.setHours(0, 0, 0, 0);
@@ -112,7 +114,7 @@ export default function DashboardPage() {
 
       const relatorioFallback = { resumo: { valorTotal: 0, tempoMedioPreparo: 0 }, produtosMaisVendidos: [] };
 
-      const relatorioPromise = hasAnalytics
+      const relatorioPromise = canLoadFullAnalytics
         ? getRelatorioGeral({ dataInicio: hoje, dataFim: new Date(), limite: 5 }).catch((err) => {
             logger.warn('Erro ao carregar relatório geral', { module: 'Dashboard', error: err });
             return relatorioFallback;
@@ -177,7 +179,7 @@ export default function DashboardPage() {
         : relatorio.resumo.valorTotal;
       setMetricas(prev => ({
         ...prev,
-        vendasDia: hasAnalytics || hasCaixaAvancado ? vendasRecebidasHoje : relatorio.resumo.valorTotal,
+        vendasDia: canLoadFullAnalytics || hasCaixaAvancado ? vendasRecebidasHoje : relatorio.resumo.valorTotal,
         tempoMedioPreparo: relatorio.resumo.tempoMedioPreparo,
         mesasOcupadas,
         totalMesas: mesas.length,
@@ -229,7 +231,7 @@ export default function DashboardPage() {
       toast.error('Erro ao carregar dados do dashboard');
       setCarregandoFinanceiro(false);
     }
-  }, [hasFeature]);
+  }, [hasFeature, normalizedRole]);
 
   useEffect(() => {
     // Não carregar dados se o usuário será redirecionado
@@ -304,9 +306,9 @@ export default function DashboardPage() {
     metricas.taxaSatisfacao >= 60 ? 'warning' :
     metricas.taxaSatisfacao > 0 ? 'danger' :
     'neutral';
-  const normalizedRole = String(user?.cargo || user?.role || '').toUpperCase();
   const isManagerialUser = ['ADMIN', 'GERENTE'].includes(normalizedRole);
   const canSeeRankingCard = isManagerialUser && hasFeature(Feature.ANALYTICS);
+  const canSeeFullReports = normalizedRole === 'ADMIN' && hasFeature(Feature.ANALYTICS);
 
   return (
     <RoleGuard allowedRoles={['ADMIN', 'GERENTE', 'CAIXA']}>
@@ -446,12 +448,14 @@ export default function DashboardPage() {
               <DollarSign className="h-5 w-5 text-emerald-500" />
               Vendas e Faturamento
             </h2>
-            <a 
-              href="/dashboard/relatorios" 
-              className="text-sm text-primary hover:underline"
-            >
-              Ver relatórios completos →
-            </a>
+            {canSeeFullReports && (
+              <a
+                href="/dashboard/relatorios"
+                className="text-sm text-primary hover:underline"
+              >
+                Ver relatórios completos →
+              </a>
+            )}
           </div>
           
           <BentoGrid>

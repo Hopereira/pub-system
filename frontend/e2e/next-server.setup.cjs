@@ -2,17 +2,26 @@ const { spawn } = require('node:child_process');
 const { writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
+const { connect } = require('node:net');
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3001';
 const statePath = join(tmpdir(), 'pubsystem-playwright-next-server.json');
 
 async function responds() {
-  try {
-    const res = await fetch(baseURL, { signal: AbortSignal.timeout(2_000) });
-    return res.status >= 200;
-  } catch {
-    return false;
-  }
+  const url = new URL(baseURL);
+  const port = Number(url.port || 80);
+  return new Promise((resolve) => {
+    const socket = connect(port, url.hostname, () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.setTimeout(2_000);
+    socket.on('error', () => resolve(false));
+    socket.on('timeout', () => {
+      socket.destroy();
+      resolve(false);
+    });
+  });
 }
 
 module.exports = async () => {
@@ -24,7 +33,9 @@ module.exports = async () => {
     cwd: process.cwd(),
     stdio: 'ignore',
     windowsHide: true,
+    detached: true,
   });
+  child.unref();
   writeFileSync(statePath, JSON.stringify({ pid: child.pid, baseURL }));
 
   const deadline = Date.now() + 180_000;

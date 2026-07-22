@@ -162,4 +162,28 @@ describe('AmbienteController', () => {
       expect(rolesGuard.canActivate(makeContext(Cargo.BARTENDER, handler) as any)).toBe(false);
     });
   });
+
+  describe('PUT /ambientes/:id — @Roles(ADMIN)', () => {
+    const handler = AmbienteController.prototype.update;
+
+    it('ADMIN → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.ADMIN, handler) as any)).toBe(true);
+    });
+
+    it('GERENTE → canActivate false (ADMIN only)', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.GERENTE, handler) as any)).toBe(false);
+    });
+  });
+
+  describe('DELETE /ambientes/:id — @Roles(ADMIN)', () => {
+    const handler = AmbienteController.prototype.remove;
+
+    it('ADMIN → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.ADMIN, handler) as any)).toBe(true);
+    });
+
+    it('GERENTE → canActivate false (ADMIN only)', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.GERENTE, handler) as any)).toBe(false);
+    });
+  });
 });

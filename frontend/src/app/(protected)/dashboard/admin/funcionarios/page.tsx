@@ -2,9 +2,13 @@
 
 import React from 'react';
 import FuncionarioPageClient from '@/components/funcionarios/FuncionarioPageClient';
+import { RoleGuard } from '@/components/guards/RoleGuard';
 
 
 export default function FuncionariosPage() {
-  
-  return <FuncionarioPageClient />;
+  return (
+    <RoleGuard allowedRoles={['ADMIN']}>
+      <FuncionarioPageClient />
+    </RoleGuard>
+  );
 }

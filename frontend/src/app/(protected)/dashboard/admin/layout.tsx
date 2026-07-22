@@ -6,7 +6,7 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   return (
-    <RoleGuard allowedRoles={['ADMIN']} redirectTo="/dashboard">
+    <RoleGuard allowedRoles={['ADMIN', 'GERENTE']} redirectTo="/dashboard">
       {children}
     </RoleGuard>
   );

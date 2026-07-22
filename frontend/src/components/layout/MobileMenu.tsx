@@ -84,12 +84,12 @@ const baseNavLinks: NavLink[] = [
 
   // --- Links de Administração ---
   { href: '/dashboard/admin/mesas', label: 'Gerir Mesas', icon: Settings, roles: ['ADMIN'] },
-  { href: '/dashboard/admin/cardapio', label: 'Gerir Cardápio', icon: BookOpen, roles: ['ADMIN'] },
+  { href: '/dashboard/admin/cardapio', label: 'Gerir Cardápio', icon: BookOpen, roles: ['ADMIN', 'GERENTE'], feature: Feature.PRODUTOS },
   { href: '/dashboard/admin/funcionarios', label: 'Funcionários', icon: Users, roles: ['ADMIN'] },
-  { href: '/dashboard/admin/ambientes', label: 'Ambientes', icon: DoorOpen, roles: ['ADMIN'] },
+  { href: '/dashboard/admin/ambientes', label: 'Ambientes', icon: DoorOpen, roles: ['ADMIN', 'GERENTE'] },
   { href: '/dashboard/admin/pontos-entrega', label: 'Pontos de Entrega', icon: MapPin, roles: ['ADMIN'], feature: Feature.PONTOS_ENTREGA },
-  { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN'], feature: Feature.EVENTOS },
-  { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN'], feature: Feature.CARDAPIO_DIGITAL },
+  { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN', 'GERENTE'], feature: Feature.EVENTOS },
+  { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN', 'GERENTE'], feature: Feature.CARDAPIO_DIGITAL },
   { href: '/dashboard/admin/empresa', label: 'Empresa', icon: Building2, roles: ['ADMIN'] },
   { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'], feature: Feature.SLUG_URL },
   { href: '/dashboard/admin/configuracoes/backup', label: 'Exportação de dados', icon: Download, roles: ['ADMIN'], feature: Feature.BACKUP_EXPORT },
@@ -144,7 +144,7 @@ export function MobileMenu() {
     } else {
       setOperationalLinks([]);
     }
-  }, [user, temCheckIn]);
+  }, [user?.cargo, user?.ambienteId, temCheckIn]);
 
   const allLinks = useMemo(() => {
     const combinedLinks = [...baseNavLinks];

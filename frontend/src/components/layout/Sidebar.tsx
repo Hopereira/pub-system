@@ -119,15 +119,15 @@ const baseNavLinks: NavLink[] = [
   
   // --- Links de Administração ---
   { href: '/dashboard/admin/mesas', label: 'Gerir Mesas', icon: Settings, roles: ['ADMIN'], moduleHelpId: 'module-mesas' },
-  { href: '/dashboard/admin/cardapio', label: 'Gerir Cardápio', icon: BookOpen, roles: ['ADMIN'], moduleHelpId: 'module-cardapio' },
+  { href: '/dashboard/admin/cardapio', label: 'Gerir Cardápio', icon: BookOpen, roles: ['ADMIN', 'GERENTE'], feature: Feature.PRODUTOS, moduleHelpId: 'module-cardapio' },
   { href: '/dashboard/admin/funcionarios', label: 'Funcionários', icon: Users, roles: ['ADMIN'], moduleHelpId: 'module-funcionarios' },
-  { href: '/dashboard/admin/ambientes', label: 'Ambientes', icon: DoorOpen, roles: ['ADMIN'], moduleHelpId: 'module-ambientes' },
+  { href: '/dashboard/admin/ambientes', label: 'Ambientes', icon: DoorOpen, roles: ['ADMIN', 'GERENTE'], moduleHelpId: 'module-ambientes' },
   { href: '/dashboard/admin/pontos-entrega', label: 'Pontos de Entrega', icon: MapPin, roles: ['ADMIN'], feature: Feature.PONTOS_ENTREGA, moduleHelpId: 'module-pontos-entrega' },
   
   // --- Features BASIC+ (Eventos) ---
-  { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN'], feature: Feature.EVENTOS, moduleHelpId: 'module-eventos' },
+  { href: '/dashboard/admin/agenda-eventos', label: 'Agenda de Eventos', icon: Calendar, roles: ['ADMIN', 'GERENTE'], feature: Feature.EVENTOS, moduleHelpId: 'module-eventos' },
   
-  { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN'], feature: Feature.CARDAPIO_DIGITAL },
+  { href: '/dashboard/admin/paginas-evento', label: 'Páginas de Boas-Vindas', icon: Presentation, roles: ['ADMIN', 'GERENTE'], feature: Feature.CARDAPIO_DIGITAL },
   { href: '/dashboard/admin/empresa', label: 'Empresa', icon: Building2, roles: ['ADMIN'], moduleHelpId: 'module-empresa' },
   { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'], feature: Feature.SLUG_URL, moduleHelpId: 'module-configuracoes' },
   { href: '/dashboard/admin/configuracoes/backup', label: 'Exportação de dados', icon: Download, roles: ['ADMIN'], feature: Feature.BACKUP_EXPORT },
@@ -200,7 +200,7 @@ export function Sidebar() {
     } else {
         setOperationalLinks([]);
     }
-  }, [user, temCheckIn]); // Atualizar quando temCheckIn mudar
+  }, [user?.cargo, user?.ambienteId, temCheckIn]); // Atualizar quando temCheckIn mudar
 
   const allLinks = useMemo(() => {
     const combinedLinks = [...baseNavLinks];

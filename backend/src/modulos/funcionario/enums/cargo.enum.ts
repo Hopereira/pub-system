@@ -1,7 +1,7 @@
 export enum Cargo {
   SUPER_ADMIN = 'SUPER_ADMIN',
   ADMIN = 'ADMIN',
-  GERENTE = 'GERENTE', // Permissões gerenciais: relatórios, supervisão, sem config admin
+  GERENTE = 'GERENTE', // Permissões gerenciais: operação/administração não estrutural
   CAIXA = 'CAIXA',
   GARCOM = 'GARCOM',
   COZINHEIRO = 'COZINHEIRO',
@@ -26,7 +26,7 @@ export function normalizeCargo(cargo: string): Cargo {
  * Hierarquia de permissões:
  * - SUPER_ADMIN: Acesso total à plataforma (multi-tenant)
  * - ADMIN: Acesso total ao tenant (configurações, funcionários, relatórios)
- * - GERENTE: Supervisão operacional (relatórios, pedidos, comandas, sem config)
+ * - GERENTE: Operação/administração não estrutural, conforme guards e plano
  * - CAIXA: Operações de caixa e comandas
  * - GARCOM: Pedidos e atendimento
  * - COZINHEIRO/COZINHA/BARTENDER: Preparo de pedidos

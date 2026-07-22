@@ -42,6 +42,7 @@ import { toast } from 'sonner';
 import { logger } from '@/lib/logger';
 import usePlanFeatures, { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
 import { useAuth } from '@/context/AuthContext';
+import { RoleGuard } from '@/components/guards/RoleGuard';
 
 // Types
 type PeriodoRelatorio = 'hoje' | 'ontem' | '7d' | '15d' | '30d' | '90d' | 'mes_atual' | 'mes_anterior' | 'ano_atual' | 'personalizado';
@@ -924,8 +925,10 @@ function RelatoriosPageContent() {
 
 export default function RelatoriosPage() {
   return (
-    <FeatureGate feature={Feature.ANALYTICS}>
-      <RelatoriosPageContent />
-    </FeatureGate>
+    <RoleGuard allowedRoles={['ADMIN']}>
+      <FeatureGate feature={Feature.ANALYTICS}>
+        <RelatoriosPageContent />
+      </FeatureGate>
+    </RoleGuard>
   );
 }

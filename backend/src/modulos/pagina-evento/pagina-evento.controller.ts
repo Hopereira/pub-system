@@ -34,6 +34,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Public } from '../../auth/decorators/public.decorator';
 import { Express } from 'express';
+import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 
 @ApiTags('Páginas de Evento')
 @Controller('paginas-evento')
@@ -41,8 +42,9 @@ export class PaginaEventoController {
   constructor(private readonly paginaEventoService: PaginaEventoService) {}
 
   @Post()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CARDAPIO_DIGITAL)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Cria uma nova página de evento (Apenas Admin)' })
   create(@Body() createPaginaEventoDto: CreatePaginaEventoDto) {
@@ -50,8 +52,9 @@ export class PaginaEventoController {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CARDAPIO_DIGITAL)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Lista todas as páginas de evento (Apenas Admin)' })
   findAll() {
@@ -59,8 +62,9 @@ export class PaginaEventoController {
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CARDAPIO_DIGITAL)
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Busca uma página de evento específica pelo ID (Apenas Admin)',
@@ -70,8 +74,9 @@ export class PaginaEventoController {
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CARDAPIO_DIGITAL)
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Atualiza os dados de texto de uma página de evento',
@@ -84,8 +89,9 @@ export class PaginaEventoController {
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CARDAPIO_DIGITAL)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Remove uma página de evento' })
   @ApiResponse({ status: 200, description: 'Página removida com sucesso.' })
@@ -95,8 +101,9 @@ export class PaginaEventoController {
   }
 
   @Patch(':id/upload-media')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.CARDAPIO_DIGITAL)
   @ApiBearerAuth()
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
