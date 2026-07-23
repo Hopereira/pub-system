@@ -13,6 +13,10 @@ jest.mock('@/components/help/HowToUseButton', () => ({
   HowToUseButton: () => <button type="button">Ajuda</button>,
 }));
 
+jest.mock('@/components/guards/RoleGuard', () => ({
+  RoleGuard: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
 jest.mock('@/hooks/usePlanFeatures', () => {
   const Feature = {
     BACKUP_EXPORT: 'backup_export',

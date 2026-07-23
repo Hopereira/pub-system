@@ -25,6 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { Settings, Info } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
+import { useAuth } from '@/context/AuthContext';
 
 // Enum para o Tipo de Ambiente, para garantir consistência
 const TipoAmbienteEnum = z.enum(['PREPARO', 'ATENDIMENTO']);
@@ -41,6 +42,7 @@ type FormValues = z.infer<typeof formSchema>;
 
 const AmbientesPage = () => {
   const router = useRouter();
+  const { user } = useAuth();
   const { getLimit, loading: planLoading } = usePlanFeatures();
   const [ambientes, setAmbientes] = useState<AmbienteData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -60,6 +62,7 @@ const AmbientesPage = () => {
 
   // Observa o campo 'tipo' para a lógica condicional
   const tipoValue = form.watch('tipo');
+  const isAdmin = user?.cargo === 'ADMIN';
 
   const carregarAmbientes = async () => {
     try {
@@ -153,13 +156,15 @@ const AmbientesPage = () => {
         <h1 className="text-2xl font-bold">Gestão de Ambientes</h1>
         <div className="flex items-center gap-2">
           <HowToUseButton />
-          <Button
-            data-help-id="admin-ambientes-new"
-            onClick={handleOpenNewDialog}
-            disabled={!planLoading && getLimit('maxAmbientes') !== -1 && ambientes.length >= getLimit('maxAmbientes')}
-          >
-            Adicionar Novo Ambiente
-          </Button>
+          {isAdmin && (
+            <Button
+              data-help-id="admin-ambientes-new"
+              onClick={handleOpenNewDialog}
+              disabled={!planLoading && getLimit('maxAmbientes') !== -1 && ambientes.length >= getLimit('maxAmbientes')}
+            >
+              Adicionar Novo Ambiente
+            </Button>
+          )}
         </div>
       </div>
       
@@ -338,7 +343,7 @@ const AmbientesPage = () => {
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    {ambiente.tipo === 'ATENDIMENTO' && (
+                    {isAdmin && ambiente.tipo === 'ATENDIMENTO' && (
                       <Button 
                         variant="outline" 
                         size="sm" 
@@ -349,39 +354,43 @@ const AmbientesPage = () => {
                         Configurar Layout
                       </Button>
                     )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="mr-2"
-                      onClick={() => handleOpenEditDialog(ambiente)}
-                      {...(index === 0 ? { 'data-help-id': 'admin-ambientes-edit' } : {})}
-                    >
-                      Editar
-                    </Button>
-                    <AlertDialog>
-                      <AlertDialogTrigger asChild>
+                    {isAdmin && (
+                      <>
                         <Button
-                          variant="destructive"
+                          variant="outline"
                           size="sm"
-                          disabled={emUso}
-                          {...(index === 0 ? { 'data-help-id': 'admin-ambientes-delete' } : {})}
+                          className="mr-2"
+                          onClick={() => handleOpenEditDialog(ambiente)}
+                          {...(index === 0 ? { 'data-help-id': 'admin-ambientes-edit' } : {})}
                         >
-                          Apagar
+                          Editar
                         </Button>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>Tem a certeza?</AlertDialogTitle>
-                          <AlertDialogDescription>
-                            Esta ação não pode ser desfeita. Isto irá apagar permanentemente o ambiente &quot;{ambiente.nome}&quot;.
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => handleDelete(ambiente.id)}>Continuar</AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
+                        <AlertDialog>
+                          <AlertDialogTrigger asChild>
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              disabled={emUso}
+                              {...(index === 0 ? { 'data-help-id': 'admin-ambientes-delete' } : {})}
+                            >
+                              Apagar
+                            </Button>
+                          </AlertDialogTrigger>
+                          <AlertDialogContent>
+                            <AlertDialogHeader>
+                              <AlertDialogTitle>Tem a certeza?</AlertDialogTitle>
+                              <AlertDialogDescription>
+                                Esta ação não pode ser desfeita. Isto irá apagar permanentemente o ambiente &quot;{ambiente.nome}&quot;.
+                              </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                              <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                              <AlertDialogAction onClick={() => handleDelete(ambiente.id)}>Continuar</AlertDialogAction>
+                            </AlertDialogFooter>
+                          </AlertDialogContent>
+                        </AlertDialog>
+                      </>
+                    )}
                   </TableCell>
                 </TableRow>
               );

@@ -33,6 +33,7 @@ jest.mock('@/hooks/usePlanFeatures', () => {
   const Feature = {
     ANALYTICS: 'analytics',
     CAIXA_AVANCADO: 'caixa_avancado',
+    PRODUTOS: 'produtos',
     PONTOS_ENTREGA: 'pontos_entrega',
     EVENTOS: 'eventos',
     CARDAPIO_DIGITAL: 'cardapio_digital',
@@ -104,5 +105,43 @@ describe('Sidebar backup_export dinamico', () => {
       'href',
       '/dashboard/admin/configuracoes/backup',
     );
+  });
+});
+
+describe('Sidebar permissões do GERENTE', () => {
+  beforeEach(() => {
+    mockCargo = 'GERENTE';
+    mockFeatures = new Set<string>(['produtos', 'eventos', 'cardapio_digital', 'analytics', 'backup_export', 'slug_url']);
+    mockCurrentPlan = 'CUSTOM';
+    jest.clearAllMocks();
+  });
+
+  it('mostra rotinas operacionais permitidas e oculta módulos estruturais', () => {
+    render(<Sidebar />);
+
+    expect(screen.getByRole('link', { name: /gerir cardápio/i })).toHaveAttribute('href', '/dashboard/admin/cardapio');
+    expect(screen.getByRole('link', { name: /ambientes/i })).toHaveAttribute('href', '/dashboard/admin/ambientes');
+    expect(screen.getByRole('link', { name: /agenda de eventos/i })).toHaveAttribute('href', '/dashboard/admin/agenda-eventos');
+    expect(screen.getByRole('link', { name: /páginas de boas-vindas/i })).toHaveAttribute('href', '/dashboard/admin/paginas-evento');
+
+    expect(screen.queryByRole('link', { name: /^empresa$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /slug e url pública/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /exportação de dados/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /meu plano/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /relatórios/i })).not.toBeInTheDocument();
+  });
+
+  it('respeita features do plano para GERENTE', () => {
+    mockFeatures = new Set<string>();
+
+    render(<Sidebar />);
+
+    expect(screen.queryByText('Gerir Cardápio')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /gerir cardápio/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /ambientes/i })).toBeInTheDocument();
+    expect(screen.queryByText('Agenda de Eventos')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /agenda de eventos/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Páginas de Boas-Vindas')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /páginas de boas-vindas/i })).not.toBeInTheDocument();
   });
 });

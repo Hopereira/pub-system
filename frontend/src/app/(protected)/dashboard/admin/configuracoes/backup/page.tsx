@@ -10,6 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { exportTenantData, ExportType } from '@/services/tenantSettingsService';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
 import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
+import { RoleGuard } from '@/components/guards/RoleGuard';
 
 interface ExportOption {
   type: ExportType;
@@ -175,9 +176,10 @@ function BackupPageContent() {
 
 export default function BackupPage() {
   return (
-    <FeatureGate
-      feature={Feature.BACKUP_EXPORT}
-      fallback={
+    <RoleGuard allowedRoles={['ADMIN']}>
+      <FeatureGate
+        feature={Feature.BACKUP_EXPORT}
+        fallback={
         <div className="max-w-3xl mx-auto">
           <div className="p-8 bg-gradient-to-r from-purple-50 to-blue-50 rounded-xl border border-purple-200 text-center">
             <div className="text-4xl mb-4">🔒</div>
@@ -188,9 +190,10 @@ export default function BackupPage() {
             <a href="/dashboard/configuracoes/plano?feature=backup_export" className="inline-block px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition text-sm">Ver planos</a>
           </div>
         </div>
-      }
-    >
-      <BackupPageContent />
-    </FeatureGate>
+        }
+      >
+        <BackupPageContent />
+      </FeatureGate>
+    </RoleGuard>
   );
 }

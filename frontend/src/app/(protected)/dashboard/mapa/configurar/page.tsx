@@ -68,7 +68,7 @@ export default function ConfigurarMapaPage() {
   }
 
   return (
-    <RoleGuard allowedRoles={['ADMIN', 'GERENTE']}>
+    <RoleGuard allowedRoles={['ADMIN']}>
       <div className="container mx-auto p-4 space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between">

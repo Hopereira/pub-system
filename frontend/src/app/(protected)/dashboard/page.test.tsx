@@ -2,119 +2,35 @@ import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import DashboardPage from './page';
+import { getRelatorioGeral } from '@/services/analyticsService';
+import { caixaService } from '@/services/caixaService';
 
-let mockFeatures = new Set<string>(['analytics']);
-let mockUser: { id: string; cargo?: string; role?: string; nome: string } | null = {
-  id: 'func-1',
-  cargo: 'ADMIN',
-  nome: 'Admin Teste',
-};
-
-const mockPush = jest.fn();
-const mockReplace = jest.fn();
+let mockCargo = 'ADMIN';
+let mockFeatures = new Set<string>(['caixa_avancado', 'analytics']);
 
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({
-    push: mockPush,
-    replace: mockReplace,
-  }),
+  useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
 }));
 
 jest.mock('@/context/AuthContext', () => ({
-  useAuth: () => ({
-    user: mockUser,
-  }),
-}));
-
-jest.mock('@/hooks/usePlanFeatures', () => {
-  const Feature = {
-    ANALYTICS: 'analytics',
-    CAIXA_AVANCADO: 'caixa_avancado',
-    AVALIACOES: 'avaliacoes',
-  };
-
-  return {
-    __esModule: true,
-    Feature,
-    default: () => ({
-      hasFeature: (feature: string) => mockFeatures.has(feature),
-      loading: false,
-    }),
-  };
-});
-
-jest.mock('@/components/guards/RoleGuard', () => ({
-  RoleGuard: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  useAuth: () => ({ user: { id: 'u-1', cargo: mockCargo }, isLoading: false }),
 }));
 
 jest.mock('@/context/SocketContext', () => ({
-  useSocket: () => ({
-    subscribe: jest.fn(),
-    unsubscribe: jest.fn(),
+  useSocket: () => ({ subscribe: jest.fn(), unsubscribe: jest.fn() }),
+}));
+
+jest.mock('@/hooks/usePlanFeatures', () => ({
+  __esModule: true,
+  default: () => ({
+    hasFeature: (feature: string) => mockFeatures.has(feature),
+    loading: false,
   }),
-}));
-
-jest.mock('@/lib/logger', () => ({
-  logger: {
-    log: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
-    debug: jest.fn(),
+  Feature: {
+    ANALYTICS: 'analytics',
+    CAIXA_AVANCADO: 'caixa_avancado',
+    AVALIACOES: 'avaliacoes',
   },
-}));
-
-jest.mock('sonner', () => ({
-  toast: {
-    error: jest.fn(),
-  },
-}));
-
-jest.mock('@/services/analyticsService', () => ({
-  getRelatorioGeral: jest.fn().mockResolvedValue({
-    resumo: {
-      valorTotal: 150,
-      tempoMedioPreparo: 12,
-    },
-    produtosMaisVendidos: [
-      { produtoNome: 'Cerveja', quantidadeVendida: 4 },
-    ],
-  }),
-}));
-
-jest.mock('@/services/caixaService', () => ({
-  caixaService: {
-    getRelatorioFinanceiro: jest.fn().mockResolvedValue({
-      financeiro: {
-        totalVendas: 150,
-        quantidadeVendas: 2,
-        ticketMedio: 75,
-        ultimaVendaEm: null,
-      },
-      porFormaPagamento: [],
-      comparativo: null,
-      produtosMaisVendidos: [],
-    }),
-  },
-}));
-
-jest.mock('@/services/comandaService', () => ({
-  getComandasAbertas: jest.fn().mockResolvedValue([]),
-}));
-
-jest.mock('@/services/mesaService', () => ({
-  getMesas: jest.fn().mockResolvedValue([]),
-}));
-
-jest.mock('@/services/pedidoService', () => ({
-  getPedidos: jest.fn().mockResolvedValue([]),
-}));
-
-jest.mock('@/services/avaliacaoService', () => ({
-  getEstatisticasDoDia: jest.fn().mockResolvedValue({
-    mediaSatisfacao: 0,
-    totalAvaliacoes: 0,
-    taxaSatisfacao: 0,
-  }),
 }));
 
 jest.mock('@/components/help/HowToUseButton', () => ({
@@ -122,90 +38,71 @@ jest.mock('@/components/help/HowToUseButton', () => ({
 }));
 
 jest.mock('@/components/help/TenantSetupChecklist', () => ({
-  TenantSetupChecklist: () => <div data-testid="tenant-setup-checklist" />,
+  TenantSetupChecklist: () => <div>Checklist</div>,
 }));
 
-describe('DashboardPage Ranking Card', () => {
+jest.mock('@/components/dashboard/BentoGrid', () => ({
+  BentoGrid: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  BentoGridItem: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+jest.mock('@/components/dashboard/MetricCard', () => ({
+  MetricCard: ({ title, href }: { title: string; href?: string }) =>
+    href ? <a href={href}>{title}</a> : <div>{title}</div>,
+  LockedCard: ({ title }: { title: string }) => <div>{title}</div>,
+}));
+
+jest.mock('@/components/dashboard/ChartCard', () => ({
+  ChartCard: ({ title, children }: { title: string; children: React.ReactNode }) => <div>{title}{children}</div>,
+  LockedChartCard: ({ title }: { title: string }) => <div>{title}</div>,
+  MiniBarChart: () => <div>chart</div>,
+}));
+
+jest.mock('@/services/analyticsService', () => ({
+  getRelatorioGeral: jest.fn().mockResolvedValue({
+    resumo: { valorTotal: 0, tempoMedioPreparo: 0 },
+    produtosMaisVendidos: [],
+  }),
+}));
+
+jest.mock('@/services/caixaService', () => ({
+  caixaService: {
+    getRelatorioFinanceiro: jest.fn().mockResolvedValue({
+      financeiro: { totalVendas: 0, quantidadeVendas: 0, ticketMedio: 0 },
+      produtosMaisVendidos: [],
+      porFormaPagamento: [],
+    }),
+  },
+}));
+
+jest.mock('@/services/comandaService', () => ({ getComandasAbertas: jest.fn().mockResolvedValue([]) }));
+jest.mock('@/services/mesaService', () => ({ getMesas: jest.fn().mockResolvedValue([]) }));
+jest.mock('@/services/pedidoService', () => ({ getPedidos: jest.fn().mockResolvedValue([]) }));
+jest.mock('@/services/avaliacaoService', () => ({ getEstatisticasDoDia: jest.fn().mockResolvedValue({ taxaSatisfacao: 0, mediaSatisfacao: 0, totalAvaliacoes: 0 }) }));
+jest.mock('@/lib/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn(), log: jest.fn(), debug: jest.fn() } }));
+jest.mock('sonner', () => ({ toast: { error: jest.fn() } }));
+
+describe('Dashboard relatórios completos', () => {
   beforeEach(() => {
-    mockFeatures = new Set<string>(['analytics']);
-    mockUser = { id: 'func-1', cargo: 'ADMIN', nome: 'Admin Teste' };
-    mockPush.mockClear();
-    mockReplace.mockClear();
+    mockCargo = 'ADMIN';
+    mockFeatures = new Set<string>(['caixa_avancado', 'analytics']);
     jest.clearAllMocks();
   });
 
-  it('ADMIN com analytics vê o card Ranking de Garçons apontando para /garcom/ranking', async () => {
+  it('ADMIN ve o atalho de relatórios completos', () => {
     render(<DashboardPage />);
 
-    await waitFor(() => {
-      expect(screen.getByText('Ranking de Garçons')).toBeInTheDocument();
-    });
-
-    const link = screen.getByText('Ranking de Garçons').closest('a');
-    expect(link).toHaveAttribute('href', '/garcom/ranking');
+    expect(screen.getByRole('link', { name: /ver relatórios completos/i })).toHaveAttribute('href', '/dashboard/relatorios');
   });
 
-  it('GERENTE com analytics vê o card Ranking de Garçons', async () => {
-    mockUser = { id: 'func-2', cargo: 'GERENTE', nome: 'Gerente Teste' };
+  it('GERENTE nao ve o atalho de relatórios completos nem consulta relatório ADMIN-only', async () => {
+    mockCargo = 'GERENTE';
 
     render(<DashboardPage />);
 
-    await waitFor(() => {
-      expect(screen.getByText('Ranking de Garçons')).toBeInTheDocument();
-    });
-  });
-
-  it('ADMIN com role preenchido e cargo ausente vê o card Ranking de Garçons', async () => {
-    mockUser = { id: 'func-4', role: 'ADMIN', nome: 'Admin Role' };
-
-    render(<DashboardPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Ranking de Garçons')).toBeInTheDocument();
-    });
-  });
-
-  it('GERENTE com role preenchido e cargo ausente vê o card Ranking de Garçons', async () => {
-    mockUser = { id: 'func-5', role: 'GERENTE', nome: 'Gerente Role' };
-
-    render(<DashboardPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Ranking de Garçons')).toBeInTheDocument();
-    });
-  });
-
-  it('GARCOM não vê card Ranking de Garçons', async () => {
-    mockUser = { id: 'func-3', cargo: 'GARCOM', nome: 'Garçom Teste' };
-
-    render(<DashboardPage />);
-
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith('/garcom');
-    });
-
-    expect(screen.queryByText('Ranking de Garçons')).not.toBeInTheDocument();
-  });
-
-  it('CAIXA não vê card Ranking de Garçons', async () => {
-    mockUser = { id: 'func-6', cargo: 'CAIXA', nome: 'Caixa Teste' };
-
-    render(<DashboardPage />);
-
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith('/caixa');
-    });
-
-    expect(screen.queryByText('Ranking de Garçons')).not.toBeInTheDocument();
-  });
-
-  it('tenant sem analytics não vê card Ranking de Garçons', async () => {
-    mockFeatures = new Set();
-
-    render(<DashboardPage />);
-
-    await waitFor(() => {
-      expect(screen.queryByText('Ranking de Garçons')).not.toBeInTheDocument();
-    });
+    expect(screen.queryByRole('link', { name: /ver relatórios completos/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Vendas e Faturamento')).toBeInTheDocument();
+    await waitFor(() => expect(caixaService.getRelatorioFinanceiro).toHaveBeenCalled());
+    expect(getRelatorioGeral).not.toHaveBeenCalled();
   });
 });

@@ -25,6 +25,7 @@ import {
 import { listMedia, deleteMedia, MediaItem } from '@/services/tenantSettingsService';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
 import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
+import { RoleGuard } from '@/components/guards/RoleGuard';
 
 const TYPE_LABELS: Record<string, { label: string; icon: React.ElementType; color: string }> = {
   produto:     { label: 'Produto',     icon: Package,    color: 'text-blue-600' },
@@ -253,9 +254,10 @@ function MidiasPageContent() {
 
 export default function MidiasPage() {
   return (
-    <FeatureGate
-      feature={Feature.MEDIA_MANAGER}
-      fallback={
+    <RoleGuard allowedRoles={['ADMIN']}>
+      <FeatureGate
+        feature={Feature.MEDIA_MANAGER}
+        fallback={
         <div className="max-w-3xl mx-auto">
           <div className="p-8 bg-gradient-to-r from-purple-50 to-blue-50 rounded-xl border border-purple-200 text-center">
             <div className="text-4xl mb-4">🔒</div>
@@ -264,9 +266,10 @@ export default function MidiasPage() {
             <a href="/dashboard/configuracoes/plano?feature=media_manager" className="inline-block px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition text-sm">Ver planos</a>
           </div>
         </div>
-      }
-    >
-      <MidiasPageContent />
-    </FeatureGate>
+        }
+      >
+        <MidiasPageContent />
+      </FeatureGate>
+    </RoleGuard>
   );
 }

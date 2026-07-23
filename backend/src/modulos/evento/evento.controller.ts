@@ -53,7 +53,7 @@ export class EventoController {
 
   @Patch(':id/upload')
   @UseGuards(RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Upload de imagem para um evento' })
   @ApiResponse({ status: 200, description: 'Imagem enviada com sucesso.' })
@@ -82,7 +82,7 @@ export class EventoController {
 
   @Post()
   @UseGuards(RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({ summary: 'Cria um novo evento' })
   @ApiResponse({ status: 201, description: 'Evento criado com sucesso.' })
   @ApiResponse({
@@ -98,7 +98,7 @@ export class EventoController {
 
   @Get()
   @UseGuards(RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({ summary: 'Lista todos os eventos (Admin)' })
   @ApiResponse({
     status: 200,
@@ -137,7 +137,7 @@ export class EventoController {
 
   @Patch(':id')
   @UseGuards(RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({ summary: 'Atualiza um evento' })
   @ApiResponse({ status: 200, description: 'Evento atualizado com sucesso.' })
   @ApiResponse({ status: 404, description: 'Evento não encontrado.' })
@@ -150,7 +150,7 @@ export class EventoController {
 
   @Delete(':id')
   @UseGuards(RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({ summary: 'Remove um evento' })
   @ApiResponse({ status: 200, description: 'Evento removido com sucesso.' })
   @ApiResponse({ status: 404, description: 'Evento não encontrado.' })
@@ -160,7 +160,7 @@ export class EventoController {
 
   @Get(':id')
   @UseGuards(RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
   @ApiOperation({ summary: 'Busca um evento por ID (Admin)' })
   @ApiResponse({ status: 200, description: 'Evento retornado com sucesso.' })
   @ApiResponse({ status: 404, description: 'Evento não encontrado.' })

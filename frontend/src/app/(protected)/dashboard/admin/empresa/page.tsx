@@ -14,6 +14,7 @@ import { Loader2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { HowToUseButton } from '@/components/help/HowToUseButton';
 import { isValidCnpj, isValidPhoneBR, formatCnpj, formatPhoneBR, onlyDigits, PII_MESSAGES } from '@/lib/pii';
+import { RoleGuard } from '@/components/guards/RoleGuard';
 
 // ✅ CORREÇÃO: Schema de validação agora inclui TODOS os seus campos.
 const formSchema = z.object({
@@ -31,6 +32,14 @@ const formSchema = z.object({
 type FormValues = z.infer<typeof formSchema>;
 
 export default function EmpresaPage() {
+  return (
+    <RoleGuard allowedRoles={['ADMIN']}>
+      <EmpresaPageContent />
+    </RoleGuard>
+  );
+}
+
+function EmpresaPageContent() {
   const [empresa, setEmpresa] = useState<Empresa | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 

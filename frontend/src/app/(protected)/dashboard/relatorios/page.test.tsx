@@ -15,7 +15,13 @@ let mockUser: { id: string; cargo?: string; role?: string; nome: string } | null
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
     user: mockUser,
+    isLoading: false,
   }),
+}));
+
+jest.mock('@/components/guards/RoleGuard', () => ({
+  RoleGuard: ({ allowedRoles, children }: { allowedRoles: string[]; children: React.ReactNode }) =>
+    mockUser?.cargo && allowedRoles.includes(mockUser.cargo) ? <>{children}</> : <div>Acesso Negado</div>,
 }));
 
 jest.mock('@/hooks/usePlanFeatures', () => {
@@ -137,29 +143,30 @@ describe('Dashboard RelatoriosPage', () => {
     expect(cta).toHaveAttribute('href', '/garcom/ranking');
   });
 
-  it('GERENTE com analytics ve CTA Ver ranking completo', async () => {
+  it('GERENTE com analytics nao acessa relatorios completos', async () => {
     mockUser = { id: 'gerente-1', cargo: 'GERENTE', nome: 'Gerente Teste' };
 
     render(<RelatoriosPage />);
 
-    expect(await screen.findByRole('link', { name: 'Ver ranking completo' })).toBeInTheDocument();
+    expect(await screen.findByText('Acesso Negado')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Ver ranking completo' })).not.toBeInTheDocument();
   });
 
-  it('GARCOM nao ve CTA Ver ranking completo', async () => {
+  it('GARCOM nao acessa relatorios completos', async () => {
     mockUser = { id: 'garcom-1', cargo: 'GARCOM', nome: 'Garcom Teste' };
 
     render(<RelatoriosPage />);
 
-    await screen.findByText('Performance de Garçons');
+    await screen.findByText('Acesso Negado');
     expect(screen.queryByRole('link', { name: 'Ver ranking completo' })).not.toBeInTheDocument();
   });
 
-  it('CAIXA nao ve CTA Ver ranking completo', async () => {
+  it('CAIXA nao acessa relatorios completos', async () => {
     mockUser = { id: 'caixa-1', cargo: 'CAIXA', nome: 'Caixa Teste' };
 
     render(<RelatoriosPage />);
 
-    await screen.findByText('Performance de Garçons');
+    await screen.findByText('Acesso Negado');
     expect(screen.queryByRole('link', { name: 'Ver ranking completo' })).not.toBeInTheDocument();
   });
 

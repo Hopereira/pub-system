@@ -23,6 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from '@/components/ui/badge';
 import { useRouter } from 'next/navigation';
+import { RoleGuard } from '@/components/guards/RoleGuard';
 
 const formSchema = z.object({
   numero: z.coerce.number().min(1, { message: 'O número da mesa é obrigatório.' }),
@@ -225,4 +226,11 @@ const GestaoMesasPage = () => {
     </div>
   );
 };
-export default GestaoMesasPage;
+
+export default function GestaoMesasRoute() {
+  return (
+    <RoleGuard allowedRoles={['ADMIN']}>
+      <GestaoMesasPage />
+    </RoleGuard>
+  );
+}

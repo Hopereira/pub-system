@@ -38,6 +38,7 @@ import { Public } from 'src/auth/decorators/public.decorator';
 import { PaginationDto } from 'src/common/dto/pagination.dto';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { SkipRateLimit } from '../../common/tenant/guards/tenant-rate-limit.guard';
+import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
 
 // A função generateUniqueFilename não é mais necessária aqui, pois o GCS cuida disso.
 
@@ -49,8 +50,9 @@ export class ProdutoController {
   constructor(private readonly produtoService: ProdutoService) {}
 
   @Post()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.PRODUTOS)
   @ApiBearerAuth()
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Cria um novo produto com imagem opcional' })
@@ -81,8 +83,9 @@ export class ProdutoController {
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.PRODUTOS)
   @ApiBearerAuth()
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Atualiza um produto (imagem opcional)' })
@@ -111,8 +114,9 @@ export class ProdutoController {
 
   // Os outros métodos (remove, findAll, findOne) continuam exatamente iguais.
   @Delete(':id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Cargo.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
+  @RequireFeature(Feature.PRODUTOS)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Remove um produto' })
   @ApiResponse({ status: 200, description: 'Produto removido com sucesso.' })
