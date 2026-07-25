@@ -1,0 +1,127 @@
+name: ARM64 Certification
+
+on:
+  workflow_dispatch:
+
+env:
+  NODE_VERSION: 22
+  COMPOSE_FILE: docker-compose.staging.arm64.yml
+  BACKEND_IMAGE: pub-system-backend:arm64-cert
+  FRONTEND_IMAGE: pub-system-frontend:arm64-cert
+
+jobs:
+  arm64-certification:
+    name: linux/arm64 build, runtime and smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Show buildx platforms
+        run: docker buildx ls
+
+      - name: Backend tests in linux/arm64
+        run: |
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/backend:/work" -w /work \
+            -e NODE_ENV=test \
+            node:${NODE_VERSION}-bookworm \
+            bash -lc "npm ci && npm run build && npm test -- --runInBand --passWithNoTests"
+
+      - name: Frontend tests in linux/arm64
+        run: |
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/frontend:/work" -w /work \
+            -e CI=true \
+            -e NEXT_PUBLIC_API_URL=http://localhost:3000 \
+            -e NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED=false \
+            node:${NODE_VERSION}-bookworm \
+            bash -lc "npm ci && npm run typecheck && npm test -- --runInBand --passWithNoTests"
+
+      - name: Build backend image linux/arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.micro
+          platforms: linux/arm64
+          tags: ${{ env.BACKEND_IMAGE }}
+          build-args: |
+            ARM64_CERTIFICATION=true
+          load: true
+          push: false
+
+      - name: Build frontend image linux/arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile.prod
+          platforms: linux/arm64
+          tags: ${{ env.FRONTEND_IMAGE }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=http://localhost:3100
+            NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED=false
+          load: true
+          push: false
+
+      - name: Inspect image architectures
+        run: |
+          test "$(docker image inspect "$BACKEND_IMAGE" --format '{{.Architecture}}/{{.Os}}')" = "arm64/linux"
+          test "$(docker image inspect "$FRONTEND_IMAGE" --format '{{.Architecture}}/{{.Os}}')" = "arm64/linux"
+          docker image inspect "$BACKEND_IMAGE" --format '{{.Architecture}}/{{.Os}}'
+          docker image inspect "$FRONTEND_IMAGE" --format '{{.Architecture}}/{{.Os}}'
+
+      - name: Validate native dependencies
+        run: |
+          docker run --rm --platform linux/arm64 --entrypoint node "$BACKEND_IMAGE" \
+            -e "require('better-sqlite3'); console.log('better-sqlite3 ok')"
+          docker run --rm --platform linux/arm64 --entrypoint node "$BACKEND_IMAGE" \
+            -e "require('bcrypt'); console.log('bcrypt ok')"
+          docker run --rm --platform linux/arm64 --entrypoint node "$FRONTEND_IMAGE" \
+            -e "require('sharp'); console.log('sharp ok')"
+
+      - name: Validate staging compose
+        env:
+          STAGING_POSTGRES_PASSWORD: certification-only-password
+          STAGING_JWT_SECRET: certification-only-jwt-secret
+        run: docker compose -f "$COMPOSE_FILE" config
+
+      - name: Start ephemeral PostgreSQL and Redis
+        env:
+          STAGING_POSTGRES_PASSWORD: certification-only-password
+          STAGING_JWT_SECRET: certification-only-jwt-secret
+        run: docker compose -f "$COMPOSE_FILE" up -d postgres redis
+
+      - name: Run migrations
+        env:
+          STAGING_POSTGRES_PASSWORD: certification-only-password
+          STAGING_JWT_SECRET: certification-only-jwt-secret
+        run: docker compose -f "$COMPOSE_FILE" run --rm backend node dist/src/run-migrations.js
+
+      - name: Start backend and frontend
+        env:
+          STAGING_POSTGRES_PASSWORD: certification-only-password
+          STAGING_JWT_SECRET: certification-only-jwt-secret
+        run: docker compose -f "$COMPOSE_FILE" up -d --no-build backend frontend
+
+      - name: Backend health, readiness and frontend smoke
+        shell: bash
+        run: |
+          curl --fail --retry 20 --retry-delay 3 http://localhost:3100/health
+          curl --fail --retry 20 --retry-delay 3 http://localhost:3100/health/ready
+          curl --fail --retry 20 --retry-delay 3 http://localhost:3101
+          docker compose -f "$COMPOSE_FILE" exec -T frontend wget --no-verbose --tries=1 --spider http://backend:3000/health
+
+      - name: Collect logs
+        if: failure()
+        run: docker compose -f "$COMPOSE_FILE" logs --no-color
+
+      - name: Cleanup
+        if: always()
+        run: docker compose -f "$COMPOSE_FILE" down -v --remove-orphans

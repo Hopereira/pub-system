@@ -30,7 +30,11 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 # Desabilita telemetria do Next.js
+ARG NEXT_PUBLIC_API_URL=http://localhost:3000
+ARG NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED=false
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED=$NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED
 
 # Build do Next.js (gera .next/)
 RUN npm run build
