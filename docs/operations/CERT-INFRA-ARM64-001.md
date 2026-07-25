@@ -6,9 +6,24 @@ Objetivo: determinar se o PubSystem pode ser construido, testado e executado int
 
 ## Resultado
 
-Status: **parcialmente certificado, pendente de execucao ARM64 real**.
+Status: **parcialmente certificado, pendente de nova execucao ARM64 real**.
 
 O codigo e a infraestrutura foram preparados para validacao isolada em `linux/arm64`, mas esta maquina local nao conseguiu construir ou executar containers porque o Docker daemon nao esta ativo. A certificacao final deve ser fechada por uma execucao do workflow manual `ARM64 Certification` ou por um host ARM64/staging isolado.
+
+## ARM64 Certification Run #2
+
+O Run #2 falhou exclusivamente durante a suite frontend, antes dos passos de build, inspecao de arquitetura, dependencias nativas, runtime, migracoes e smoke ARM64.
+
+- Os testes backend em `linux/arm64` passaram.
+- O isolamento entre Jest e Playwright foi validado: o Jest nao coletou `frontend/e2e/`.
+- O matcher `toHaveNoViolations` do `jest-axe` foi validado.
+- Os segredos efemeros do Compose nao falharam.
+- Tres testes frontend bloquearam o job: duas factories de `jest.mock()` referenciavam variaveis externas sem o prefixo aceito pelo hoisting, e uma assertiva textual do modal de tenant ainda esperava uma mensagem removida da UI.
+- Nenhuma incompatibilidade ARM64 foi comprovada neste run.
+
+A proxima execucao devera ser registrada como **Run #3**, apos o merge da correcao da suite frontend.
+
+O workflow executa `npm test -- --runInBand --passWithNoTests`, sem escopo explicito em `src`. Portanto, no runner Linux do CI a exclusao de `frontend/e2e/` depende do `testPathIgnorePatterns` atual do Jest; o workflow nao deve ser descrito como se usasse `src` enquanto esse comando nao for alterado em uma mudanca separada.
 
 ## Execucoes GitHub Actions
 
@@ -49,7 +64,7 @@ Status apos Run #1: certificacao permanece pendente. A proxima execucao esperada
 | buildx configurado | Pendente local / OK no CI manual | Local falhou por Docker daemon indisponivel. Workflow usa `docker/setup-qemu-action` e `docker/setup-buildx-action`. |
 | Imagem backend linux/arm64 construida no CI ou local isolado | Pendente | Workflow manual faz build carregado `linux/arm64` de `backend/Dockerfile.micro` e inspeciona `arm64/linux`; ainda precisa ser executado. |
 | Imagem frontend linux/arm64 construida | Pendente | Workflow manual faz build carregado `linux/arm64` de `frontend/Dockerfile.prod`, inspeciona `arm64/linux` e inicia o standalone; ainda precisa ser executado. |
-| Testes executados em ARM64 | Pendente | Workflow manual executa build/test backend e typecheck/test frontend dentro de containers `node:22-bookworm` com `--platform linux/arm64`, alem dos smoke tests do staging. |
+| Testes executados em ARM64 | Parcial | Run #2: backend passou em `linux/arm64`; typecheck frontend, isolamento Jest/Playwright, `jest-axe` e segredos efemeros foram validados, mas tres testes frontend interromperam o job antes das etapas posteriores. |
 | Compose de staging definido | OK | `docker-compose.staging.arm64.yml` define Postgres, Redis, backend e frontend em `linux/arm64`, portas 3100/3101 e volumes isolados. |
 | schedulers e WebSockets avaliados | OK com ressalvas | Schedulers rodam no processo Nest via `ScheduleModule.forRoot()`. Em mais de uma replica, cron jobs duplicam sem lock distribuido. WebSockets usam Socket.IO e Redis adapter esta presente; staging deve validar sticky/session affinity ou adapter Redis antes de escalar replicas. |
 | rollback documentado | OK | Rollback operacional existente: `scripts/rollback-global.sh`, `scripts/rollback.sh`, docs de blue-green/rollback. Para ARM64, rollback deve ser code-only e preservar imagens `pub-backend:previous/current/latest`. |
@@ -83,8 +98,8 @@ Risco ARM64: baixo. Risco operacional: medio em multi-replica se o balanceador n
 
 ## Como fechar a certificacao
 
-1. Executar novamente o workflow manual `ARM64 Certification` no branch padrao apos merge das correcoes do Run #1. Essa execucao deve ser registrada como Run #2.
-2. Confirmar que os steps passam:
+1. Executar novamente o workflow manual `ARM64 Certification` no branch padrao apos merge das correcoes do Run #2. Essa execucao deve ser registrada como Run #3.
+2. Confirmar no Run #3 que os steps passam:
    - `Backend tests in linux/arm64`
    - `Frontend tests in linux/arm64`
    - `Build backend image linux/arm64`
