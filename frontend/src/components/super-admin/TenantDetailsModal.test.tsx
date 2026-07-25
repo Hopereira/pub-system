@@ -2,6 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import TenantDetailsModal from './TenantDetailsModal';
 import superAdminService from '@/services/superAdminService';
 
+const mockRecipientMount = jest.fn();
+const mockRecipientUnmount = jest.fn();
+
 jest.mock('@/services/superAdminService', () => ({
   __esModule: true,
   default: {
@@ -41,6 +44,28 @@ jest.mock('@/services/superAdminAuditService', () => ({
   AUDIT_ACTION_LABELS: {},
   AUDIT_SEVERITY_CONFIG: {},
 }));
+
+jest.mock('./RecipientManagementSection', () => {
+  const React = jest.requireActual('react');
+
+  return {
+    RecipientManagementSection: ({ tenantId }: { tenantId?: string | null }) => {
+      React.useEffect(() => {
+        mockRecipientMount(tenantId);
+        return () => mockRecipientUnmount(tenantId);
+      }, [tenantId]);
+
+      return React.createElement(
+        'div',
+        {
+          'data-testid': 'recipient-management-section',
+          'data-tenant-id': tenantId ?? '',
+        },
+        'Recipient management probe',
+      );
+    },
+  };
+});
 
 const tenant = {
   id: 'tenant-1',
@@ -124,48 +149,32 @@ describe('TenantDetailsModal hard delete authorization UI', () => {
     (superAdminService.getTenantDetails as jest.Mock).mockResolvedValue(tenant);
     (superAdminService.listTenantFuncionarios as jest.Mock).mockResolvedValue([]);
     (superAdminService.getEmpresaByTenant as jest.Mock).mockResolvedValue(null);
-    (superAdminService.getLifecycleNotificationRecipientManagementState as jest.Mock).mockResolvedValue({
-      tenantId: 'tenant-1',
-      readiness: {
-        primaryOwner: { readiness: 'CONFIGURED_INVALID', blockers: ['MULTIPLE_PRIMARY_OWNERS'], warnings: [], recipientCount: 2, resolved: false, source: null, legacyResolutionActive: false },
-        billingContact: { readiness: 'NOT_CONFIGURED', blockers: [], warnings: [], recipientCount: 0, resolved: false, source: null, legacyResolutionActive: false },
-        securityContact: { readiness: 'LEGACY_ONLY', blockers: [], warnings: [], recipientCount: 0, resolved: false, source: null, legacyResolutionActive: true },
-        allActiveAdmins: { readiness: 'CONFIGURED_VALID', blockers: [], warnings: [], recipientCount: 1, resolved: true, source: 'ALL_ACTIVE_ADMINS', legacyResolutionActive: false },
-      },
-      assignments: {
-        primaryOwners: [
-          { assignmentId: 'owner-a', funcionarioId: 'f-a', role: 'PRIMARY_OWNER', assignedAt: '2026-01-01', isActive: true, recipientState: 'RESOLVED', display: { name: 'Ana', emailMasked: 'a***@example.com', cargo: 'ADMIN', status: 'ATIVO' } },
-          { assignmentId: 'owner-b', funcionarioId: 'f-b', role: 'PRIMARY_OWNER', assignedAt: '2026-01-01', isActive: true, recipientState: 'RESOLVED', display: { name: 'Bia', emailMasked: 'b***@example.com', cargo: 'ADMIN', status: 'ATIVO' } },
-        ], currentPrimaryOwnerAssignmentId: null, billingContacts: [],
-        securityContacts: [{ assignmentId: 'orphan', funcionarioId: 'missing', role: 'SECURITY_CONTACT', assignedAt: '2026-01-01', isActive: true, recipientState: 'MISSING_FUNCIONARIO', display: { name: null, cargo: null, status: null } }],
-      },
-      eligibleCandidates: { primaryOwner: [], billingContact: [], securityContact: [] },
-    });
   });
 
-  it('mantém inconsistências e órfãos visíveis na gestão de destinatários', async () => {
+  it('monta destinatários sob demanda e preserva a instância ao alternar abas', async () => {
     render(<TenantDetailsModal tenantId="tenant-1" onClose={jest.fn()} onUpdate={jest.fn()} />);
     await screen.findByText('Tenant Teste');
-    expect(superAdminService.getLifecycleNotificationRecipientManagementState).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('recipient-management-section')).not.toBeInTheDocument();
     clickRecipientsTab();
 
-    expect(await screen.findByText(/Inconsistência: há múltiplos owners ativos/i)).toBeInTheDocument();
-    expect(screen.getByText(/Primary owner: Configuração inválida/i)).toBeInTheDocument();
-    expect(screen.getByText(/Billing: Não configurado/i)).toBeInTheDocument();
-    expect(screen.getByText(/Security: Somente legado/i)).toBeInTheDocument();
-    expect(screen.getByText(/MULTIPLE_PRIMARY_OWNERS/i)).toBeInTheDocument();
-    expect(screen.getByText(/assignment órfão preservado/i)).toBeInTheDocument();
-    expect(screen.getAllByText('Nenhum candidato elegível.')).toHaveLength(3);
-    expect(screen.getByText('Destinatários de lifecycle')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Revogar atribuição$/i })).toHaveLength(3);
-    expect(superAdminService.getLifecycleNotificationRecipientManagementState).toHaveBeenCalledWith('tenant-1');
-    expect(superAdminService.getLifecycleNotificationRecipientManagementState).toHaveBeenCalledTimes(1);
+    const probe = await screen.findByTestId('recipient-management-section');
+    expect(probe).toHaveAttribute('data-tenant-id', 'tenant-1');
+    expect(mockRecipientMount).toHaveBeenCalledTimes(1);
+    expect(mockRecipientMount).toHaveBeenCalledWith('tenant-1');
+    expect(mockRecipientUnmount).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('tab', { name: /informações/i }));
+    const hiddenProbe = screen.getByTestId('recipient-management-section');
+    expect(hiddenProbe).toBe(probe);
+    expect(hiddenProbe.parentElement).toHaveAttribute('hidden');
+    expect(mockRecipientMount).toHaveBeenCalledTimes(1);
+    expect(mockRecipientUnmount).toHaveBeenCalledTimes(0);
+
     clickRecipientsTab();
 
-    expect(await screen.findByText(/Inconsistência: há múltiplos owners ativos/i)).toBeInTheDocument();
-    expect(superAdminService.getLifecycleNotificationRecipientManagementState).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('recipient-management-section')).toBe(probe);
+    expect(mockRecipientMount).toHaveBeenCalledTimes(1);
+    expect(mockRecipientUnmount).toHaveBeenCalledTimes(0);
   });
 
   it('renderiza blockers do backend e mantém o hard delete final desabilitado', async () => {

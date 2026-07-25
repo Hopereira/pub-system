@@ -85,6 +85,56 @@ describe('RecipientManagementSection', () => {
     expect(screen.getByRole('button', { name: /tentar novamente/i })).toBeInTheDocument();
   });
 
+  it('exibe inconsistências, assignments órfãos e ações disponíveis retornadas pelo backend', async () => {
+    (superAdminService.getLifecycleNotificationRecipientManagementState as jest.Mock).mockResolvedValue(stateFor('tenant-1', {
+      readiness: {
+        primaryOwner: { readiness: 'CONFIGURED_INVALID', blockers: ['MULTIPLE_PRIMARY_OWNERS'], warnings: [], recipientCount: 2, resolved: false, source: null, legacyResolutionActive: false },
+        billingContact: { readiness: 'NOT_CONFIGURED', blockers: [], warnings: [], recipientCount: 0, resolved: false, source: null, legacyResolutionActive: false },
+        securityContact: { readiness: 'LEGACY_ONLY', blockers: [], warnings: [], recipientCount: 0, resolved: false, source: null, legacyResolutionActive: true },
+        allActiveAdmins: { readiness: 'CONFIGURED_VALID', blockers: [], warnings: [], recipientCount: 1, resolved: true, source: 'ALL_ACTIVE_ADMINS', legacyResolutionActive: false },
+      },
+      assignments: {
+        primaryOwners: [
+          assignment('owner-a', 'f-a', 'PRIMARY_OWNER', 'Ana'),
+          assignment('owner-b', 'f-b', 'PRIMARY_OWNER', 'Bia'),
+        ],
+        currentPrimaryOwnerAssignmentId: null,
+        billingContacts: [],
+        securityContacts: [
+          {
+            assignmentId: 'security-orphan',
+            funcionarioId: 'missing-funcionario',
+            role: 'SECURITY_CONTACT',
+            assignedAt: '2026-01-01T00:00:00.000Z',
+            isActive: true,
+            recipientState: 'MISSING_FUNCIONARIO',
+            display: { name: null, cargo: null, status: null },
+          },
+        ],
+      },
+      eligibleCandidates: {
+        primaryOwner: [],
+        billingContact: [],
+        securityContact: [],
+      },
+    }));
+
+    render(<RecipientManagementSection tenantId="tenant-1" />);
+
+    expect(await screen.findByText('Destinatários de lifecycle')).toBeInTheDocument();
+    expect(screen.getByText(/Inconsistência: há múltiplos owners ativos\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Primary owner: Configuração inválida/i)).toBeInTheDocument();
+    expect(screen.getByText(/Billing: Não configurado/i)).toBeInTheDocument();
+    expect(screen.getByText(/Security: Somente legado/i)).toBeInTheDocument();
+    expect(screen.getByText(/MULTIPLE_PRIMARY_OWNERS/i)).toBeInTheDocument();
+    expect(screen.getByText(/Assignment órfão preservado no histórico\./i)).toBeInTheDocument();
+    expect(screen.getAllByText('Nenhum candidato elegível.')).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /^Revogar atribuição$/i })).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: /transferir responsável principal/i })).not.toBeInTheDocument();
+    expect(superAdminService.getLifecycleNotificationRecipientManagementState).toHaveBeenCalledWith('tenant-1');
+    expect(superAdminService.getLifecycleNotificationRecipientManagementState).toHaveBeenCalledTimes(1);
+  });
+
   it('define owner quando não há responsável principal e refaz GET', async () => {
     const emptyOwner = stateFor('tenant-1', { assignments: { ...stateFor('tenant-1').assignments, primaryOwners: [], currentPrimaryOwnerAssignmentId: null } });
     (superAdminService.getLifecycleNotificationRecipientManagementState as jest.Mock).mockResolvedValueOnce(emptyOwner).mockResolvedValueOnce(stateFor('tenant-1'));
