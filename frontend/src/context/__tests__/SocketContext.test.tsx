@@ -28,10 +28,10 @@ jest.mock('@/context/AuthContext', () => ({
 }));
 
 jest.mock('socket.io-client', () => ({
-  io: jest.fn(() => createMockSocket()),
+  io: jest.fn(() => mockCreateSocket()),
 }));
 
-function createMockSocket(): MockSocket {
+function mockCreateSocket(): MockSocket {
   const listeners = new Map<string, SocketHandler[]>();
   const socket: MockSocket = {
     id: `socket-${createdSockets.length + 1}`,

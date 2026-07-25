@@ -6,7 +6,7 @@ import { AuthGuard } from './AuthGuard';
 let mockUser: { cargo?: string; role?: string } | null = { cargo: 'CAIXA' };
 let mockIsLoading = false;
 let mockPathname = '/caixa';
-const pushMock = jest.fn();
+const mockPush = jest.fn();
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
@@ -17,7 +17,7 @@ jest.mock('@/context/AuthContext', () => ({
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({
-    push: pushMock,
+    push: mockPush,
   }),
   usePathname: () => mockPathname,
 }));
@@ -27,7 +27,7 @@ describe('AuthGuard rotas CAIXA', () => {
     mockUser = { cargo: 'CAIXA' };
     mockIsLoading = false;
     mockPathname = '/caixa';
-    pushMock.mockClear();
+    mockPush.mockClear();
   });
 
   it('permite CAIXA acessar /caixa', async () => {
@@ -37,7 +37,7 @@ describe('AuthGuard rotas CAIXA', () => {
       </AuthGuard>,
     );
 
-    await waitFor(() => expect(pushMock).not.toHaveBeenCalled());
+    await waitFor(() => expect(mockPush).not.toHaveBeenCalled());
   });
 
   it('permite CAIXA acessar /dashboard/suporte', async () => {
@@ -49,7 +49,7 @@ describe('AuthGuard rotas CAIXA', () => {
       </AuthGuard>,
     );
 
-    await waitFor(() => expect(pushMock).not.toHaveBeenCalled());
+    await waitFor(() => expect(mockPush).not.toHaveBeenCalled());
   });
 
   it('permite CAIXA acessar /dashboard/perfil', async () => {
@@ -61,7 +61,7 @@ describe('AuthGuard rotas CAIXA', () => {
       </AuthGuard>,
     );
 
-    await waitFor(() => expect(pushMock).not.toHaveBeenCalled());
+    await waitFor(() => expect(mockPush).not.toHaveBeenCalled());
   });
 
   it('redireciona CAIXA em rota dashboard nao permitida', async () => {
@@ -73,7 +73,7 @@ describe('AuthGuard rotas CAIXA', () => {
       </AuthGuard>,
     );
 
-    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/caixa'));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/caixa'));
   });
 
   it('nao redireciona ADMIN em rota dashboard administrativa', async () => {
@@ -86,7 +86,7 @@ describe('AuthGuard rotas CAIXA', () => {
       </AuthGuard>,
     );
 
-    await waitFor(() => expect(pushMock).not.toHaveBeenCalled());
+    await waitFor(() => expect(mockPush).not.toHaveBeenCalled());
   });
 
   it('nao redireciona GERENTE em rota dashboard administrativa pelo guard de caixa', async () => {
@@ -99,6 +99,6 @@ describe('AuthGuard rotas CAIXA', () => {
       </AuthGuard>,
     );
 
-    await waitFor(() => expect(pushMock).not.toHaveBeenCalled());
+    await waitFor(() => expect(mockPush).not.toHaveBeenCalled());
   });
 });

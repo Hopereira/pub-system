@@ -143,7 +143,7 @@ describe('TenantDetailsModal hard delete authorization UI', () => {
     });
   });
 
-  it('mantém inconsistências e órfãos visíveis sem oferecer ações mutáveis', async () => {
+  it('mantém inconsistências e órfãos visíveis na gestão de destinatários', async () => {
     render(<TenantDetailsModal tenantId="tenant-1" onClose={jest.fn()} onUpdate={jest.fn()} />);
     await screen.findByText('Tenant Teste');
     expect(superAdminService.getLifecycleNotificationRecipientManagementState).not.toHaveBeenCalled();
@@ -156,8 +156,8 @@ describe('TenantDetailsModal hard delete authorization UI', () => {
     expect(screen.getByText(/MULTIPLE_PRIMARY_OWNERS/i)).toBeInTheDocument();
     expect(screen.getByText(/assignment órfão preservado/i)).toBeInTheDocument();
     expect(screen.getAllByText('Nenhum candidato elegível.')).toHaveLength(3);
-    expect(screen.getByText(/Ações de gestão serão disponibilizadas/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /atribuir|transferir|revogar|salvar/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Destinatários de lifecycle')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Revogar atribuição$/i })).toHaveLength(3);
     expect(superAdminService.getLifecycleNotificationRecipientManagementState).toHaveBeenCalledWith('tenant-1');
     expect(superAdminService.getLifecycleNotificationRecipientManagementState).toHaveBeenCalledTimes(1);
 
