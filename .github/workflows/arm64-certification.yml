@@ -24,6 +24,12 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
+      - name: Prepare ephemeral staging secrets
+        shell: bash
+        run: |
+          echo "STAGING_POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "STAGING_JWT_SECRET=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+
       - name: Show buildx platforms
         run: docker buildx ls
 
@@ -87,27 +93,15 @@ jobs:
             -e "require('sharp'); console.log('sharp ok')"
 
       - name: Validate staging compose
-        env:
-          STAGING_POSTGRES_PASSWORD: certification-only-password
-          STAGING_JWT_SECRET: certification-only-jwt-secret
         run: docker compose -f "$COMPOSE_FILE" config
 
       - name: Start ephemeral PostgreSQL and Redis
-        env:
-          STAGING_POSTGRES_PASSWORD: certification-only-password
-          STAGING_JWT_SECRET: certification-only-jwt-secret
         run: docker compose -f "$COMPOSE_FILE" up -d postgres redis
 
       - name: Run migrations
-        env:
-          STAGING_POSTGRES_PASSWORD: certification-only-password
-          STAGING_JWT_SECRET: certification-only-jwt-secret
         run: docker compose -f "$COMPOSE_FILE" run --rm backend node dist/src/run-migrations.js
 
       - name: Start backend and frontend
-        env:
-          STAGING_POSTGRES_PASSWORD: certification-only-password
-          STAGING_JWT_SECRET: certification-only-jwt-secret
         run: docker compose -f "$COMPOSE_FILE" up -d --no-build backend frontend
 
       - name: Backend health, readiness and frontend smoke
