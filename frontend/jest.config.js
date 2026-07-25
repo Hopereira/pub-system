@@ -14,11 +14,11 @@ const customJestConfig = {
     '^.+\\.(js|jsx|ts|tsx)$': '<rootDir>/babel-jest-transformer.js',
   },
   testPathIgnorePatterns: [
-    '<rootDir>/node_modules/',
-    '<rootDir>/.next/',
-    '<rootDir>/e2e/',
-    '<rootDir>/playwright-report/',
-    '<rootDir>/test-results/',
+    '[/\\\\]node_modules[/\\\\]',
+    '[/\\\\]\\.next[/\\\\]',
+    '[/\\\\]e2e[/\\\\]',
+    '[/\\\\]playwright-report[/\\\\]',
+    '[/\\\\]test-results[/\\\\]',
   ],
   collectCoverageFrom: [
     'src/**/*.{js,jsx,ts,tsx}',

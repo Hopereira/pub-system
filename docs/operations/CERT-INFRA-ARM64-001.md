@@ -42,6 +42,24 @@ O Run #3 falhou novamente na suite frontend, mas desta vez por timeout de 5 segu
 
 A proxima execucao devera ser registrada como **Run #4**, apos o merge da separacao entre o teste do modal e o teste funcional do `RecipientManagementSection`.
 
+## ARM64 Certification Run #4
+
+O Run #4 avancou alem das falhas anteriores e parou apenas na validacao nativa de `sharp` dentro da imagem final do frontend `linux/arm64`.
+
+- Os testes backend em `linux/arm64` passaram.
+- Os testes frontend em `linux/arm64` passaram.
+- As imagens backend e frontend `linux/arm64` foram construidas.
+- A inspecao de arquitetura `arm64/linux` das imagens passou.
+- `better-sqlite3` carregou corretamente na imagem backend.
+- `bcrypt` carregou corretamente na imagem backend.
+- `sharp` encontrou o addon `linuxmusl-arm64`, mas falhou ao carregar `libvips-cpp.so.8.18.3`.
+- O lockfile contem `@img/sharp-libvips-linuxmusl-arm64`, portanto o runtime esperado ja faz parte da arvore de dependencias.
+- A causa foi classificada como omissao de runtime assets do `sharp` no `standalone` gerado pelo output file tracing do Next.
+- PostgreSQL, Redis, migracoes, runtime, health/readiness e smoke nao foram executados porque o job parou nessa validacao nativa.
+- Nenhuma incompatibilidade da CPU ARM64 foi comprovada neste run.
+
+A proxima execucao devera ser registrada como **Run #5**, apos o merge da correcao de empacotamento do `sharp/libvips` no frontend standalone.
+
 ## Execucoes GitHub Actions
 
 ### Run #1
@@ -79,9 +97,12 @@ Status apos Run #1: certificacao permanece pendente. A proxima execucao esperada
 | Imagens-base com manifest ARM64 | OK | Manifests publicados para todas as imagens-base usadas nos Dockerfiles e Compose atuais. |
 | Dependencias nativas auditadas | OK com ressalvas | Backend: `bcrypt` e `better-sqlite3` exigem fallback de compilacao; Dockerfiles de backend agora instalam `python3 make g++` nos stages de build. Frontend: `sharp`, `@next/swc` e `lightningcss` possuem pacotes `linux/arm64`/`linuxmusl-arm64` no lockfile. |
 | buildx configurado | Pendente local / OK no CI manual | Local falhou por Docker daemon indisponivel. Workflow usa `docker/setup-qemu-action` e `docker/setup-buildx-action`. |
-| Imagem backend linux/arm64 construida no CI ou local isolado | Pendente | Workflow manual faz build carregado `linux/arm64` de `backend/Dockerfile.micro` e inspeciona `arm64/linux`; ainda precisa ser executado. |
-| Imagem frontend linux/arm64 construida | Pendente | Workflow manual faz build carregado `linux/arm64` de `frontend/Dockerfile.prod`, inspeciona `arm64/linux` e inicia o standalone; ainda precisa ser executado. |
-| Testes executados em ARM64 | Parcial | Run #2: backend passou em `linux/arm64`; typecheck frontend, isolamento Jest/Playwright, `jest-axe` e segredos efemeros foram validados, mas tres testes frontend interromperam o job. Run #3: backend passou com `114` suites e `2.492` testes; `typecheck`, `AuthGuard` e `SocketContext` passaram, o Jest permaneceu isolado de `frontend/e2e/`, mas um timeout de 5s em `TenantDetailsModal.test.tsx` interrompeu a suite frontend antes das etapas posteriores. |
+| Imagem backend linux/arm64 construida no CI ou local isolado | OK no CI manual | Run #4 construiu a imagem backend `linux/arm64` e a inspecao `arm64/linux` passou. |
+| Imagem frontend linux/arm64 construida | Parcial | Run #4 construiu a imagem frontend `linux/arm64` e a inspecao `arm64/linux` passou, mas o runtime nativo de `sharp` falhou no standalone por omissao de `libvips` no empacotamento. |
+| Testes executados em ARM64 | Parcial | Run #2: backend passou em `linux/arm64`; typecheck frontend, isolamento Jest/Playwright, `jest-axe` e segredos efemeros foram validados, mas tres testes frontend interromperam o job. Run #3: backend passou com `114` suites e `2.492` testes; `typecheck`, `AuthGuard` e `SocketContext` passaram, o Jest permaneceu isolado de `frontend/e2e/`, mas um timeout de 5s em `TenantDetailsModal.test.tsx` interrompeu a suite frontend antes das etapas posteriores. Run #4: backend e frontend passaram em `linux/arm64`, e o bloqueio restante ficou restrito ao carregamento de `sharp` na imagem final do frontend. |
+| Validacao nativa backend (`better-sqlite3`, `bcrypt`) | OK no CI manual | Run #4 carregou `better-sqlite3` e `bcrypt` com sucesso na imagem backend `linux/arm64`. |
+| Validacao nativa frontend (`sharp`) | Pendente de rerun | Run #4 encontrou o addon `linuxmusl-arm64`, mas falhou ao carregar `libvips-cpp.so.8.18.3` por omissao do runtime asset no standalone. |
+| Runtime, migracoes e smoke ARM64 | Pendente | Ainda nao executados porque o job do Run #4 parou na validacao nativa de `sharp` do frontend. |
 | Compose de staging definido | OK | `docker-compose.staging.arm64.yml` define Postgres, Redis, backend e frontend em `linux/arm64`, portas 3100/3101 e volumes isolados. |
 | schedulers e WebSockets avaliados | OK com ressalvas | Schedulers rodam no processo Nest via `ScheduleModule.forRoot()`. Em mais de uma replica, cron jobs duplicam sem lock distribuido. WebSockets usam Socket.IO e Redis adapter esta presente; staging deve validar sticky/session affinity ou adapter Redis antes de escalar replicas. |
 | rollback documentado | OK | Rollback operacional existente: `scripts/rollback-global.sh`, `scripts/rollback.sh`, docs de blue-green/rollback. Para ARM64, rollback deve ser code-only e preservar imagens `pub-backend:previous/current/latest`. |
@@ -115,12 +136,15 @@ Risco ARM64: baixo. Risco operacional: medio em multi-replica se o balanceador n
 
 ## Como fechar a certificacao
 
-1. Executar novamente o workflow manual `ARM64 Certification` no branch padrao apos merge da separacao entre `TenantDetailsModal.test.tsx` e `RecipientManagementSection.test.tsx`. Essa execucao deve ser registrada como Run #4.
-2. Confirmar no Run #4 que os steps passam:
+1. Executar novamente o workflow manual `ARM64 Certification` no branch padrao apos merge da correcao de output tracing do `sharp/libvips` no frontend standalone. Essa execucao deve ser registrada como Run #5.
+2. Confirmar no Run #5 que os steps passam:
    - `Backend tests in linux/arm64`
    - `Frontend tests in linux/arm64`
    - `Build backend image linux/arm64`
    - `Build frontend image linux/arm64`
+   - `Validate better-sqlite3 in backend image`
+   - `Validate bcrypt in backend image`
+   - `Validate sharp in frontend image`
    - `Validate staging compose`
 3. Em host isolado com Docker ativo, executar:
 
@@ -131,7 +155,7 @@ curl -fsS http://localhost:3100/health
 curl -fsS http://localhost:3101
 ```
 
-4. Registrar neste documento o run ID do GitHub Actions, os resultados do Run #4 e, se alcancados, os digests das imagens geradas.
+4. Registrar neste documento o run ID do GitHub Actions, os resultados do Run #5 e, se alcancados, os digests das imagens geradas.
 
 ## Rollback
 

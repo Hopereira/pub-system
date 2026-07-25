@@ -4,6 +4,13 @@ import { withSentryConfig } from '@sentry/nextjs';
 const nextConfig = {
   output: 'standalone',
 
+  outputFileTracingIncludes: {
+    '/*': [
+      'node_modules/sharp/**/*',
+      'node_modules/@img/sharp-*/**/*',
+    ],
+  },
+
   typescript: {
     ignoreBuildErrors: false,
   },
