@@ -25,6 +25,23 @@ A proxima execucao devera ser registrada como **Run #3**, apos o merge da correc
 
 O workflow executa `npm test -- --runInBand --passWithNoTests`, sem escopo explicito em `src`. Portanto, no runner Linux do CI a exclusao de `frontend/e2e/` depende do `testPathIgnorePatterns` atual do Jest; o workflow nao deve ser descrito como se usasse `src` enquanto esse comando nao for alterado em uma mudanca separada.
 
+## ARM64 Certification Run #3
+
+O Run #3 falhou novamente na suite frontend, mas desta vez por timeout de 5 segundos em um unico teste integrado pesado de `TenantDetailsModal`, sem divergencia funcional de assertivas.
+
+- Os testes backend em `linux/arm64` passaram com `114` suites e `2.492` testes aprovados.
+- O `typecheck` frontend passou.
+- `AuthGuard.test.tsx` passou.
+- `SocketContext.test.tsx` passou.
+- O isolamento entre Jest e Playwright permaneceu valido: o Jest nao coletou `frontend/e2e/`.
+- A suite frontend terminou com `37` suites aprovadas de `38` e `244` testes aprovados de `245`.
+- A unica falha foi `frontend/src/components/super-admin/TenantDetailsModal.test.tsx`, no teste que exercia `TenantDetailsModal` como integracao completa da aba `Destinatarios` com `RecipientManagementSection`.
+- Nao houve falha funcional nem assertiva divergente; o problema foi classificado como granularidade e custo do teste sob QEMU em `linux/arm64`.
+- Nenhuma incompatibilidade ARM64 foi comprovada neste run.
+- Build, runtime, migracoes, health/readiness e smoke ARM64 ainda nao foram alcancados.
+
+A proxima execucao devera ser registrada como **Run #4**, apos o merge da separacao entre o teste do modal e o teste funcional do `RecipientManagementSection`.
+
 ## Execucoes GitHub Actions
 
 ### Run #1
@@ -64,7 +81,7 @@ Status apos Run #1: certificacao permanece pendente. A proxima execucao esperada
 | buildx configurado | Pendente local / OK no CI manual | Local falhou por Docker daemon indisponivel. Workflow usa `docker/setup-qemu-action` e `docker/setup-buildx-action`. |
 | Imagem backend linux/arm64 construida no CI ou local isolado | Pendente | Workflow manual faz build carregado `linux/arm64` de `backend/Dockerfile.micro` e inspeciona `arm64/linux`; ainda precisa ser executado. |
 | Imagem frontend linux/arm64 construida | Pendente | Workflow manual faz build carregado `linux/arm64` de `frontend/Dockerfile.prod`, inspeciona `arm64/linux` e inicia o standalone; ainda precisa ser executado. |
-| Testes executados em ARM64 | Parcial | Run #2: backend passou em `linux/arm64`; typecheck frontend, isolamento Jest/Playwright, `jest-axe` e segredos efemeros foram validados, mas tres testes frontend interromperam o job antes das etapas posteriores. |
+| Testes executados em ARM64 | Parcial | Run #2: backend passou em `linux/arm64`; typecheck frontend, isolamento Jest/Playwright, `jest-axe` e segredos efemeros foram validados, mas tres testes frontend interromperam o job. Run #3: backend passou com `114` suites e `2.492` testes; `typecheck`, `AuthGuard` e `SocketContext` passaram, o Jest permaneceu isolado de `frontend/e2e/`, mas um timeout de 5s em `TenantDetailsModal.test.tsx` interrompeu a suite frontend antes das etapas posteriores. |
 | Compose de staging definido | OK | `docker-compose.staging.arm64.yml` define Postgres, Redis, backend e frontend em `linux/arm64`, portas 3100/3101 e volumes isolados. |
 | schedulers e WebSockets avaliados | OK com ressalvas | Schedulers rodam no processo Nest via `ScheduleModule.forRoot()`. Em mais de uma replica, cron jobs duplicam sem lock distribuido. WebSockets usam Socket.IO e Redis adapter esta presente; staging deve validar sticky/session affinity ou adapter Redis antes de escalar replicas. |
 | rollback documentado | OK | Rollback operacional existente: `scripts/rollback-global.sh`, `scripts/rollback.sh`, docs de blue-green/rollback. Para ARM64, rollback deve ser code-only e preservar imagens `pub-backend:previous/current/latest`. |
@@ -98,8 +115,8 @@ Risco ARM64: baixo. Risco operacional: medio em multi-replica se o balanceador n
 
 ## Como fechar a certificacao
 
-1. Executar novamente o workflow manual `ARM64 Certification` no branch padrao apos merge das correcoes do Run #2. Essa execucao deve ser registrada como Run #3.
-2. Confirmar no Run #3 que os steps passam:
+1. Executar novamente o workflow manual `ARM64 Certification` no branch padrao apos merge da separacao entre `TenantDetailsModal.test.tsx` e `RecipientManagementSection.test.tsx`. Essa execucao deve ser registrada como Run #4.
+2. Confirmar no Run #4 que os steps passam:
    - `Backend tests in linux/arm64`
    - `Frontend tests in linux/arm64`
    - `Build backend image linux/arm64`
@@ -114,7 +131,7 @@ curl -fsS http://localhost:3100/health
 curl -fsS http://localhost:3101
 ```
 
-4. Registrar o run ID do GitHub Actions ou o digest das imagens geradas neste documento.
+4. Registrar neste documento o run ID do GitHub Actions, os resultados do Run #4 e, se alcancados, os digests das imagens geradas.
 
 ## Rollback
 
