@@ -10,6 +10,9 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
+# Dependencias para fallback de build nativo em linux/arm64/alpine
+RUN apk add --no-cache python3 make g++ && ln -sf python3 /usr/bin/python
+
 # Copia apenas arquivos de dependência primeiro (otimiza cache)
 COPY package*.json ./
 
@@ -45,8 +48,11 @@ WORKDIR /app
 COPY package*.json ./
 
 # Instala APENAS dependências de produção
-RUN npm ci --only=production && \
-    npm cache clean --force
+RUN apk add --no-cache --virtual .build-deps python3 make g++ && \
+    ln -sf python3 /usr/bin/python && \
+    npm ci --omit=dev && \
+    npm cache clean --force && \
+    apk del .build-deps
 
 # Copia APENAS a pasta dist compilada (sem TypeScript!)
 COPY --from=builder /app/dist ./dist
