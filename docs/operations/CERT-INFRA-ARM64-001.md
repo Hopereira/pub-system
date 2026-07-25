@@ -10,6 +10,22 @@ Status: **parcialmente certificado, pendente de execucao ARM64 real**.
 
 O codigo e a infraestrutura foram preparados para validacao isolada em `linux/arm64`, mas esta maquina local nao conseguiu construir ou executar containers porque o Docker daemon nao esta ativo. A certificacao final deve ser fechada por uma execucao do workflow manual `ARM64 Certification` ou por um host ARM64/staging isolado.
 
+## Execucoes GitHub Actions
+
+### Run #1
+
+Status: falhou.
+
+Falhas registradas:
+
+- Jest coletou specs do Playwright em `frontend/e2e/`, executando arquivos E2E no ambiente `jsdom` e falhando com `ReferenceError: TransformStream is not defined`.
+- O matcher `toHaveNoViolations` do `jest-axe` nao estava registrado em `frontend/jest.setup.js`.
+- Os passos finais `Collect logs` e `Cleanup` executavam `docker compose` sem `STAGING_POSTGRES_PASSWORD` e `STAGING_JWT_SECRET`.
+
+Conclusao: as falhas do Run #1 foram de isolamento de testes e variaveis do workflow. Nao houve evidencia conclusiva de incompatibilidade com `linux/arm64`.
+
+Status apos Run #1: certificacao permanece pendente. A proxima execucao esperada e o Run #2 apos merge das correcoes do workflow/Jest.
+
 ## Evidencias
 
 - `docker buildx ls` local: buildx instalado, mas builders `default` e `desktop-linux` falham por ausencia do Docker daemon (`npipe://.../docker_engine` e `npipe://.../dockerDesktopLinuxEngine` inexistentes).
@@ -67,7 +83,7 @@ Risco ARM64: baixo. Risco operacional: medio em multi-replica se o balanceador n
 
 ## Como fechar a certificacao
 
-1. Publicar `.github/workflows/arm64-certification.yml` no branch padrao e executar o workflow manual `ARM64 Certification`. No estado atual, `gh workflow list` remoto nao lista o workflow e `gh workflow run arm64-certification.yml --ref main` retorna HTTP 404 porque o arquivo ainda esta somente na branch local.
+1. Executar novamente o workflow manual `ARM64 Certification` no branch padrao apos merge das correcoes do Run #1. Essa execucao deve ser registrada como Run #2.
 2. Confirmar que os steps passam:
    - `Backend tests in linux/arm64`
    - `Frontend tests in linux/arm64`
