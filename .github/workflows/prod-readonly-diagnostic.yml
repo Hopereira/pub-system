@@ -92,14 +92,14 @@ jobs:
 
             echo "== nginx =="
             timeout 5 systemctl is-active nginx || true
-            timeout 10 sudo nginx -t || true
+            timeout 5 sudo -n nginx -t || true
 
             echo "== nginx error tail =="
-            sudo tail -n 60 /var/log/nginx/error.log 2>/dev/null || true
+            timeout 10 sudo -n tail -n 60 /var/log/nginx/error.log 2>/dev/null || true
 
             echo "== local health checks =="
-            curl -fsS -m 5 http://127.0.0.1:3001/health || echo "3001 unreachable"
-            curl -fsS -m 5 http://127.0.0.1:3002/health || echo "3002 unreachable"
+            timeout 8 curl -fsS -m 5 http://127.0.0.1:3001/health || echo "3001 unreachable"
+            timeout 8 curl -fsS -m 5 http://127.0.0.1:3002/health || echo "3002 unreachable"
 
             echo "== recent backend logs (errors only) =="
             if [ -n "$ACTIVE_CONTAINER" ]; then
@@ -107,7 +107,7 @@ jobs:
             fi
 
             echo "== snap docker changes (if applicable) =="
-            snap changes 2>/dev/null | tail -n 10 || true
+            timeout 10 snap changes 2>/dev/null | tail -n 10 || true
           '
           ssh_code=$?
           echo "ssh_exit_code=$ssh_code"
