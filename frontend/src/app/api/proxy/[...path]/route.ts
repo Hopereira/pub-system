@@ -1,5 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BACKEND_URL } from '@/lib/bff-config';
+import { networkErrorStatus, parseUpstreamResponse } from '@/lib/bff-upstream-response';
+
+const BLOCKED_RESPONSE_HEADERS = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'set-cookie', 'content-length', 'content-encoding']);
+
+function copySafeResponseHeaders(source: Headers, isNoContent: boolean): Headers {
+  const result = new Headers();
+  source.forEach((value, key) => {
+    const normalized = key.toLowerCase();
+    if (!BLOCKED_RESPONSE_HEADERS.has(normalized) && !(isNoContent && normalized === 'content-type')) result.set(key, value);
+  });
+  return result;
+}
 
 // Timeout da Vercel Serverless Function:
 //   - 300s no Plano Pro (necessário para backup operations: pg_dump + gzip + hash)
@@ -137,45 +149,36 @@ async function handleProxy(request: NextRequest, pathSegments: string[], method:
     }
 
     // Create response
-    const responseData = await response.text();
+    const parsed = await parseUpstreamResponse(response);
+    const isSanitizedError = !response.ok && !parsed.isJson;
+    const isBodylessSuccess = response.ok && parsed.isEmptyBody;
+    const responseData = isBodylessSuccess ? null : (parsed.isJson || isSanitizedError) ? JSON.stringify(parsed.payload) : String(parsed.payload);
+    const safeHeaders = copySafeResponseHeaders(response.headers, parsed.isNoContent || isBodylessSuccess);
     const nextResponse = new NextResponse(responseData, {
       status: response.status,
       headers: {
-        'content-type': response.headers.get('content-type') || 'application/json',
+        ...Object.fromEntries(safeHeaders),
+        ...(!parsed.isNoContent && !isBodylessSuccess ? { 'content-type': (parsed.isJson || isSanitizedError) ? 'application/json' : (response.headers.get('content-type') || 'text/plain; charset=utf-8') } : {}),
         ...(isPublicPlansRoute ? { 'cache-control': 'no-store, max-age=0' } : {}),
       },
     });
-
-    // Forward Set-Cookie headers
-    const setCookieHeaders = response.headers.getSetCookie?.() || [];
-    for (const cookie of setCookieHeaders) {
-      let rewritten = cookie.replace(/;\s*Domain=[^;]*/gi, '');
-      rewritten = rewritten.replace(/;\s*Path=\/auth\b/gi, '; Path=/api/auth');
-      nextResponse.headers.append('Set-Cookie', rewritten);
-    }
 
     return nextResponse;
   } catch (error: any) {
     const safePath = pathSegments?.join('/') ?? '?';
     const isPublicPlansRoute = method === 'GET' && safePath === 'plans/public';
     const isTimeout = error?.name === 'AbortError';
-    const errorCode = error?.code ?? error?.cause?.code ?? 'unknown';
     const safeMessage = isPublicPlansRoute
       ? 'Não foi possível carregar os planos agora.'
       : isTimeout
-      ? 'Proxy timeout ao enviar requisição — o backend não respondeu a tempo'
-      : `Proxy error: ${error?.message ?? 'unknown'}`;
-
-    console.error(
-      `[BFF Proxy] method=${method} path=${safePath} ` +
-      `timeout=${isTimeout} errorCode=${errorCode} error=${error?.message ?? error} ` +
-      `cause=${error?.cause?.message ?? error?.cause ?? 'none'}`,
-    );
+      ? 'O servidor demorou para responder. Tente novamente em alguns instantes.'
+      : 'Não foi possível conectar ao servidor agora. Tente novamente em alguns instantes.';
+    const status = networkErrorStatus(error);
 
     return NextResponse.json(
-      { statusCode: 500, message: safeMessage, timeout: isTimeout, errorCode },
+      { statusCode: status, message: safeMessage, timeout: isTimeout },
       {
-        status: isTimeout ? 504 : 500,
+        status,
         headers: isPublicPlansRoute ? { 'cache-control': 'no-store, max-age=0' } : undefined,
       },
     );

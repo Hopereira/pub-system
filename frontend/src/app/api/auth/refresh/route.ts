@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BACKEND_URL } from '@/lib/bff-config';
+import { fetchBffAuth, networkErrorStatus, parseUpstreamResponse } from '@/lib/bff-upstream-response';
 
 const API_URL = BACKEND_URL;
 
@@ -14,7 +15,7 @@ export async function POST(request: NextRequest) {
     // Get cookies from the browser request
     const cookieHeader = request.headers.get('cookie') || '';
 
-    const backendResponse = await fetch(`${API_URL}/auth/refresh`, {
+    const backendResponse = await fetchBffAuth(`${API_URL}/auth/refresh`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -23,10 +24,13 @@ export async function POST(request: NextRequest) {
       body: JSON.stringify({}),
     });
 
-    const data = await backendResponse.json();
+    const parsed = await parseUpstreamResponse(backendResponse);
+    const data = parsed.payload;
 
     // Create response with the same status
-    const response = NextResponse.json(data, { status: backendResponse.status });
+    const response = parsed.isNoContent || parsed.isEmptyBody
+      ? new NextResponse(null, { status: backendResponse.status })
+      : NextResponse.json(data, { status: backendResponse.status });
 
     // Forward Set-Cookie headers from backend to browser.
     // IMPORTANTE: NÃO adicionar Domain=.pubsystem.com.br — isso causaria
@@ -42,17 +46,18 @@ export async function POST(request: NextRequest) {
     }
 
     // SECURITY: Ensure access_token is set as httpOnly cookie for middleware
-    if (data.access_token && !setCookieHeaders.some(c => c.includes('access_token'))) {
+    if (parsed.isJson && typeof data === 'object' && data && 'access_token' in data &&
+      typeof data.access_token === 'string' && !setCookieHeaders.some(c => c.includes('access_token'))) {
       // Sem Domain — isola o cookie ao subdomínio atual
       response.headers.append('Set-Cookie', `access_token=${data.access_token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=3600`);
     }
 
     return response;
   } catch (error: any) {
-    console.error('[BFF /api/auth/refresh] Proxy error:', error);
+    const status = networkErrorStatus(error);
     return NextResponse.json(
-      { statusCode: 500, message: 'Erro interno ao processar refresh.', error: error.message },
-      { status: 500 },
+      { statusCode: status, message: 'Não foi possível conectar ao servidor agora. Tente novamente em alguns instantes.' },
+      { status },
     );
   }
 }

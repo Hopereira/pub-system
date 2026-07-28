@@ -48,6 +48,14 @@ const api = axios.create({
 // --- Token refresh state (module-level, não exportado) ---
 let isRefreshing = false;
 let failedQueue: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = [];
+let isRedirectingToLogin = false;
+
+function redirectToLoginOnce() {
+  if (!isRedirectingToLogin && window.location.pathname !== '/login') {
+    isRedirectingToLogin = true;
+    window.location.href = '/login';
+  }
+}
 
 const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue.forEach((prom) => {
@@ -167,6 +175,15 @@ api.interceptors.response.use(
         // Não tentar refresh em rotas de auth (evita loop)
         const isAuthRoute = originalRequest?.url?.includes('/auth/');
         if (!isAuthRoute && originalRequest && !originalRequest._retry && !isServer) {
+          // A sessão desta aba é a única autorização para usar refresh. Nunca
+          // recupere uma sessão pelo cookie compartilhado quando ela não existe.
+          const sessionToken = sessionStorage.getItem('access_token');
+          if (!sessionToken) {
+            sessionStorage.removeItem('access_token');
+            redirectToLoginOnce();
+            return Promise.reject(new Error('Sessão ausente nesta aba'));
+          }
+
           if (isRefreshing) {
             // Já está refreshing — enfileira esta request
             return new Promise((resolve, reject) => {
@@ -186,7 +203,6 @@ api.interceptors.response.use(
             // Se esta aba tem token isolado no sessionStorage, NÃO usar refresh global.
             // O refresh_token cookie pertence ao último login (pode ser outro usuário).
             // Nesse caso, redirecionar para login para preservar isolamento multi-sessão.
-            const sessionToken = typeof window !== 'undefined' ? sessionStorage.getItem('access_token') : null;
             if (sessionToken) {
               processQueue(null, null);
               logger.warn('Token desta aba expirado — redirecionando para login (sessão isolada)', {
@@ -194,7 +210,7 @@ api.interceptors.response.use(
                 data: { url: originalRequest?.url, method: originalRequest?.method, responseData: error.response.data },
               });
               sessionStorage.removeItem('access_token');
-              window.location.href = '/login';
+              redirectToLoginOnce();
               return Promise.reject(new Error('Sessão expirada'));
             }
 
