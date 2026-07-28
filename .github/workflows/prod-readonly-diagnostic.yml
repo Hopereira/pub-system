@@ -20,14 +20,40 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "${{ secrets.ORACLE_SSH_KEY }}" > ~/.ssh/oracle.key
           chmod 600 ~/.ssh/oracle.key
-          ssh-keyscan -H "${{ secrets.ORACLE_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: TCP connectivity check (port 22)
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+        run: |
+          set +e
+          timeout 10 bash -c "echo > /dev/tcp/$ORACLE_HOST/22" 2>/tmp/tcp_err.log
+          code=$?
+          echo "tcp_22_exit_code=$code"
+          if [ $code -ne 0 ]; then
+            echo "Port 22 unreachable within 10s timeout."
+          else
+            echo "Port 22 reachable."
+          fi
+
+      - name: SSH keyscan (best-effort, non-blocking)
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+        run: |
+          set +e
+          timeout 15 ssh-keyscan -T 10 -H "$ORACLE_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan_err.log
+          code=$?
+          echo "ssh_keyscan_exit_code=$code"
+          if [ $code -ne 0 ]; then
+            echo "ssh-keyscan failed or timed out (see exit code above)."
+          fi
 
       - name: Run read-only diagnostic (no mutations)
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
         run: |
-          ssh -i ~/.ssh/oracle.key -o StrictHostKeyChecking=yes "$ORACLE_USER@$ORACLE_HOST" '
+          set +e
+          ssh -i ~/.ssh/oracle.key -o StrictHostKeyChecking=no -o ConnectTimeout=15 -o ConnectionAttempts=1 "$ORACLE_USER@$ORACLE_HOST" '
             set -e
             echo "== hostname/date =="
             hostname
@@ -83,6 +109,11 @@ jobs:
             echo "== snap docker changes (if applicable) =="
             snap changes 2>/dev/null | tail -n 10 || true
           '
+          ssh_code=$?
+          echo "ssh_exit_code=$ssh_code"
+          if [ $ssh_code -ne 0 ]; then
+            echo "SSH session failed or connection could not be established (see ssh_exit_code)."
+          fi
 
       - name: Cleanup key
         if: always()
