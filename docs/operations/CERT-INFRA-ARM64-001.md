@@ -10,6 +10,46 @@ Status: **parcialmente certificado, pendente de nova execucao ARM64 real**.
 
 O codigo e a infraestrutura foram preparados para validacao isolada em `linux/arm64`, mas esta maquina local nao conseguiu construir ou executar containers porque o Docker daemon nao esta ativo. A certificacao final deve ser fechada por uma execucao do workflow manual `ARM64 Certification` ou por um host ARM64/staging isolado.
 
+## ARM64 Certification Run #5
+
+Run: `30169613019` (2026-07-25), no commit `e6648eabfe1f08aaa727bacdb66abaccde4bad51`.
+
+- Testes backend em `linux/arm64`: passaram.
+- Testes frontend em `linux/arm64`: passaram.
+- Imagens backend e frontend `linux/arm64`: construidas; a inspecao `arm64/linux` passou.
+- `better-sqlite3`, `bcrypt` e `sharp`/libvips na imagem final do frontend: passaram.
+- `docker compose config`: passou.
+- PostgreSQL iniciou, mas o conjunto de dependencias nao ficou saudavel porque Redis encerrou durante o startup; migrations, backend, frontend, health, readiness e smoke nao foram alcancados.
+
+### Evidencia e classificacao
+
+Primeira mensagem real do Redis:
+
+```text
+WARNING Your kernel has a bug that could lead to data corruption during background save. Please upgrade to the latest stable kernel.
+```
+
+Log integral relevante do container:
+
+```text
+1:C 25 Jul 2026 19:43:12.152 # WARNING Memory overcommit must be enabled! Without it, a background save or replication may fail under low memory condition. Being disabled, it can also cause failures without low memory condition, see https://github.com/jemalloc/jemalloc/issues/1328. To fix this issue add 'vm.overcommit_memory = 1' to /etc/sysctl.conf and then reboot or run the command 'sysctl vm.overcommit_memory=1' for this to take effect.
+1:C 25 Jul 2026 19:43:12.155 # WARNING You have Transparent Huge Pages (THP) support enabled in your kernel. This will create latency and memory usage issues with Redis. To fix this issue run the command 'echo madvise > /sys/kernel/mm/transparent_hugepage/enabled' as root, and add it to your /etc/rc.local in order to retain the setting after THP is disabled (set to 'madvise' or 'never').
+1:C 25 Jul 2026 19:43:12.181 # WARNING Your kernel has a bug that could lead to data corruption during background save. Please upgrade to the latest stable kernel.
+1:C 25 Jul 2026 19:43:12.182 # Redis will now exit to prevent data corruption. Note that it is possible to suppress this warning by setting the following config: ignore-warnings ARM64-COW-BUG
+```
+
+Redis terminou com `ExitCode=1`. O workflow removeu os containers no cleanup antes de registrar `docker inspect`; por isso `.State.OOMKilled`, o estado integral e o digest da imagem anterior nao estao disponiveis no Run #5. Isso e uma deficiencia de observabilidade do workflow anterior, nao evidencia de OOM. A causa raiz comprovada e o bloqueio de integridade `ARM64-COW-BUG` do Redis sob `linux/arm64` emulado por QEMU no runner x64; nao foi erro de command, healthcheck, Alpine, Bookworm, jemalloc ou falta de memoria.
+
+Teste controlado local sob QEMU (Docker 29.5.3, host `linux/amd64`): `redis:7.4.9-alpine3.21` e `redis:7.4.9-bookworm` terminaram ambos com `ExitCode=1`, `OOMKilled=false` e a mesma mensagem `ARM64-COW-BUG`; nenhum retornou `PONG`. Logo, trocar Alpine por Bookworm nao corrige a causa.
+
+### Correcao segura
+
+O staging ARM64 passa a fixar `redis:7.4.9-alpine3.21`, cujo manifesto multi-arquitetura e `sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99`; o manifesto `linux/arm64/v8` e `sha256:084f4bcb3fedf990ba43d26774f58ed4697a2c044156544ac4717934ad1d57c8`. A tag anterior era flutuante, `redis:7-alpine`; o Run #5 nao imprimiu seu digest efetivo.
+
+O workflow usa agora `ubuntu-24.04-arm`, um runner ARM64 nativo, e executa preflight do Redis antes dos testes demorados. A mudanca remove a emulacao QEMU do runtime, preserva `platform: linux/arm64`, exige `PONG`, imprime arquitetura/digest e, em falha, imprime estado e logs antes de remover somente o container descartavel. Nao foi usado `ignore-warnings ARM64-COW-BUG`, `privileged`, `seccomp=unconfined` ou Redis como root.
+
+A proxima execucao deve ser registrada como **Run #6** apos o merge: ela precisa comprovar `PONG`, `arm64/linux`, digest efetivamente puxado e o estado final de PostgreSQL.
+
 ## ARM64 Certification Run #2
 
 O Run #2 falhou exclusivamente durante a suite frontend, antes dos passos de build, inspecao de arquitetura, dependencias nativas, runtime, migracoes e smoke ARM64.
@@ -96,13 +136,15 @@ Status apos Run #1: certificacao permanece pendente. A proxima execucao esperada
 | Dockerfiles auditados | OK | `backend/Dockerfile`, `backend/Dockerfile.prod`, `backend/Dockerfile.micro`, `frontend/Dockerfile`, `frontend/Dockerfile.prod` auditados. |
 | Imagens-base com manifest ARM64 | OK | Manifests publicados para todas as imagens-base usadas nos Dockerfiles e Compose atuais. |
 | Dependencias nativas auditadas | OK com ressalvas | Backend: `bcrypt` e `better-sqlite3` exigem fallback de compilacao; Dockerfiles de backend agora instalam `python3 make g++` nos stages de build. Frontend: `sharp`, `@next/swc` e `lightningcss` possuem pacotes `linux/arm64`/`linuxmusl-arm64` no lockfile. |
-| buildx configurado | Pendente local / OK no CI manual | Local falhou por Docker daemon indisponivel. Workflow usa `docker/setup-qemu-action` e `docker/setup-buildx-action`. |
-| Imagem backend linux/arm64 construida no CI ou local isolado | OK no CI manual | Run #4 construiu a imagem backend `linux/arm64` e a inspecao `arm64/linux` passou. |
-| Imagem frontend linux/arm64 construida | Parcial | Run #4 construiu a imagem frontend `linux/arm64` e a inspecao `arm64/linux` passou, mas o runtime nativo de `sharp` falhou no standalone por omissao de `libvips` no empacotamento. |
-| Testes executados em ARM64 | Parcial | Run #2: backend passou em `linux/arm64`; typecheck frontend, isolamento Jest/Playwright, `jest-axe` e segredos efemeros foram validados, mas tres testes frontend interromperam o job. Run #3: backend passou com `114` suites e `2.492` testes; `typecheck`, `AuthGuard` e `SocketContext` passaram, o Jest permaneceu isolado de `frontend/e2e/`, mas um timeout de 5s em `TenantDetailsModal.test.tsx` interrompeu a suite frontend antes das etapas posteriores. Run #4: backend e frontend passaram em `linux/arm64`, e o bloqueio restante ficou restrito ao carregamento de `sharp` na imagem final do frontend. |
-| Validacao nativa backend (`better-sqlite3`, `bcrypt`) | OK no CI manual | Run #4 carregou `better-sqlite3` e `bcrypt` com sucesso na imagem backend `linux/arm64`. |
-| Validacao nativa frontend (`sharp`) | Pendente de rerun | Run #4 encontrou o addon `linuxmusl-arm64`, mas falhou ao carregar `libvips-cpp.so.8.18.3` por omissao do runtime asset no standalone. |
-| Runtime, migracoes e smoke ARM64 | Pendente | Ainda nao executados porque o job do Run #4 parou na validacao nativa de `sharp` do frontend. |
+| buildx configurado | OK no CI manual | Run #5 configurou QEMU/buildx; Run #6 usa buildx em runner ARM64 nativo para eliminar a emulacao do runtime Redis. |
+| Imagem backend linux/arm64 construida no CI ou local isolado | OK | Run #5 construiu a imagem e a inspecao `arm64/linux` passou. |
+| Imagem frontend linux/arm64 construida | OK | Run #5 construiu a imagem, a inspecao `arm64/linux` passou e `sharp`/libvips passou na imagem final. |
+| Testes executados em ARM64 | OK | Run #5: testes backend e frontend passaram em `linux/arm64`; `better-sqlite3`, `bcrypt` e `sharp` tambem passaram. |
+| Validacao nativa backend (`better-sqlite3`, `bcrypt`) | OK | Run #5 confirmou os dois addons na imagem backend `linux/arm64`. |
+| Validacao nativa frontend (`sharp`) | OK | Run #5 confirmou `sharp`/libvips na imagem final frontend `linux/arm64`. |
+| Redis ARM64 | Falhou no Run #5 / pendente de Run #6 | Redis encerrou com `ExitCode=1` pelo bloqueio `ARM64-COW-BUG` sob QEMU. A correcao segura e runtime em runner ARM64 nativo, com preflight e imagem `redis:7.4.9-alpine3.21` fixada. |
+| PostgreSQL ARM64 | Iniciou no Run #5 | O container iniciou, mas o conjunto de dependencias nao ficou saudavel porque Redis encerrou; o estado final deve ser registrado no Run #6. |
+| Migrations, runtime e smoke | Pendentes | Nao foram alcancados no Run #5; executar e registrar no Run #6. |
 | Compose de staging definido | OK | `docker-compose.staging.arm64.yml` define Postgres, Redis, backend e frontend em `linux/arm64`, portas 3100/3101 e volumes isolados. |
 | schedulers e WebSockets avaliados | OK com ressalvas | Schedulers rodam no processo Nest via `ScheduleModule.forRoot()`. Em mais de uma replica, cron jobs duplicam sem lock distribuido. WebSockets usam Socket.IO e Redis adapter esta presente; staging deve validar sticky/session affinity ou adapter Redis antes de escalar replicas. |
 | rollback documentado | OK | Rollback operacional existente: `scripts/rollback-global.sh`, `scripts/rollback.sh`, docs de blue-green/rollback. Para ARM64, rollback deve ser code-only e preservar imagens `pub-backend:previous/current/latest`. |
