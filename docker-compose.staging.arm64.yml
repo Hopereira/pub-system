@@ -24,9 +24,14 @@ services:
       start_period: 10s
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.9-alpine3.21
     platform: linux/arm64
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    command:
+      - redis-server
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
     networks:
       - pub-staging
     healthcheck:
