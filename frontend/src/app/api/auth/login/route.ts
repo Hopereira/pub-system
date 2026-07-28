@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BACKEND_URL } from '@/lib/bff-config';
+import { fetchBffAuth, networkErrorStatus, parseUpstreamResponse } from '@/lib/bff-upstream-response';
 
 const API_URL = BACKEND_URL;
 
@@ -41,16 +42,19 @@ export async function POST(request: NextRequest) {
       headers['user-agent'] = userAgent;
     }
 
-    const backendResponse = await fetch(`${API_URL}/auth/login`, {
+    const backendResponse = await fetchBffAuth(`${API_URL}/auth/login`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
     });
 
-    const data = await backendResponse.json();
+    const parsed = await parseUpstreamResponse(backendResponse);
+    const data = parsed.payload;
 
     // Create response with the same status
-    const response = NextResponse.json(data, { status: backendResponse.status });
+    const response = parsed.isNoContent || parsed.isEmptyBody
+      ? new NextResponse(null, { status: backendResponse.status })
+      : NextResponse.json(data, { status: backendResponse.status });
 
     // Forward Set-Cookie headers from backend to browser.
     // IMPORTANTE: NÃO adicionar Domain=.pubsystem.com.br — isso causaria
@@ -68,17 +72,18 @@ export async function POST(request: NextRequest) {
 
     // SECURITY: Ensure access_token is set as httpOnly cookie for middleware
     // This is needed for the Edge middleware to validate the session
-    if (data.access_token && !setCookieHeaders.some(c => c.includes('access_token'))) {
+    if (parsed.isJson && typeof data === 'object' && data && 'access_token' in data &&
+      typeof data.access_token === 'string' && !setCookieHeaders.some(c => c.includes('access_token'))) {
       // Backend didn't set the cookie, set it manually — sem Domain para isolar por subdomínio
       response.headers.append('Set-Cookie', `access_token=${data.access_token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=3600`);
     }
 
     return response;
   } catch (error: any) {
-    console.error('[BFF /api/auth/login] Proxy error:', error);
+    const status = networkErrorStatus(error);
     return NextResponse.json(
-      { statusCode: 500, message: 'Erro interno ao processar login.', error: error.message },
-      { status: 500 },
+      { statusCode: status, message: 'Não foi possível conectar ao servidor agora. Tente novamente em alguns instantes.' },
+      { status },
     );
   }
 }
