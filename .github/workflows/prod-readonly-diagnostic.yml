@@ -1,0 +1,89 @@
+name: Production Read-Only Diagnostic
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnostic:
+    name: SSH read-only diagnostic (Oracle VM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Mask secrets explicitly
+        run: |
+          echo "::add-mask::${{ secrets.ORACLE_HOST }}"
+          echo "::add-mask::${{ secrets.ORACLE_USER }}"
+
+      - name: Write SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.ORACLE_SSH_KEY }}" > ~/.ssh/oracle.key
+          chmod 600 ~/.ssh/oracle.key
+          ssh-keyscan -H "${{ secrets.ORACLE_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Run read-only diagnostic (no mutations)
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          ssh -i ~/.ssh/oracle.key -o StrictHostKeyChecking=yes "$ORACLE_USER@$ORACLE_HOST" '
+            set -e
+            echo "== hostname/date =="
+            hostname
+            date -u
+
+            echo "== docker ps -a =="
+            docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+
+            echo "== active-color =="
+            ACTIVE_COLOR="$(cat ~/pub-system/deploy/active-color 2>/dev/null || echo unknown)"
+            echo "$ACTIVE_COLOR"
+
+            case "$ACTIVE_COLOR" in
+              blue)  ACTIVE_CONTAINER="pub-backend-blue" ;;
+              green) ACTIVE_CONTAINER="pub-backend-green" ;;
+              *) ACTIVE_CONTAINER="" ;;
+            esac
+
+            if [ -n "$ACTIVE_CONTAINER" ]; then
+              echo "== docker inspect active backend =="
+              docker inspect "$ACTIVE_CONTAINER" \
+                --format "name={{.Name}} status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}} startedAt={{.State.StartedAt}} finishedAt={{.State.FinishedAt}} exitCode={{.State.ExitCode}} oomKilled={{.State.OOMKilled}} error={{.State.Error}}" || true
+            fi
+
+            echo "== docker inspect pub-postgres =="
+            docker inspect pub-postgres \
+              --format "name={{.Name}} status={{.State.Status}} startedAt={{.State.StartedAt}} finishedAt={{.State.FinishedAt}} exitCode={{.State.ExitCode}} error={{.State.Error}}" || true
+
+            echo "== docker inspect pub-redis =="
+            docker inspect pub-redis \
+              --format "name={{.Name}} status={{.State.Status}} startedAt={{.State.StartedAt}} error={{.State.Error}}" || true
+
+            echo "== systemctl docker/containerd =="
+            systemctl is-active docker || true
+            systemctl is-active containerd || true
+
+            echo "== nginx =="
+            systemctl is-active nginx || true
+            sudo nginx -t || true
+
+            echo "== nginx error tail =="
+            sudo tail -n 60 /var/log/nginx/error.log 2>/dev/null || true
+
+            echo "== local health checks =="
+            curl -fsS -m 5 http://127.0.0.1:3001/health || echo "3001 unreachable"
+            curl -fsS -m 5 http://127.0.0.1:3002/health || echo "3002 unreachable"
+
+            echo "== recent backend logs (errors only) =="
+            if [ -n "$ACTIVE_CONTAINER" ]; then
+              docker logs --since "60m" "$ACTIVE_CONTAINER" 2>&1 | grep -Ei "QueryFailedError|deadlock|Unhandled|FATAL|status.?500" | tail -n 60 || true
+            fi
+
+            echo "== snap docker changes (if applicable) =="
+            snap changes 2>/dev/null | tail -n 10 || true
+          '
+
+      - name: Cleanup key
+        if: always()
+        run: rm -f ~/.ssh/oracle.key
