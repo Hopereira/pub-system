@@ -53,14 +53,14 @@ jobs:
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
         run: |
           set +e
-          ssh -i ~/.ssh/oracle.key -o StrictHostKeyChecking=no -o ConnectTimeout=15 -o ConnectionAttempts=1 "$ORACLE_USER@$ORACLE_HOST" '
+          ssh -i ~/.ssh/oracle.key -o StrictHostKeyChecking=no -o ConnectTimeout=15 -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$ORACLE_USER@$ORACLE_HOST" '
             set -e
             echo "== hostname/date =="
             hostname
             date -u
 
             echo "== docker ps -a =="
-            docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+            timeout 10 docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}" || echo "docker ps indisponível"
 
             echo "== active-color =="
             ACTIVE_COLOR="$(cat ~/pub-system/deploy/active-color 2>/dev/null || echo unknown)"
@@ -74,25 +74,25 @@ jobs:
 
             if [ -n "$ACTIVE_CONTAINER" ]; then
               echo "== docker inspect active backend =="
-              docker inspect "$ACTIVE_CONTAINER" \
+              timeout 10 docker inspect "$ACTIVE_CONTAINER" \
                 --format "name={{.Name}} status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}} startedAt={{.State.StartedAt}} finishedAt={{.State.FinishedAt}} exitCode={{.State.ExitCode}} oomKilled={{.State.OOMKilled}} error={{.State.Error}}" || true
             fi
 
             echo "== docker inspect pub-postgres =="
-            docker inspect pub-postgres \
+            timeout 10 docker inspect pub-postgres \
               --format "name={{.Name}} status={{.State.Status}} startedAt={{.State.StartedAt}} finishedAt={{.State.FinishedAt}} exitCode={{.State.ExitCode}} error={{.State.Error}}" || true
 
             echo "== docker inspect pub-redis =="
-            docker inspect pub-redis \
+            timeout 10 docker inspect pub-redis \
               --format "name={{.Name}} status={{.State.Status}} startedAt={{.State.StartedAt}} error={{.State.Error}}" || true
 
             echo "== systemctl docker/containerd =="
-            systemctl is-active docker || true
-            systemctl is-active containerd || true
+            timeout 5 systemctl is-active docker || true
+            timeout 5 systemctl is-active containerd || true
 
             echo "== nginx =="
-            systemctl is-active nginx || true
-            sudo nginx -t || true
+            timeout 5 systemctl is-active nginx || true
+            timeout 10 sudo nginx -t || true
 
             echo "== nginx error tail =="
             sudo tail -n 60 /var/log/nginx/error.log 2>/dev/null || true
@@ -103,7 +103,7 @@ jobs:
 
             echo "== recent backend logs (errors only) =="
             if [ -n "$ACTIVE_CONTAINER" ]; then
-              docker logs --since "60m" "$ACTIVE_CONTAINER" 2>&1 | grep -Ei "QueryFailedError|deadlock|Unhandled|FATAL|status.?500" | tail -n 60 || true
+              timeout 15 docker logs --since "60m" "$ACTIVE_CONTAINER" 2>&1 | grep -Ei "QueryFailedError|deadlock|Unhandled|FATAL|status.?500" | tail -n 60 || true
             fi
 
             echo "== snap docker changes (if applicable) =="
