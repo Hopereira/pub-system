@@ -513,17 +513,20 @@ O volume de produção `infra_postgres_data` permaneceu intocado durante toda a 
 
 | Componente | Estado |
 |---|---|
-| SaaS público | HTTP 200 |
+| API pública | Saudável |
 | Cloudflare | HTTP 200 |
+| Cloudflare Tunnel `pub-system` | Excluído |
 | Cloudflared na VM | Removido |
 | Token antigo | Invalidado |
 | Units Cloudflared | Removidos |
-| Túnel no painel | Inativo, 0 rotas, ainda existente |
+| Worker `subdomain-proxy` | Ativo e preservado |
+| Wildcard `*.pubsystem.com.br` | Ativo e preservado |
+| DNS órfão `hop.pubsystem.com.br` | Removido |
 | Nginx | Saudável |
 | Nginx duplicado | Resolvido |
 | nginx -t | Aprovado sem warnings |
 | Backend | Saudável |
-| PostgreSQL de produção | Saudável |
+| PostgreSQL | Saudável |
 | Redis | Ativo |
 | TCP/443 | Liberada e persistente |
 | Swap | 4 GiB ativa e persistente |
@@ -637,7 +640,35 @@ sudo systemctl reload nginx
 - Nginx HTTPS local com SNI HTTP 200;
 - acesso público via Cloudflare HTTP 200;
 - DNS não alterado;
-- túnel Cloudflare ainda não excluído.
+- túnel Cloudflare permaneceu existente nesta etapa.
+
+---
+
+## Exclusão definitiva do Cloudflare Tunnel legado
+
+- o túnel `pub-system` foi excluído definitivamente no painel Cloudflare;
+- antes da exclusão estava inativo, com 0 réplicas e 0 rotas;
+- o conector Cloudflared já havia sido removido da VM;
+- o token antigo já havia sido invalidado;
+- nenhum registro DNS foi removido junto com o túnel;
+- o Worker `subdomain-proxy` foi preservado;
+- a rota do Worker `*.pubsystem.com.br/*` foi preservada;
+- o registro wildcard `*.pubsystem.com.br` foi preservado;
+- `api.pubsystem.com.br` foi preservado;
+- o domínio `pubsystem.com.br` e os demais registros DNS foram preservados.
+
+### Limpeza do DNS órfão
+
+- o tenant `hop` já não existia no banco;
+- o registro específico `hop.pubsystem.com.br` permaneceu órfão;
+- somente esse registro A específico foi excluído;
+- o wildcard continuou ativo.
+
+### Validação final
+
+- `GET https://api.pubsystem.com.br/health` respondeu status `ok`;
+- database respondeu status `up`;
+- a exclusão do túnel não afetou a API pública.
 
 ---
 
