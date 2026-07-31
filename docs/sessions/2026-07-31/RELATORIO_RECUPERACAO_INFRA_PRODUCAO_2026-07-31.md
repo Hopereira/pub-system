@@ -654,25 +654,6 @@ Criar uma intervenção separada para:
 
 Não iniciar o cluster diretamente na VM de produção.
 
-### P1 — Configuração duplicada do Nginx
-
-Auditar o aviso de `server_name api.pubsystem.com.br` duplicado.
-
-A tarefa deve:
-
-- localizar os arquivos responsáveis;
-- validar qual bloco está ativo;
-- criar backup;
-- executar `nginx -t`;
-- aplicar apenas após autorização;
-- validar health local e público.
-
-### P1 — Credenciais expostas
-
-Rotacionar credenciais e tokens que tenham aparecido em saídas anteriores, sem registrar seus valores neste documento.
-
-Antes de alterar o token do Cloudflared, confirmar se algum hostname ou serviço ainda depende do túnel.
-
 ### P2 — Reboot planejado
 
 Na próxima janela de manutenção, confirmar:
