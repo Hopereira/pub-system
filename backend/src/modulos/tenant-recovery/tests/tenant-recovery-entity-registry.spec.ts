@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { getMetadataArgsStorage } from 'typeorm';
 import { TenantRecoveryPackage } from '../entities/tenant-recovery-package.entity';
-import { TENANT_RECOVERY_ENTITY_REGISTRY, TENANT_RECOVERY_INCLUDED_REFERENCES } from '../tenant-recovery-entity.registry';
+import { getTenantRecoveryColumnPolicies, TENANT_RECOVERY_ENTITY_REGISTRY, TENANT_RECOVERY_INCLUDED_REFERENCES } from '../tenant-recovery-entity.registry';
 
 const sourceRoot = path.resolve(__dirname, '../../..');
 const entityFiles = (directory: string): string[] => fs.readdirSync(directory, { withFileTypes: true })
@@ -22,6 +22,11 @@ const propertyNames = (target: EntityConstructor): Set<string> => {
     storage.relations.filter((relation) => relation.target === current).forEach((relation) => result.add(relation.propertyName));
     current = Object.getPrototypeOf(current);
   }
+  return result;
+};
+const persistedColumnNames = (target: EntityConstructor): Set<string> => {
+  const result = new Set<string>(); let current: any = target; const storage = getMetadataArgsStorage();
+  while (current && current !== Function.prototype) { storage.columns.filter((column) => column.target === current).forEach((column) => result.add(column.propertyName)); current = Object.getPrototypeOf(current); }
   return result;
 };
 
@@ -46,6 +51,21 @@ describe('TenantRecoveryEntityRegistry', () => {
       item.excludedFields.forEach((field) => expect(propertyNames(item.entityClass).has(field)).toBe(true));
       if (item.classification === 'TENANT_DIRECT') expect(propertyNames(item.entityClass).has(item.tenantColumn!)).toBe(true);
       if (item.classification === 'TENANT_INDIRECT') expect(propertyNames(item.entityClass).has(item.relationPath!.split('.')[0])).toBe(true);
+    }
+  });
+
+  it('requires an explicit policy for every persisted column of included entities', () => {
+    for (const item of TENANT_RECOVERY_ENTITY_REGISTRY.filter((entry) => entry.includePolicy !== 'EXCLUDE')) {
+      const policies = getTenantRecoveryColumnPolicies(item.entityName);
+      const actual = persistedColumnNames(item.entityClass as EntityConstructor);
+      expect(new Set(policies.map((policy) => policy.propertyName))).toEqual(actual);
+      for (const policy of policies) {
+        expect(actual.has(policy.propertyName)).toBe(true);
+        expect(['CAPTURE', 'REDACT', 'EXCLUDE', 'SNAPSHOT']).toContain(policy.policy);
+        expect(policy.dataClassification).not.toEqual('');
+        expect(policy.normalizedType).not.toEqual('');
+        if (['REDACT', 'EXCLUDE', 'SNAPSHOT'].includes(policy.policy)) expect(policy.justification).toBeTruthy();
+      }
     }
   });
 

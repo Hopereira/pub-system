@@ -20,6 +20,20 @@ export type TenantRecoveryIncludePolicy = 'INCLUDE' | 'REFERENCE_SNAPSHOT' | 'EX
 export type TenantRecoveryScopeStrategy = 'ROOT_ID' | 'TENANT_COLUMN' | 'RELATION_PATH' | 'GLOBAL' | 'PLATFORM' | 'STORAGE';
 export type TenantRecoveryReferencePolicy = 'PRESERVAR_REFERÊNCIA' | 'SNAPSHOT_DE_REFERÊNCIA' | 'REDACTAR' | 'NULLABLE_NO_RESTORE' | 'MAPEAR_NO_RESTORE';
 export type TenantRecoveryExclusionPolicy = 'EXCLUIR_COM_JUSTIFICATIVA' | 'SESSÃO_NÃO_RESTAURÁVEL' | 'CONTROLE_DE_PLATAFORMA' | 'HISTÓRICO_FORENSE_FORA_DO_PACOTE' | 'ARQUIVO_DE_NEGÓCIO_FORA_DO_ESCOPO' | 'DERIVADO_RECONSTRUÍVEL';
+export type TenantRecoveryColumnCapturePolicy = 'CAPTURE' | 'REDACT' | 'EXCLUDE' | 'SNAPSHOT';
+export type TenantRecoveryNullBehavior = 'PRESERVE_NULL' | 'OMIT_IF_NULL' | 'REJECT_IF_NULL';
+export type TenantRecoveryNormalizedType = 'uuid' | 'string' | 'boolean' | 'integer' | 'decimal-string' | 'iso-utc' | 'json' | 'enum';
+
+export interface TenantRecoveryColumnPolicy {
+  propertyName: string;
+  databaseName?: string;
+  policy: TenantRecoveryColumnCapturePolicy;
+  dataClassification: string;
+  transformer?: string;
+  justification?: string;
+  nullBehavior: TenantRecoveryNullBehavior;
+  normalizedType: TenantRecoveryNormalizedType;
+}
 
 export interface TenantRecoveryRegistryEntry { entityClass: Type<unknown>; entityName: string; tableName: string; classification: TenantRecoveryEntityClassification; scopeStrategy: TenantRecoveryScopeStrategy; tenantColumn?: string; relationPath?: string; dependencies: string[]; includePolicy: TenantRecoveryIncludePolicy; excludedFields: string[]; redactionPolicy: string; dataClassification: string[]; futureCaptureOrder: number; justification: string; exclusionPolicy?: TenantRecoveryExclusionPolicy; }
 export interface TenantRecoveryReference { originEntity: string; field: string; targetEntity: string; policy: TenantRecoveryReferencePolicy; }
@@ -59,3 +73,44 @@ export const TENANT_RECOVERY_INCLUDED_REFERENCES: readonly TenantRecoveryReferen
 export const TENANT_RECOVERY_EXCLUSIONS: readonly TenantRecoveryExclusion[] = TENANT_RECOVERY_ENTITY_REGISTRY.filter((item) => item.includePolicy === 'EXCLUDE').map((item) => ({ entityName: item.entityName, policy: item.exclusionPolicy!, justification: item.justification }));
 
 export const TENANT_RECOVERY_ENTITY_CLASSES = TENANT_RECOVERY_ENTITY_REGISTRY.map((item) => item.entityClass);
+
+const columns = (names: readonly string[], normalizedType: TenantRecoveryNormalizedType = 'string'): TenantRecoveryColumnPolicy[] => names.map((propertyName) => ({ propertyName, policy: 'CAPTURE', dataClassification: 'TENANT_OPERATIONAL', nullBehavior: 'PRESERVE_NULL', normalizedType }));
+const redact = (names: readonly string[], justification: string): TenantRecoveryColumnPolicy[] => names.map((propertyName) => ({ propertyName, policy: 'REDACT', dataClassification: 'SENSITIVE', justification, nullBehavior: 'OMIT_IF_NULL', normalizedType: 'json' }));
+const exclude = (names: readonly string[], justification: string): TenantRecoveryColumnPolicy[] => names.map((propertyName) => ({ propertyName, policy: 'EXCLUDE', dataClassification: 'SENSITIVE', justification, nullBehavior: 'OMIT_IF_NULL', normalizedType: 'string' }));
+
+/**
+ * Explicit, allow-list-only capture contract. Every persisted column of every
+ * included entity must be present here; the structural test compares this map
+ * with TypeORM metadata (including inherited TenantAwareEntity columns).
+ */
+export const TENANT_RECOVERY_COLUMN_POLICIES: Readonly<Record<string, readonly TenantRecoveryColumnPolicy[]>> = {
+  Tenant: [...columns(['id', 'nome', 'slug', 'cnpj', 'status', 'plano', 'onboardingStep', 'emailStatus', 'emailSentAt', 'lifecycleType', 'trialEndsAt', 'suspendedAt', 'suspensionReason', 'deletionNoticeSentAt', 'scheduledDeletionAt', 'deletedAt', 'billingEnabled', 'autoSuspendEnabled', 'autoDeleteEnabled', 'createdAt', 'updatedAt']), ...redact(['config'], 'Configuração pode conter referências de pagamento e não possui allow-list de chaves no PR 1B.')],
+  Empresa: columns(['id', 'tenantId', 'cnpj', 'nomeFantasia', 'razaoSocial', 'telefone', 'email', 'endereco', 'slug', 'ativo']),
+  Ambiente: columns(['id', 'tenantId', 'nome', 'descricao', 'tipo', 'isPontoDeRetirada']),
+  PaginaEvento: columns(['id', 'tenantId', 'titulo', 'urlImagem', 'ativa', 'corPrimaria', 'fonte', 'tamanhoFonte', 'criadoEm', 'atualizadoEm']),
+  Medalha: columns(['id', 'tenantId', 'tipo', 'nome', 'descricao', 'icone', 'nivel', 'requisitos', 'ativo', 'criadoEm', 'atualizadoEm']),
+  Cliente: columns(['id', 'tenantId', 'cpf', 'nome', 'email', 'celular', 'ambienteId', 'pontoEntregaId']),
+  Funcionario: [...columns(['id', 'tenantId', 'nome', 'email', 'cargo', 'status', 'telefone', 'endereco', 'fotoUrl', 'empresaId', 'ambienteId', 'terminalOnline', 'ultimoLoginAt', 'ultimoTerminal']), ...exclude(['senha'], 'Hash de autenticação não é recuperável nem exportável.')],
+  Mesa: columns(['id', 'tenantId', 'numero', 'status', 'posicao', 'tamanho', 'rotacao', 'ambienteId']),
+  Produto: columns(['id', 'tenantId', 'nome', 'descricao', 'preco', 'categoria', 'urlImagem', 'ativo']),
+  PontoEntrega: columns(['id', 'tenantId', 'nome', 'descricao', 'ativo', 'posicao', 'tamanho', 'mesaProximaId', 'ambienteAtendimentoId', 'ambientePreparoId', 'empresaId', 'createdAt', 'updatedAt']),
+  Evento: columns(['id', 'tenantId', 'titulo', 'descricao', 'dataEvento', 'valor', 'urlImagem', 'ativo', 'criadoEm', 'atualizadoEm']),
+  TurnoFuncionario: columns(['id', 'tenantId', 'funcionarioId', 'checkIn', 'checkOut', 'horasTrabalhadas', 'ativo', 'eventoId', 'criadoEm']),
+  AberturaCaixa: columns(['id', 'tenantId', 'turnoFuncionarioId', 'funcionarioId', 'dataAbertura', 'horaAbertura', 'valorInicial', 'observacao', 'status', 'criadoEm', 'atualizadoEm']),
+  Comanda: columns(['id', 'tenantId', 'status', 'dataAbertura', 'pontoEntregaId', 'criadoPorId', 'criadoPorTipo']),
+  MovimentacaoCaixa: columns(['id', 'tenantId', 'aberturaCaixaId', 'tipo', 'data', 'hora', 'valor', 'formaPagamento', 'descricao', 'funcionarioId', 'comandaId', 'comandaNumero', 'criadoEm']),
+  Sangria: columns(['id', 'tenantId', 'aberturaCaixaId', 'turnoFuncionarioId', 'funcionarioId', 'dataSangria', 'horaSangria', 'valor', 'motivo', 'observacao', 'autorizadoPor', 'autorizadoCargo', 'criadoEm']),
+  FechamentoCaixa: columns(['id', 'tenantId', 'aberturaCaixaId', 'turnoFuncionarioId', 'funcionarioId', 'dataFechamento', 'horaFechamento', 'valorEsperadoDinheiro', 'valorEsperadoPix', 'valorEsperadoDebito', 'valorEsperadoCredito', 'valorEsperadoValeRefeicao', 'valorEsperadoValeAlimentacao', 'valorEsperadoTotal', 'valorInformadoDinheiro', 'valorInformadoPix', 'valorInformadoDebito', 'valorInformadoCredito', 'valorInformadoValeRefeicao', 'valorInformadoValeAlimentacao', 'valorInformadoTotal', 'diferencaDinheiro', 'diferencaPix', 'diferencaDebito', 'diferencaCredito', 'diferencaValeRefeicao', 'diferencaValeAlimentacao', 'diferencaTotal', 'totalSangrias', 'quantidadeSangrias', 'quantidadeVendas', 'quantidadeComandasFechadas', 'ticketMedio', 'observacao', 'status', 'criadoEm']),
+  MedalhaGarcom: [...columns(['id', 'tenantId', 'funcionarioId', 'medalhaId', 'conquistadaEm']), ...redact(['metadata'], 'Metadata JSONB não possui allow-list no PR 1B.')],
+  Avaliacao: columns(['id', 'tenantId', 'comandaId', 'clienteId', 'nota', 'comentario', 'tempoEstadia', 'valorGasto', 'criadoEm']),
+  ComandaAgregado: columns(['id', 'tenantId', 'comandaId', 'nome', 'cpf', 'ordem', 'createdAt']),
+  Pedido: columns(['id', 'tenantId', 'status', 'total', 'data', 'motivoCancelamento', 'criadoPorId', 'criadoPorTipo', 'entreguePorId', 'entregueEm', 'tempoTotalMinutos', 'comandaId']),
+  ItemPedido: columns(['id', 'tenantId', 'quantidade', 'precoUnitario', 'observacao', 'status', 'motivoCancelamento', 'ambienteRetiradaId', 'iniciadoEm', 'prontoEm', 'quaseProntoEm', 'retiradoEm', 'entregueEm', 'retiradoPorGarcomId', 'garcomEntregaId', 'tempoEntregaMinutos', 'tempoPreparoMinutos', 'tempoReacaoMinutos', 'tempoEntregaFinalMinutos', 'deixadoPorGarcomId', 'deixadoNoAmbienteEm']),
+  RetiradaItem: columns(['id', 'tenantId', 'itemPedidoId', 'garcomId', 'ambienteId', 'retiradoEm', 'tempoReacaoMinutos', 'observacao', 'createdAt']),
+  TenantLifecycleNotificationRecipient: columns(['id', 'tenantId', 'role', 'funcionarioId', 'isActive', 'assignedAt', 'assignedBy', 'revokedAt', 'revokedBy', 'createdAt', 'updatedAt']),
+  Subscription: [...columns(['id', 'tenantId', 'plano', 'status', 'billingCycle', 'gateway', 'price', 'planIdSnapshot', 'planCodeSnapshot', 'planNameSnapshot', 'billingCycleSnapshot', 'unitAmountSnapshot', 'currencySnapshot', 'catalogUpdatedAtSnapshot', 'currentPeriodStart', 'currentPeriodEnd', 'trialEndsAt', 'cancelledAt', 'cancellationReason', 'createdAt', 'updatedAt']), ...redact(['metadata'], 'Metadata comercial não classificada.'), ...exclude(['externalSubscriptionId', 'externalCustomerId'], 'Identificadores externos não são necessários ao pacote local.')],
+  PaymentTransaction: [...columns(['id', 'subscriptionId', 'tenantId', 'gateway', 'type', 'status', 'amount', 'currency', 'planIdSnapshot', 'planCodeSnapshot', 'planNameSnapshot', 'billingCycleSnapshot', 'unitAmountSnapshot', 'currencySnapshot', 'catalogUpdatedAtSnapshot', 'externalPaymentId', 'externalTransactionId', 'checkoutCreationStartedAt', 'checkoutCreationState', 'paymentMethod', 'description', 'failureReason', 'createdAt', 'updatedAt']), ...redact(['gatewayResponse', 'metadata'], 'JSONB do gateway/metadata não classificado.'), ...exclude(['clientIdempotencyKey', 'idempotencyRequestHash', 'checkoutIntentHash', 'checkoutCreationToken', 'ipAddress'], 'Token, chave de idempotência ou dado de rede sensível.')],
+  SupportTicket: [...columns(['id', 'tenantId', 'createdByFuncionarioId', 'category', 'priority', 'status', 'title', 'source', 'route', 'browser', 'os', 'planCode', 'assignedToSuperAdminId', 'resolvedAt', 'closedAt', 'slaPolicy', 'slaTier', 'firstResponseDueAt', 'resolutionDueAt', 'firstRespondedAt', 'slaStatus', 'slaBreachedAt', 'slaWarningSentAt', 'slaBreachSentAt', 'lastCustomerReplyAt', 'lastStaffReplyAt', 'createdAt', 'updatedAt']), ...exclude(['createdByEmail', 'createdByName', 'description', 'url', 'userAgent', 'requestId', 'frontendTraceId'], 'Texto livre, identificadores de requisição ou PII fora do snapshot.'), ...redact(['metadata'], 'Metadata de suporte não classificado.')],
+};
+
+export const getTenantRecoveryColumnPolicies = (entityName: string): readonly TenantRecoveryColumnPolicy[] => TENANT_RECOVERY_COLUMN_POLICIES[entityName] ?? [];

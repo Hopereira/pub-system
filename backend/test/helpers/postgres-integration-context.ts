@@ -1,14 +1,9 @@
 import { DataSource } from 'typeorm';
 import { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
-import { Tenant } from '../../src/common/tenant/entities/tenant.entity';
-import { Plan } from '../../src/modulos/plan/entities/plan.entity';
-import { Subscription } from '../../src/modulos/payment/entities/subscription.entity';
-import { TenantTimelineEvent } from '../../src/modulos/tenant-timeline/entities/tenant-timeline-event.entity';
-import { TenantLifecycleNotificationOutbox } from '../../src/common/tenant/entities/tenant-lifecycle-notification-outbox.entity';
-import { TenantLifecycleNotificationRecipient } from '../../src/common/tenant/entities/tenant-lifecycle-notification-recipient.entity';
+import { TENANT_RECOVERY_ENTITY_CLASSES } from '../../src/modulos/tenant-recovery/tenant-recovery-entity.registry';
 import { assertSafeTestDatabase } from './assert-safe-test-database';
 
-const integrationEntities = [Tenant, Plan, Subscription, TenantTimelineEvent, TenantLifecycleNotificationOutbox, TenantLifecycleNotificationRecipient];
+const integrationEntities = TENANT_RECOVERY_ENTITY_CLASSES;
 
 export interface PostgresIntegrationContext {
   dataSourceA: DataSource;
