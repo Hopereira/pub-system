@@ -99,7 +99,7 @@ graph LR
 - **Rate Limiting** — ThrottlerModule por endpoint e IP
 - **Sentry** — rastreamento de erros com requestId e tenant context
 - **Health Checks** — `/health`, `/ready`, `/metrics`
-- **Backup automático** — job diário com alertas de status
+- **Infraestrutura de backup global** — implementação de backup, monitoramento e alertas disponível no código. A execução contínua e a recuperabilidade da produção dependem de validação operacional recente.
 
 ---
 
