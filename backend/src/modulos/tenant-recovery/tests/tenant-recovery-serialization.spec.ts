@@ -1,13 +1,15 @@
-import { createGzip } from 'zlib';
+import { createGzip, gunzipSync } from 'zlib';
 import { pipeline } from 'stream/promises';
 import { Readable } from 'stream';
 import { TenantRecoveryIntegrityErrorCode, TenantRecoveryIntegrityStage, TenantRecoveryIntegrityVerifier } from '../tenant-recovery-integrity-verifier';
 import { LocalTenantRecoveryArtifactStore } from '../tenant-recovery-artifact-store';
 import { TenantRecoveryCaptureService } from '../tenant-recovery-capture.service';
-import { TENANT_RECOVERY_ENTITY_REGISTRY } from '../tenant-recovery-entity.registry';
+import { getTenantRecoveryColumnPolicies, TENANT_RECOVERY_ENTITY_REGISTRY } from '../tenant-recovery-entity.registry';
 import { redactRecoveryRecord, Sha256Passthrough, stableStringify } from '../tenant-recovery-serialization';
 
 describe('tenant recovery serialization', () => {
+  const columnsFor = (entityName: string) => getTenantRecoveryColumnPolicies(entityName).map((policy) => ({ databaseName: policy.propertyName, propertyName: policy.propertyName }));
+  const rawFor = (columns: Array<{ propertyName: string }>, values: Record<string, unknown>) => Object.fromEntries(columns.map((column) => [`recovery_${column.propertyName}`, values[column.propertyName] ?? null]));
   const policies = [
     { propertyName: 'id', policy: 'CAPTURE' as const, dataClassification: 'TENANT_OPERATIONAL', nullBehavior: 'PRESERVE_NULL' as const, normalizedType: 'uuid' as const },
     { propertyName: 'token', policy: 'EXCLUDE' as const, dataClassification: 'SENSITIVE', justification: 'secret', nullBehavior: 'OMIT_IF_NULL' as const, normalizedType: 'string' as const },
@@ -36,15 +38,79 @@ describe('tenant recovery serialization', () => {
   });
   it('starts a dedicated repeatable-read transaction as read-only before capture', async () => {
     const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
-    const calls: string[] = []; const pages = [[{ id: '00000000-0000-0000-0000-000000000001' }], []];
-    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getMany: jest.fn(async () => pages.shift()) };
-    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(async () => calls.push('connect')), startTransaction: jest.fn(async (level) => calls.push(`start:${level}`)), query: jest.fn(async (sql) => calls.push(sql)), commitTransaction: jest.fn(async () => { calls.push('commit'); runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ primaryColumns: [{ databaseName: 'id', propertyName: 'id' }], findColumnWithPropertyName: jest.fn() })) } };
+    const columns = columnsFor('Tenant');
+    const calls: string[] = []; const pages = [[rawFor(columns, { id: '00000000-0000-0000-0000-000000000001' })], []];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(async () => calls.push('connect')), startTransaction: jest.fn(async (level) => calls.push(`start:${level}`)), query: jest.fn(async (sql) => calls.push(sql)), commitTransaction: jest.fn(async () => { calls.push('commit'); runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [], findColumnWithPropertyName: jest.fn() })) } };
     try {
       (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(1);
       const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'package-1', timeoutMs: 5_000 });
       expect(calls.slice(0, 4)).toEqual(['connect', 'start:REPEATABLE READ', 'SET TRANSACTION READ ONLY', expect.stringContaining("set_config('statement_timeout'")]);
       expect(result.manifest.packageArtifactStorage.stored).toBe(false); expect(result.manifest.artifactMaterializedLocally).toBe(true);
       await result.handle.dispose();
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('serializes classified database columns without traversing hydrated relations', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = ['id', 'tenantId', 'subscriptionId'].map((propertyName) => ({ databaseName: propertyName, propertyName }));
+    const pages = [[{ ...rawFor(columns, { id: 'payment-1', subscriptionId: 'subscription-1', tenantId: 'tenant-1' }), recovery_tenant: { marker: 'RELATION_MARKER' } }], []];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'tenant' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class PaymentTransactionProjection {}, entityName: 'PaymentTransaction', tableName: 'payment_transactions', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['Tenant', 'Subscription'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('PaymentTransaction').filter((policy) => ['id', 'tenantId', 'subscriptionId'].includes(policy.propertyName)) });
+      const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'projection-relations', timeoutMs: 5_000 });
+      try {
+        const row = JSON.parse(gunzipSync(await result.handle.read('database/payment_transactions.jsonl.gz')).toString('utf8').trim());
+        expect(row).toMatchObject({ id: 'payment-1', tenantId: 'tenant-1', subscriptionId: 'subscription-1' });
+        expect(row).not.toHaveProperty('tenant');
+        expect(JSON.stringify(row)).not.toContain('RELATION_MARKER');
+      } finally { await result.handle.dispose(); }
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('fails closed for an unclassified persisted database column', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => []) };
+    const columns = [{ databaseName: 'id', propertyName: 'id' }, { databaseName: 'unknown_column', propertyName: 'unknownColumn' }];
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), rollbackTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [], findColumnWithPropertyName: jest.fn() })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(1);
+      await expect(new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'unclassified-column', timeoutMs: 5_000 })).rejects.toThrow('Unclassified persisted recovery column: Tenant.unknownColumn');
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('does not treat TypeORM relation properties as recovery columns', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = columnsFor('Tenant');
+    const pages = [[{ ...rawFor(columns, { id: 'tenant-1', nome: 'Tenant A', slug: 'tenant-a', status: 'ATIVO', plano: 'FREE' }), recovery_tenant: { marker: 'RELATION_MARKER' } }], []];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'tenant' }], findColumnWithPropertyName: jest.fn() })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(1);
+      const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'relation-not-column', timeoutMs: 5_000 });
+      try {
+        const row = JSON.parse(gunzipSync(await result.handle.read('database/tenants.jsonl.gz')).toString('utf8').trim());
+        expect(row).not.toHaveProperty('tenant');
+        expect(JSON.stringify(row)).not.toContain('RELATION_MARKER');
+        expect(builder.addSelect.mock.calls.map((call: string[]) => call[0]).join(' ')).not.toContain('."tenant"');
+      } finally { await result.handle.dispose(); }
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('preserves classified scalar foreign keys without serializing relation objects', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = ['id', 'tenantId', 'subscriptionId'].map((propertyName) => ({ databaseName: propertyName, propertyName }));
+    const pages = [[{ ...rawFor(columns, { id: 'payment-2', subscriptionId: 'subscription-2', tenantId: 'tenant-2' }), recovery_subscription: { marker: 'SUBSCRIPTION_RELATION' } }], []];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'tenant' }, { propertyName: 'subscription' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class PaymentTransactionForeignKeys {}, entityName: 'PaymentTransaction', tableName: 'payment_transactions', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['Tenant', 'Subscription'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('PaymentTransaction').filter((policy) => ['id', 'tenantId', 'subscriptionId'].includes(policy.propertyName)) });
+      const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-2', packageId: 'projection-fks', timeoutMs: 5_000 });
+      try {
+        const row = JSON.parse(gunzipSync(await result.handle.read('database/payment_transactions.jsonl.gz')).toString('utf8').trim());
+        expect(row.tenantId).toBe('tenant-2');
+        expect(row.subscriptionId).toBe('subscription-2');
+        expect(row).not.toHaveProperty('tenant');
+        expect(row).not.toHaveProperty('subscription');
+        expect(JSON.stringify(row)).not.toContain('SUBSCRIPTION_RELATION');
+      } finally { await result.handle.dispose(); }
     } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
   });
 });

@@ -1,16 +1,17 @@
 import { LocalTenantRecoveryArtifactStore } from '../tenant-recovery-artifact-store';
 import { TenantRecoveryCaptureService } from '../tenant-recovery-capture.service';
-import { TENANT_RECOVERY_ENTITY_REGISTRY } from '../tenant-recovery-entity.registry';
+import { getTenantRecoveryColumnPolicies, TENANT_RECOVERY_ENTITY_REGISTRY } from '../tenant-recovery-entity.registry';
 
 const createRunner = (failure?: 'query' | 'commit' | 'rollback') => {
-  const page = [{ id: '00000000-0000-0000-0000-000000000001' }];
-  const queryRunner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(async (sql: string) => { if (failure === 'query' && sql.includes('set_config')) throw new Error('query failure'); }), commitTransaction: jest.fn(async () => { if (failure === 'commit') throw new Error('commit failure'); queryRunner.isTransactionActive = false; }), rollbackTransaction: jest.fn(async () => { if (failure === 'rollback') throw new Error('rollback failure'); queryRunner.isTransactionActive = false; }), release: jest.fn(async () => { queryRunner.isReleased = true; }), connection: { getMetadata: () => ({ primaryColumns: [{ databaseName: 'id', propertyName: 'id' }], findColumnWithPropertyName: () => undefined }) }, manager: { createQueryBuilder: () => ({ where() { return this; }, andWhere() { return this; }, orderBy() { return this; }, take() { return this; }, getMany: jest.fn(async () => page.splice(0, page.length)) }) } };
+  const page = [{ recovery_id: '00000000-0000-0000-0000-000000000001' }];
+  const columns = [{ databaseName: 'id', propertyName: 'id' }];
+  const queryRunner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(async (sql: string) => { if (failure === 'query' && sql.includes('set_config')) throw new Error('query failure'); }), commitTransaction: jest.fn(async () => { if (failure === 'commit') throw new Error('commit failure'); queryRunner.isTransactionActive = false; }), rollbackTransaction: jest.fn(async () => { if (failure === 'rollback') throw new Error('rollback failure'); queryRunner.isTransactionActive = false; }), release: jest.fn(async () => { queryRunner.isReleased = true; }), connection: { getMetadata: () => ({ columns, primaryColumns: [columns[0]], findColumnWithPropertyName: () => undefined }) }, manager: { createQueryBuilder: () => ({ where() { return this; }, andWhere() { return this; }, select() { return this; }, addSelect() { return this; }, orderBy() { return this; }, take() { return this; }, getRawMany: jest.fn(async () => page.splice(0, page.length)) }) } };
   return queryRunner;
 };
 
 describe('TenantRecoveryCaptureService transaction lifecycle', () => {
   const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
-  beforeEach(() => (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(1));
+  beforeEach(() => (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { ...original[0], columnPolicies: getTenantRecoveryColumnPolicies('Tenant').filter((policy) => policy.propertyName === 'id') }));
   afterEach(() => (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original));
   it('commits and releases once on success', async () => { const runner = createRunner(); const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 't', packageId: 'success' }); await result.handle.dispose(); expect(runner.commitTransaction).toHaveBeenCalledTimes(1); expect(runner.release).toHaveBeenCalledTimes(1); });
   it.each(['query', 'commit'])('attempts rollback and always releases when %s fails', async (failure: any) => { const runner = createRunner(failure); await expect(new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 't', packageId: `failure-${failure}` })).rejects.toThrow(); expect(runner.rollbackTransaction).toHaveBeenCalledTimes(1); expect(runner.release).toHaveBeenCalledTimes(1); });

@@ -35,7 +35,7 @@ export interface TenantRecoveryColumnPolicy {
   normalizedType: TenantRecoveryNormalizedType;
 }
 
-export interface TenantRecoveryRegistryEntry { entityClass: Type<unknown>; entityName: string; tableName: string; classification: TenantRecoveryEntityClassification; scopeStrategy: TenantRecoveryScopeStrategy; tenantColumn?: string; relationPath?: string; dependencies: string[]; includePolicy: TenantRecoveryIncludePolicy; excludedFields: string[]; redactionPolicy: string; dataClassification: string[]; futureCaptureOrder: number; justification: string; exclusionPolicy?: TenantRecoveryExclusionPolicy; }
+export interface TenantRecoveryRegistryEntry { entityClass: Type<unknown>; entityName: string; tableName: string; classification: TenantRecoveryEntityClassification; scopeStrategy: TenantRecoveryScopeStrategy; tenantColumn?: string; relationPath?: string; dependencies: string[]; includePolicy: TenantRecoveryIncludePolicy; excludedFields: string[]; redactionPolicy: string; dataClassification: string[]; futureCaptureOrder: number; justification: string; exclusionPolicy?: TenantRecoveryExclusionPolicy; columnPolicies?: readonly TenantRecoveryColumnPolicy[]; }
 export interface TenantRecoveryReference { originEntity: string; field: string; targetEntity: string; policy: TenantRecoveryReferencePolicy; }
 export interface TenantRecoveryExclusion { entityName: string; policy: TenantRecoveryExclusionPolicy; justification: string; }
 

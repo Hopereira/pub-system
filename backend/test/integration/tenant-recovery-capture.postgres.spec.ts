@@ -25,6 +25,23 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
     const value = await context.observer.getRepository(Tenant).save({ nome: `Recovery ${suffix}`, slug: `recovery-${suffix}-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE });
     createdTenants.push(value.id); return value;
   };
+  const expectReadOnlyTransactionRejectsWrite = async (): Promise<void> => {
+    const runner = context.dataSourceA.createQueryRunner();
+    const forbiddenId = randomUUID(); const forbiddenSlug = `forbidden-${randomUUID()}`;
+    await runner.connect();
+    try {
+      await runner.startTransaction('REPEATABLE READ');
+      await runner.query('SET TRANSACTION READ ONLY');
+      expect((await runner.query('SHOW transaction_isolation'))[0].transaction_isolation).toBe('repeatable read');
+      expect((await runner.query('SHOW transaction_read_only'))[0].transaction_read_only).toBe('on');
+      await expect(runner.query(`INSERT INTO tenants (id, nome, slug, status, plano) VALUES ($1, 'forbidden', $2, 'ATIVO', 'FREE')`, [forbiddenId, forbiddenSlug])).rejects.toThrow();
+    } finally {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+      if (!runner.isReleased) await runner.release();
+    }
+    expect(await context.dataSourceA.query('SELECT 1 AS value')).toEqual([{ value: 1 }]);
+    expect(await context.observer.getRepository(Tenant).exist({ where: { id: forbiddenId } })).toBe(false);
+  };
   beforeAll(async () => { context = await createPostgresIntegrationContext(); });
   afterAll(async () => {
     if (createdTenants.length) {
@@ -47,7 +64,6 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
     const result = await new TenantRecoveryCaptureService(context.dataSourceA, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: tenantA.id, packageId: `capture-${randomUUID()}`, batchSize: 1, observer: { onTransactionStarted: async (runner) => {
       isolation = (await runner.query('SHOW transaction_isolation'))[0].transaction_isolation;
       readOnly = (await runner.query('SHOW transaction_read_only'))[0].transaction_read_only;
-      await expect(runner.query(`INSERT INTO tenants (id, nome, slug, status, plano) VALUES ('${randomUUID()}', 'forbidden', 'forbidden-${randomUUID()}', 'ATIVO', 'FREE')`)).rejects.toThrow();
     } } });
     try {
       expect(isolation).toBe('repeatable read'); expect(readOnly).toBe('on');
@@ -57,6 +73,7 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
       expect(text).not.toContain('gateway-secret-marker'); expect(text).not.toContain('payment-secret-marker'); expect(text).not.toContain('subscription-secret-marker'); expect(text).not.toContain('idempotency-secret-marker'); expect(text).not.toContain('203.0.113.42');
       expect(await context.observer.query('SELECT count(*)::int AS count FROM tenant_recovery_packages')).toEqual(beforePackages);
     } finally { await result.handle.dispose(); }
+    await expectReadOnlyTransactionRejectsWrite();
   });
 
   it('keeps the original snapshot when another connection commits between keyset pages', async () => {

@@ -1,15 +1,15 @@
 import { LocalTenantRecoveryArtifactStore } from '../tenant-recovery-artifact-store';
 import { TenantRecoveryCaptureService } from '../tenant-recovery-capture.service';
-import { TENANT_RECOVERY_ENTITY_REGISTRY } from '../tenant-recovery-entity.registry';
+import { getTenantRecoveryColumnPolicies, TENANT_RECOVERY_ENTITY_REGISTRY } from '../tenant-recovery-entity.registry';
 
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; };
 const runner = (records: Array<{ id: string }>) => {
-  const pages = [records, []]; const value: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { value.isTransactionActive = false; }), rollbackTransaction: jest.fn(async () => { value.isTransactionActive = false; }), release: jest.fn(async () => { value.isReleased = true; }), connection: { getMetadata: () => ({ primaryColumns: [{ databaseName: 'id', propertyName: 'id' }], findColumnWithPropertyName: () => undefined }) }, manager: { createQueryBuilder: () => ({ where() { return this; }, andWhere() { return this; }, orderBy() { return this; }, take() { return this; }, getMany: jest.fn(async () => pages.shift()) }) } }; return value;
+  const pages = [records.map((record) => ({ recovery_id: record.id })), []]; const columns = [{ databaseName: 'id', propertyName: 'id' }]; const value: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { value.isTransactionActive = false; }), rollbackTransaction: jest.fn(async () => { value.isTransactionActive = false; }), release: jest.fn(async () => { value.isReleased = true; }), connection: { getMetadata: () => ({ columns, primaryColumns: [columns[0]], findColumnWithPropertyName: () => undefined }) }, manager: { createQueryBuilder: () => ({ where() { return this; }, andWhere() { return this; }, select() { return this; }, addSelect() { return this; }, orderBy() { return this; }, take() { return this; }, getRawMany: jest.fn(async () => pages.shift()) }) } }; return value;
 };
 
 describe('TenantRecoveryCaptureService cancellation', () => {
   const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
-  beforeEach(() => (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(1));
+  beforeEach(() => (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { ...original[0], columnPolicies: getTenantRecoveryColumnPolicies('Tenant').filter((policy) => policy.propertyName === 'id') }));
   afterEach(() => (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original));
 
   it('aborts during gzip pipeline and removes partial artifacts', async () => {

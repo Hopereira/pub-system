@@ -51,6 +51,8 @@ export interface TenantRecoveryCaptureResult {
 }
 
 const quoteIdentifier = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`;
+const rawColumnAlias = (propertyName: string): string => `recovery_${propertyName.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+const buildRecordFromRaw = (raw: Record<string, unknown>, columns: Array<{ propertyName: string; alias: string }>): Record<string, unknown> => Object.fromEntries(columns.map((column) => [column.propertyName, raw[column.alias]]));
 const validateBatchSize = (value: number | undefined): number => {
   const result = value ?? TENANT_RECOVERY_CAPTURE_BATCH_DEFAULT;
   if (!Number.isInteger(result) || result < TENANT_RECOVERY_CAPTURE_BATCH_MIN || result > TENANT_RECOVERY_CAPTURE_BATCH_MAX) throw new Error('Invalid tenant recovery capture batch size');
@@ -121,8 +123,15 @@ export class TenantRecoveryCaptureService {
     const metadata = queryRunner.connection.getMetadata(entry.entityClass);
     if (metadata.primaryColumns.length !== 1) throw new Error(`Tenant recovery requires one stable primary key: ${entry.entityName}`);
     if (entry.scopeStrategy !== 'ROOT_ID' && entry.scopeStrategy !== 'TENANT_COLUMN') throw new Error(`Tenant recovery scope strategy is not implemented: ${entry.entityName}`);
-    const primary = metadata.primaryColumns[0]; const policies = getTenantRecoveryColumnPolicies(entry.entityName); await observer?.onEntityStarted?.(entry.entityName);
+    const primary = metadata.primaryColumns[0]; const policies = entry.columnPolicies ?? getTenantRecoveryColumnPolicies(entry.entityName); await observer?.onEntityStarted?.(entry.entityName);
     if (!policies.length) throw new Error(`Missing column policy for ${entry.entityName}`);
+    const policyByProperty = new Map(policies.map((policy) => [policy.propertyName, policy]));
+    const persistedByProperty = new Map(metadata.columns.map((column) => [column.propertyName, column]));
+    for (const column of metadata.columns) if (!policyByProperty.has(column.propertyName)) throw new Error(`Unclassified persisted recovery column: ${entry.entityName}.${column.propertyName}`);
+    for (const policy of policies) if (!persistedByProperty.has(policy.propertyName)) throw new Error(`Recovery column policy does not match a persisted column: ${entry.entityName}.${policy.propertyName}`);
+    const projectedColumns = metadata.columns
+      .filter((column) => policyByProperty.get(column.propertyName)?.policy !== 'EXCLUDE')
+      .map((column) => ({ propertyName: column.propertyName, databaseName: column.databaseName, alias: rawColumnAlias(column.propertyName) }));
     const path = `database/${entry.tableName}.jsonl.gz`; const temporaryPath = workspace.createTempPath(path);
     await fs.mkdir(dirname(temporaryPath), { recursive: true });
     let count = 0; let cursor: unknown = undefined;
@@ -138,12 +147,15 @@ export class TenantRecoveryCaptureService {
           query.where(`${alias}.${quoteIdentifier(tenantColumn.databaseName)} = :tenantId`, { tenantId: sourceTenantId });
         }
         if (cursor !== undefined) query.andWhere(`${key} > :afterId`, { afterId: cursor });
-        const page = await query.orderBy(key, 'ASC').take(batchSize).getMany();
+        query.select([]);
+        for (const column of projectedColumns) query.addSelect(`${alias}.${quoteIdentifier(column.databaseName)}`, column.alias);
+        const page = await query.orderBy(key, 'ASC').take(batchSize).getRawMany<Record<string, unknown>>();
         if (!page.length) return;
-        for (const entity of page) {
+        for (const raw of page) {
           throwIfAborted(signal);
-          const record = redactRecoveryRecord(entity as unknown as Record<string, unknown>, policies);
-          yield record; count += 1; cursor = (entity as Record<string, unknown>)[primary.propertyName];
+          const projected = buildRecordFromRaw(raw, projectedColumns);
+          const record = redactRecoveryRecord(projected, policies);
+          yield record; count += 1; cursor = projected[primary.propertyName];
         }
         await observer?.onBatchCompleted?.(entry.entityName, count);
       }
