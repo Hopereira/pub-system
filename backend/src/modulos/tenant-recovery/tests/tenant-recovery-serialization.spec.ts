@@ -113,4 +113,81 @@ describe('tenant recovery serialization', () => {
       } finally { await result.handle.dispose(); }
     } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
   });
+  it('maps Produto ambiente join metadata to its canonical scalar recovery field', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = [
+      { databaseName: 'id', propertyName: 'id', propertyPath: 'id' },
+      { databaseName: 'tenant_id', propertyName: 'tenantId', propertyPath: 'tenantId' },
+      { databaseName: 'nome', propertyName: 'nome', propertyPath: 'nome' },
+      { databaseName: 'descricao', propertyName: 'descricao', propertyPath: 'descricao' },
+      { databaseName: 'preco', propertyName: 'preco', propertyPath: 'preco' },
+      { databaseName: 'categoria', propertyName: 'categoria', propertyPath: 'categoria' },
+      { databaseName: 'urlImagem', propertyName: 'urlImagem', propertyPath: 'urlImagem' },
+      { databaseName: 'ativo', propertyName: 'ativo', propertyPath: 'ativo' },
+      { databaseName: 'ambienteId', databaseNameWithoutPrefixes: 'ambienteId', givenDatabaseName: 'ambienteId', propertyName: 'ambiente', propertyPath: 'ambiente', relationMetadata: { propertyName: 'ambiente' }, referencedColumn: { propertyName: 'id' } },
+    ];
+    const pages = [[{ recovery_id: 'produto-1', recovery_tenantId: 'tenant-1', recovery_nome: 'Produto', recovery_descricao: null, recovery_preco: '10.50', recovery_categoria: 'bar', recovery_urlImagem: null, recovery_ativo: true, recovery_ambienteId: 'ambiente-1' }], []];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'ambiente' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class ProdutoProjection {}, entityName: 'Produto', tableName: 'produtos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['Ambiente'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('Produto') });
+      const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'produto-ambiente-metadata', timeoutMs: 5_000 });
+      try {
+        const row = JSON.parse(gunzipSync(await result.handle.read('database/produtos.jsonl.gz')).toString('utf8').trim());
+        expect(row.ambienteId).toBe('ambiente-1');
+        expect(builder.addSelect).toHaveBeenCalledWith('recovery."ambienteId"', 'recovery_ambienteId');
+      } finally { await result.handle.dispose(); }
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('does not serialize the Produto ambiente relation object', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = [
+      { databaseName: 'id', propertyName: 'id' },
+      { databaseName: 'tenant_id', propertyName: 'tenantId' },
+      { databaseName: 'nome', propertyName: 'nome' },
+      { databaseName: 'descricao', propertyName: 'descricao' },
+      { databaseName: 'preco', propertyName: 'preco' },
+      { databaseName: 'categoria', propertyName: 'categoria' },
+      { databaseName: 'urlImagem', propertyName: 'urlImagem' },
+      { databaseName: 'ativo', propertyName: 'ativo' },
+      { databaseName: 'ambienteId', databaseNameWithoutPrefixes: 'ambienteId', givenDatabaseName: 'ambienteId', propertyName: 'ambiente', relationMetadata: { propertyName: 'ambiente' }, referencedColumn: { propertyName: 'id' } },
+    ];
+    const pages = [[{ recovery_id: 'produto-2', recovery_tenantId: 'tenant-1', recovery_nome: 'Produto', recovery_descricao: null, recovery_preco: '10.50', recovery_categoria: 'bar', recovery_urlImagem: null, recovery_ativo: true, recovery_ambienteId: 'ambiente-2', recovery_ambiente: { id: 'ambiente-2', nome: 'RELATION_MARKER' } }], []];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'ambiente' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class ProdutoRelation {}, entityName: 'Produto', tableName: 'produtos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['Ambiente'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('Produto') });
+      const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'produto-relation-excluded', timeoutMs: 5_000 });
+      try {
+        const row = JSON.parse(gunzipSync(await result.handle.read('database/produtos.jsonl.gz')).toString('utf8').trim());
+        expect(row).not.toHaveProperty('ambiente');
+        expect(JSON.stringify(row)).not.toContain('RELATION_MARKER');
+      } finally { await result.handle.dispose(); }
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('preserves the classified Produto ambiente foreign key as a scalar value', async () => {
+    const policy = getTenantRecoveryColumnPolicies('Produto').find((item) => item.propertyName === 'ambienteId');
+    expect(policy).toMatchObject({ propertyName: 'ambienteId', policy: 'CAPTURE' });
+  });
+  it('still rejects an unclassified persisted Produto column', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = [{ databaseName: 'id', propertyName: 'id' }, { databaseName: 'tenant_id', propertyName: 'tenantId' }, { databaseName: 'unexpected', propertyName: 'unexpectedProdutoColumn' }];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => []) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), rollbackTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class ProdutoUnknownColumn {}, entityName: 'Produto', tableName: 'produtos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['Ambiente'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('Produto').filter((policy) => ['id', 'tenantId'].includes(policy.propertyName)) });
+      await expect(new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'produto-unclassified', timeoutMs: 5_000 })).rejects.toThrow('Unclassified persisted recovery column: Produto.unexpectedProdutoColumn');
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('rejects ambiguous registry matches for a persisted join column', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = [{ databaseName: 'id', propertyName: 'id' }, { databaseName: 'tenant_id', propertyName: 'tenantId' }, { databaseName: 'ambienteId', givenDatabaseName: 'ambienteId', propertyName: 'ambiente', relationMetadata: { propertyName: 'ambiente' } }];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => []) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), rollbackTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'ambiente' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    const capturePolicy = { policy: 'CAPTURE' as const, dataClassification: 'TENANT_OPERATIONAL', nullBehavior: 'PRESERVE_NULL' as const, normalizedType: 'uuid' as const };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class ProdutoAmbiguous {}, entityName: 'Produto', tableName: 'produtos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['Ambiente'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: [{ propertyName: 'id', ...capturePolicy }, { propertyName: 'tenantId', ...capturePolicy }, { propertyName: 'ambiente', ...capturePolicy }, { propertyName: 'ambienteId', ...capturePolicy }] });
+      await expect(new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'produto-ambiguous', timeoutMs: 5_000 })).rejects.toThrow('Ambiguous recovery column policy: Produto.ambiente');
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
 });

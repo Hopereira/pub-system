@@ -26,7 +26,19 @@ const propertyNames = (target: EntityConstructor): Set<string> => {
 };
 const persistedColumnNames = (target: EntityConstructor): Set<string> => {
   const result = new Set<string>(); let current: any = target; const storage = getMetadataArgsStorage();
-  while (current && current !== Function.prototype) { storage.columns.filter((column) => column.target === current).forEach((column) => result.add(column.propertyName)); current = Object.getPrototypeOf(current); }
+  const scalarProperties = new Set<string>();
+  const scalarDatabaseNames = new Set<string>();
+  while (current && current !== Function.prototype) {
+    storage.columns.filter((column) => column.target === current).forEach((column) => { scalarProperties.add(column.propertyName); scalarDatabaseNames.add(column.options.name ?? column.propertyName); });
+    current = Object.getPrototypeOf(current);
+  }
+  current = target;
+  while (current && current !== Function.prototype) {
+    storage.columns.filter((column) => column.target === current).forEach((column) => result.add(column.propertyName));
+    const relationProperties = new Set(storage.relations.filter((relation) => relation.target === current).map((relation) => relation.propertyName));
+    storage.joinColumns.filter((column) => column.target === current && relationProperties.has(column.propertyName) && !scalarProperties.has(column.propertyName) && !scalarDatabaseNames.has(column.name ?? column.propertyName)).forEach((column) => result.add(column.name ?? column.propertyName));
+    current = Object.getPrototypeOf(current);
+  }
   return result;
 };
 
