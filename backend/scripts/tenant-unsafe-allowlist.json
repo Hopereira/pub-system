@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-07-12",
+  "updatedAt": "2026-08-01",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -594,6 +594,22 @@
       "justification": "As mutações são exclusivas de SUPER_ADMIN, usam parâmetros bind e tenant_id explícito em cada leitura/escrita. A transação bloqueia a linha do tenant antes de alterar assignments, preserva histórico e registra idempotência/timeline no mesmo commit.",
       "owner": "backend",
       "reviewedAt": "2026-07-17"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-capture.service.ts",
+      "pattern": "queryRunner.query",
+      "reason": "TENANT_INFRASTRUCTURE",
+      "justification": "Configura exclusivamente a transação dedicada do capture engine: SET TRANSACTION READ ONLY imediatamente após BEGIN e set_config parametrizado de statement_timeout com escopo local à transação. Não consulta nem altera tabelas de domínio.",
+      "owner": "backend",
+      "reviewedAt": "2026-08-01"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-capture.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Executa somente leitura no QueryRunner dedicado em REPEATABLE READ e READ ONLY, com filtro obrigatório por ROOT_ID ou tenant column, paginação keyset e projeção limitada às colunas explicitamente classificadas. Não possui operação ORM de escrita.",
+      "owner": "backend",
+      "reviewedAt": "2026-08-01"
     }
   ]
 }

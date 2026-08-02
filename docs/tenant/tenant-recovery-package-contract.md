@@ -1,4 +1,4 @@
-# Tenant Recovery Package — contrato PR 1A
+# Tenant Recovery Package — contrato PR 1A e motor local PR 1B
 
 Este documento define somente o contrato e a cobertura estrutural. Não existe captura, upload, restore, fila, endpoint ou UI neste PR.
 
@@ -19,3 +19,13 @@ No contrato futuro de captura, `Subscription.tenantId` preserva a referência in
 ## Registry
 
 O registry é a fonte de verdade para classificação, escopo, dependências, redaction e exclusões das entidades TypeORM. O teste estrutural falha se uma entidade persistida não possuir entrada explícita.
+
+## Motor local de captura (PR 1B)
+
+O motor usa `QueryRunner` dedicado, `REPEATABLE READ` e `SET TRANSACTION READ ONLY` como primeiro comando após a abertura da transação. Toda leitura ocorre via `queryRunner.manager`, com paginação keyset pela chave primária física e sem `OFFSET`. Estratégias indiretas não implementadas falham fechadas.
+
+Cada entidade incluída possui política explícita por coluna (`CAPTURE`, `REDACT`, `EXCLUDE` ou `SNAPSHOT`); não existe captura implícita. Valores binários, circulares, relações lazy e campos não classificados são bloqueados. Tokens, hashes, segredos, configuração de pagamento, metadata/payloads não classificados, URLs assinadas e chaves brutas de idempotência não são serializados.
+
+O formato local é `database/<tabela>.jsonl.gz`, com JSONL determinístico, gzip sem timestamp variável, SHA-256 dos bytes comprimidos, `checksums.sha256` e `manifest.json` materializado por último. `artifactMaterializedLocally=true` é apenas a evidência do workspace temporário; `packageArtifactStorage.stored` continua `false`. O workspace usa diretório temporário, paths internos fixos, rename atômico e limpeza idempotente.
+
+O adaptador deste PR é estritamente local/de teste. Não usa bucket, GCS, URL pública, endpoint, fila, worker, scheduler, restore ou acesso à produção. A verificação valida manifesto, checksums, tamanho, arquivos ausentes, caminhos inseguros e artefatos adicionais; ela não declara recuperabilidade ou restore.
