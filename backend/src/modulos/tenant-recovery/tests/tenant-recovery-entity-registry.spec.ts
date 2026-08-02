@@ -1,8 +1,17 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { getMetadataArgsStorage } from 'typeorm';
+import { DataSource, DataSourceOptions, EntityMetadata, getMetadataArgsStorage } from 'typeorm';
 import { TenantRecoveryPackage } from '../entities/tenant-recovery-package.entity';
-import { getTenantRecoveryColumnPolicies, TENANT_RECOVERY_ENTITY_REGISTRY, TENANT_RECOVERY_INCLUDED_REFERENCES } from '../tenant-recovery-entity.registry';
+import {
+  getTenantRecoveryColumnPolicies,
+  TENANT_RECOVERY_ENTITY_CLASSES,
+  TENANT_RECOVERY_ENTITY_REGISTRY,
+  TENANT_RECOVERY_INCLUDED_REFERENCES,
+  TenantRecoveryColumnPolicy,
+  TenantRecoveryRegistryEntry,
+  auditTenantRecoveryRegistryAgainstMetadata,
+  resolveTenantRecoveryColumnMappings,
+} from '../tenant-recovery-entity.registry';
 
 const sourceRoot = path.resolve(__dirname, '../../..');
 const entityFiles = (directory: string): string[] => fs.readdirSync(directory, { withFileTypes: true })
@@ -12,6 +21,26 @@ const entityFiles = (directory: string): string[] => fs.readdirSync(directory, {
 for (const file of entityFiles(sourceRoot)) require(file);
 
 type EntityConstructor = abstract new (...args: never[]) => unknown;
+
+class MetadataOnlyDataSource extends DataSource {
+  async buildMetadataOnly(): Promise<void> {
+    await this.buildMetadatas();
+  }
+}
+
+const metadataDataSourceOptions: DataSourceOptions = {
+  type: 'postgres',
+  host: 'metadata-only.invalid',
+  port: 5432,
+  username: 'metadata',
+  password: 'metadata',
+  database: 'metadata',
+  entities: TENANT_RECOVERY_ENTITY_CLASSES,
+};
+
+let metadataDataSource: MetadataOnlyDataSource;
+
+const metadataFor = (entry: TenantRecoveryRegistryEntry): EntityMetadata => metadataDataSource.getMetadata(entry.entityClass);
 
 const propertyNames = (target: EntityConstructor): Set<string> => {
   const result = new Set<string>();
@@ -24,27 +53,14 @@ const propertyNames = (target: EntityConstructor): Set<string> => {
   }
   return result;
 };
-const persistedColumnNames = (target: EntityConstructor): Set<string> => {
-  const result = new Set<string>(); let current: any = target; const storage = getMetadataArgsStorage();
-  const scalarProperties = new Set<string>();
-  const scalarDatabaseNames = new Set<string>();
-  while (current && current !== Function.prototype) {
-    storage.columns.filter((column) => column.target === current).forEach((column) => { scalarProperties.add(column.propertyName); scalarDatabaseNames.add(column.options.name ?? column.propertyName); });
-    current = Object.getPrototypeOf(current);
-  }
-  current = target;
-  while (current && current !== Function.prototype) {
-    storage.columns.filter((column) => column.target === current).forEach((column) => result.add(column.propertyName));
-    const relationProperties = new Set(storage.relations.filter((relation) => relation.target === current).map((relation) => relation.propertyName));
-    storage.joinColumns.filter((column) => column.target === current && relationProperties.has(column.propertyName) && !scalarProperties.has(column.propertyName) && !scalarDatabaseNames.has(column.name ?? column.propertyName)).forEach((column) => result.add(column.name ?? column.propertyName));
-    current = Object.getPrototypeOf(current);
-  }
-  return result;
-};
-
 describe('TenantRecoveryEntityRegistry', () => {
   const storage = getMetadataArgsStorage();
   const concreteTables = storage.tables.filter((table) => table.type === 'regular');
+
+  beforeAll(async () => {
+    metadataDataSource = new MetadataOnlyDataSource(metadataDataSourceOptions);
+    await metadataDataSource.buildMetadataOnly();
+  });
 
   it('classifies every concrete TypeORM entity exactly once', () => {
     const registered = TENANT_RECOVERY_ENTITY_REGISTRY.map((item) => item.entityClass);
@@ -66,19 +82,54 @@ describe('TenantRecoveryEntityRegistry', () => {
     }
   });
 
-  it('requires an explicit policy for every persisted column of included entities', () => {
-    for (const item of TENANT_RECOVERY_ENTITY_REGISTRY.filter((entry) => entry.includePolicy !== 'EXCLUDE')) {
+  it('all included recovery entities have an unambiguous persisted-column policy mapping', () => {
+    const included = TENANT_RECOVERY_ENTITY_REGISTRY.filter((entry) => entry.includePolicy !== 'EXCLUDE');
+    const audit = auditTenantRecoveryRegistryAgainstMetadata(included, metadataFor, getTenantRecoveryColumnPolicies, TENANT_RECOVERY_INCLUDED_REFERENCES);
+    expect(metadataDataSource.isInitialized).toBe(false);
+    expect(audit.auditedEntities).toHaveLength(27);
+    expect(audit.issues).toEqual([]);
+    for (const item of included) {
       const policies = getTenantRecoveryColumnPolicies(item.entityName);
-      const actual = persistedColumnNames(item.entityClass as EntityConstructor);
-      expect(new Set(policies.map((policy) => policy.propertyName))).toEqual(actual);
       for (const policy of policies) {
-        expect(actual.has(policy.propertyName)).toBe(true);
         expect(['CAPTURE', 'REDACT', 'EXCLUDE', 'SNAPSHOT']).toContain(policy.policy);
         expect(policy.dataClassification).not.toEqual('');
         expect(policy.normalizedType).not.toEqual('');
         if (['REDACT', 'EXCLUDE', 'SNAPSHOT'].includes(policy.policy)) expect(policy.justification).toBeTruthy();
       }
     }
+  });
+
+  it('reports all registry and metadata mismatches deterministically', () => {
+    const capture = { policy: 'CAPTURE' as const, dataClassification: 'TENANT_OPERATIONAL', nullBehavior: 'PRESERVE_NULL' as const, normalizedType: 'uuid' as const };
+    const policies: TenantRecoveryColumnPolicy[] = [
+      { propertyName: 'id', ...capture },
+      { propertyName: 'ambiguous', ...capture },
+      { propertyName: 'ambiguousId', ...capture },
+      { propertyName: 'alias-a', ...capture },
+      { propertyName: 'alias_a', ...capture },
+      { propertyName: 'missingPolicyColumn', ...capture },
+      { propertyName: 'shared', ...capture },
+    ];
+    const result = resolveTenantRecoveryColumnMappings('FixtureEntity', 'fixture_entities', [
+      { propertyName: 'id', propertyPath: 'id', databaseName: 'id' },
+      { propertyName: 'unclassifiedColumn', propertyPath: 'unclassifiedColumn', databaseName: 'unclassified_column' },
+      { propertyName: 'ambiguous', propertyPath: 'ambiguous', databaseName: 'ambiguousId', relationMetadata: { propertyName: 'ambiguous' } },
+      { propertyName: 'alias-a', propertyPath: 'alias-a', databaseName: 'alias_a' },
+      { propertyName: 'alias_a', propertyPath: 'alias_a', databaseName: 'alias_a_2' },
+      { propertyName: 'shared', propertyPath: 'shared', databaseName: 'shared' },
+      { propertyName: 'sharedRelation', propertyPath: 'sharedRelation', databaseName: 'shared', relationMetadata: { propertyName: 'sharedRelation' } },
+    ], policies);
+    expect(result.issues.map((issue) => issue.code)).toEqual([
+      'AMBIGUOUS_COLUMN_POLICY',
+      'DUPLICATE_CANONICAL_KEY',
+      'DUPLICATE_RAW_ALIAS',
+      'MULTIPLE_COLUMNS_ONE_POLICY',
+      'PERSISTED_COLUMN_UNCLASSIFIED',
+      'POLICY_WITHOUT_PERSISTED_COLUMN',
+      'POLICY_WITHOUT_PERSISTED_COLUMN',
+      'POLICY_WITHOUT_PERSISTED_COLUMN',
+    ]);
+    expect(result.issues.map((issue) => issue.message).join('\n')).not.toMatch(/tenant-|postgres:\/\/|password/i);
   });
 
   it('declares the financial internal reference and excludes non-restorable sessions', () => {

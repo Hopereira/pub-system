@@ -3,6 +3,8 @@ import { createHash, randomUUID } from 'crypto';
 import { In } from 'typeorm';
 import { Ambiente, TipoAmbiente } from '../../src/modulos/ambiente/entities/ambiente.entity';
 import { Cliente } from '../../src/modulos/cliente/entities/cliente.entity';
+import { Evento } from '../../src/modulos/evento/entities/evento.entity';
+import { PaginaEvento } from '../../src/modulos/pagina-evento/entities/pagina-evento.entity';
 import { PaymentTransaction, TransactionStatus, TransactionType } from '../../src/modulos/payment/entities/payment-transaction.entity';
 import { PaymentGateway } from '../../src/modulos/payment/entities/payment-config.entity';
 import { BillingCycle, Subscription, SubscriptionStatus } from '../../src/modulos/payment/entities/subscription.entity';
@@ -49,7 +51,9 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
     if (createdTenants.length) {
       await context.observer.getRepository(PaymentTransaction).delete({ tenantId: In(createdTenants) });
       await context.observer.getRepository(Subscription).delete({ tenantId: In(createdTenants) });
+      await context.observer.getRepository(Evento).delete({ tenantId: In(createdTenants) });
       await context.observer.getRepository(Produto).delete({ tenantId: In(createdTenants) });
+      await context.observer.getRepository(PaginaEvento).delete({ tenantId: In(createdTenants) });
       await context.observer.getRepository(Ambiente).delete({ tenantId: In(createdTenants) });
       await context.observer.getRepository(Cliente).delete({ tenantId: In(createdTenants) });
       await context.observer.getRepository(Tenant).delete(createdTenants);
@@ -65,6 +69,10 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
     const ambienteB = await context.observer.getRepository(Ambiente).save({ tenantId: tenantB.id, nome: `Preparo B ${randomUUID().slice(0, 8)}`, descricao: 'ambiente relation marker B', tipo: TipoAmbiente.PREPARO, isPontoDeRetirada: false } as any);
     const produtoA = await context.observer.getRepository(Produto).save({ tenantId: tenantA.id, nome: 'Produto A', descricao: 'produto tenant A', preco: 12.34, categoria: 'cozinha', urlImagem: null, ativo: true, ambiente: ambienteA } as any);
     const produtoB = await context.observer.getRepository(Produto).save({ tenantId: tenantB.id, nome: 'Produto B', descricao: 'produto tenant B', preco: 45.67, categoria: 'bar', urlImagem: null, ativo: true, ambiente: ambienteB } as any);
+    const paginaEventoA = await context.observer.getRepository(PaginaEvento).save({ tenantId: tenantA.id, titulo: 'Pagina Evento A', urlImagem: null, ativa: true, corPrimaria: '#112233', fonte: 'Inter', tamanhoFonte: 18 } as any);
+    const paginaEventoB = await context.observer.getRepository(PaginaEvento).save({ tenantId: tenantB.id, titulo: 'Pagina Evento B', urlImagem: null, ativa: true, corPrimaria: '#445566', fonte: 'Inter', tamanhoFonte: 18 } as any);
+    const eventoA = await context.observer.getRepository(Evento).save({ tenantId: tenantA.id, titulo: 'Evento A', descricao: 'evento tenant A', dataEvento: new Date('2026-01-01T20:00:00.000Z'), valor: 20, urlImagem: null, ativo: true, paginaEvento: paginaEventoA } as any);
+    const eventoB = await context.observer.getRepository(Evento).save({ tenantId: tenantB.id, titulo: 'Evento B', descricao: 'evento tenant B', dataEvento: new Date('2026-01-02T20:00:00.000Z'), valor: 30, urlImagem: null, ativo: true, paginaEvento: paginaEventoB } as any);
     const subscription = await context.observer.getRepository(Subscription).save({ tenantId: tenantA.id, plano: TenantPlano.FREE, status: SubscriptionStatus.ACTIVE, billingCycle: BillingCycle.MONTHLY, gateway: PaymentGateway.PICPAY, price: 10, metadata: { secretMarker: 'subscription-secret-marker' } } as any);
     const transaction = await context.observer.getRepository(PaymentTransaction).save({ tenantId: tenantA.id, subscriptionId: subscription.id, gateway: PaymentGateway.PICPAY, type: TransactionType.SUBSCRIPTION, status: TransactionStatus.APPROVED, amount: 10, gatewayResponse: { secretMarker: 'gateway-secret-marker' }, metadata: { secretMarker: 'payment-secret-marker' }, clientIdempotencyKey: 'idempotency-secret-marker', ipAddress: '203.0.113.42' } as any);
     const beforePackages = await context.observer.query('SELECT count(*)::int AS count FROM tenant_recovery_packages');
@@ -77,11 +85,15 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
       expect(isolation).toBe('repeatable read'); expect(readOnly).toBe('on');
       const text = (await Promise.all((await result.handle.list()).filter((path) => path.startsWith('database/')).map(async (path) => gunzipSync(await result.handle.read(path)).toString('utf8')))).join('');
       const produtos = gunzipSync(await result.handle.read('database/produtos.jsonl.gz')).toString('utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      const eventos = gunzipSync(await result.handle.read('database/eventos.jsonl.gz')).toString('utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
       const produtoRow = produtos.find((row) => row.id === produtoA.id);
+      const eventoRow = eventos.find((row) => row.id === eventoA.id);
       expect(text).toContain(customerA.id); expect(text).toContain(subscription.id); expect(text).toContain(transaction.id);
-      expect(text).not.toContain(tenantB.id); expect(text).not.toContain(customerB.id); expect(text).not.toContain(produtoB.id);
+      expect(text).not.toContain(tenantB.id); expect(text).not.toContain(customerB.id); expect(text).not.toContain(produtoB.id); expect(text).not.toContain(eventoB.id); expect(text).not.toContain(paginaEventoB.id);
       expect(produtoRow).toMatchObject({ id: produtoA.id, tenantId: tenantA.id, ambienteId: ambienteA.id });
       expect(produtoRow).not.toHaveProperty('ambiente'); expect(JSON.stringify(produtoRow)).not.toContain('ambiente relation marker');
+      expect(eventoRow).toMatchObject({ id: eventoA.id, tenantId: tenantA.id, paginaEventoId: paginaEventoA.id });
+      expect(eventoRow).not.toHaveProperty('paginaEvento'); expect(JSON.stringify(eventoRow)).not.toContain('Pagina Evento A');
       expect(text).not.toContain('gateway-secret-marker'); expect(text).not.toContain('payment-secret-marker'); expect(text).not.toContain('subscription-secret-marker'); expect(text).not.toContain('idempotency-secret-marker'); expect(text).not.toContain('203.0.113.42');
       expect(await context.observer.query('SELECT count(*)::int AS count FROM tenant_recovery_packages')).toEqual(beforePackages);
     } finally { await result.handle.dispose(); }

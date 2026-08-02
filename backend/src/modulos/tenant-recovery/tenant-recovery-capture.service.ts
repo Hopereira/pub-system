@@ -6,7 +6,7 @@ import { Readable, Transform } from 'stream';
 import { createGzip } from 'zlib';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RecoveryPackageHandle, RecoveryWorkspace, TenantRecoveryArtifactStore } from './tenant-recovery-artifact-store';
-import { getTenantRecoveryColumnPolicies, TENANT_RECOVERY_ENTITY_REGISTRY, TenantRecoveryColumnPolicy, TenantRecoveryRegistryEntry } from './tenant-recovery-entity.registry';
+import { assertTenantRecoveryColumnMappings, getTenantRecoveryColumnPolicies, ProjectedRecoveryColumn, TENANT_RECOVERY_ENTITY_REGISTRY, TenantRecoveryRegistryEntry } from './tenant-recovery-entity.registry';
 import { TenantRecoveryManifest, TenantRecoveryManifestEntityDescriptor, TENANT_RECOVERY_MANIFEST_FORMAT_VERSION, TENANT_RECOVERY_REDACTION_POLICY_VERSION, TENANT_RECOVERY_REGISTRY_VERSION } from './tenant-recovery-manifest.contract';
 import { redactRecoveryRecord, Sha256Passthrough, stableStringify } from './tenant-recovery-serialization';
 
@@ -51,41 +51,7 @@ export interface TenantRecoveryCaptureResult {
 }
 
 const quoteIdentifier = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`;
-const rawColumnAlias = (propertyName: string): string => `recovery_${propertyName.replace(/[^a-zA-Z0-9_]/g, '_')}`;
 const buildRecordFromRaw = (raw: Record<string, unknown>, columns: Array<{ propertyName: string; alias: string }>): Record<string, unknown> => Object.fromEntries(columns.map((column) => [column.propertyName, raw[column.alias]]));
-type RecoveryColumnMetadata = {
-  propertyName: string;
-  propertyPath?: string;
-  databaseName: string;
-  databaseNameWithoutPrefixes?: string;
-  givenDatabaseName?: string;
-  relationMetadata?: { propertyName: string } | null;
-};
-type ProjectedRecoveryColumn = { propertyName: string; databaseName: string; alias: string };
-const columnPolicyCandidates = (column: RecoveryColumnMetadata): string[] => {
-  const values = [column.propertyName, column.propertyPath];
-  if (column.relationMetadata) values.push(column.databaseName, column.databaseNameWithoutPrefixes, column.givenDatabaseName);
-  return [...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0))];
-};
-const resolveProjectedColumns = (entityName: string, columns: readonly RecoveryColumnMetadata[], policies: readonly TenantRecoveryColumnPolicy[]): ProjectedRecoveryColumn[] => {
-  const policyByProperty = new Map(policies.map((policy) => [policy.propertyName, policy]));
-  const matchedPolicies = new Set<string>(); const projected: ProjectedRecoveryColumn[] = []; const aliases = new Set<string>(); const projectedProperties = new Set<string>();
-  for (const column of columns) {
-    const matches = columnPolicyCandidates(column).filter((candidate) => policyByProperty.has(candidate));
-    if (matches.length === 0) throw new Error(`Unclassified persisted recovery column: ${entityName}.${column.propertyName}`);
-    if (matches.length > 1) throw new Error(`Ambiguous recovery column policy: ${entityName}.${column.propertyName}`);
-    const propertyName = matches[0]; const policy = policyByProperty.get(propertyName)!;
-    if (matchedPolicies.has(propertyName)) throw new Error(`Duplicate recovery column policy match: ${entityName}.${propertyName}`);
-    matchedPolicies.add(propertyName);
-    if (policy.policy === 'EXCLUDE') continue;
-    const alias = rawColumnAlias(propertyName);
-    if (aliases.has(alias)) throw new Error(`Duplicate recovery raw column alias: ${entityName}.${propertyName}`);
-    if (projectedProperties.has(propertyName)) throw new Error(`Duplicate recovery projected column: ${entityName}.${propertyName}`);
-    aliases.add(alias); projectedProperties.add(propertyName); projected.push({ propertyName, databaseName: column.databaseName, alias });
-  }
-  for (const policy of policies) if (!matchedPolicies.has(policy.propertyName)) throw new Error(`Recovery column policy does not match a persisted column: ${entityName}.${policy.propertyName}`);
-  return projected;
-};
 const isAbortLikeError = (error: unknown): boolean => {
   const value = error as { name?: unknown; code?: unknown } | undefined;
   return value?.name === 'AbortError' || value?.code === 'ABORT_ERR';
@@ -164,7 +130,7 @@ export class TenantRecoveryCaptureService {
     if (entry.scopeStrategy !== 'ROOT_ID' && entry.scopeStrategy !== 'TENANT_COLUMN') throw new Error(`Tenant recovery scope strategy is not implemented: ${entry.entityName}`);
     const primary = metadata.primaryColumns[0]; const policies = entry.columnPolicies ?? getTenantRecoveryColumnPolicies(entry.entityName); await observer?.onEntityStarted?.(entry.entityName);
     if (!policies.length) throw new Error(`Missing column policy for ${entry.entityName}`);
-    const projectedColumns = resolveProjectedColumns(entry.entityName, metadata.columns, policies);
+    const projectedColumns: ProjectedRecoveryColumn[] = assertTenantRecoveryColumnMappings(entry.entityName, entry.tableName, metadata.columns, policies);
     const path = `database/${entry.tableName}.jsonl.gz`; const temporaryPath = workspace.createTempPath(path);
     await fs.mkdir(dirname(temporaryPath), { recursive: true });
     let count = 0; let cursor: unknown = undefined;

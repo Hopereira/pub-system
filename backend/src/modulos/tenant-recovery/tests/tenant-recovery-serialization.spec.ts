@@ -190,4 +190,74 @@ describe('tenant recovery serialization', () => {
       await expect(new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'produto-ambiguous', timeoutMs: 5_000 })).rejects.toThrow('Ambiguous recovery column policy: Produto.ambiente');
     } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
   });
+  it('maps Evento paginaEvento metadata to its canonical scalar recovery field', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = [
+      { databaseName: 'id', propertyName: 'id', propertyPath: 'id' },
+      { databaseName: 'tenant_id', propertyName: 'tenantId', propertyPath: 'tenantId' },
+      { databaseName: 'titulo', propertyName: 'titulo', propertyPath: 'titulo' },
+      { databaseName: 'descricao', propertyName: 'descricao', propertyPath: 'descricao' },
+      { databaseName: 'dataEvento', propertyName: 'dataEvento', propertyPath: 'dataEvento' },
+      { databaseName: 'valor', propertyName: 'valor', propertyPath: 'valor' },
+      { databaseName: 'urlImagem', propertyName: 'urlImagem', propertyPath: 'urlImagem' },
+      { databaseName: 'ativo', propertyName: 'ativo', propertyPath: 'ativo' },
+      { databaseName: 'criado_em', propertyName: 'criadoEm', propertyPath: 'criadoEm' },
+      { databaseName: 'atualizado_em', propertyName: 'atualizadoEm', propertyPath: 'atualizadoEm' },
+      { databaseName: 'paginaEventoId', databaseNameWithoutPrefixes: 'paginaEventoId', givenDatabaseName: 'paginaEventoId', propertyName: 'paginaEvento', propertyPath: 'paginaEvento.id', relationMetadata: { propertyName: 'paginaEvento' }, referencedColumn: { propertyName: 'id' } },
+    ];
+    const pages = [[{ recovery_id: 'evento-1', recovery_tenantId: 'tenant-1', recovery_titulo: 'Evento', recovery_descricao: null, recovery_dataEvento: new Date('2026-01-01T00:00:00.000Z'), recovery_valor: '20.00', recovery_urlImagem: null, recovery_ativo: true, recovery_criadoEm: new Date('2026-01-01T00:00:00.000Z'), recovery_atualizadoEm: new Date('2026-01-01T00:00:00.000Z'), recovery_paginaEventoId: 'pagina-1' }], []];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'paginaEvento' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class EventoProjection {}, entityName: 'Evento', tableName: 'eventos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['PaginaEvento'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('Evento') });
+      const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'evento-pagina-metadata', timeoutMs: 5_000 });
+      try {
+        const row = JSON.parse(gunzipSync(await result.handle.read('database/eventos.jsonl.gz')).toString('utf8').trim());
+        expect(row.paginaEventoId).toBe('pagina-1');
+        expect(row).not.toHaveProperty('paginaEvento');
+        expect(builder.addSelect).toHaveBeenCalledWith('recovery."paginaEventoId"', 'recovery_paginaEventoId');
+      } finally { await result.handle.dispose(); }
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('does not serialize the Evento paginaEvento relation object', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = [{ databaseName: 'id', propertyName: 'id' }, { databaseName: 'tenant_id', propertyName: 'tenantId' }, { databaseName: 'titulo', propertyName: 'titulo' }, { databaseName: 'paginaEventoId', databaseNameWithoutPrefixes: 'paginaEventoId', givenDatabaseName: 'paginaEventoId', propertyName: 'paginaEvento', relationMetadata: { propertyName: 'paginaEvento' } }];
+    const pages = [[{ recovery_id: 'evento-2', recovery_tenantId: 'tenant-1', recovery_titulo: 'Evento', recovery_paginaEventoId: 'pagina-2', recovery_paginaEvento: { id: 'pagina-2', titulo: 'PAGINA_RELATION_MARKER' } }], []];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'paginaEvento' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class EventoRelation {}, entityName: 'Evento', tableName: 'eventos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['PaginaEvento'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('Evento').filter((policy) => ['id', 'tenantId', 'titulo', 'paginaEventoId'].includes(policy.propertyName)) });
+      const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'evento-relation-excluded', timeoutMs: 5_000 });
+      try {
+        const row = JSON.parse(gunzipSync(await result.handle.read('database/eventos.jsonl.gz')).toString('utf8').trim());
+        expect(row.paginaEventoId).toBe('pagina-2');
+        expect(row).not.toHaveProperty('paginaEvento');
+        expect(JSON.stringify(row)).not.toContain('PAGINA_RELATION_MARKER');
+      } finally { await result.handle.dispose(); }
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('preserves the Evento paginaEvento foreign key as a scalar value', () => {
+    expect(getTenantRecoveryColumnPolicies('Evento').find((item) => item.propertyName === 'paginaEventoId')).toMatchObject({ propertyName: 'paginaEventoId', policy: 'CAPTURE' });
+  });
+  it('rejects ambiguous policy matches for Evento paginaEvento', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = [{ databaseName: 'id', propertyName: 'id' }, { databaseName: 'tenant_id', propertyName: 'tenantId' }, { databaseName: 'paginaEventoId', givenDatabaseName: 'paginaEventoId', propertyName: 'paginaEvento', relationMetadata: { propertyName: 'paginaEvento' } }];
+    const capturePolicy = { policy: 'CAPTURE' as const, dataClassification: 'TENANT_OPERATIONAL', nullBehavior: 'PRESERVE_NULL' as const, normalizedType: 'uuid' as const };
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => []) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), rollbackTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'paginaEvento' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class EventoAmbiguous {}, entityName: 'Evento', tableName: 'eventos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['PaginaEvento'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: [{ propertyName: 'id', ...capturePolicy }, { propertyName: 'tenantId', ...capturePolicy }, { propertyName: 'paginaEvento', ...capturePolicy }, { propertyName: 'paginaEventoId', ...capturePolicy }] });
+      await expect(new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'evento-ambiguous', timeoutMs: 5_000 })).rejects.toThrow('Ambiguous recovery column policy: Evento.paginaEvento');
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
+  it('rejects an unclassified persisted Evento column', async () => {
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const columns = [{ databaseName: 'id', propertyName: 'id' }, { databaseName: 'tenant_id', propertyName: 'tenantId' }, { databaseName: 'unexpectedEventoColumn', propertyName: 'unexpectedEventoColumn' }];
+    const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => []) };
+    const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), rollbackTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class EventoUnknownColumn {}, entityName: 'Evento', tableName: 'eventos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['PaginaEvento'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('Evento').filter((policy) => ['id', 'tenantId'].includes(policy.propertyName)) });
+      await expect(new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'evento-unclassified', timeoutMs: 5_000 })).rejects.toThrow('Unclassified persisted recovery column: Evento.unexpectedEventoColumn');
+    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
+  });
 });
