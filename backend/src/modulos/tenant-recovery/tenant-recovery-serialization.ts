@@ -1,8 +1,6 @@
 import { createHash } from 'crypto';
 import { Transform } from 'stream';
-import { TenantRecoveryColumnPolicy } from './tenant-recovery-entity.registry';
-
-const SENSITIVE_NAME = /(senha|password|hash|token|secret|credential|gatewayresponse|checkout|idempotency|signed.?url|metadata|payload)/i;
+import { isSensitiveRecoveryColumnName, TenantRecoveryColumnPolicy } from './tenant-recovery-entity.registry';
 
 export const normalizeRecoveryValue = (value: unknown): unknown => {
   if (value === null) return null;
@@ -37,7 +35,7 @@ export const redactRecoveryRecord = (record: Record<string, unknown>, policies: 
   for (const [key, value] of Object.entries(record)) {
     const policy = byName.get(key);
     if (!policy) throw new Error(`Unclassified recovery column: ${key}`);
-    if (policy.policy === 'CAPTURE' && SENSITIVE_NAME.test(key) && !policy.justification) throw new Error(`Sensitive recovery column cannot be captured: ${key}`);
+    if (policy.policy === 'CAPTURE' && isSensitiveRecoveryColumnName(key) && !policy.justification?.trim()) throw new Error(`Sensitive recovery column cannot be captured: ${key}`);
     if (policy.policy === 'REDACT' || policy.policy === 'EXCLUDE') continue;
     if (value === null && policy.nullBehavior === 'OMIT_IF_NULL') continue;
     if (value === null && policy.nullBehavior === 'REJECT_IF_NULL') throw new Error(`Required recovery value is null: ${key}`);

@@ -19,6 +19,19 @@ describe('tenant recovery serialization', () => {
     expect(redactRecoveryRecord({ token: 'never', id: 'a' }, policies)).toEqual({ id: 'a' });
     expect(() => redactRecoveryRecord({ unknown: 'x' }, policies)).toThrow('Unclassified');
   });
+  it('excludes transient checkout coordination and preserves financial identifiers by contract', () => {
+    const byName = new Map(getTenantRecoveryColumnPolicies('PaymentTransaction').map((policy) => [policy.propertyName, policy]));
+    expect(byName.get('checkoutCreationStartedAt')).toMatchObject({ policy: 'EXCLUDE' });
+    expect(byName.get('checkoutCreationState')).toMatchObject({ policy: 'EXCLUDE' });
+    expect(byName.get('checkoutCreationStartedAt')?.justification).toContain('restaurada');
+    expect(byName.get('checkoutCreationState')?.justification).toContain('restaurada');
+    expect(byName.get('externalPaymentId')).toMatchObject({ policy: 'CAPTURE' });
+    expect(byName.get('externalTransactionId')).toMatchObject({ policy: 'CAPTURE' });
+    expect(redactRecoveryRecord({ externalPaymentId: 'payment-1', checkoutCreationState: 'creating' }, [
+      byName.get('externalPaymentId')!,
+      byName.get('checkoutCreationState')!,
+    ])).toEqual({ externalPaymentId: 'payment-1' });
+  });
   it('hashes the compressed bytes without retaining the source payload', async () => {
     const hash = new Sha256Passthrough(); const chunks: Buffer[] = [];
     await pipeline(Readable.from([Buffer.from('line\n')]), createGzip({ mtime: 0 } as never), hash, async function* (source) { for await (const chunk of source) { chunks.push(chunk as Buffer); yield chunk; } });

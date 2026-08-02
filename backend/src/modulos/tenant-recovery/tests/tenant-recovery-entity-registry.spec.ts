@@ -10,6 +10,7 @@ import {
   TenantRecoveryColumnPolicy,
   TenantRecoveryRegistryEntry,
   auditTenantRecoveryRegistryAgainstMetadata,
+  auditTenantRecoverySensitivePolicies,
   resolveTenantRecoveryColumnMappings,
 } from '../tenant-recovery-entity.registry';
 
@@ -130,6 +131,35 @@ describe('TenantRecoveryEntityRegistry', () => {
       'POLICY_WITHOUT_PERSISTED_COLUMN',
     ]);
     expect(result.issues.map((issue) => issue.message).join('\n')).not.toMatch(/tenant-|postgres:\/\/|password/i);
+  });
+
+  it('audits every sensitive recovery policy with the runtime predicate', () => {
+    const included = TENANT_RECOVERY_ENTITY_REGISTRY.filter((entry) => entry.includePolicy !== 'EXCLUDE');
+    const violations = included.flatMap((entry) => auditTenantRecoverySensitivePolicies(entry.entityName, entry.tableName, getTenantRecoveryColumnPolicies(entry.entityName)));
+    expect(included).toHaveLength(27);
+    expect(violations).toEqual([]);
+    const paymentPolicies = new Map(getTenantRecoveryColumnPolicies('PaymentTransaction').map((policy) => [policy.propertyName, policy]));
+    expect(paymentPolicies.get('checkoutCreationStartedAt')).toMatchObject({ policy: 'EXCLUDE', justification: expect.stringContaining('transitória') });
+    expect(paymentPolicies.get('checkoutCreationState')).toMatchObject({ policy: 'EXCLUDE', justification: expect.stringContaining('não deve ser restaurada') });
+    expect(paymentPolicies.get('externalPaymentId')).toMatchObject({ policy: 'CAPTURE' });
+    expect(paymentPolicies.get('externalTransactionId')).toMatchObject({ policy: 'CAPTURE' });
+  });
+
+  it('reports all sensitive policy violations deterministically', () => {
+    const base = { dataClassification: 'SENSITIVE', nullBehavior: 'OMIT_IF_NULL' as const, normalizedType: 'string' as const };
+    const issues = auditTenantRecoverySensitivePolicies('FixtureEntity', 'fixture_entities', [
+      { propertyName: 'checkoutCreationState', policy: 'CAPTURE', ...base },
+      { propertyName: 'checkoutCreationStartedAt', policy: 'CAPTURE', justification: '   ', ...base },
+      { propertyName: 'metadata', policy: 'REDACT', ...base },
+      { propertyName: 'checkoutCreationToken', policy: 'EXCLUDE', ...base },
+    ]);
+    expect(issues.map((issue) => issue.code)).toEqual([
+      'EXCLUDE_WITHOUT_JUSTIFICATION',
+      'REDACT_WITHOUT_JUSTIFICATION',
+      'SENSITIVE_CAPTURE_WITHOUT_JUSTIFICATION',
+      'SENSITIVE_POLICY_WITH_EMPTY_JUSTIFICATION',
+    ]);
+    expect(issues.every((issue) => !issue.message.includes('fixture'))).toBe(true);
   });
 
   it('declares the financial internal reference and excludes non-restorable sessions', () => {

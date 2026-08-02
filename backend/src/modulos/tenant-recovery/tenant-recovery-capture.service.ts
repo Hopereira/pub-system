@@ -6,7 +6,7 @@ import { Readable, Transform } from 'stream';
 import { createGzip } from 'zlib';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RecoveryPackageHandle, RecoveryWorkspace, TenantRecoveryArtifactStore } from './tenant-recovery-artifact-store';
-import { assertTenantRecoveryColumnMappings, getTenantRecoveryColumnPolicies, ProjectedRecoveryColumn, TENANT_RECOVERY_ENTITY_REGISTRY, TenantRecoveryRegistryEntry } from './tenant-recovery-entity.registry';
+import { assertTenantRecoveryColumnMappings, assertTenantRecoverySensitivePolicies, getTenantRecoveryColumnPolicies, ProjectedRecoveryColumn, TENANT_RECOVERY_ENTITY_REGISTRY, TenantRecoveryRegistryEntry } from './tenant-recovery-entity.registry';
 import { TenantRecoveryManifest, TenantRecoveryManifestEntityDescriptor, TENANT_RECOVERY_MANIFEST_FORMAT_VERSION, TENANT_RECOVERY_REDACTION_POLICY_VERSION, TENANT_RECOVERY_REGISTRY_VERSION } from './tenant-recovery-manifest.contract';
 import { redactRecoveryRecord, Sha256Passthrough, stableStringify } from './tenant-recovery-serialization';
 
@@ -130,6 +130,7 @@ export class TenantRecoveryCaptureService {
     if (entry.scopeStrategy !== 'ROOT_ID' && entry.scopeStrategy !== 'TENANT_COLUMN') throw new Error(`Tenant recovery scope strategy is not implemented: ${entry.entityName}`);
     const primary = metadata.primaryColumns[0]; const policies = entry.columnPolicies ?? getTenantRecoveryColumnPolicies(entry.entityName); await observer?.onEntityStarted?.(entry.entityName);
     if (!policies.length) throw new Error(`Missing column policy for ${entry.entityName}`);
+    assertTenantRecoverySensitivePolicies(entry.entityName, entry.tableName, policies);
     const projectedColumns: ProjectedRecoveryColumn[] = assertTenantRecoveryColumnMappings(entry.entityName, entry.tableName, metadata.columns, policies);
     const path = `database/${entry.tableName}.jsonl.gz`; const temporaryPath = workspace.createTempPath(path);
     await fs.mkdir(dirname(temporaryPath), { recursive: true });

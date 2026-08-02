@@ -48,7 +48,12 @@ export type TenantRecoveryColumnMappingIssueCode =
   | 'MULTIPLE_COLUMNS_ONE_POLICY'
   | 'UNSUPPORTED_COLUMN_METADATA'
   | 'INCLUDED_REFERENCE_WITHOUT_COLUMN_POLICY'
-  | 'COLUMN_POLICY_WITHOUT_REFERENCE_CONTRACT';
+  | 'COLUMN_POLICY_WITHOUT_REFERENCE_CONTRACT'
+  | 'SENSITIVE_CAPTURE_WITHOUT_JUSTIFICATION'
+  | 'REDACT_WITHOUT_JUSTIFICATION'
+  | 'EXCLUDE_WITHOUT_JUSTIFICATION'
+  | 'SENSITIVE_POLICY_WITH_EMPTY_JUSTIFICATION'
+  | 'UNSUPPORTED_SENSITIVE_POLICY';
 
 export interface RecoveryColumnMetadata {
   propertyName: string;
@@ -81,6 +86,7 @@ export interface TenantRecoveryEntityAuditResult { entityName: string; tableName
 export interface TenantRecoveryRegistryAuditResult { auditedEntities: string[]; entities: TenantRecoveryEntityAuditResult[]; issues: TenantRecoveryColumnMappingIssue[]; }
 
 export const rawRecoveryColumnAlias = (propertyName: string): string => `recovery_${propertyName.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+export const isSensitiveRecoveryColumnName = (propertyName: string): boolean => /(senha|password|hash|token|secret|credential|gatewayresponse|checkout|idempotency|signed.?url|metadata|payload)/i.test(propertyName);
 const uniqueStrings = (values: Array<string | undefined>): string[] => [...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0))];
 export const recoveryColumnPolicyCandidates = (column: RecoveryColumnMetadata): string[] => {
   const values = [column.propertyName, column.propertyPath];
@@ -99,6 +105,11 @@ const issueMessage = (issue: Omit<TenantRecoveryColumnMappingIssue, 'message'>):
     case 'UNSUPPORTED_COLUMN_METADATA': return `Unsupported recovery column metadata: ${column}`;
     case 'INCLUDED_REFERENCE_WITHOUT_COLUMN_POLICY': return `Included recovery reference lacks a column policy: ${column}`;
     case 'COLUMN_POLICY_WITHOUT_REFERENCE_CONTRACT': return `Recovery column policy lacks a reference contract: ${column}`;
+    case 'SENSITIVE_CAPTURE_WITHOUT_JUSTIFICATION': return `Sensitive recovery column cannot be captured without justification: ${column}`;
+    case 'REDACT_WITHOUT_JUSTIFICATION': return `Sensitive recovery column redaction lacks justification: ${column}`;
+    case 'EXCLUDE_WITHOUT_JUSTIFICATION': return `Sensitive recovery column exclusion lacks justification: ${column}`;
+    case 'SENSITIVE_POLICY_WITH_EMPTY_JUSTIFICATION': return `Sensitive recovery column policy has empty justification: ${column}`;
+    case 'UNSUPPORTED_SENSITIVE_POLICY': return `Unsupported sensitive recovery column policy: ${column}`;
   }
 };
 const mappingIssue = (issue: Omit<TenantRecoveryColumnMappingIssue, 'message'>): TenantRecoveryColumnMappingIssue => ({ ...issue, message: issueMessage(issue) });
@@ -133,10 +144,24 @@ export const assertTenantRecoveryColumnMappings = (entityName: string, tableName
   if (result.issues.length > 0) throw new Error(result.issues[0].message);
   return result.projectedColumns;
 };
+export const auditTenantRecoverySensitivePolicies = (entityName: string, tableName: string | undefined, policies: readonly TenantRecoveryColumnPolicy[]): TenantRecoveryColumnMappingIssue[] => policies.flatMap((policy) => {
+  if (!isSensitiveRecoveryColumnName(policy.propertyName)) return [];
+  const justification = policy.justification?.trim();
+  const emptyCode = justification === undefined ? undefined : 'SENSITIVE_POLICY_WITH_EMPTY_JUSTIFICATION';
+  if (policy.policy === 'CAPTURE' && !justification) return [mappingIssue({ code: emptyCode ?? 'SENSITIVE_CAPTURE_WITHOUT_JUSTIFICATION', entityName, tableName, propertyName: policy.propertyName, canonicalKey: policy.propertyName, policiesCandidates: [policy.propertyName] })];
+  if (policy.policy === 'REDACT' && !justification) return [mappingIssue({ code: emptyCode ?? 'REDACT_WITHOUT_JUSTIFICATION', entityName, tableName, propertyName: policy.propertyName, canonicalKey: policy.propertyName, policiesCandidates: [policy.propertyName] })];
+  if (policy.policy === 'EXCLUDE' && !justification) return [mappingIssue({ code: emptyCode ?? 'EXCLUDE_WITHOUT_JUSTIFICATION', entityName, tableName, propertyName: policy.propertyName, canonicalKey: policy.propertyName, policiesCandidates: [policy.propertyName] })];
+  if (!['CAPTURE', 'REDACT', 'EXCLUDE', 'SNAPSHOT'].includes(policy.policy)) return [mappingIssue({ code: 'UNSUPPORTED_SENSITIVE_POLICY', entityName, tableName, propertyName: policy.propertyName, canonicalKey: policy.propertyName, policiesCandidates: [policy.propertyName] })];
+  return [];
+}).sort((a, b) => `${a.entityName}:${a.code}:${a.propertyName ?? ''}`.localeCompare(`${b.entityName}:${b.code}:${b.propertyName ?? ''}`));
+export const assertTenantRecoverySensitivePolicies = (entityName: string, tableName: string | undefined, policies: readonly TenantRecoveryColumnPolicy[]): void => {
+  const issues = auditTenantRecoverySensitivePolicies(entityName, tableName, policies);
+  if (issues.length > 0) throw new Error(issues[0].message);
+};
 export const auditTenantRecoveryRegistryAgainstMetadata = (entries: readonly TenantRecoveryRegistryEntry[], getMetadata: (entry: TenantRecoveryRegistryEntry) => EntityMetadata, getPolicies: (entityName: string) => readonly TenantRecoveryColumnPolicy[], references: readonly TenantRecoveryReference[] = []): TenantRecoveryRegistryAuditResult => {
   const includedEntries = entries.filter((item) => item.includePolicy !== 'EXCLUDE').sort((a, b) => a.futureCaptureOrder - b.futureCaptureOrder || a.entityName.localeCompare(b.entityName)); const includedEntityNames = new Set(includedEntries.map((item) => item.entityName));
   const entities = includedEntries.map((item) => resolveTenantRecoveryColumnMappings(item.entityName, item.tableName, getMetadata(item).columns, getPolicies(item.entityName)));
-  const issues = entities.flatMap((entity) => entity.issues); const policiesByEntity = new Map(includedEntries.map((item) => [item.entityName, new Set(getPolicies(item.entityName).map((policy) => policy.propertyName))]));
+  const issues = entities.flatMap((entity) => entity.issues).concat(includedEntries.flatMap((item) => auditTenantRecoverySensitivePolicies(item.entityName, item.tableName, getPolicies(item.entityName)))); const policiesByEntity = new Map(includedEntries.map((item) => [item.entityName, new Set(getPolicies(item.entityName).map((policy) => policy.propertyName))]));
   for (const reference of references) {
     if (!includedEntityNames.has(reference.originEntity) || !includedEntityNames.has(reference.targetEntity)) continue;
     if (!policiesByEntity.get(reference.originEntity)?.has(reference.field)) issues.push(mappingIssue({ code: 'INCLUDED_REFERENCE_WITHOUT_COLUMN_POLICY', entityName: reference.originEntity, propertyName: reference.field, canonicalKey: reference.field, policiesCandidates: [reference.field] }));
@@ -200,7 +225,7 @@ export const TENANT_RECOVERY_COLUMN_POLICIES: Readonly<Record<string, readonly T
   Produto: columns(['id', 'tenantId', 'nome', 'descricao', 'preco', 'categoria', 'urlImagem', 'ativo', 'ambienteId']),
   PontoEntrega: columns(['id', 'tenantId', 'nome', 'descricao', 'ativo', 'posicao', 'tamanho', 'mesaProximaId', 'ambienteAtendimentoId', 'ambientePreparoId', 'empresaId', 'createdAt', 'updatedAt']),
   Evento: columns(['id', 'tenantId', 'titulo', 'descricao', 'dataEvento', 'valor', 'urlImagem', 'ativo', 'criadoEm', 'atualizadoEm', 'paginaEventoId']),
-  TurnoFuncionario: columns(['id', 'tenantId', 'funcionarioId', 'checkIn', 'checkOut', 'horasTrabalhadas', 'ativo', 'eventoId', 'criadoEm']),
+  TurnoFuncionario: columns(['id', 'tenantId', 'funcionarioId', 'checkIn', 'horasTrabalhadas', 'ativo', 'eventoId', 'criadoEm']).concat([{ propertyName: 'checkOut', policy: 'CAPTURE' as const, dataClassification: 'TENANT_OPERATIONAL', justification: 'Horário de encerramento da jornada do funcionário, necessário ao histórico operacional do tenant e sem conteúdo de checkout de pagamento.', nullBehavior: 'PRESERVE_NULL' as const, normalizedType: 'iso-utc' as const }]),
   AberturaCaixa: columns(['id', 'tenantId', 'turnoFuncionarioId', 'funcionarioId', 'dataAbertura', 'horaAbertura', 'valorInicial', 'observacao', 'status', 'criadoEm', 'atualizadoEm']),
   Comanda: columns(['id', 'tenantId', 'status', 'dataAbertura', 'mesaId', 'clienteId', 'pontoEntregaId', 'paginaEventoId', 'criadoPorId', 'criadoPorTipo']),
   MovimentacaoCaixa: columns(['id', 'tenantId', 'aberturaCaixaId', 'tipo', 'data', 'hora', 'valor', 'formaPagamento', 'descricao', 'funcionarioId', 'comandaId', 'comandaNumero', 'criadoEm']),
@@ -214,7 +239,7 @@ export const TENANT_RECOVERY_COLUMN_POLICIES: Readonly<Record<string, readonly T
   RetiradaItem: columns(['id', 'tenantId', 'itemPedidoId', 'garcomId', 'ambienteId', 'retiradoEm', 'tempoReacaoMinutos', 'observacao', 'createdAt']),
   TenantLifecycleNotificationRecipient: columns(['id', 'tenantId', 'role', 'funcionarioId', 'isActive', 'assignedAt', 'assignedBy', 'revokedAt', 'revokedBy', 'createdAt', 'updatedAt']),
   Subscription: [...columns(['id', 'tenantId', 'plano', 'status', 'billingCycle', 'gateway', 'price', 'planIdSnapshot', 'planCodeSnapshot', 'planNameSnapshot', 'billingCycleSnapshot', 'unitAmountSnapshot', 'currencySnapshot', 'catalogUpdatedAtSnapshot', 'currentPeriodStart', 'currentPeriodEnd', 'trialEndsAt', 'cancelledAt', 'cancellationReason', 'createdAt', 'updatedAt']), ...redact(['metadata'], 'Metadata comercial não classificada.'), ...exclude(['externalSubscriptionId', 'externalCustomerId'], 'Identificadores externos não são necessários ao pacote local.')],
-  PaymentTransaction: [...columns(['id', 'subscriptionId', 'tenantId', 'gateway', 'type', 'status', 'amount', 'currency', 'planIdSnapshot', 'planCodeSnapshot', 'planNameSnapshot', 'billingCycleSnapshot', 'unitAmountSnapshot', 'currencySnapshot', 'catalogUpdatedAtSnapshot', 'externalPaymentId', 'externalTransactionId', 'checkoutCreationStartedAt', 'checkoutCreationState', 'paymentMethod', 'description', 'failureReason', 'createdAt', 'updatedAt']), ...redact(['gatewayResponse', 'metadata'], 'JSONB do gateway/metadata não classificado.'), ...exclude(['clientIdempotencyKey', 'idempotencyRequestHash', 'checkoutIntentHash', 'checkoutCreationToken', 'ipAddress'], 'Token, chave de idempotência ou dado de rede sensível.')],
+  PaymentTransaction: [...columns(['id', 'subscriptionId', 'tenantId', 'gateway', 'type', 'status', 'amount', 'currency', 'planIdSnapshot', 'planCodeSnapshot', 'planNameSnapshot', 'billingCycleSnapshot', 'unitAmountSnapshot', 'currencySnapshot', 'catalogUpdatedAtSnapshot', 'externalPaymentId', 'externalTransactionId', 'paymentMethod', 'description', 'failureReason', 'createdAt', 'updatedAt']), ...redact(['gatewayResponse', 'metadata'], 'JSONB do gateway/metadata não classificado.'), ...exclude(['clientIdempotencyKey', 'idempotencyRequestHash', 'checkoutIntentHash', 'checkoutCreationToken', 'checkoutCreationStartedAt', 'checkoutCreationState', 'ipAddress'], 'Coordenação transitória de checkout, token, chave de idempotência ou dado de rede sensível; não deve ser restaurada.')],
   SupportTicket: [...columns(['id', 'tenantId', 'createdByFuncionarioId', 'category', 'priority', 'status', 'title', 'source', 'route', 'browser', 'os', 'planCode', 'assignedToSuperAdminId', 'resolvedAt', 'closedAt', 'slaPolicy', 'slaTier', 'firstResponseDueAt', 'resolutionDueAt', 'firstRespondedAt', 'slaStatus', 'slaBreachedAt', 'slaWarningSentAt', 'slaBreachSentAt', 'lastCustomerReplyAt', 'lastStaffReplyAt', 'createdAt', 'updatedAt']), ...exclude(['createdByEmail', 'createdByName', 'description', 'url', 'userAgent', 'requestId', 'frontendTraceId'], 'Texto livre, identificadores de requisição ou PII fora do snapshot.'), ...redact(['metadata'], 'Metadata de suporte não classificado.')],
 };
 
