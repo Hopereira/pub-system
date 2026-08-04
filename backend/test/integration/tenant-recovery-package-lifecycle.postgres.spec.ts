@@ -61,6 +61,19 @@ describe('Tenant Recovery Package Lifecycle PostgreSQL integration', () => {
     expect(await context.observer.query('SELECT 1 AS value')).toEqual([{ value: 1 }]);
   };
 
+  const normalizePgTextArray = (value: unknown): string[] => {
+    if (Array.isArray(value)) {
+      return value.map((item) => String(item));
+    }
+
+    if (typeof value === 'string' && value.startsWith('{') && value.endsWith('}')) {
+      const innerValue = value.slice(1, -1);
+      return innerValue.length === 0 ? [] : innerValue.split(',').map((item) => item.replace(/^"|"$/g, ''));
+    }
+
+    throw new Error('Unexpected PostgreSQL index column metadata');
+  };
+
   const releaseRunner = async (runner: ReturnType<DataSource['createQueryRunner']>): Promise<void> => {
     try {
       if (runner.isTransactionActive) {
@@ -124,10 +137,12 @@ describe('Tenant Recovery Package Lifecycle PostgreSQL integration', () => {
     expect(indexes).toHaveLength(1);
     expect(indexes[0].index_name).toBe('ux_trp_one_active_per_tenant');
     expect(indexes[0].is_unique).toBe(true);
-    expect(indexes[0].columns).toEqual(['source_tenant_id']);
+    expect(normalizePgTextArray(indexes[0].columns)).toEqual(['source_tenant_id']);
     expect(indexes[0].predicate).toContain('PENDING');
     expect(indexes[0].predicate).toContain('RUNNING');
     expect(indexes[0].predicate).toContain('VERIFYING');
+    expect(indexes[0].predicate).not.toContain('COMPLETED');
+    expect(indexes[0].predicate).not.toContain('FAILED');
   });
 
   it('persists a real PENDING package and returns the restricted DTO', async () => {

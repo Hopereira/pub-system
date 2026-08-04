@@ -92,26 +92,33 @@ describe('TenantRecoveryPackage contract', () => {
       '1e3',
       '9007199254740992',
       null,
-      undefined,
     ]) {
       expectSanitizedCounterError(() => transformer.from(value as never), value);
     }
+
+    expect(transformer.from(undefined)).toBeUndefined();
   });
 
-  it('writes only safe non-negative integer counters', () => {
+  it('writes only safe non-negative integer counters and lets ORM defaults apply', () => {
     const transformer = tenantRecoveryNonNegativeBigIntTransformer as ValueTransformer;
+    expect(transformer.to(undefined)).toBeUndefined();
     expect(transformer.to(0)).toBe(0);
     expect(transformer.to(12)).toBe(12);
     expect(transformer.to(Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER);
 
     for (const value of [
+      null,
       -1,
       1.5,
       Number.NaN,
       Number.POSITIVE_INFINITY,
       Number.NEGATIVE_INFINITY,
       '12',
+      '1e3',
       Number.MAX_SAFE_INTEGER + 1,
+      {},
+      [],
+      true,
     ]) {
       expectSanitizedCounterError(() => transformer.to(value as never), value);
     }

@@ -7,14 +7,22 @@ const NON_NEGATIVE_BIGINT_ERROR = 'Invalid tenant recovery package counter';
 const DECIMAL_INTEGER_PATTERN = /^(0|[1-9][0-9]*)$/;
 
 export const tenantRecoveryNonNegativeBigIntTransformer: ValueTransformer = {
-  to(value: unknown): number {
+  to(value: unknown): number | undefined {
+    if (value === undefined) {
+      return undefined;
+    }
+
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
       throw new Error(NON_NEGATIVE_BIGINT_ERROR);
     }
 
     return value;
   },
-  from(value: unknown): number {
+  from(value: unknown): number | undefined {
+    if (value === undefined) {
+      return undefined;
+    }
+
     if (typeof value === 'number') {
       if (!Number.isSafeInteger(value) || value < 0) {
         throw new Error(NON_NEGATIVE_BIGINT_ERROR);
