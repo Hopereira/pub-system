@@ -17,9 +17,11 @@ import {
   TENANT_RECOVERY_LOCK_TIMEOUT,
   TENANT_RECOVERY_OPERATION_FAILED,
   TENANT_RECOVERY_PACKAGE_UNAVAILABLE,
-  TENANT_RECOVERY_PACKAGE_STATE_CHANGED,
   TenantRecoveryPackageLifecycleService,
 } from '../../src/modulos/tenant-recovery/tenant-recovery-package-lifecycle.service';
+import {
+  TENANT_RECOVERY_INVALID_STATUS_TRANSITION,
+} from '../../src/modulos/tenant-recovery/tenant-recovery-state-machine';
 import {
   createPostgresIntegrationContext,
   PostgresIntegrationContext,
@@ -104,12 +106,28 @@ describe('Tenant Recovery Package Lifecycle PostgreSQL integration', () => {
     ]);
 
     const indexes = await context.observer.query(
-      'SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = $2 AND indexname = $3',
+      `SELECT
+        index_class.relname AS index_name,
+        index_info.indisunique AS is_unique,
+        array_agg(attribute.attname ORDER BY key_position.ordinality) AS columns,
+        pg_get_expr(index_info.indpred, index_info.indrelid) AS predicate
+      FROM pg_index index_info
+      JOIN pg_class table_class ON table_class.oid = index_info.indrelid
+      JOIN pg_namespace namespace ON namespace.oid = table_class.relnamespace
+      JOIN pg_class index_class ON index_class.oid = index_info.indexrelid
+      JOIN unnest(index_info.indkey) WITH ORDINALITY AS key_position(attnum, ordinality) ON TRUE
+      JOIN pg_attribute attribute ON attribute.attrelid = table_class.oid AND attribute.attnum = key_position.attnum
+      WHERE namespace.nspname = $1 AND table_class.relname = $2 AND index_class.relname = $3
+      GROUP BY index_class.relname, index_info.indisunique, index_info.indpred, index_info.indrelid`,
       ['public', 'tenant_recovery_packages', 'ux_trp_one_active_per_tenant'],
     );
     expect(indexes).toHaveLength(1);
-    expect(indexes[0].indexdef).toContain('source_tenant_id');
-    expect(indexes[0].indexdef).toContain("status IN ('PENDING', 'RUNNING', 'VERIFYING')");
+    expect(indexes[0].index_name).toBe('ux_trp_one_active_per_tenant');
+    expect(indexes[0].is_unique).toBe(true);
+    expect(indexes[0].columns).toEqual(['source_tenant_id']);
+    expect(indexes[0].predicate).toContain('PENDING');
+    expect(indexes[0].predicate).toContain('RUNNING');
+    expect(indexes[0].predicate).toContain('VERIFYING');
   });
 
   it('persists a real PENDING package and returns the restricted DTO', async () => {
@@ -286,8 +304,17 @@ describe('Tenant Recovery Package Lifecycle PostgreSQL integration', () => {
 
     expect(completed.status).toBe(TenantRecoveryPackageStatus.COMPLETED);
     expect(completed.completedAt).not.toBeNull();
+    expect(typeof completed.databaseRowCount).toBe('number');
+    expect(completed.databaseRowCount).toBe(12);
+    expect(typeof completed.storageObjectCount).toBe('number');
+    expect(completed.storageObjectCount).toBe(4);
+    expect(typeof completed.sizeBytes).toBe('number');
+    expect(completed.sizeBytes).toBe(4096);
     expect(completed).not.toHaveProperty('manifestObjectKey');
     expect(completed).not.toHaveProperty('packageObjectPrefix');
+    expect(typeof row.databaseRowCount).toBe('number');
+    expect(typeof row.storageObjectCount).toBe('number');
+    expect(typeof row.sizeBytes).toBe('number');
     expect(row).toMatchObject({
       status: TenantRecoveryPackageStatus.COMPLETED,
       checksumSha256: 'b'.repeat(64),
@@ -300,7 +327,7 @@ describe('Tenant Recovery Package Lifecycle PostgreSQL integration', () => {
       sanitizedError: null,
     });
     await expect(service.claimPackage({ sourceTenantId: tenant.id, packageId: created.id })).rejects.toMatchObject({
-      code: TENANT_RECOVERY_PACKAGE_STATE_CHANGED,
+      code: TENANT_RECOVERY_INVALID_STATUS_TRANSITION,
     });
   });
 
@@ -327,7 +354,7 @@ describe('Tenant Recovery Package Lifecycle PostgreSQL integration', () => {
     expect(JSON.stringify(row)).not.toContain(marker);
     expect(JSON.stringify(row)).not.toContain('SELECT');
     await expect(service.markFailed({ sourceTenantId: tenant.id, packageId: created.id, error: new Error('retry') })).rejects.toMatchObject({
-      code: TENANT_RECOVERY_PACKAGE_STATE_CHANGED,
+      code: TENANT_RECOVERY_INVALID_STATUS_TRANSITION,
     });
   });
 
