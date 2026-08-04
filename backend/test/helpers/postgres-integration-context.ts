@@ -1,9 +1,13 @@
 import { DataSource } from 'typeorm';
 import { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
 import { TENANT_RECOVERY_ENTITY_CLASSES } from '../../src/modulos/tenant-recovery/tenant-recovery-entity.registry';
+import { TenantRecoveryPackage } from '../../src/modulos/tenant-recovery/entities/tenant-recovery-package.entity';
 import { assertSafeTestDatabase } from './assert-safe-test-database';
 
-const integrationEntities = TENANT_RECOVERY_ENTITY_CLASSES;
+const integrationEntities = Array.from(new Set([
+  ...TENANT_RECOVERY_ENTITY_CLASSES,
+  TenantRecoveryPackage,
+]));
 
 export interface PostgresIntegrationContext {
   dataSourceA: DataSource;

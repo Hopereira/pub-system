@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-08-01",
+  "updatedAt": "2026-08-02",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -610,6 +610,14 @@
       "justification": "Executa somente leitura no QueryRunner dedicado em REPEATABLE READ e READ ONLY, com filtro obrigatório por ROOT_ID ou tenant column, paginação keyset e projeção limitada às colunas explicitamente classificadas. Não possui operação ORM de escrita.",
       "owner": "backend",
       "reviewedAt": "2026-08-01"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-advisory-lock.ts",
+      "pattern": "queryRunner.query",
+      "reason": "TENANT_INFRASTRUCTURE",
+      "justification": "Uses parameterized transaction-local lock_timeout configuration and pg_advisory_xact_lock on the normalized source tenant key; it does not query or mutate tenant domain rows.",
+      "owner": "backend",
+      "reviewedAt": "2026-08-02"
     }
   ]
 }
