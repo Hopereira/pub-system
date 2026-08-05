@@ -2,7 +2,7 @@
 
 import React, { createContext, useState, useContext, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { login as apiLogin, logoutApi, refreshToken } from '@/services/authService';
+import { login as apiLogin, logoutApi } from '@/services/authService';
 import { LoginCredentials, User } from '@/types/auth';
 import { jwtDecode } from 'jwt-decode';
 import { logger } from '@/lib/logger';
@@ -11,6 +11,7 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   login: (credentials: LoginCredentials) => Promise<any>;
+  completeLogin: (loginResponse: any) => any;
   logout: () => Promise<void>;
   isLoading: boolean;
   /** Ref compartilhado para o access_token em memória (usado pelo SocketContext) */
@@ -111,11 +112,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => window.removeEventListener('authTokenRefreshed', handleRefreshed);
   }, [updateToken]);
 
-  const login = async ({ email, senha, tenantSlug }: LoginCredentials) => {
+  const completeLogin = useCallback((loginResponse: any) => {
     // Verifica se está trocando de tenant (empresaId diferente)
     const oldEmpresaId = user?.empresaId || null;
-    
-    const loginResponse = await apiLogin(email, senha, tenantSlug);
     const { access_token } = loginResponse;
     const decodedUser: User = jwtDecode(access_token);
     const newEmpresaId = decodedUser.empresaId || null;
@@ -144,6 +143,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     
     // Retorna a resposta completa para que o componente possa acessar user.cargo
     return loginResponse;
+  }, [updateToken, user?.empresaId]);
+
+  const login = async ({ email, senha, tenantSlug }: LoginCredentials) => {
+    const loginResponse = await apiLogin(email, senha, tenantSlug);
+    return completeLogin(loginResponse);
   };
 
   const logout = async () => {
@@ -171,7 +175,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isLoading, tokenRef }}>
+    <AuthContext.Provider value={{ user, token, login, completeLogin, logout, isLoading, tokenRef }}>
       {children}
     </AuthContext.Provider>
   );
