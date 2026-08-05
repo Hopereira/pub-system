@@ -110,3 +110,69 @@ test.describe('Public Smoke — Status Page', () => {
     expect(content).not.toContain('Application error');
   });
 });
+
+test.describe('Public Smoke — Demo Login Button', () => {
+  const demoToken = [
+    'header',
+    Buffer.from(JSON.stringify({
+      id: 'demo-user',
+      nome: 'Demo',
+      cargo: 'ADMIN',
+      role: 'ADMIN',
+      empresaId: 'empresa-demo',
+      tenantId: 'tenant-demo',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    })).toString('base64url'),
+    'signature',
+  ].join('.');
+
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/registro/tenant/pub-demo', async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'tenant-demo', slug: 'pub-demo', nome: 'Pub Demo' }),
+      });
+    });
+
+    await page.route('**/api/auth/demo-login', async route => {
+      const requestBody = route.request().postDataJSON();
+      if (requestBody?.tenantSlug !== 'pub-demo') {
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ statusCode: 404, message: 'Não foi possível acessar a demonstração agora.' }),
+        });
+        return;
+      }
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: {
+          'set-cookie': `access_token=${demoToken}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=3600`,
+        },
+        body: JSON.stringify({
+          access_token: demoToken,
+          user: { id: 'demo-user', nome: 'Demo', cargo: 'ADMIN', role: 'ADMIN', empresaId: 'empresa-demo' },
+        }),
+      });
+    });
+  });
+
+  test('botão demo autentica visitante, navega para dashboard e sobrevive a reload', async ({ page }) => {
+    await page.goto('/t/pub-demo/login');
+    await expect(page.evaluate(() => sessionStorage.getItem('access_token'))).resolves.toBeNull();
+
+    await page.getByRole('button', { name: /entrar na demonstração/i }).click();
+
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 10_000 });
+    await expect(page.evaluate(() => sessionStorage.getItem('access_token'))).resolves.toBeTruthy();
+    await expect(page).not.toHaveURL(/\/login/);
+
+    await page.reload();
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 10_000 });
+    await expect(page.evaluate(() => sessionStorage.getItem('access_token'))).resolves.toBeTruthy();
+    await expect(page).not.toHaveURL(/\/login/);
+  });
+});

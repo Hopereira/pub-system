@@ -20,7 +20,7 @@ interface TenantInfo {
 export default function TenantLoginPage() {
   const params = useParams();
   const router = useRouter();
-  const { login: authLogin } = useAuth();
+  const { login: authLogin, completeLogin } = useAuth();
   const slug = params.slug as string;
   
   const [loading, setLoading] = useState(false);
@@ -78,9 +78,7 @@ export default function TenantLoginPage() {
         throw new Error('Não foi possível acessar a demonstração.');
       }
 
-      sessionStorage.setItem('access_token', loginResponse.access_token);
-      window.dispatchEvent(new CustomEvent('authTokenRefreshed', { detail: { token: loginResponse.access_token } }));
-      window.dispatchEvent(new CustomEvent('authTokenChanged', { detail: { hasToken: true } }));
+      completeLogin(loginResponse);
 
       toast.success('Bem-vindo ao Pub Demo!');
       const cargo = loginResponse?.user?.cargo;
