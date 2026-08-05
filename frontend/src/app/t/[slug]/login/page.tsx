@@ -27,8 +27,6 @@ export default function TenantLoginPage() {
   const [loadingTenant, setLoadingTenant] = useState(true);
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const isDemo = slug === 'pub-demo';
-  const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL || 'admin@admin.com';
-  const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD || '123456';
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -59,7 +57,31 @@ export default function TenantLoginPage() {
     try {
       localStorage.setItem('tenant_slug', slug);
       if (tenant) localStorage.setItem('tenant_id', tenant.id);
-      const loginResponse = await authLogin({ email: DEMO_EMAIL, senha: DEMO_PASSWORD, tenantSlug: slug });
+
+      const response = await fetch('/api/auth/demo-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ tenantSlug: slug }),
+      });
+
+      const loginResponse = await response.json();
+
+      if (!response.ok) {
+        const errorMessage = Array.isArray(loginResponse?.message)
+          ? loginResponse.message.join(', ')
+          : loginResponse?.message;
+        throw new Error(errorMessage || 'Não foi possível acessar a demonstração.');
+      }
+
+      if (!loginResponse?.access_token) {
+        throw new Error('Não foi possível acessar a demonstração.');
+      }
+
+      sessionStorage.setItem('access_token', loginResponse.access_token);
+      window.dispatchEvent(new CustomEvent('authTokenRefreshed', { detail: { token: loginResponse.access_token } }));
+      window.dispatchEvent(new CustomEvent('authTokenChanged', { detail: { hasToken: true } }));
+
       toast.success('Bem-vindo ao Pub Demo!');
       const cargo = loginResponse?.user?.cargo;
       const token = loginResponse?.access_token;
