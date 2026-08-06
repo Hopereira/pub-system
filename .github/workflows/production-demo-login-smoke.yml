@@ -20,7 +20,7 @@ jobs:
       (
         github.event.deployment_status.state == 'success' &&
         github.event.deployment_status.environment == 'Production' &&
-        contains(github.event.deployment_status.target_url, 'vercel.app')
+        contains(github.event.deployment_status.environment_url, 'vercel.app')
       )
     steps:
       - name: Verify demo login route on production domain
