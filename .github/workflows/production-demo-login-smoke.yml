@@ -1,0 +1,58 @@
+name: Production Demo Login Smoke
+
+on:
+  deployment_status:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-demo-login-smoke
+  cancel-in-progress: false
+
+jobs:
+  demo-login-smoke:
+    name: Demo login endpoint on production
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.deployment_status.state == 'success' &&
+        github.event.deployment_status.environment == 'Production' &&
+        contains(github.event.deployment_status.target_url, 'vercel.app')
+      )
+    steps:
+      - name: Verify demo login route on production domain
+        shell: bash
+        env:
+          DEMO_LOGIN_URL: https://pub-demo.pubsystem.com.br/api/auth/demo-login
+        run: |
+          set -euo pipefail
+
+          post_status() {
+            local payload="$1"
+            curl --silent --show-error --output /dev/null \
+              --write-out "%{http_code}" \
+              --request POST \
+              --header 'Content-Type: application/json' \
+              --data "$payload" \
+              --max-time 20 \
+              "$DEMO_LOGIN_URL"
+          }
+
+          demo_status="$(post_status '{"tenantSlug":"pub-demo"}')"
+          invalid_status="$(post_status '{"tenantSlug":"tenant-invalido"}')"
+
+          echo "demo_login_status=$demo_status"
+          echo "invalid_tenant_status=$invalid_status"
+
+          if [[ ! "$demo_status" =~ ^2[0-9][0-9]$ ]]; then
+            echo "Demo login production smoke failed"
+            exit 1
+          fi
+
+          if [[ "$invalid_status" != "404" ]]; then
+            echo "Invalid tenant isolation smoke failed"
+            exit 1
+          fi
