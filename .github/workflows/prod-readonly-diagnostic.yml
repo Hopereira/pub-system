@@ -118,6 +118,11 @@ jobs:
           lastBackupExecutionObserved=false
           coverageStatus="NOT_IMPLEMENTED"
           dbCapability="SUPPORTED"
+          remoteStage="REMOTE_SHELL_OK"
+          dockerCommandStage="NOT_REACHED"
+          dockerDaemonStage="NOT_REACHED"
+          dockerInspectStage="NOT_REACHED"
+          failureStage="NONE"
           selectedBackupId=""
           selectedRelativePath=""
           selectedRecordedSize=""
@@ -168,7 +173,7 @@ jobs:
             reasons_json="$(json_array)"
             cat <<JSON
           AUDIT_JSON_BEGIN
-          {"auditStatus":"$auditStatus","sourceAvailable":$sourceAvailable,"backupFound":$backupFound,"backupIdSanitized":$(json_string "$backupIdSanitized"),"backupStatus":"$backupStatus","backupStartedAt":$(json_string "$backupStartedAt"),"backupCompletedAt":$(json_string "$backupCompletedAt"),"backupAgeSeconds":$backupAgeSeconds,"within24h":$within24h,"artifactPresent":$artifactPresent,"artifactSizeMatches":$(json_string "$artifactSizeMatches"),"checksumPresent":$checksumPresent,"checksumMatches":$checksumMatches,"checksumFingerprint":$(json_string "$checksumFingerprint"),"integrityStatus":"$integrityStatus","restoreStatus":"$restoreStatus","restoreSameRecord":$(json_string "$restoreSameRecord"),"restoreByteIdentity":"$restoreByteIdentity","blockingIncident":$blockingIncident,"blockingIncidentCount":$blockingIncidentCount,"schedulerObserved":$schedulerObserved,"backupScheduleEntryObserved":$backupScheduleEntryObserved,"lastBackupExecutionObserved":$lastBackupExecutionObserved,"coverageStatus":"$coverageStatus","dbCapability":"$dbCapability","blockingReasons":$reasons_json}
+          {"auditStatus":"$auditStatus","sourceAvailable":$sourceAvailable,"backupFound":$backupFound,"backupIdSanitized":$(json_string "$backupIdSanitized"),"backupStatus":"$backupStatus","backupStartedAt":$(json_string "$backupStartedAt"),"backupCompletedAt":$(json_string "$backupCompletedAt"),"backupAgeSeconds":$backupAgeSeconds,"within24h":$within24h,"artifactPresent":$artifactPresent,"artifactSizeMatches":$(json_string "$artifactSizeMatches"),"checksumPresent":$checksumPresent,"checksumMatches":$checksumMatches,"checksumFingerprint":$(json_string "$checksumFingerprint"),"integrityStatus":"$integrityStatus","restoreStatus":"$restoreStatus","restoreSameRecord":$(json_string "$restoreSameRecord"),"restoreByteIdentity":"$restoreByteIdentity","blockingIncident":$blockingIncident,"blockingIncidentCount":$blockingIncidentCount,"schedulerObserved":$schedulerObserved,"backupScheduleEntryObserved":$backupScheduleEntryObserved,"lastBackupExecutionObserved":$lastBackupExecutionObserved,"coverageStatus":"$coverageStatus","dbCapability":"$dbCapability","remoteStage":"$remoteStage","dockerCommandStage":"$dockerCommandStage","dockerDaemonStage":"$dockerDaemonStage","dockerInspectStage":"$dockerInspectStage","failureStage":"$failureStage","blockingReasons":$reasons_json}
           AUDIT_JSON_END
           JSON
           }
@@ -186,9 +191,50 @@ jobs:
             timeout 20 docker exec -e SQL_ARG="$sql" pub-postgres sh -lc 'psql -X -q -t -A -F "|" -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$SQL_ARG"'
           }
 
-          if ! timeout 10 docker inspect pub-postgres >/dev/null 2>&1; then
-            fail_mechanism "AUDIT_UNAVAILABLE" "SOURCE_UNAVAILABLE" 20
+          dockerCommandStage="CHECKING"
+          if ! command -v docker >/dev/null 2>&1; then
+            dockerCommandStage="UNAVAILABLE"
+            failureStage="DOCKER_COMMAND_UNAVAILABLE"
+            add_reason "SOURCE_UNAVAILABLE"
+            fail_mechanism "AUDIT_UNAVAILABLE" "DOCKER_COMMAND_UNAVAILABLE" 20
           fi
+          dockerCommandStage="AVAILABLE"
+
+          dockerDaemonStage="CHECKING"
+          set +e
+          timeout 10 docker version >/dev/null 2>&1
+          docker_daemon_code=$?
+          set -e
+          if [ "$docker_daemon_code" -eq 124 ]; then
+            dockerDaemonStage="TIMEOUT"
+            failureStage="DOCKER_DAEMON_TIMEOUT"
+            add_reason "SOURCE_UNAVAILABLE"
+            fail_mechanism "AUDIT_UNAVAILABLE" "DOCKER_DAEMON_TIMEOUT" 20
+          elif [ "$docker_daemon_code" -ne 0 ]; then
+            dockerDaemonStage="FAILED"
+            failureStage="DOCKER_DAEMON_UNAVAILABLE"
+            add_reason "SOURCE_UNAVAILABLE"
+            fail_mechanism "AUDIT_UNAVAILABLE" "DOCKER_DAEMON_UNAVAILABLE" 20
+          fi
+          dockerDaemonStage="OK"
+
+          dockerInspectStage="CHECKING"
+          set +e
+          timeout 10 docker inspect pub-postgres >/dev/null 2>&1
+          docker_inspect_code=$?
+          set -e
+          if [ "$docker_inspect_code" -eq 124 ]; then
+            dockerInspectStage="TIMEOUT"
+            failureStage="DOCKER_INSPECT_TIMEOUT"
+            add_reason "SOURCE_UNAVAILABLE"
+            fail_mechanism "AUDIT_UNAVAILABLE" "DOCKER_INSPECT_TIMEOUT" 20
+          elif [ "$docker_inspect_code" -ne 0 ]; then
+            dockerInspectStage="FAILED"
+            failureStage="DOCKER_INSPECT_FAILED"
+            add_reason "SOURCE_UNAVAILABLE"
+            fail_mechanism "AUDIT_UNAVAILABLE" "DOCKER_INSPECT_FAILED" 20
+          fi
+          dockerInspectStage="OK"
 
           backup_sql="SELECT id, coalesce(file_name,''), coalesce(relative_path,''), coalesce(file_size_bytes::text,''), status, coalesce(to_char(detected_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),''), coalesce(to_char(last_modified_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),''), coalesce(checksum_sha256,''), is_empty::text, is_readable::text, exists_physically::text, integrity_status, restore_test_status, coalesce(to_char(last_restore_test_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),'') FROM backup_records WHERE deleted_at IS NULL ORDER BY last_modified_at DESC NULLS LAST, detected_at DESC, id ASC LIMIT 10;"
           if ! backup_rows="$(run_psql "$backup_sql" 2>/dev/null)"; then
