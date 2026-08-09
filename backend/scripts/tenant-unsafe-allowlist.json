@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-08-02",
+  "updatedAt": "2026-08-09",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -330,6 +330,14 @@
       "justification": "BackupMonitor opera sobre todos os tenants para verificar status de backups. Operação de plataforma global.",
       "owner": "backend",
       "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/backup-monitor/backup-coverage-coordinator.service.ts",
+      "pattern": "createQueryBuilder",
+      "reason": "SUPER_ADMIN_GLOBAL",
+      "justification": "Operação interna de backup/coverage plataforma-wide: BackupCoverageMembership representa o snapshot de todos os tenants de um batch global de backup. Os tenant IDs são capturados internamente da tabela tenants no mesmo snapshot MVCC, não são fornecidos por usuário, e o insert cross-tenant é necessário para provar completude global sem bypass acidental de isolamento.",
+      "owner": "backend",
+      "reviewedAt": "2026-08-09"
     },
     {
       "file": "src/modulos/backup-monitor/backup-restore-test.service.ts",
