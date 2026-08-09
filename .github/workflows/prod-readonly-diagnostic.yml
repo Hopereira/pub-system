@@ -294,6 +294,7 @@ jobs:
           else
             case "$backupStatus" in
               ok|protected) ;;
+              warning) ;;
               missing|deleted) add_reason "BACKUP_MISSING" ;;
               invalid|critical) add_reason "BACKUP_INVALID" ;;
               unavailable|unknown|"") add_reason "SOURCE_UNAVAILABLE" ;;
