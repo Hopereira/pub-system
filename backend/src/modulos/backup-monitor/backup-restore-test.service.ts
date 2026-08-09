@@ -1,12 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { execFile } from 'child_process';
+import * as childProcess from 'child_process';
+import { ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { BackupRecord } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
+import { BackupRestoreEvidencePersistenceError, BackupRestoreEvidenceService } from './backup-restore-evidence.service';
+import {
+  RestoreByteIdentityStatus,
+  RestoreEvidenceSafeErrorCode,
+  RestoreEvidenceVerificationStatus,
+} from './entities/backup-restore-evidence.entity';
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
 
 export enum BackupRestoreTestStatus {
@@ -32,6 +39,26 @@ export interface RestoreTestResult {
 const ESSENTIAL_TABLES = ['migrations', 'tenants', 'plans'];
 const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_SIZE_MB = 512;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const PSQL_RESTORE_ARGS = ['-X', '--set', 'ON_ERROR_STOP=on'];
+
+interface VerifiedArtifact {
+  expectedChecksumSha256: string;
+  preRestoreChecksumSha256: string;
+  artifactSizeBytes: number;
+  artifactMtime: Date;
+}
+
+class RestoreEvidenceError extends Error {
+  constructor(
+    message: string,
+    readonly safeErrorCode: RestoreEvidenceSafeErrorCode,
+    readonly verificationStatus: RestoreEvidenceVerificationStatus,
+    readonly byteIdentityStatus: RestoreByteIdentityStatus,
+  ) {
+    super(message);
+  }
+}
 
 @Injectable()
 export class BackupRestoreTestService {
@@ -43,6 +70,7 @@ export class BackupRestoreTestService {
     private readonly recordRepo: Repository<BackupRecord>,
     @InjectRepository(BackupValidationEvent)
     private readonly eventRepo: Repository<BackupValidationEvent>,
+    private readonly restoreEvidenceService: BackupRestoreEvidenceService,
   ) {}
 
   // ─── isEnabled ────────────────────────────────────────────────────────────
@@ -155,51 +183,103 @@ export class BackupRestoreTestService {
     const { record, filePath } = backupFile;
     this.isRunning = true;
     const startedAt = new Date();
+    const restoreRunId = crypto.randomUUID();
+    const expectedChecksum = this.normalizeChecksum(record.checksumSha256);
+
+    try {
+      await this.restoreEvidenceService.createAttempt({
+        backupRecordId: record.id,
+        restoreRunId,
+        expectedArtifactChecksumSha256: expectedChecksum,
+        metadata: { triggeredBy },
+      });
+    } catch (err) {
+      const safeMsg = this.safeguardError(err);
+      this.isRunning = false;
+      await this.recordEvent(record.id, 'restore_test_failed', BackupRestoreTestStatus.FAILED,
+        `Restore evidence não pôde ser criada: ${safeMsg}`,
+        { safeErrorCode: 'EVIDENCE_PERSIST_FAILED', restoreRunId });
+      return this.buildResult(BackupRestoreTestStatus.FAILED, record, startedAt.toISOString(), safeMsg, 0, null);
+    }
 
     await this.recordRepo.update(record.id, { restoreTestStatus: 'running' as any });
     await this.recordEvent(record.id, 'restore_test_started', BackupRestoreTestStatus.RUNNING,
-      `Teste de restauração iniciado por ${triggeredBy}: ${record.fileName}`);
+      `Teste de restauração iniciado por ${triggeredBy}: ${record.fileName}`,
+      { restoreRunId });
 
     const tempDbName = `restore_test_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    let tempDbCreated = false;
 
     try {
+      const verifiedArtifact = await this.verifyArtifactBeforeRestore(record, filePath);
+      const restoreStartedAt = new Date();
+      await this.restoreEvidenceService.markPreVerified(restoreRunId, {
+        checksumSha256: verifiedArtifact.preRestoreChecksumSha256,
+        artifactSizeBytes: verifiedArtifact.artifactSizeBytes,
+        artifactMtime: verifiedArtifact.artifactMtime,
+        verifiedAt: restoreStartedAt,
+        restoreStartedAt,
+      });
+
       // Criar banco temporário via psql (compatível com PostgreSQL 15+)
       await this.execWithTimeout(
         'psql', ['-d', restoreUrl, '-c', `CREATE DATABASE "${tempDbName}"`, '--quiet'],
         this.getTimeoutMs(),
       );
+      tempDbCreated = true;
 
       let sanityCounts: Record<string, number> | null = null;
       let restoreError: string | null = null;
+      let restoreFailure: unknown = null;
 
       try {
         // Executar restore
-        await this.execRestoreCommand(filePath, record.fileName, restoreUrl, tempDbName);
+        const consumedChecksum = await this.execRestoreCommand(filePath, record.fileName, restoreUrl, tempDbName);
+        if (consumedChecksum !== verifiedArtifact.expectedChecksumSha256 || consumedChecksum !== verifiedArtifact.preRestoreChecksumSha256) {
+          throw new RestoreEvidenceError(
+            'Checksum consumido pelo restore diverge do checksum esperado',
+            'CHECKSUM_MISMATCH',
+            'mismatch',
+            'mismatch',
+          );
+        }
+        await this.restoreEvidenceService.markConsumedVerified(restoreRunId, {
+          checksumSha256: consumedChecksum,
+          verifiedAt: new Date(),
+        });
 
         // Queries de sanidade
         sanityCounts = await this.runSanityQueries(restoreUrl, tempDbName);
       } catch (err) {
         restoreError = this.safeguardError(err);
+        restoreFailure = err;
       } finally {
         // Cleanup SEMPRE — mesmo em erro
-        await this.dropTempDb(restoreUrl, tempDbName);
+        if (tempDbCreated) await this.dropTempDb(restoreUrl, tempDbName);
       }
 
       const finishedAt = new Date();
       const durationMs = finishedAt.getTime() - startedAt.getTime();
 
       if (restoreError) {
+        await this.tryPersistEvidenceTerminal(restoreRunId, BackupRestoreTestStatus.FAILED, finishedAt, restoreFailure ?? restoreError);
         await this.persistTestResult(record, BackupRestoreTestStatus.FAILED, startedAt, finishedAt, durationMs, restoreError, null);
         await this.recordEvent(record.id, 'restore_test_failed', BackupRestoreTestStatus.FAILED,
           `Restore test falhou em ${durationMs}ms: ${restoreError}`,
-          { durationMs, safeError: restoreError });
+          { durationMs, safeError: restoreError, restoreRunId });
         return this.buildResult(BackupRestoreTestStatus.FAILED, record, startedAt.toISOString(), restoreError, durationMs, null);
       }
 
+      await this.restoreEvidenceService.markTerminal(restoreRunId, {
+        restoreStatus: BackupRestoreTestStatus.PASSED,
+        byteIdentityStatus: 'proven',
+        restoreFinishedAt: finishedAt,
+        metadata: { durationMs, sanityCounts },
+      });
       await this.persistTestResult(record, BackupRestoreTestStatus.PASSED, startedAt, finishedAt, durationMs, null, sanityCounts);
       await this.recordEvent(record.id, 'restore_test_passed', BackupRestoreTestStatus.PASSED,
         `Restore test passou em ${durationMs}ms`,
-        { durationMs, sanityCounts });
+        { durationMs, sanityCounts, restoreRunId });
 
       return this.buildResult(BackupRestoreTestStatus.PASSED, record, startedAt.toISOString(), null, durationMs, sanityCounts);
 
@@ -209,12 +289,15 @@ export class BackupRestoreTestService {
       const durationMs = finishedAt.getTime() - startedAt.getTime();
 
       // Tentar cleanup emergencial
-      try { await this.dropTempDb(restoreUrl, tempDbName); } catch (_) { /* ignorar */ }
+      try {
+        if (tempDbCreated) await this.dropTempDb(restoreUrl, tempDbName);
+      } catch (_) { /* ignorar */ }
 
+      await this.tryPersistEvidenceTerminal(restoreRunId, BackupRestoreTestStatus.FAILED, finishedAt, outerErr);
       await this.persistTestResult(record, BackupRestoreTestStatus.FAILED, startedAt, finishedAt, durationMs, safeMsg, null);
       await this.recordEvent(record.id, 'restore_test_failed', BackupRestoreTestStatus.FAILED,
         `Restore test falhou com erro inesperado em ${durationMs}ms: ${safeMsg}`,
-        { durationMs, safeError: safeMsg });
+        { durationMs, safeError: safeMsg, restoreRunId });
 
       return this.buildResult(BackupRestoreTestStatus.FAILED, record, startedAt.toISOString(), safeMsg, durationMs, null);
     } finally {
@@ -278,8 +361,8 @@ export class BackupRestoreTestService {
     if (!records.length) return null;
 
     const record = records[0];
-    const filePath = path.join(backupDir, record.fileName);
-    if (!fs.existsSync(filePath)) return null;
+    const filePath = await this.resolveSafeExistingBackupPath(backupDir, record.fileName);
+    if (!filePath) return null;
 
     // Verificar tamanho máximo
     const maxBytes = this.getMaxSizeMb() * 1024 * 1024;
@@ -304,7 +387,7 @@ export class BackupRestoreTestService {
     fileName: string,
     restoreUrl: string,
     tempDbName: string,
-  ): Promise<void> {
+  ): Promise<string> {
     const isGzip = fileName.endsWith('.sql.gz');
     const isDump = fileName.endsWith('.dump');
     const timeoutMs = this.getTimeoutMs();
@@ -312,63 +395,339 @@ export class BackupRestoreTestService {
     if (isDump) {
       // Custom format: usar pg_restore
       const tempRestoreUrl = this.buildTempDbUrl(restoreUrl, tempDbName);
-      await this.execWithTimeout(
+      return this.execRestoreFromControlledStream(
         'pg_restore',
-        ['--no-owner', '--no-privileges', '-d', tempRestoreUrl, filePath],
+        ['--no-owner', '--no-privileges', '-d', tempRestoreUrl],
+        filePath,
         timeoutMs,
       );
     } else if (isGzip) {
       // Plain SQL gzipped: gunzip via pipe + psql
       const tempRestoreUrl = this.buildTempDbUrl(restoreUrl, tempDbName);
-      await this.execPipedRestoreGzip(filePath, tempRestoreUrl, timeoutMs);
+      return this.execPipedRestoreGzip(filePath, tempRestoreUrl, timeoutMs);
     } else {
       // Plain SQL
       const tempRestoreUrl = this.buildTempDbUrl(restoreUrl, tempDbName);
-      await this.execWithTimeout(
+      return this.execRestoreFromControlledStream(
         'psql',
-        ['-d', tempRestoreUrl, '-f', filePath, '--quiet'],
+        [...PSQL_RESTORE_ARGS, '-d', tempRestoreUrl, '--quiet'],
+        filePath,
         timeoutMs,
       );
     }
   }
 
-  private execPipedRestoreGzip(filePath: string, dbUrl: string, timeoutMs: number): Promise<void> {
+  private async execRestoreFromControlledStream(
+    cmd: string,
+    args: string[],
+    filePath: string,
+    timeoutMs: number,
+  ): Promise<string> {
+    const child = childProcess.spawn(cmd, args, { stdio: ['pipe', 'ignore', 'pipe'] });
+    child.stderr?.on('data', (d: Buffer) => { void d; });
+    const childResult = this.waitForChildSuccess(child, cmd);
+    try {
+      const checksum = await this.raceWriteWithChildFailure(
+        this.writeFileToChildStdinAndHash(filePath, child.stdin, [child], timeoutMs),
+        childResult,
+      );
+      await this.withChildTimeout(childResult, [child], timeoutMs);
+      return checksum;
+    } catch (err) {
+      child.kill('SIGTERM');
+      childResult.catch(() => undefined);
+      throw err;
+    }
+  }
+
+  private execPipedRestoreGzip(filePath: string, dbUrl: string, timeoutMs: number): Promise<string> {
     return new Promise((resolve, reject) => {
-      const { spawn } = require('child_process');
-      const gunzip = spawn('gunzip', ['-c', filePath]);
-      const psql = spawn('psql', ['-d', dbUrl, '--quiet']);
+      const gunzip = childProcess.spawn('gunzip', ['-c'], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const psql = childProcess.spawn('psql', [...PSQL_RESTORE_ARGS, '-d', dbUrl, '--quiet'], { stdio: ['pipe', 'ignore', 'pipe'] });
       let settled = false;
 
       const settle = (fn: () => void) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
         fn();
       };
 
       gunzip.stdout.pipe(psql.stdin);
 
-      const timer = setTimeout(() => {
+      psql.stderr?.on('data', (d: Buffer) => { /* silencioso — não acumular em memória */ void d; });
+      gunzip.stderr?.on('data', (d: Buffer) => { void d; });
+      const gunzipResult = this.waitForChildSuccess(gunzip, 'gunzip');
+      const psqlResult = this.waitForChildSuccess(psql, 'psql');
+      const childFailure = Promise.all([
+        gunzipResult,
+        psqlResult,
+      ]).then(() => undefined);
+
+      this.raceWriteWithChildFailure(
+        this.writeFileToChildStdinAndHash(filePath, gunzip.stdin, [gunzip, psql], timeoutMs),
+        childFailure,
+      )
+        .then(async (checksum) => {
+          await this.withChildTimeout(Promise.all([
+            gunzipResult,
+            psqlResult,
+          ]).then(() => undefined), [gunzip, psql], timeoutMs);
+          settle(() => resolve(checksum));
+        })
+        .catch(async (err) => {
+          gunzip.kill('SIGTERM');
+          psql.kill('SIGTERM');
+          gunzipResult.catch(() => undefined);
+          psqlResult.catch(() => undefined);
+          settle(() => reject(err));
+        });
+    });
+  }
+
+  private async raceWriteWithChildFailure(
+    writePromise: Promise<string>,
+    childResult: Promise<void>,
+  ): Promise<string> {
+    const childFailure = childResult.then(
+      () => new Promise<string>(() => undefined),
+      (err) => Promise.reject(err),
+    );
+    return Promise.race([writePromise, childFailure]);
+  }
+
+  private async verifyArtifactBeforeRestore(record: BackupRecord, filePath: string): Promise<VerifiedArtifact> {
+    const expectedChecksum = this.normalizeChecksum(record.checksumSha256);
+    if (!expectedChecksum) {
+      throw new RestoreEvidenceError(
+        'Checksum esperado ausente para o backup selecionado',
+        'EXPECTED_CHECKSUM_MISSING',
+        'missing_checksum',
+        'missing',
+      );
+    }
+    if (!SHA256_HEX_RE.test(expectedChecksum)) {
+      throw new RestoreEvidenceError(
+        'Checksum esperado malformado para o backup selecionado',
+        'EXPECTED_CHECKSUM_MALFORMED',
+        'malformed_checksum',
+        'inconsistent',
+      );
+    }
+
+    let stat: fs.Stats;
+    try {
+      stat = await fs.promises.stat(filePath);
+    } catch {
+      throw new RestoreEvidenceError(
+        'Artefato de backup indisponível para restore test',
+        'ARTIFACT_MISSING',
+        'artifact_missing',
+        'unavailable',
+      );
+    }
+
+    const actualSize = stat.size;
+    const expectedSize = record.fileSizeBytes == null ? null : Number(record.fileSizeBytes);
+    if (expectedSize !== null && Number.isFinite(expectedSize) && expectedSize !== actualSize) {
+      throw new RestoreEvidenceError(
+        'Tamanho atual do artefato diverge do BackupRecord',
+        'SIZE_MISMATCH',
+        'size_mismatch',
+        'inconsistent',
+      );
+    }
+
+    let preRestoreChecksum: string;
+    try {
+      preRestoreChecksum = await this.calculateFileSha256(filePath);
+    } catch {
+      throw new RestoreEvidenceError(
+        'Falha ao calcular checksum pré-restore do artefato',
+        'CHECKSUM_CALCULATION_FAILED',
+        'hash_failed',
+        'unavailable',
+      );
+    }
+
+    if (preRestoreChecksum !== expectedChecksum) {
+      throw new RestoreEvidenceError(
+        'Checksum pré-restore diverge do checksum esperado',
+        'CHECKSUM_MISMATCH',
+        'mismatch',
+        'mismatch',
+      );
+    }
+
+    return {
+      expectedChecksumSha256: expectedChecksum,
+      preRestoreChecksumSha256: preRestoreChecksum,
+      artifactSizeBytes: actualSize,
+      artifactMtime: stat.mtime,
+    };
+  }
+
+  private async resolveSafeExistingBackupPath(backupDir: string, fileName: string): Promise<string | null> {
+    try {
+      const backupRoot = await fs.promises.realpath(backupDir);
+      const candidate = path.resolve(backupRoot, fileName);
+      const realCandidate = await fs.promises.realpath(candidate);
+      const relative = path.relative(backupRoot, realCandidate);
+      if (relative.startsWith('..') || path.isAbsolute(relative)) return null;
+      return realCandidate;
+    } catch {
+      return null;
+    }
+  }
+
+  private normalizeChecksum(value: string | null | undefined): string | null {
+    if (!value) return null;
+    return value.trim().toLowerCase();
+  }
+
+  private calculateFileSha256(filePath: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const hash = crypto.createHash('sha256');
+      const stream = fs.createReadStream(filePath);
+      stream.on('data', (chunk: Buffer) => hash.update(chunk));
+      stream.on('error', reject);
+      stream.on('end', () => resolve(hash.digest('hex')));
+    });
+  }
+
+  private writeFileToChildStdinAndHash(
+    filePath: string,
+    stdin: NodeJS.WritableStream,
+    children: ChildProcess[],
+    timeoutMs: number,
+  ): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const hash = crypto.createHash('sha256');
+      const stream = fs.createReadStream(filePath);
+      let settled = false;
+
+      const finish = (err?: Error) => {
         if (settled) return;
         settled = true;
-        gunzip.kill('SIGTERM');
-        psql.kill('SIGTERM');
+        clearTimeout(timer);
+        if (err) {
+          for (const child of children) child.kill('SIGTERM');
+          if (stream.closed) {
+            reject(err);
+          } else {
+            stream.once('close', () => reject(err));
+            stream.destroy();
+          }
+        }
+      };
+
+      const timer = setTimeout(() => {
+        finish(new Error(`Timeout após ${Math.round(timeoutMs / 1000)}s no restore`));
+      }, timeoutMs);
+
+      stdin.on('error', () => {
+        finish(new RestoreEvidenceError('Falha no stream de entrada do restore', 'STREAM_FAILED', 'unavailable', 'unavailable'));
+      });
+
+      stream.on('error', () => {
+        finish(new RestoreEvidenceError('Falha ao ler artefato para restore', 'STREAM_FAILED', 'unavailable', 'unavailable'));
+      });
+
+      stream.on('data', (chunk: Buffer) => {
+        hash.update(chunk);
+        if (!stdin.write(chunk)) {
+          stream.pause();
+          stdin.once('drain', () => stream.resume());
+        }
+      });
+
+      stream.on('end', () => {
+        stdin.end(() => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(hash.digest('hex'));
+        });
+      });
+    });
+  }
+
+  private waitForChildSuccess(child: ChildProcess, name: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      child.on('error', (err) => reject(new Error(`${name} erro: ${this.safeguardError(err)}`)));
+      child.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new RestoreEvidenceError(`${name} falhou (exit ${code})`, this.restoreProcessErrorCode(name), 'unavailable', 'unavailable'));
+      });
+    });
+  }
+
+  private restoreProcessErrorCode(name: string): RestoreEvidenceSafeErrorCode {
+    return name === 'gunzip' ? 'DECOMPRESSION_FAILED' : 'RESTORE_PROCESS_FAILED';
+  }
+
+  private withChildTimeout<T>(promise: Promise<T>, children: ChildProcess[], timeoutMs: number): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        for (const child of children) child.kill('SIGTERM');
         reject(new Error(`Timeout após ${Math.round(timeoutMs / 1000)}s no restore`));
       }, timeoutMs);
 
-      psql.stderr.on('data', (d: Buffer) => { /* silencioso — não acumular em memória */ void d; });
-      gunzip.stderr.on('data', (d: Buffer) => { void d; });
-
-      psql.on('close', (code: number) => {
-        settle(() => {
-          if (code !== 0) reject(new Error(`Restore falhou (exit ${code})`));
-          else resolve();
+      promise
+        .then((value) => {
+          clearTimeout(timer);
+          resolve(value);
+        })
+        .catch((err) => {
+          clearTimeout(timer);
+          reject(err);
         });
-      });
-
-      gunzip.on('error', (err: Error) => { settle(() => reject(new Error(`gunzip erro: ${err.message}`))); });
-      psql.on('error', (err: Error) => { settle(() => reject(new Error(`psql erro: ${err.message}`))); });
     });
+  }
+
+  private async persistEvidenceTerminal(
+    restoreRunId: string,
+    status: BackupRestoreTestStatus,
+    finishedAt: Date,
+    failure: unknown,
+  ): Promise<void> {
+    const err = this.toRestoreEvidenceError(failure);
+    await this.restoreEvidenceService.markTerminal(restoreRunId, {
+      restoreStatus: status,
+      byteIdentityStatus: err.byteIdentityStatus,
+      restoreFinishedAt: finishedAt,
+      safeErrorCode: err.safeErrorCode,
+      metadata: { safeError: this.safeguardError(err) },
+    });
+  }
+
+  private async tryPersistEvidenceTerminal(
+    restoreRunId: string,
+    status: BackupRestoreTestStatus,
+    finishedAt: Date,
+    failure: unknown,
+  ): Promise<void> {
+    try {
+      await this.persistEvidenceTerminal(restoreRunId, status, finishedAt, failure);
+    } catch (err) {
+      this.logger.warn(`Falha ao persistir evidence terminal: ${this.safeguardError(err)}`, 'BackupRestoreTestService');
+    }
+  }
+
+  private toRestoreEvidenceError(err: unknown): RestoreEvidenceError {
+    if (err instanceof RestoreEvidenceError) return err;
+    if (err instanceof BackupRestoreEvidencePersistenceError) {
+      return new RestoreEvidenceError(
+        err.message,
+        err.safeErrorCode,
+        err.verificationStatus,
+        err.byteIdentityStatus,
+      );
+    }
+    const message = typeof err === 'string' ? err : this.safeguardError(err);
+    if (message.includes('Tabelas essenciais ausentes')) {
+      return new RestoreEvidenceError(message, 'SANITY_CHECK_FAILED', 'consumed_verified', 'inconsistent');
+    }
+    return new RestoreEvidenceError(message, 'RESTORE_PROCESS_FAILED', 'unavailable', 'unavailable');
   }
 
   // ─── runSanityQueries ─────────────────────────────────────────────────────
@@ -433,13 +792,13 @@ export class BackupRestoreTestService {
 
   private checkPsqlAvailable(): Promise<boolean> {
     return new Promise((resolve) => {
-      execFile('psql', ['--version'], (err) => resolve(!err));
+      childProcess.execFile('psql', ['--version'], (err) => resolve(!err));
     });
   }
 
   private execWithTimeout(cmd: string, args: string[], timeoutMs: number): Promise<void> {
     return new Promise((resolve, reject) => {
-      const child = execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err) => {
+      const child = childProcess.execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err) => {
         if (err) {
           reject(new Error(`${cmd} falhou: ${this.safeguardError(err)}`));
         } else {
@@ -455,7 +814,7 @@ export class BackupRestoreTestService {
 
   private execGetOutput(cmd: string, args: string[], timeoutMs: number): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      childProcess.execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout) => {
         if (err) reject(new Error(`${cmd} falhou: ${this.safeguardError(err)}`));
         else resolve(stdout);
       });

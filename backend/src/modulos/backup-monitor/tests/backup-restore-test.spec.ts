@@ -1,7 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as crypto from 'crypto';
+import * as childProcess from 'child_process';
+import * as zlib from 'zlib';
+import { EventEmitter } from 'events';
+import { PassThrough, Writable } from 'stream';
 import { BackupRestoreTestService, BackupRestoreTestStatus } from '../backup-restore-test.service';
+import { BackupRestoreEvidenceService } from '../backup-restore-evidence.service';
 import { BackupRecord } from '../entities/backup-record.entity';
 import { BackupValidationEvent } from '../entities/backup-validation-event.entity';
 
@@ -20,16 +29,25 @@ describe('BackupRestoreTestService', () => {
   let service: BackupRestoreTestService;
   let recordRepo: jest.Mocked<Repository<BackupRecord>>;
   let eventRepo: jest.Mocked<Repository<BackupValidationEvent>>;
+  let evidenceService: jest.Mocked<BackupRestoreEvidenceService>;
 
   beforeEach(async () => {
     recordRepo = makeRepo<BackupRecord>();
     eventRepo = makeRepo<BackupValidationEvent>();
+    evidenceService = {
+      createAttempt: jest.fn().mockResolvedValue({} as any),
+      markPreVerified: jest.fn().mockResolvedValue(undefined),
+      markConsumedVerified: jest.fn().mockResolvedValue(undefined),
+      markTerminal: jest.fn().mockResolvedValue(undefined),
+      getLatestSnapshotForBackup: jest.fn().mockResolvedValue(null),
+    } as unknown as jest.Mocked<BackupRestoreEvidenceService>;
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         BackupRestoreTestService,
         { provide: getRepositoryToken(BackupRecord), useValue: recordRepo },
         { provide: getRepositoryToken(BackupValidationEvent), useValue: eventRepo },
+        { provide: BackupRestoreEvidenceService, useValue: evidenceService },
       ],
     }).compile();
 
@@ -47,7 +65,8 @@ describe('BackupRestoreTestService', () => {
   });
 
   afterEach(() => {
-    jest.resetAllMocks();
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
   });
 
   // ─── isEnabled ─────────────────────────────────────────────────────────────
@@ -397,6 +416,512 @@ describe('BackupRestoreTestService', () => {
       expect(result.status).toBe(BackupRestoreTestStatus.SKIPPED);
 
       delete process.env.BACKUP_DIR;
+    });
+  });
+
+  // ─── restore byte identity ────────────────────────────────────────────────
+
+  describe('restore byte identity', () => {
+    let tmpDir: string;
+
+    const sha256 = (data: string | Buffer) => crypto.createHash('sha256').update(data).digest('hex');
+
+    const makeRecord = (fileName: string, contents: string | Buffer): BackupRecord => ({
+      id: 'backup-byte-identity-1',
+      fileName,
+      filePath: null,
+      relativePath: fileName,
+      fileSizeBytes: Buffer.byteLength(contents),
+      extension: path.extname(fileName),
+      backupType: 'database',
+      origin: 'automatic',
+      status: 'ok',
+      detectedAt: new Date('2026-08-09T00:00:00Z'),
+      lastModifiedAt: new Date('2026-08-09T00:00:00Z'),
+      ageHours: 1,
+      checksumSha256: sha256(contents).toUpperCase(),
+      isEmpty: false,
+      isRecent: true,
+      isReadable: true,
+      existsPhysically: true,
+      isProtected: false,
+      protectedReason: null,
+      statusReason: null,
+      integrityStatus: 'valid',
+      restoreTestStatus: 'not_configured',
+      lastRestoreTestAt: null,
+      lastValidationAt: null,
+      deletedAt: null,
+      metadata: null,
+      events: [],
+      restoreEvidences: [],
+      createdAt: new Date('2026-08-09T00:00:00Z'),
+      updatedAt: new Date('2026-08-09T00:00:00Z'),
+    });
+
+    const configureEnabledRestore = () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@restore-host:5432/restore_db';
+      jest.spyOn(service as any, 'checkPsqlAvailable').mockResolvedValue(true);
+      jest.spyOn(service as any, 'execWithTimeout').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'runSanityQueries').mockResolvedValue({ migrations: 1, tenants: 1, plans: 1 });
+    };
+
+    const mockSuccessfulRestoreChildren = () => {
+      const spawnCalls: Array<{ cmd: string; args: string[]; received: Buffer[] }> = [];
+      jest.spyOn(childProcess, 'spawn').mockImplementation((cmd: string, args: string[]) => {
+        const child = new EventEmitter() as any;
+        const received: Buffer[] = [];
+        spawnCalls.push({ cmd, args, received });
+        child.stderr = new PassThrough();
+        child.stdout = new PassThrough();
+        child.stdin = new Writable({
+          write(chunk, _encoding, callback) {
+            received.push(Buffer.from(chunk));
+            callback();
+          },
+          final(callback) {
+            if (cmd === 'gunzip') {
+              child.stdout.end();
+            }
+            setImmediate(() => child.emit('close', 0));
+            callback();
+          },
+        });
+        child.kill = jest.fn();
+        return child;
+      });
+      return spawnCalls;
+    };
+
+    beforeEach(() => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'restore-byte-identity-'));
+      process.env.BACKUP_DIR = tmpDir;
+    });
+
+    afterEach(() => {
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      delete process.env.BACKUP_DIR;
+    });
+
+    it('normaliza e valida expected/pre-restore SHA-256 com bytes reais', async () => {
+      const contents = 'CREATE TABLE t(id int);';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+
+      const verified = await (service as any).verifyArtifactBeforeRestore(record, filePath);
+
+      expect(verified.expectedChecksumSha256).toBe(sha256(contents));
+      expect(verified.preRestoreChecksumSha256).toBe(sha256(contents));
+      expect(verified.artifactSizeBytes).toBe(Buffer.byteLength(contents));
+    });
+
+    it('falha fechado quando expected checksum está ausente', async () => {
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, 'SELECT 1;');
+      const record = { ...makeRecord(fileName, 'SELECT 1;'), checksumSha256: null } as BackupRecord;
+
+      await expect((service as any).verifyArtifactBeforeRestore(record, filePath))
+        .rejects.toMatchObject({ safeErrorCode: 'EXPECTED_CHECKSUM_MISSING' });
+    });
+
+    it('falha fechado quando expected checksum é malformado', async () => {
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, 'SELECT 1;');
+      const record = { ...makeRecord(fileName, 'SELECT 1;'), checksumSha256: 'not-a-sha' } as BackupRecord;
+
+      await expect((service as any).verifyArtifactBeforeRestore(record, filePath))
+        .rejects.toMatchObject({ safeErrorCode: 'EXPECTED_CHECKSUM_MALFORMED' });
+    });
+
+    it('falha fechado quando size atual diverge do BackupRecord', async () => {
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, 'SELECT 1;');
+      const record = { ...makeRecord(fileName, 'SELECT 1;'), fileSizeBytes: 999 } as BackupRecord;
+
+      await expect((service as any).verifyArtifactBeforeRestore(record, filePath))
+        .rejects.toMatchObject({ safeErrorCode: 'SIZE_MISMATCH' });
+    });
+
+    it('TOCTOU lifecycle: substituição same-size após pre-hash produz terminal NOT PROVEN', async () => {
+      configureEnabledRestore();
+      const first = 'SELECT 1;';
+      const second = 'SELECT 2;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, first);
+      const record = makeRecord(fileName, first);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      mockSuccessfulRestoreChildren();
+      evidenceService.markPreVerified.mockImplementationOnce(async () => {
+        fs.writeFileSync(filePath, second);
+      });
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(Buffer.byteLength(first)).toBe(Buffer.byteLength(second));
+      expect(sha256(first)).not.toBe(sha256(second));
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(evidenceService.markPreVerified).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        checksumSha256: sha256(first),
+      }));
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        restoreStatus: BackupRestoreTestStatus.FAILED,
+        byteIdentityStatus: 'mismatch',
+        safeErrorCode: 'CHECKSUM_MISMATCH',
+      }));
+      expect(recordRepo.update).not.toHaveBeenCalledWith(
+        record.id,
+        expect.objectContaining({ restoreTestStatus: BackupRestoreTestStatus.PASSED }),
+      );
+    });
+
+    it('somente marca PROVEN depois de consumed hash, restore e sanity passarem', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@restore-host:5432/restore_db';
+      const contents = 'SELECT 1;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+
+      jest.spyOn(service as any, 'checkPsqlAvailable').mockResolvedValue(true);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      jest.spyOn(service as any, 'execWithTimeout').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'execRestoreCommand').mockResolvedValue(sha256(contents));
+      jest.spyOn(service as any, 'runSanityQueries').mockResolvedValue({ migrations: 1, tenants: 1, plans: 1 });
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.PASSED);
+      expect(evidenceService.markConsumedVerified).toHaveBeenCalledWith(expect.any(String), {
+        checksumSha256: sha256(contents),
+        verifiedAt: expect.any(Date),
+      });
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        restoreStatus: BackupRestoreTestStatus.PASSED,
+        byteIdentityStatus: 'proven',
+      }));
+    });
+
+    it('sanity failure não pode produzir PROVEN mesmo com hashes iguais', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@restore-host:5432/restore_db';
+      const contents = 'SELECT 1;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+
+      jest.spyOn(service as any, 'checkPsqlAvailable').mockResolvedValue(true);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      jest.spyOn(service as any, 'execWithTimeout').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'execRestoreCommand').mockResolvedValue(sha256(contents));
+      jest.spyOn(service as any, 'runSanityQueries').mockRejectedValue(new Error('Tabelas essenciais ausentes no banco restaurado: tenants'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        restoreStatus: BackupRestoreTestStatus.FAILED,
+        byteIdentityStatus: expect.not.stringMatching('proven'),
+        safeErrorCode: 'SANITY_CHECK_FAILED',
+      }));
+    });
+
+    it('retry preserva histórico com restoreRunId novo por tentativa', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@restore-host:5432/restore_db';
+      const contents = 'SELECT 1;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+
+      jest.spyOn(service as any, 'checkPsqlAvailable').mockResolvedValue(true);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      jest.spyOn(service as any, 'execWithTimeout').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'execRestoreCommand').mockResolvedValue(sha256(contents));
+      jest.spyOn(service as any, 'runSanityQueries').mockResolvedValue({ migrations: 1, tenants: 1, plans: 1 });
+
+      await service.runRestoreTest('manual');
+      await service.runRestoreTest('manual');
+
+      const runIds = evidenceService.createAttempt.mock.calls.map(([input]) => input.restoreRunId);
+      expect(runIds[0]).toEqual(expect.any(String));
+      expect(runIds[1]).toEqual(expect.any(String));
+      expect(runIds[0]).not.toBe(runIds[1]);
+    });
+
+    it.each([
+      ['custom dump', 'backup.dump', 'pg_restore'],
+      ['SQL plano', 'backup.sql', 'psql'],
+    ])('%s usa stdin controlado e não passa filePath ao subprocesso', async (_label, fileName, expectedCommand) => {
+      const contents = 'SELECT 1;';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const spawnCalls: Array<{ cmd: string; args: string[] }> = [];
+
+      jest.spyOn(childProcess, 'spawn').mockImplementation((cmd: string, args: string[]) => {
+        spawnCalls.push({ cmd, args });
+        const child = new EventEmitter() as any;
+        child.stderr = new PassThrough();
+        child.stdout = new PassThrough();
+        child.stdin = new Writable({
+          write(_chunk, _encoding, callback) { callback(); },
+          final(callback) {
+            setImmediate(() => child.emit('close', 0));
+            callback();
+          },
+        });
+        child.kill = jest.fn();
+        return child;
+      });
+
+      const consumed = await (service as any).execRestoreCommand(
+        filePath,
+        fileName,
+        'postgresql://user:pass@restore-host:5432/restore_db',
+        'restore_temp',
+      );
+
+      expect(consumed).toBe(sha256(contents));
+      expect(spawnCalls[0].cmd).toBe(expectedCommand);
+      expect(spawnCalls[0].args).not.toContain(filePath);
+      expect(spawnCalls[0].args).not.toContain('-f');
+      if (expectedCommand === 'psql') {
+        expect(spawnCalls[0].args).toEqual(expect.arrayContaining(['-X', '--set', 'ON_ERROR_STOP=on']));
+      }
+    });
+
+    it('.sql.gz usa gzip real e hasheia bytes comprimidos enviados ao gunzip stdin', async () => {
+      const plainSql = Buffer.from('SELECT 1;');
+      const compressedBytes = zlib.gzipSync(plainSql);
+      const fileName = 'backup.sql.gz';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, compressedBytes);
+      const spawnCalls = mockSuccessfulRestoreChildren();
+
+      const consumed = await (service as any).execRestoreCommand(
+        filePath,
+        fileName,
+        'postgresql://user:pass@restore-host:5432/restore_db',
+        'restore_temp',
+      );
+
+      expect(consumed).toBe(sha256(compressedBytes));
+      expect(consumed).not.toBe(sha256(plainSql));
+      expect(spawnCalls.map((call) => ({ cmd: call.cmd, args: call.args }))).toEqual([
+        { cmd: 'gunzip', args: ['-c'] },
+        { cmd: 'psql', args: ['-X', '--set', 'ON_ERROR_STOP=on', '-d', expect.stringContaining('/restore_temp'), '--quiet'] },
+      ]);
+      expect(spawnCalls.flatMap((call) => call.args)).not.toContain(filePath);
+      expect(Buffer.concat(spawnCalls[0].received)).toEqual(compressedBytes);
+    });
+
+    it('falha fechado quando psql retorna erro SQL no restore por stdin', async () => {
+      configureEnabledRestore();
+      const contents = 'SELECT broken_statement;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      jest.spyOn(childProcess, 'spawn').mockImplementation((cmd: string, args: string[]) => {
+        const child = new EventEmitter() as any;
+        child.stderr = new PassThrough();
+        child.stdout = new PassThrough();
+        child.stdin = new Writable({
+          write(_chunk, _encoding, callback) { callback(); },
+          final(callback) {
+            setImmediate(() => child.emit('close', cmd === 'psql' && args.includes('ON_ERROR_STOP=on') ? 1 : 0));
+            callback();
+          },
+        });
+        child.kill = jest.fn();
+        return child;
+      });
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        restoreStatus: BackupRestoreTestStatus.FAILED,
+        byteIdentityStatus: expect.not.stringMatching('proven'),
+        safeErrorCode: 'RESTORE_PROCESS_FAILED',
+      }));
+    });
+
+    it('early child exit/stdin failure produz NOT PROVEN sem digest parcial aceito', async () => {
+      configureEnabledRestore();
+      const contents = 'SELECT 1;\n'.repeat(1000);
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      const originalCreateReadStream = fs.createReadStream;
+      let readCount = 0;
+      jest.spyOn(fs, 'createReadStream').mockImplementation((p: fs.PathLike) => {
+        readCount += 1;
+        if (readCount === 1) {
+          return originalCreateReadStream(p);
+        }
+        const source = new PassThrough();
+        setImmediate(() => source.write(Buffer.from(contents)));
+        return source as unknown as fs.ReadStream;
+      });
+      jest.spyOn(childProcess, 'spawn').mockImplementation(() => {
+        const child = new EventEmitter() as any;
+        child.stderr = new PassThrough();
+        child.stdout = new PassThrough();
+        child.stdin = new Writable({
+          write(_chunk, _encoding, callback) {
+            setImmediate(() => child.emit('close', 1));
+            callback(new Error('EPIPE'));
+          },
+        });
+        child.kill = jest.fn();
+        return child;
+      });
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(evidenceService.markConsumedVerified).not.toHaveBeenCalled();
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        byteIdentityStatus: expect.not.stringMatching('proven'),
+      }));
+    });
+
+    it('stream read error durante consumed read produz NOT PROVEN', async () => {
+      configureEnabledRestore();
+      const contents = 'SELECT 1;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      mockSuccessfulRestoreChildren();
+      evidenceService.markPreVerified.mockImplementationOnce(async () => {
+        fs.unlinkSync(filePath);
+      });
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(evidenceService.markConsumedVerified).not.toHaveBeenCalled();
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        safeErrorCode: 'STREAM_FAILED',
+        byteIdentityStatus: 'unavailable',
+      }));
+    });
+
+    it('pre evidence update affected=0 impede criação do banco temporário e restore', async () => {
+      configureEnabledRestore();
+      const contents = 'SELECT 1;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      const execRestoreSpy = jest.spyOn(service as any, 'execRestoreCommand');
+      evidenceService.markPreVerified.mockRejectedValueOnce(new Error('Restore evidence persistence failed: mark_pre_verified'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect((service as any).execWithTimeout).not.toHaveBeenCalled();
+      expect(execRestoreSpy).not.toHaveBeenCalled();
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        restoreStatus: BackupRestoreTestStatus.FAILED,
+        byteIdentityStatus: expect.not.stringMatching('proven'),
+      }));
+    });
+
+    it('consumed evidence update affected=0 bloqueia PROVEN antes de sanity e caller PASSED', async () => {
+      configureEnabledRestore();
+      const contents = 'SELECT 1;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      jest.spyOn(service as any, 'execRestoreCommand').mockResolvedValue(sha256(contents));
+      evidenceService.markConsumedVerified.mockRejectedValueOnce(new Error('Restore evidence persistence failed: mark_consumed_verified'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect((service as any).runSanityQueries).not.toHaveBeenCalled();
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        restoreStatus: BackupRestoreTestStatus.FAILED,
+        byteIdentityStatus: expect.not.stringMatching('proven'),
+      }));
+      expect(recordRepo.update).not.toHaveBeenCalledWith(
+        record.id,
+        expect.objectContaining({ restoreTestStatus: BackupRestoreTestStatus.PASSED }),
+      );
+    });
+
+    it('.sql.gz falha fechado quando gunzip falha mesmo com psql aparentemente bem-sucedido', async () => {
+      configureEnabledRestore();
+      const compressedBytes = zlib.gzipSync(Buffer.from('SELECT 1;'));
+      const fileName = 'backup.sql.gz';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, compressedBytes);
+      const record = makeRecord(fileName, compressedBytes);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      jest.spyOn(childProcess, 'spawn').mockImplementation((cmd: string) => {
+        const child = new EventEmitter() as any;
+        child.stderr = new PassThrough();
+        child.stdout = new PassThrough();
+        child.stdin = new Writable({
+          write(_chunk, _encoding, callback) { callback(); },
+          final(callback) {
+            if (cmd === 'gunzip') {
+              child.stdout.end();
+            }
+            setImmediate(() => child.emit('close', cmd === 'gunzip' ? 1 : 0));
+            callback();
+          },
+        });
+        child.kill = jest.fn();
+        return child;
+      });
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(evidenceService.markTerminal).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        safeErrorCode: 'DECOMPRESSION_FAILED',
+        byteIdentityStatus: expect.not.stringMatching('proven'),
+      }));
+    });
+
+    it('terminal evidence affected=0 bloqueia caller PASSED e summary PASSED', async () => {
+      configureEnabledRestore();
+      const contents = 'SELECT 1;';
+      const fileName = 'backup.sql';
+      const filePath = path.join(tmpDir, fileName);
+      fs.writeFileSync(filePath, contents);
+      const record = makeRecord(fileName, contents);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath });
+      jest.spyOn(service as any, 'execRestoreCommand').mockResolvedValue(sha256(contents));
+      evidenceService.markTerminal.mockRejectedValueOnce(new Error('Restore evidence persistence failed: mark_terminal'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(recordRepo.update).not.toHaveBeenCalledWith(
+        record.id,
+        expect.objectContaining({ restoreTestStatus: BackupRestoreTestStatus.PASSED }),
+      );
     });
   });
 });

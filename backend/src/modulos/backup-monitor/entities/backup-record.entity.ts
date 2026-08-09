@@ -3,6 +3,7 @@ import {
   UpdateDateColumn, OneToMany, Index,
 } from 'typeorm';
 import { BackupValidationEvent } from './backup-validation-event.entity';
+import { BackupRestoreEvidence } from './backup-restore-evidence.entity';
 
 export const BACKUP_STATUSES = [
   'ok', 'warning', 'critical', 'invalid', 'missing', 'deleted', 'protected',
@@ -104,6 +105,9 @@ export class BackupRecord {
 
   @OneToMany(() => BackupValidationEvent, (e) => e.backupRecord)
   events: BackupValidationEvent[];
+
+  @OneToMany(() => BackupRestoreEvidence, (e) => e.backupRecord)
+  restoreEvidences: BackupRestoreEvidence[];
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
