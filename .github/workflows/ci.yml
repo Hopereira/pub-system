@@ -82,6 +82,50 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          {
+            echo "Types: deb"
+            echo "URIs: https://apt.postgresql.org/pub/repos/apt"
+            echo "Suites: ${VERSION_CODENAME}-pgdg"
+            echo "Architectures: $(dpkg --print-architecture)"
+            echo "Components: main"
+            echo "Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc"
+          } | sudo tee /etc/apt/sources.list.d/pgdg.sources > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Verify PostgreSQL 17 client
+        run: |
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          which psql
+          psql --version
+          which pg_dump
+          pg_dump --version
+          which pg_restore
+          pg_restore --version
+
+          for tool in psql pg_dump pg_restore; do
+            major="$("$tool" --version | awk '{print $3}' | cut -d. -f1)"
+            if [ "$major" != "17" ]; then
+              echo "::error::$tool major version must be 17, got $("$tool" --version)"
+              exit 1
+            fi
+          done
+
+          server_major="$(PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_DATABASE" -Atc "SHOW server_version_num;" | cut -c1-2)"
+          if [ "$server_major" != "17" ]; then
+            echo "::error::PostgreSQL server major version must be 17, got $server_major"
+            exit 1
+          fi
+          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_DATABASE" -Atc "SHOW server_version;"
+
       - name: Install dependencies
         run: npm ci
 
