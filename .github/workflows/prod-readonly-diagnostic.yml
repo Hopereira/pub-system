@@ -3,118 +3,400 @@ name: Production Read-Only Diagnostic
 on:
   workflow_dispatch:
 
+permissions:
+  contents: none
+
 jobs:
   diagnostic:
-    name: SSH read-only diagnostic (Oracle VM)
+    name: SSH read-only backup diagnostic (Oracle VM)
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - name: Mask secrets explicitly
         run: |
+          set -euo pipefail
           echo "::add-mask::${{ secrets.ORACLE_HOST }}"
           echo "::add-mask::${{ secrets.ORACLE_USER }}"
 
-      - name: Write SSH key
+      - name: Validate required SSH inputs
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
         run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.ORACLE_SSH_KEY }}" > ~/.ssh/oracle.key
+          set -euo pipefail
+          missing=0
+          [ -n "$ORACLE_HOST" ] || missing=1
+          [ -n "$ORACLE_USER" ] || missing=1
+          [ -n "$ORACLE_SSH_KEY" ] || missing=1
+          if [ "$missing" -ne 0 ]; then
+            echo '{"auditStatus":"AUDIT_FAILED","sourceAvailable":false,"blockingReasons":["SOURCE_UNAVAILABLE"]}'
+            exit 1
+          fi
+
+      - name: Write SSH key
+        env:
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$ORACLE_SSH_KEY" > ~/.ssh/oracle.key
           chmod 600 ~/.ssh/oracle.key
 
       - name: TCP connectivity check (port 22)
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
         run: |
-          set +e
-          timeout 10 bash -c "echo > /dev/tcp/$ORACLE_HOST/22" 2>/tmp/tcp_err.log
-          code=$?
-          echo "tcp_22_exit_code=$code"
-          if [ $code -ne 0 ]; then
-            echo "Port 22 unreachable within 10s timeout."
+          set -euo pipefail
+          if timeout 10 bash -c 'echo > /dev/tcp/$ORACLE_HOST/22' 2>/dev/null; then
+            echo "tcp_22=reachable"
           else
-            echo "Port 22 reachable."
+            echo "tcp_22=unreachable"
           fi
 
       - name: SSH keyscan (best-effort, non-blocking)
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
         run: |
-          set +e
-          timeout 15 ssh-keyscan -T 10 -H "$ORACLE_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan_err.log
-          code=$?
-          echo "ssh_keyscan_exit_code=$code"
-          if [ $code -ne 0 ]; then
-            echo "ssh-keyscan failed or timed out (see exit code above)."
+          set -euo pipefail
+          if ! timeout 15 ssh-keyscan -T 10 -H "$ORACLE_HOST" >> ~/.ssh/known_hosts 2>/dev/null; then
+            echo "ssh_keyscan=unavailable"
+          else
+            echo "ssh_keyscan=available"
           fi
 
-      - name: Run read-only diagnostic (no mutations)
+      - name: Run structured read-only backup audit
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
         run: |
+          set -euo pipefail
+          audit_output="$(mktemp)"
+          cleanup() {
+            rm -f "$audit_output"
+          }
+          trap cleanup EXIT
+
           set +e
-          ssh -i ~/.ssh/oracle.key -o StrictHostKeyChecking=no -o ConnectTimeout=15 -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$ORACLE_USER@$ORACLE_HOST" '
-            set -e
-            echo "== hostname/date =="
-            hostname
-            date -u
+          ssh -i ~/.ssh/oracle.key \
+            -o StrictHostKeyChecking=no \
+            -o ConnectTimeout=15 \
+            -o ConnectionAttempts=1 \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=3 \
+            "$ORACLE_USER@$ORACLE_HOST" 'bash -s' >"$audit_output" <<'REMOTE_AUDIT'
+          set -euo pipefail
+          set +x
 
-            echo "== docker ps -a =="
-            timeout 10 docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}" || echo "docker ps indisponível"
+          POLICY_SLA_SECONDS=86400
+          BACKUP_DIR="${BACKUP_DIR:-$HOME/pub-system/backups}"
+          HASH_TIMEOUT_SECONDS="${HASH_TIMEOUT_SECONDS:-120}"
 
-            echo "== active-color =="
-            ACTIVE_COLOR="$(cat ~/pub-system/deploy/active-color 2>/dev/null || echo unknown)"
-            echo "$ACTIVE_COLOR"
+          auditStatus="AUDIT_BLOCKED"
+          sourceAvailable=true
+          backupFound=false
+          backupIdSanitized=""
+          backupStatus="UNKNOWN"
+          backupStartedAt="UNKNOWN"
+          backupCompletedAt="UNKNOWN"
+          backupAgeSeconds="null"
+          within24h=false
+          artifactPresent=false
+          artifactSizeMatches="unknown"
+          checksumPresent=false
+          checksumMatches=false
+          checksumFingerprint=""
+          integrityStatus="UNKNOWN"
+          restoreStatus="UNKNOWN"
+          restoreSameRecord="unknown"
+          restoreByteIdentity="UNKNOWN"
+          blockingIncident=false
+          blockingIncidentCount=0
+          schedulerObserved=false
+          backupScheduleEntryObserved=false
+          lastBackupExecutionObserved=false
+          coverageStatus="NOT_IMPLEMENTED"
+          dbCapability="SUPPORTED"
+          selectedBackupId=""
+          selectedRelativePath=""
+          selectedRecordedSize=""
+          selectedRecordedChecksum=""
+          recordObserved=false
+          declare -a blockingReasons=()
 
-            case "$ACTIVE_COLOR" in
-              blue)  ACTIVE_CONTAINER="pub-backend-blue" ;;
-              green) ACTIVE_CONTAINER="pub-backend-green" ;;
-              *) ACTIVE_CONTAINER="" ;;
+          add_reason() {
+            local reason="$1"
+            local existing
+            for existing in "${blockingReasons[@]}"; do
+              [ "$existing" = "$reason" ] && return 0
+            done
+            blockingReasons+=("$reason")
+          }
+
+          json_array() {
+            local joined=""
+            local reason
+            for reason in "${blockingReasons[@]}"; do
+              joined="${joined}${joined:+,}\"${reason}\""
+            done
+            printf '[%s]' "$joined"
+          }
+
+          json_string() {
+            local value="$1"
+            if [ "$value" = "null" ]; then
+              printf 'null'
+            else
+              value="${value//\\/\\\\}"
+              value="${value//\"/\\\"}"
+              printf '"%s"' "$value"
+            fi
+          }
+
+          sanitize_uuid() {
+            local value="$1"
+            if [ ${#value} -ge 12 ]; then
+              printf '%s...%s' "${value:0:8}" "${value: -4}"
+            else
+              printf 'present'
+            fi
+          }
+
+          emit_json() {
+            local reasons_json
+            reasons_json="$(json_array)"
+            cat <<JSON
+          AUDIT_JSON_BEGIN
+          {"auditStatus":"$auditStatus","sourceAvailable":$sourceAvailable,"backupFound":$backupFound,"backupIdSanitized":$(json_string "$backupIdSanitized"),"backupStatus":"$backupStatus","backupStartedAt":$(json_string "$backupStartedAt"),"backupCompletedAt":$(json_string "$backupCompletedAt"),"backupAgeSeconds":$backupAgeSeconds,"within24h":$within24h,"artifactPresent":$artifactPresent,"artifactSizeMatches":$(json_string "$artifactSizeMatches"),"checksumPresent":$checksumPresent,"checksumMatches":$checksumMatches,"checksumFingerprint":$(json_string "$checksumFingerprint"),"integrityStatus":"$integrityStatus","restoreStatus":"$restoreStatus","restoreSameRecord":$(json_string "$restoreSameRecord"),"restoreByteIdentity":"$restoreByteIdentity","blockingIncident":$blockingIncident,"blockingIncidentCount":$blockingIncidentCount,"schedulerObserved":$schedulerObserved,"backupScheduleEntryObserved":$backupScheduleEntryObserved,"lastBackupExecutionObserved":$lastBackupExecutionObserved,"coverageStatus":"$coverageStatus","dbCapability":"$dbCapability","blockingReasons":$reasons_json}
+          AUDIT_JSON_END
+          JSON
+          }
+
+          fail_mechanism() {
+            auditStatus="$1"
+            sourceAvailable=false
+            add_reason "$2"
+            emit_json
+            exit "${3:-20}"
+          }
+
+          run_psql() {
+            local sql="$1"
+            timeout 20 docker exec -e SQL_ARG="$sql" pub-postgres sh -lc 'psql -X -q -t -A -F "|" -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$SQL_ARG"'
+          }
+
+          if ! timeout 10 docker inspect pub-postgres >/dev/null 2>&1; then
+            fail_mechanism "AUDIT_UNAVAILABLE" "SOURCE_UNAVAILABLE" 20
+          fi
+
+          backup_sql="SELECT id, coalesce(file_name,''), coalesce(relative_path,''), coalesce(file_size_bytes::text,''), status, coalesce(to_char(detected_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),''), coalesce(to_char(last_modified_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),''), coalesce(checksum_sha256,''), is_empty::text, is_readable::text, exists_physically::text, integrity_status, restore_test_status, coalesce(to_char(last_restore_test_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),'') FROM backup_records WHERE deleted_at IS NULL ORDER BY last_modified_at DESC NULLS LAST, detected_at DESC, id ASC LIMIT 10;"
+          if ! backup_rows="$(run_psql "$backup_sql" 2>/dev/null)"; then
+            dbCapability="BLOCKED_BY_CREDENTIAL_BOUNDARY"
+            fail_mechanism "AUDIT_FAILED" "DB_QUERY_FAILED" 21
+          fi
+
+          if [ -z "$backup_rows" ]; then
+            add_reason "BACKUP_MISSING"
+          else
+            while IFS='|' read -r rec_id rec_file_name rec_relative_path rec_size rec_status rec_detected rec_modified rec_checksum rec_empty rec_readable rec_exists rec_integrity rec_restore_status rec_restore_at; do
+              [ -n "$rec_id" ] || continue
+              recordObserved=true
+              candidate_path="${rec_relative_path:-$rec_file_name}"
+              case "$candidate_path" in
+                ""|/*|*..*|*\\*)
+                  add_reason "EVIDENCE_INCONSISTENT"
+                  continue
+                  ;;
+              esac
+              base_dir="$(readlink -f "$BACKUP_DIR" 2>/dev/null || true)"
+              candidate_real="$(readlink -f "$BACKUP_DIR/$candidate_path" 2>/dev/null || true)"
+              if [ -z "$base_dir" ] || [ -z "$candidate_real" ]; then
+                add_reason "ARTIFACT_MISSING"
+                continue
+              fi
+              case "$candidate_real" in
+                "$base_dir"/*) ;;
+                *)
+                  add_reason "EVIDENCE_INCONSISTENT"
+                  continue
+                  ;;
+              esac
+              selectedBackupId="$rec_id"
+              selectedRelativePath="$candidate_path"
+              selectedRecordedSize="$rec_size"
+              selectedRecordedChecksum="$rec_checksum"
+              backupFound=true
+              backupIdSanitized="$(sanitize_uuid "$rec_id")"
+              backupStatus="${rec_status:-UNKNOWN}"
+              backupCompletedAt="${rec_modified:-UNKNOWN}"
+              integrityStatus="${rec_integrity:-UNKNOWN}"
+              restoreStatus="${rec_restore_status:-UNKNOWN}"
+              artifactPath="$candidate_real"
+              break
+            done <<ROWS
+          $backup_rows
+          ROWS
+          fi
+
+          if [ "$backupFound" != true ]; then
+            if [ "$recordObserved" = true ]; then
+              add_reason "ARTIFACT_MISSING"
+            else
+              add_reason "BACKUP_MISSING"
+            fi
+          else
+            case "$backupStatus" in
+              ok|protected) ;;
+              missing|deleted) add_reason "BACKUP_MISSING" ;;
+              invalid|critical) add_reason "BACKUP_INVALID" ;;
+              unavailable|unknown|"") add_reason "SOURCE_UNAVAILABLE" ;;
+              *) add_reason "BACKUP_INVALID" ;;
             esac
 
-            if [ -n "$ACTIVE_CONTAINER" ]; then
-              echo "== docker inspect active backend =="
-              timeout 10 docker inspect "$ACTIVE_CONTAINER" \
-                --format "name={{.Name}} status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}} startedAt={{.State.StartedAt}} finishedAt={{.State.FinishedAt}} exitCode={{.State.ExitCode}} oomKilled={{.State.OOMKilled}} error={{.State.Error}}" || true
+            if [ -f "$artifactPath" ]; then
+              artifactPresent=true
+              stat_payload="$(stat -c '%s|%Y' "$artifactPath" 2>/dev/null || true)"
+              physical_size="${stat_payload%%|*}"
+              artifact_mtime_epoch="${stat_payload##*|}"
+              if [ -n "$physical_size" ] && [ -n "$selectedRecordedSize" ]; then
+                if [ "$physical_size" = "$selectedRecordedSize" ]; then
+                  artifactSizeMatches="true"
+                else
+                  artifactSizeMatches="false"
+                  add_reason "SIZE_MISMATCH"
+                  add_reason "EVIDENCE_INCONSISTENT"
+                fi
+              fi
+
+              if [ -n "$artifact_mtime_epoch" ] && [ "$artifact_mtime_epoch" -gt 0 ] 2>/dev/null; then
+                now_epoch="$(date -u +%s)"
+                backupAgeSeconds="$((now_epoch - artifact_mtime_epoch))"
+                backupCompletedAt="$(date -u -d "@$artifact_mtime_epoch" '+%Y-%m-%dT%H:%M:%SZ')"
+                if [ "$backupAgeSeconds" -le "$POLICY_SLA_SECONDS" ] && [ "$backupAgeSeconds" -ge 0 ]; then
+                  within24h=true
+                else
+                  add_reason "BACKUP_STALE"
+                fi
+              else
+                add_reason "EVIDENCE_INCONSISTENT"
+              fi
+
+              if [ -n "$selectedRecordedChecksum" ]; then
+                checksumPresent=true
+                if ! [[ "$selectedRecordedChecksum" =~ ^[0-9a-fA-F]{64}$ ]]; then
+                  fail_mechanism "AUDIT_FAILED" "EVIDENCE_INCONSISTENT" 22
+                fi
+                if ! hash_output="$(timeout "$HASH_TIMEOUT_SECONDS" sha256sum "$artifactPath" 2>/dev/null)"; then
+                  fail_mechanism "AUDIT_UNAVAILABLE" "SOURCE_UNAVAILABLE" 22
+                fi
+                physical_checksum="${hash_output%%[[:space:]]*}"
+                if ! [[ "$physical_checksum" =~ ^[0-9a-fA-F]{64}$ ]]; then
+                  fail_mechanism "AUDIT_FAILED" "EVIDENCE_INCONSISTENT" 22
+                fi
+                physical_checksum="${physical_checksum,,}"
+                selectedRecordedChecksum="${selectedRecordedChecksum,,}"
+                if [ "$physical_checksum" = "$selectedRecordedChecksum" ]; then
+                  checksumMatches=true
+                  checksumFingerprint="${physical_checksum:0:8}...${physical_checksum: -8}"
+                else
+                  add_reason "CHECKSUM_MISMATCH"
+                fi
+              else
+                add_reason "CHECKSUM_MISSING"
+              fi
+            else
+              add_reason "ARTIFACT_MISSING"
             fi
 
-            echo "== docker inspect pub-postgres =="
-            timeout 10 docker inspect pub-postgres \
-              --format "name={{.Name}} status={{.State.Status}} startedAt={{.State.StartedAt}} finishedAt={{.State.FinishedAt}} exitCode={{.State.ExitCode}} error={{.State.Error}}" || true
+            case "$restoreStatus" in
+              passed)
+                restoreSameRecord="true"
+                ;;
+              failed)
+                add_reason "RESTORE_FAILED"
+                restoreSameRecord="unknown"
+                ;;
+              running|not_configured|not_tested|unknown|"")
+                add_reason "RESTORE_NOT_TESTED"
+                restoreSameRecord="unknown"
+                ;;
+              *)
+                add_reason "RESTORE_NOT_TESTED"
+                restoreSameRecord="unknown"
+                ;;
+            esac
+            restoreByteIdentity="UNKNOWN"
+            add_reason "RESTORE_BYTE_IDENTITY_UNKNOWN"
 
-            echo "== docker inspect pub-redis =="
-            timeout 10 docker inspect pub-redis \
-              --format "name={{.Name}} status={{.State.Status}} startedAt={{.State.StartedAt}} error={{.State.Error}}" || true
-
-            echo "== systemctl docker/containerd =="
-            timeout 5 systemctl is-active docker || true
-            timeout 5 systemctl is-active containerd || true
-
-            echo "== nginx =="
-            timeout 5 systemctl is-active nginx || true
-            timeout 5 sudo -n nginx -t || true
-
-            echo "== nginx error tail =="
-            timeout 10 sudo -n tail -n 60 /var/log/nginx/error.log 2>/dev/null || true
-
-            echo "== local health checks =="
-            timeout 8 curl -fsS -m 5 http://127.0.0.1:3001/health || echo "3001 unreachable"
-            timeout 8 curl -fsS -m 5 http://127.0.0.1:3002/health || echo "3002 unreachable"
-
-            echo "== recent backend logs (errors only) =="
-            if [ -n "$ACTIVE_CONTAINER" ]; then
-              timeout 15 docker logs --since "60m" "$ACTIVE_CONTAINER" 2>&1 | grep -Ei "QueryFailedError|deadlock|Unhandled|FATAL|status.?500" | tail -n 60 || true
+            validation_sql="SELECT event_type, status, coalesce(to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),'') FROM backup_validation_events WHERE backup_record_id = '${selectedBackupId}' AND event_type IN ('restore_test','restore_test_completed','restore_test_failed','checksum_verification','checksum_verified','checksum_failed') ORDER BY created_at DESC LIMIT 5;"
+            if ! run_psql "$validation_sql" >/dev/null 2>&1; then
+              fail_mechanism "AUDIT_FAILED" "DB_QUERY_FAILED" 23
             fi
-
-            echo "== snap docker changes (if applicable) =="
-            timeout 10 snap changes 2>/dev/null | tail -n 10 || true
-          '
-          ssh_code=$?
-          echo "ssh_exit_code=$ssh_code"
-          if [ $ssh_code -ne 0 ]; then
-            echo "SSH session failed or connection could not be established (see ssh_exit_code)."
           fi
+
+          incidents_sql="SELECT count(*) FROM incidents WHERE service = 'backup' AND severity IN ('critical','high') AND status IN ('open','investigating','identified','monitoring');"
+          if ! incident_count="$(run_psql "$incidents_sql" 2>/dev/null | tr -d '[:space:]')"; then
+            fail_mechanism "AUDIT_FAILED" "DB_QUERY_FAILED" 24
+          fi
+          if [ "${incident_count:-0}" -gt 0 ] 2>/dev/null; then
+            blockingIncident=true
+            blockingIncidentCount="$incident_count"
+            add_reason "BLOCKING_INCIDENT"
+          fi
+
+          if cron_output="$(crontab -l 2>/dev/null)"; then
+            schedulerObserved=true
+            if printf '%s\n' "$cron_output" | grep -E 'backup\.sh|/backups|BACKUP_DIR|backup' >/dev/null 2>&1; then
+              backupScheduleEntryObserved=true
+            else
+              add_reason "SCHEDULER_UNOBSERVABLE"
+            fi
+          else
+            add_reason "SCHEDULER_UNOBSERVABLE"
+          fi
+          if stat "$HOME/pub-system/logs/backup.log" >/dev/null 2>&1; then
+            lastBackupExecutionObserved=true
+          fi
+
+          add_reason "COVERAGE_NOT_IMPLEMENTED"
+
+          if [ "${#blockingReasons[@]}" -eq 0 ]; then
+            auditStatus="AUDIT_OK"
+          else
+            auditStatus="AUDIT_BLOCKED"
+          fi
+
+          emit_json
+          REMOTE_AUDIT
+          ssh_code=$?
+          set -e
+
+          if [ "$ssh_code" -ne 0 ]; then
+            if grep -q '^AUDIT_JSON_BEGIN$' "$audit_output"; then
+              sed -n '/^AUDIT_JSON_BEGIN$/,/^AUDIT_JSON_END$/p' "$audit_output"
+            else
+              echo 'AUDIT_JSON_BEGIN'
+              echo '{"auditStatus":"AUDIT_UNAVAILABLE","sourceAvailable":false,"blockingReasons":["SSH_FAILED","SOURCE_UNAVAILABLE"]}'
+              echo 'AUDIT_JSON_END'
+            fi
+            echo "SSH or audit mechanism failed closed."
+            exit 1
+          fi
+
+          if ! grep -q '^AUDIT_JSON_BEGIN$' "$audit_output" || ! grep -q '^AUDIT_JSON_END$' "$audit_output"; then
+            echo 'AUDIT_JSON_BEGIN'
+            echo '{"auditStatus":"AUDIT_FAILED","sourceAvailable":false,"blockingReasons":["EVIDENCE_INCONSISTENT"]}'
+            echo 'AUDIT_JSON_END'
+            echo "Audit output was malformed."
+            exit 1
+          fi
+
+          sed -n '/^AUDIT_JSON_BEGIN$/,/^AUDIT_JSON_END$/p' "$audit_output"
+          sed -n '/^AUDIT_JSON_BEGIN$/,/^AUDIT_JSON_END$/p' "$audit_output" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cleanup key
         if: always()
-        run: rm -f ~/.ssh/oracle.key
+        run: |
+          set -euo pipefail
+          rm -f ~/.ssh/oracle.key
