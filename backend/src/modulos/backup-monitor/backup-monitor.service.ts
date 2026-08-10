@@ -1094,8 +1094,8 @@ export class BackupMonitorService {
   }
 
   private inferOrigin(fileName: string): BackupOrigin {
-    if (/^(pub_system_daily_|pubsystem_backup_)/i.test(fileName)) return 'automatic';
-    if (/^backup_/i.test(fileName)) return 'manual';
+    if (/^(pub_system_(daily_|weekly_|auto_)|pubsystem_backup_)/i.test(fileName)) return 'automatic';
+    if (/^(pub_system_(manual_|deploy_)|backup_)/i.test(fileName)) return 'manual';
     return 'imported';
   }
 

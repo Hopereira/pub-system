@@ -19,6 +19,11 @@ const DEFAULT_MEMBERSHIP_LIMIT = 250_000;
 const DEFAULT_MEMBERSHIP_CHUNK_SIZE = 1_000;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const BACKUP_COVERAGE_FILE_ORIGIN_SEGMENT: Record<BackupOrigin, string> = {
+  automatic: 'auto',
+  manual: 'manual',
+  imported: 'imported',
+};
 
 export type CoverageSnapshotStatus = 'PROVEN' | 'NOT_COVERED' | 'UNKNOWN' | 'UNAVAILABLE' | 'INCONSISTENT';
 
@@ -73,16 +78,31 @@ export function computeTenantManifestSha256(tenantIds: string[]): string {
     .digest('hex');
 }
 
+export function resolvePositiveIntegerSetting(value: string | undefined, defaultValue: number): number {
+  if (!Number.isSafeInteger(defaultValue) || defaultValue <= 0) {
+    throw new Error('Default setting must be a positive integer');
+  }
+  const candidate = value?.trim();
+  if (!candidate) return defaultValue;
+  if (!/^[1-9]\d*$/.test(candidate)) return defaultValue;
+  const parsed = Number(candidate);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : defaultValue;
+}
+
+export function buildBackupCoverageFileName(origin: BackupOrigin, timestamp: string, backupRunId: string): string {
+  return `pub_system_${BACKUP_COVERAGE_FILE_ORIGIN_SEGMENT[origin]}_${timestamp}_${backupRunId}.sql.gz`;
+}
+
 @Injectable()
 export class BackupCoverageCoordinatorService {
   private readonly logger = new Logger(BackupCoverageCoordinatorService.name);
-  private readonly membershipLimit = Number.parseInt(
-    process.env.BACKUP_COVERAGE_MEMBERSHIP_LIMIT || `${DEFAULT_MEMBERSHIP_LIMIT}`,
-    10,
+  private readonly membershipLimit = resolvePositiveIntegerSetting(
+    process.env.BACKUP_COVERAGE_MEMBERSHIP_LIMIT,
+    DEFAULT_MEMBERSHIP_LIMIT,
   );
-  private readonly membershipChunkSize = Number.parseInt(
-    process.env.BACKUP_COVERAGE_MEMBERSHIP_CHUNK_SIZE || `${DEFAULT_MEMBERSHIP_CHUNK_SIZE}`,
-    10,
+  private readonly membershipChunkSize = resolvePositiveIntegerSetting(
+    process.env.BACKUP_COVERAGE_MEMBERSHIP_CHUNK_SIZE,
+    DEFAULT_MEMBERSHIP_CHUNK_SIZE,
   );
 
   constructor(
@@ -111,10 +131,14 @@ export class BackupCoverageCoordinatorService {
     }));
     const startMs = Date.now();
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
-    const fileName = `backup_${db.database}_${ts}_${backupRunId}.sql.gz`;
+    const origin = options.origin ?? 'manual';
+    const fileName = buildBackupCoverageFileName(origin, ts, backupRunId);
     const filePath = path.join(options.backupDir, fileName);
+    const checksumPath = `${filePath}.sha256`;
     const tempPath = `${filePath}.tmp`;
     let exporterReleased = false;
+    let verificationCompleted = false;
+    let publishedRecordId: string | null = null;
 
     const runner = this.dataSource.createQueryRunner();
     try {
@@ -160,7 +184,7 @@ export class BackupCoverageCoordinatorService {
       }
 
       fs.renameSync(tempPath, filePath);
-      fs.writeFileSync(`${filePath}.sha256`, `${checksumSha256}  ${fileName}\n`);
+      fs.writeFileSync(checksumPath, `${checksumSha256}  ${fileName}\n`);
       const artifactCompletedAt = new Date();
       await this.updateMutableBatch(batch.id, {
         status: 'artifact_ready',
@@ -177,8 +201,9 @@ export class BackupCoverageCoordinatorService {
         filePath,
         fileSizeBytes,
         checksumSha256,
-        origin: options.origin ?? 'manual',
+        origin,
       });
+      publishedRecordId = record.id;
       await this.updateMutableBatch(batch.id, {
         status: 'awaiting_backup_record',
         backupRecordId: record.id,
@@ -226,6 +251,7 @@ export class BackupCoverageCoordinatorService {
         verifiedAt: new Date(),
         safeErrorCode: null,
       });
+      verificationCompleted = true;
 
       return {
         fileName,
@@ -237,6 +263,9 @@ export class BackupCoverageCoordinatorService {
       };
     } catch (error) {
       this.safeUnlink(tempPath);
+      if (!verificationCompleted) {
+        await this.cleanupUnverifiedPublication(filePath, checksumPath, publishedRecordId);
+      }
       if (!exporterReleased) {
         await this.releaseExporter(runner);
       }
@@ -588,6 +617,23 @@ export class BackupCoverageCoordinatorService {
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     } catch (error) {
       this.logger.warn(`Falha ao remover artefato parcial de backup C3: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async cleanupUnverifiedPublication(filePath: string, checksumPath: string, backupRecordId: string | null): Promise<void> {
+    this.safeUnlink(filePath);
+    this.safeUnlink(checksumPath);
+    if (!backupRecordId) return;
+    try {
+      await this.recordRepo.update({ id: backupRecordId }, {
+        status: 'missing',
+        existsPhysically: false,
+        isReadable: false,
+        integrityStatus: 'unknown',
+        statusReason: 'Backup C3 failed before final coverage verification',
+      });
+    } catch (error) {
+      this.logger.warn(`Falha ao marcar BackupRecord C3 não verificado como indisponível: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

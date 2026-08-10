@@ -10,6 +10,10 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+ACTIVE_COLOR_FILE="${BACKUP_ACTIVE_COLOR_FILE:-${PROJECT_DIR}/deploy/active-color}"
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -44,14 +48,51 @@ for arg in "$@"; do
     esac
 done
 
+is_container_running() {
+    docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null | grep -q '^true$'
+}
+
+read_active_color() {
+    if [ ! -f "$ACTIVE_COLOR_FILE" ]; then
+        return 1
+    fi
+
+    local active_color
+    active_color="$(tr -d '[:space:]' < "$ACTIVE_COLOR_FILE" 2>/dev/null || true)"
+    case "$active_color" in
+        blue|green)
+            echo "$active_color"
+            return 0
+            ;;
+        *)
+            log_warn "active-color inválido em ${ACTIVE_COLOR_FILE}: ${active_color:-vazio}" >&2
+            return 1
+            ;;
+    esac
+}
+
 find_backend_container() {
     if [ -n "${BACKUP_BACKEND_CONTAINER:-}" ]; then
+        if ! is_container_running "$BACKUP_BACKEND_CONTAINER"; then
+            log_error "BACKUP_BACKEND_CONTAINER não está em execução: ${BACKUP_BACKEND_CONTAINER}" >&2
+            return 1
+        fi
         echo "$BACKUP_BACKEND_CONTAINER"
         return 0
     fi
 
+    local active_color
+    if active_color="$(read_active_color)"; then
+        local active_candidate="pub-backend-${active_color}"
+        if is_container_running "$active_candidate"; then
+            echo "$active_candidate"
+            return 0
+        fi
+        log_warn "Container ativo declarado não está em execução: ${active_candidate}" >&2
+    fi
+
     for candidate in pub-backend pub-backend-blue pub-backend-green pub_system_backend; do
-        if docker inspect -f '{{.State.Running}}' "$candidate" 2>/dev/null | grep -q '^true$'; then
+        if is_container_running "$candidate"; then
             echo "$candidate"
             return 0
         fi

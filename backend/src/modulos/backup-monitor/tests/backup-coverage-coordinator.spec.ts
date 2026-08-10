@@ -1,8 +1,13 @@
 import {
+  buildBackupCoverageFileName,
   canonicalizeTenantManifest,
   computeTenantManifestSha256,
   BackupCoverageCoordinatorService,
+  resolvePositiveIntegerSetting,
 } from '../backup-coverage-coordinator.service';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 const idA = '11111111-1111-4111-8111-111111111111';
 const idB = '22222222-2222-4222-8222-222222222222';
@@ -15,6 +20,74 @@ function makeService(batchRepo: any, membershipRepo: any): BackupCoverageCoordin
     { create: jest.fn((v) => v), save: jest.fn() } as any,
     { createQueryRunner: jest.fn() } as any,
   );
+}
+
+function makeCreateBackupService(overrides: Partial<{
+  batchRepo: any;
+  membershipRepo: any;
+  recordRepo: any;
+  eventRepo: any;
+  dataSource: any;
+}> = {}): BackupCoverageCoordinatorService {
+  const batch = { id: '66666666-6666-4666-8666-666666666666' };
+  const batchRepo = overrides.batchRepo ?? {
+    create: jest.fn((v) => v),
+    save: jest.fn(async () => batch),
+    findOne: jest.fn(async () => null),
+    update: jest.fn(async () => ({ affected: 1 })),
+  };
+  const membershipRepo = overrides.membershipRepo ?? {
+    createQueryBuilder: jest.fn(() => ({
+      insert: jest.fn().mockReturnThis(),
+      into: jest.fn().mockReturnThis(),
+      values: jest.fn().mockReturnThis(),
+      execute: jest.fn(async () => undefined),
+    })),
+    find: jest.fn(async () => [idA, idB].map((tenantIdSnapshot) => ({ tenantIdSnapshot }))),
+  };
+  const recordRepo = overrides.recordRepo ?? {
+    findOne: jest.fn(async () => null),
+    create: jest.fn((v) => v),
+    save: jest.fn(async (v) => ({ id: '77777777-7777-4777-8777-777777777777', ...v })),
+    update: jest.fn(async () => ({ affected: 1 })),
+  };
+  const eventRepo = overrides.eventRepo ?? {
+    create: jest.fn((v) => v),
+    save: jest.fn(async (v) => v),
+  };
+  const runner = {
+    isTransactionActive: true,
+    connect: jest.fn(async () => undefined),
+    startTransaction: jest.fn(async () => undefined),
+    query: jest.fn(async (sql: string) => {
+      if (sql.includes('pg_export_snapshot')) return [{ snapshot_id: '00000003-0000000A-1' }];
+      return [{ id: idA }, { id: idB }];
+    }),
+    rollbackTransaction: jest.fn(async () => { runner.isTransactionActive = false; }),
+    release: jest.fn(async () => undefined),
+  };
+  const dataSource = overrides.dataSource ?? { createQueryRunner: jest.fn(() => runner) };
+  const service = new BackupCoverageCoordinatorService(
+    batchRepo as any,
+    membershipRepo as any,
+    recordRepo as any,
+    eventRepo as any,
+    dataSource as any,
+  );
+  (service as any).assertPgDumpAvailable = jest.fn(async () => undefined);
+  (service as any).getDbConfig = jest.fn(() => ({
+    host: 'localhost',
+    port: '5432',
+    user: 'pubuser',
+    password: 'pw',
+    database: 'pubsystem',
+  }));
+  (service as any).runPgDumpWithSnapshot = jest.fn(async (_db: unknown, _snapshot: string, tempPath: string) => {
+    fs.writeFileSync(tempPath, 'not-a-real-gzip');
+  });
+  (service as any).validateArtifact = jest.fn(async () => 123);
+  (service as any).computeSha256 = jest.fn(async () => 'b'.repeat(64));
+  return service;
 }
 
 function verifiedBatch(overrides: Record<string, unknown> = {}) {
@@ -52,6 +125,28 @@ describe('BackupCoverageCoordinatorService manifest', () => {
 
   it('rejects duplicate tenant membership in a manifest', () => {
     expect(() => canonicalizeTenantManifest([idA, idA.toUpperCase()])).toThrow('Duplicate tenant UUID');
+  });
+});
+
+describe('BackupCoverageCoordinatorService settings and filenames', () => {
+  it.each([
+    [undefined, 1000],
+    ['500', 500],
+    ['1', 1],
+    ['0', 1000],
+    ['-1', 1000],
+    ['abc', 1000],
+    ['1.5', 1000],
+  ])('resolves positive integer setting from %p to %p', (value, expected) => {
+    expect(resolvePositiveIntegerSetting(value, 1000)).toBe(expected);
+  });
+
+  it('uses rollback-compatible pub_system prefixes with origin encoded', () => {
+    const automatic = buildBackupCoverageFileName('automatic', '2026-08-09T10-00-00-000Z', idA);
+    const manual = buildBackupCoverageFileName('manual', '2026-08-09T10-00-00-000Z', idA);
+
+    expect(automatic).toMatch(/^pub_system_auto_.*\.sql\.gz$/);
+    expect(manual).toMatch(/^pub_system_manual_.*\.sql\.gz$/);
   });
 });
 
@@ -115,5 +210,130 @@ describe('BackupCoverageCoordinatorService coverage query', () => {
     await expect(service.assertCanMutateVerifiedBatch('33333333-3333-4333-8333-333333333333')).rejects.toThrow(
       'Verified coverage batch is immutable',
     );
+  });
+});
+
+describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
+  let backupDir: string;
+
+  beforeEach(() => {
+    backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c3-artifact-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(backupDir, { recursive: true, force: true });
+  });
+
+  async function expectFailureWithoutEligibleArtifact(
+    service: BackupCoverageCoordinatorService,
+    recordRepo?: { update: jest.Mock },
+  ): Promise<void> {
+    await expect(service.createBackupWithCoverage({
+      backupDir,
+      minSizeBytes: 1,
+      origin: 'automatic',
+    })).rejects.toThrow('Backup falhou');
+
+    const publishedArtifacts = fs.readdirSync(backupDir).filter((name) => !name.endsWith('.tmp'));
+    expect(publishedArtifacts).toEqual([]);
+    if (recordRepo) {
+      expect(recordRepo.update).toHaveBeenCalledWith(
+        { id: '77777777-7777-4777-8777-777777777777' },
+        expect.objectContaining({
+          status: 'missing',
+          existsPhysically: false,
+          isReadable: false,
+        }),
+      );
+    }
+  }
+
+  it('cleans temporary artifact when pg_dump fails', async () => {
+    const service = makeCreateBackupService();
+    (service as any).runPgDumpWithSnapshot = jest.fn(async () => {
+      throw new Error('dump failed');
+    });
+
+    await expectFailureWithoutEligibleArtifact(service);
+  });
+
+  it('cleans temporary artifact when checksum fails before publication', async () => {
+    const service = makeCreateBackupService();
+    (service as any).computeSha256 = jest.fn(async () => {
+      throw new Error('checksum failed');
+    });
+
+    await expectFailureWithoutEligibleArtifact(service);
+  });
+
+  it('does not leave an eligible artifact when publication rename fails', async () => {
+    const service = makeCreateBackupService();
+    const rename = jest.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw new Error('rename failed');
+    });
+
+    try {
+      await expectFailureWithoutEligibleArtifact(service);
+    } finally {
+      rename.mockRestore();
+    }
+  });
+
+  it('removes published artifact and sidecar when BackupRecord persistence fails', async () => {
+    const recordRepo = {
+      findOne: jest.fn(async () => null),
+      create: jest.fn((v) => v),
+      save: jest.fn(async () => {
+        throw new Error('record failed');
+      }),
+      update: jest.fn(async () => ({ affected: 1 })),
+    };
+    const service = makeCreateBackupService({ recordRepo });
+
+    await expectFailureWithoutEligibleArtifact(service);
+  });
+
+  it('removes published artifact, sidecar, and marks record missing when membership persistence fails', async () => {
+    const recordRepo = {
+      findOne: jest.fn(async () => null),
+      create: jest.fn((v) => v),
+      save: jest.fn(async (v) => ({ id: '77777777-7777-4777-8777-777777777777', ...v })),
+      update: jest.fn(async () => ({ affected: 1 })),
+    };
+    const membershipRepo = {
+      createQueryBuilder: jest.fn(() => ({
+        insert: jest.fn().mockReturnThis(),
+        into: jest.fn().mockReturnThis(),
+        values: jest.fn().mockReturnThis(),
+        execute: jest.fn(async () => {
+          throw new Error('membership failed');
+        }),
+      })),
+      find: jest.fn(async () => []),
+    };
+    const service = makeCreateBackupService({ membershipRepo, recordRepo });
+
+    await expectFailureWithoutEligibleArtifact(service, recordRepo);
+  });
+
+  it('removes published artifact, sidecar, and marks record missing when completeness verification fails', async () => {
+    const recordRepo = {
+      findOne: jest.fn(async () => null),
+      create: jest.fn((v) => v),
+      save: jest.fn(async (v) => ({ id: '77777777-7777-4777-8777-777777777777', ...v })),
+      update: jest.fn(async () => ({ affected: 1 })),
+    };
+    const membershipRepo = {
+      createQueryBuilder: jest.fn(() => ({
+        insert: jest.fn().mockReturnThis(),
+        into: jest.fn().mockReturnThis(),
+        values: jest.fn().mockReturnThis(),
+        execute: jest.fn(async () => undefined),
+      })),
+      find: jest.fn(async () => [{ tenantIdSnapshot: idA }]),
+    };
+    const service = makeCreateBackupService({ membershipRepo, recordRepo });
+
+    await expectFailureWithoutEligibleArtifact(service, recordRepo);
   });
 });

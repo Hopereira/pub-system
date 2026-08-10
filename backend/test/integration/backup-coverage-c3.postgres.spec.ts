@@ -1,5 +1,14 @@
 import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as zlib from 'zlib';
+import { BackupCoverageCoordinatorService } from '../../src/modulos/backup-monitor/backup-coverage-coordinator.service';
+import { BackupCoverageBatch } from '../../src/modulos/backup-monitor/entities/backup-coverage-batch.entity';
+import { BackupCoverageMembership } from '../../src/modulos/backup-monitor/entities/backup-coverage-membership.entity';
+import { BackupRecord } from '../../src/modulos/backup-monitor/entities/backup-record.entity';
+import { BackupValidationEvent } from '../../src/modulos/backup-monitor/entities/backup-validation-event.entity';
 import {
   createPostgresIntegrationContext,
   PostgresIntegrationContext,
@@ -19,6 +28,7 @@ function execFileAsync(command: string, args: string[], env: NodeJS.ProcessEnv):
 
 describe('Backup Coverage C3 PostgreSQL snapshot semantics', () => {
   let context: PostgresIntegrationContext;
+  let backupDir: string;
   const ids = {
     visible: randomUUID(),
     createdAfterSnapshot: randomUUID(),
@@ -29,6 +39,7 @@ describe('Backup Coverage C3 PostgreSQL snapshot semantics', () => {
 
   beforeAll(async () => {
     context = await createPostgresIntegrationContext();
+    backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c3-production-path-'));
     await execFileAsync('pg_dump', ['--version'], process.env);
   });
 
@@ -40,9 +51,12 @@ describe('Backup Coverage C3 PostgreSQL snapshot semantics', () => {
       );
       await context.cleanup();
     }
+    if (backupDir) {
+      fs.rmSync(backupDir, { recursive: true, force: true });
+    }
   });
 
-  it('binds tenant membership and pg_dump to the same exported MVCC snapshot', async () => {
+  it('creates verified C3 evidence through the production coordinator from one exported MVCC snapshot', async () => {
     await context.observer.query(
       'DELETE FROM tenants WHERE id = ANY($1::uuid[])',
       [[ids.visible, ids.createdAfterSnapshot, ids.softDeletedBeforeSnapshot, ids.physicallyAbsentBeforeSnapshot]],
@@ -62,19 +76,19 @@ describe('Backup Coverage C3 PostgreSQL snapshot semantics', () => {
       ],
     );
 
-    const exporter = context.dataSourceA.createQueryRunner();
-    await exporter.connect();
-    await exporter.startTransaction('REPEATABLE READ');
-    await exporter.query('SET TRANSACTION READ ONLY');
-
-    try {
-      const [{ snapshot_id: snapshotId }] = await exporter.query('SELECT pg_export_snapshot() AS snapshot_id');
-      const membershipRows = await exporter.query(
-        'SELECT id::text AS id FROM tenants WHERE id = ANY($1::uuid[]) ORDER BY id::text ASC',
-        [[ids.visible, ids.createdAfterSnapshot, ids.softDeletedBeforeSnapshot, ids.physicallyAbsentBeforeSnapshot]],
-      );
-      const manifestMembership = membershipRows.map((row: { id: string }) => row.id);
-
+    const coordinator = new BackupCoverageCoordinatorService(
+      context.dataSourceA.getRepository(BackupCoverageBatch),
+      context.dataSourceA.getRepository(BackupCoverageMembership),
+      context.dataSourceA.getRepository(BackupRecord),
+      context.dataSourceA.getRepository(BackupValidationEvent),
+      context.dataSourceA,
+    );
+    const originalRunPgDump = (coordinator as any).runPgDumpWithSnapshot.bind(coordinator);
+    (coordinator as any).runPgDumpWithSnapshot = async (
+      db: { host: string; port: string; user: string; password: string; database: string },
+      snapshotId: string,
+      tempPath: string,
+    ) => {
       await context.dataSourceB.query(
         `
           INSERT INTO tenants (id, nome, slug, status, plano, lifecycle_type, deleted_at, billing_enabled, auto_suspend_enabled, auto_delete_enabled, created_at, updated_at)
@@ -86,32 +100,58 @@ describe('Backup Coverage C3 PostgreSQL snapshot semantics', () => {
         'UPDATE tenants SET deleted_at = now(), updated_at = now() WHERE id = $1',
         [ids.visible],
       );
+      await originalRunPgDump(db, snapshotId, tempPath);
+    };
 
-      const dump = await execFileAsync('pg_dump', [
-        '-h', process.env.DB_HOST ?? 'localhost',
-        '-p', process.env.DB_PORT ?? '5432',
-        '-U', process.env.DB_USER ?? 'pubuser',
-        '-d', process.env.DB_DATABASE ?? 'pubsystem',
-        '--no-password',
-        '--data-only',
-        '--table=public.tenants',
-        `--snapshot=${snapshotId}`,
-      ], { ...process.env, PGPASSWORD: process.env.DB_PASSWORD ?? '' });
+    const result = await coordinator.createBackupWithCoverage({
+      backupDir,
+      minSizeBytes: 1,
+      origin: 'automatic',
+    });
+    const artifactPath = path.join(backupDir, result.fileName);
+    const checksumPath = `${artifactPath}.sha256`;
+    const dumpSql = zlib.gunzipSync(fs.readFileSync(artifactPath)).toString('utf8');
 
-      expect(manifestMembership).toContain(ids.visible);
-      expect(manifestMembership).toContain(ids.softDeletedBeforeSnapshot);
-      expect(manifestMembership).not.toContain(ids.createdAfterSnapshot);
-      expect(manifestMembership).not.toContain(ids.physicallyAbsentBeforeSnapshot);
+    expect(result.fileName).toMatch(/^pub_system_auto_.*\.sql\.gz$/);
+    expect(fs.existsSync(artifactPath)).toBe(true);
+    expect(fs.existsSync(checksumPath)).toBe(true);
+    expect(fs.readFileSync(checksumPath, 'utf8')).toContain(result.checksumSha256);
+    expect(dumpSql).toContain(ids.visible);
+    expect(dumpSql).toContain(ids.softDeletedBeforeSnapshot);
+    expect(dumpSql).not.toContain(ids.createdAfterSnapshot);
+    expect(dumpSql).not.toContain(ids.physicallyAbsentBeforeSnapshot);
 
-      expect(dump.stdout).toContain(ids.visible);
-      expect(dump.stdout).toContain(ids.softDeletedBeforeSnapshot);
-      expect(dump.stdout).not.toContain(ids.createdAfterSnapshot);
-      expect(dump.stdout).not.toContain(ids.physicallyAbsentBeforeSnapshot);
-    } finally {
-      if (exporter.isTransactionActive) {
-        await exporter.rollbackTransaction();
-      }
-      await exporter.release();
-    }
+    const record = await context.observer.getRepository(BackupRecord).findOneByOrFail({
+      backupRunId: result.backupRunId,
+    });
+    expect(record.fileName).toBe(result.fileName);
+    expect(record.origin).toBe('automatic');
+    expect(record.status).toBe('ok');
+    expect(record.existsPhysically).toBe(true);
+    expect(record.checksumSha256).toBe(result.checksumSha256);
+
+    const batch = await context.observer.getRepository(BackupCoverageBatch).findOneByOrFail({
+      id: result.coverageBatchId,
+    });
+    expect(batch.status).toBe('verified');
+    expect(batch.backupRecordId).toBe(record.id);
+    expect(batch.backupRunId).toBe(result.backupRunId);
+    expect(batch.artifactChecksumSha256).toBe(result.checksumSha256);
+    expect(batch.persistedMembershipCount).toBe(batch.tenantCount);
+    expect(batch.verifiedAt).toBeTruthy();
+
+    const memberships = await context.observer.getRepository(BackupCoverageMembership).find({
+      where: { coverageBatchId: batch.id },
+      order: { tenantIdSnapshot: 'ASC' },
+    });
+    const memberIds = memberships.map((membership) => membership.tenantIdSnapshot);
+    expect(memberIds.length).toBe(batch.tenantCount);
+    expect(memberIds).toContain(ids.visible);
+    expect(memberIds).toContain(ids.softDeletedBeforeSnapshot);
+    expect(memberIds).not.toContain(ids.createdAfterSnapshot);
+    expect(memberIds).not.toContain(ids.physicallyAbsentBeforeSnapshot);
+
+    const coverage = await coordinator.getCoverageSnapshot(ids.visible, record.id);
+    expect(coverage.status).toBe('PROVEN');
   });
 });
