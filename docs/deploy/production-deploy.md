@@ -7,7 +7,8 @@
 
 > ⚠️ **ATENÇÃO:** Este documento foi atualizado em 2026-06-05. O processo de deploy
 > mudou de `scripts/deploy.sh` (LEGACY — bloqueado com `exit 1`) para deploy
-> **blue-green automatizado via CI/CD**. Nunca executar `scripts/deploy.sh` em produção.
+> **blue-green manual explícito via GitHub Actions**. Push em `main` executa CI/checks,
+> mas não autoriza deploy backend/Oracle. Nunca executar `scripts/deploy.sh` em produção.
 
 ---
 
@@ -19,13 +20,14 @@
 │                                                              │
 │  Developer                                                   │
 │    │                                                         │
-│    ├─ git push main ──▶ GitHub Actions (CI)                  │
+│    ├─ git push main ──▶ GitHub Actions (CI/checks)           │
 │    │                      ├─ Backend: lint + build + test     │
 │    │                      └─ Frontend: lint + build           │
 │    │                                                         │
 │    ├─ Frontend ──▶ Vercel (deploy automatico via Git)        │
 │    │                                                         │
-│    └─ Backend ──▶ GitHub Actions Runner (CI)                 │
+│    └─ Backend ──▶ workflow_dispatch manual                   │
+│                     deploy_strategy=blue-green               │
 │                     └─ scripts/deploy-blue-green.sh          │
 │                          ├─ 1. Build imagem no runner (7GB)  │
 │                          ├─ 2. docker save | gzip | scp VM   │
@@ -41,9 +43,9 @@
 
 | Componente | Onde | Deploy |
 |-----------|-----|--------|
-| **Frontend** | Vercel | Automatico (git push main) |
-| **Backend** | Oracle VM (Docker) | Automatico via CI (`deploy-blue-green.sh`) |
-| **Banco** | Oracle VM (Docker PG 17) | Migrations automaticas no deploy |
+| **Frontend** | Vercel | Automatico via integração Vercel/Git, separado do backend |
+| **Backend** | Oracle VM (Docker) | Manual explícito via GitHub Actions (`workflow_dispatch` + `deploy_strategy=blue-green`) |
+| **Banco** | Oracle VM (Docker PG 17) | Migrations automaticas somente quando o deploy backend autorizado sobe o container |
 | **Nginx** | Oracle VM (host) | Raramente muda |
 
 ---
@@ -79,14 +81,20 @@ cd ~/pub-system
 
 ## 3. Processo de Deploy — Backend
 
-### 3.1 Deploy Automatico via CI/CD (ÚNICO MÉTODO APROVADO)
+### 3.1 Deploy Manual Explícito via GitHub Actions (ÚNICO MÉTODO APROVADO)
 
-```bash
-# Apenas fazer push para main — o CI cuida de tudo
-git push origin main
-```
+Push ou merge em `main` executa CI/checks, mas deixa os jobs de deploy backend como `SKIPPED`.
 
-O workflow `.github/workflows/ci.yml` executa `scripts/deploy-blue-green.sh`:
+Para iniciar deploy backend/Oracle, usar a ação manual separada:
+
+1. GitHub → Actions → `CI/CD Pipeline` → `Run workflow`
+2. Branch/ref: `main`
+3. `deploy_strategy`: `blue-green`
+4. `confirm_legacy`: deixar vazio
+
+`workflow_dispatch` sem seleção explícita de deploy, ou com o default `ci-only`, executa somente CI/checks e não inicia deploy backend.
+
+Quando autorizado dessa forma, o workflow `.github/workflows/ci.yml` executa `scripts/deploy-blue-green.sh`:
 
 1. **Build da imagem** — no runner CI (7GB RAM), nunca na VM (1GB = OOM)
 2. **Transfer via bundle** — `docker save | gzip | ssh scp` para a VM
@@ -96,6 +104,8 @@ O workflow `.github/workflows/ci.yml` executa `scripts/deploy-blue-green.sh`:
 6. **Swap atomico** — nginx aponta para nova cor
 7. **Rollback automatico** — `scripts/rollback-global.sh` se health falhar
 
+> ❌ **NUNCA** tratar `git push origin main` como autorização de deploy backend.
+> ❌ **NUNCA** executar `gh workflow run ci.yml --ref main` sem informar `deploy_strategy=blue-green` quando a intenção for deploy backend.
 > ❌ **NUNCA** executar `scripts/deploy.sh` — está bloqueado com `exit 1`.
 > ❌ **NUNCA** fazer `git pull` nem `docker build` na VM Oracle diretamente.
 
@@ -107,18 +117,17 @@ O workflow `.github/workflows/ci.yml` executa `scripts/deploy-blue-green.sh`:
 
 Em caso de emergência, use **uma** das opções abaixo em ordem de preferência:
 
-**Opção 1 — Reexecutar o workflow CI/CD (preferida):**
-```bash
-# No GitHub: Actions → deploy-blue-green → Re-run workflow
-# Ou via CLI:
-gh workflow run ci.yml --ref main
-```
+**Opção 1 — Executar deploy backend manual explícito (preferida):**
 
-**Opção 2 — Push de commit de correção:**
+GitHub → Actions → `CI/CD Pipeline` → `Run workflow` → branch `main` → `deploy_strategy=blue-green` → `confirm_legacy` vazio.
+
+**Opção 2 — Push de commit de correção para validar CI:**
 ```bash
-# Localmente — corrigir e fazer push; CI cuida de tudo
+# Localmente — corrigir e fazer push; CI valida, mas não faz deploy backend
 git push origin main
 ```
+
+Depois do CI verde, executar a Opção 1 somente se houver autorização explícita de deploy production.
 
 **Opção 3 — Rollback para a cor anterior (se novo deploy quebrou):**
 ```bash
@@ -155,16 +164,17 @@ Fluxo seguro de hotfix:
    git push origin main
    ```
 
-4. **GitHub Actions executa blue-green automaticamente.**  
-   - Health check candidato → swap Nginx  
-   - Rollback automático via `rollback-global.sh` se health falhar
+4. **GitHub Actions executa CI/checks automaticamente.**
+   - Backend, frontend, security e multi-tenant devem ficar verdes.
+   - Jobs de deploy backend devem ficar `SKIPPED` no push.
 
-5. **Monitorar:**
-   ```bash
-   # No GitHub: Actions → acompanhar workflow
-   # Externo:
-   curl https://api.pubsystem.com.br/health
-   ```
+5. **Deploy backend separado, se autorizado:**
+   - GitHub → Actions → `CI/CD Pipeline` → `Run workflow`
+   - Branch/ref `main`
+   - `deploy_strategy=blue-green`
+   - `confirm_legacy` vazio
+   - Health check candidato → swap Nginx
+   - Rollback automático via `rollback-global.sh` se health falhar
 
 ---
 
@@ -172,7 +182,8 @@ Fluxo seguro de hotfix:
 
 ### 4.1 Deploy Automatico (Padrao)
 
-Push para branch `main` → Vercel detecta e faz deploy automatico.
+Push para branch `main` pode acionar deploy automatico do frontend pela integração Vercel/Git.
+Esse efeito é separado do deploy backend/Oracle blue-green e não autoriza SSH, Docker ou migrations no backend.
 
 Nenhuma acao manual necessaria.
 
@@ -278,11 +289,11 @@ Adicionar ao crontab da Oracle VM:
 
 > ❌ `scripts/rollback.sh` — LEGACY, não usar.  
 > ❌ `git checkout <hash>` + `docker compose up --build` na VM — proibido.  
-> ✅ Método aprovado: `scripts/rollback-global.sh` ou redeployar via CI.
+> ✅ Método aprovado: `scripts/rollback-global.sh` ou redeployar via `workflow_dispatch` blue-green autorizado.
 
 ### 7.1 Rollback Automatico (durante deploy blue-green)
 
-O `scripts/deploy-blue-green.sh` — executado pelo CI — faz rollback automático:
+O `scripts/deploy-blue-green.sh` — executado somente por `workflow_dispatch` blue-green autorizado — faz rollback automático:
 - Se o health check do container candidato falhar dentro de 90s, o script invoca `rollback-global.sh` e a cor anterior permanece ativa.
 - Nenhuma ação manual é necessária; o deploy simplesmente falha no CI com log.
 
@@ -300,16 +311,17 @@ O que o script faz:
 4. Verifica health da cor restaurada
 
 > ⚠️ A cor anterior só está disponível se o container ainda existir.  
-> Se o container foi removido, é necessário redeployar via CI com o commit anterior.
+> Se o container foi removido, é necessário reverter para o commit anterior, validar CI e executar novo `workflow_dispatch` blue-green autorizado.
 
-### 7.3 Rollback via CI (cor anterior removida)
+### 7.3 Rollback via workflow_dispatch (cor anterior removida)
 
 ```bash
-# Localmente — reverter commit e fazer push; CI reconstrói e deploya
+# Localmente — reverter commit e fazer push; CI reconstrói e valida
 git revert HEAD --no-edit
 git push origin main
-# GitHub Actions executa novo deploy blue-green com o commit revertido
 ```
+
+Depois do CI verde, executar `workflow_dispatch` com `deploy_strategy=blue-green` somente se o redeploy backend estiver autorizado.
 
 ### 7.4 Rollback Apenas do Banco
 
@@ -369,12 +381,24 @@ curl https://api.pubsystem.com.br/health
 - [ ] Verificar se ha migrations novas
 - [ ] Se migration destrutiva: planejar janela de manutencao
 
-### Durante deploy (acompanhar no GitHub Actions)
+### Pos-merge / push main (acompanhar no GitHub Actions)
 
 - [ ] Workflow `ci.yml` iniciado automaticamente após push
-- [ ] Job 1 — Backend build + testes: verde
-- [ ] Job 2 — Frontend build: verde
-- [ ] Job 3 — Deploy blue-green: `deploy-blue-green.sh` executando
+- [ ] Backend build + testes: verde
+- [ ] Frontend build: verde
+- [ ] Security Audit: verde
+- [ ] Multi-Tenant Isolation: verde
+- [ ] Deploy Blue-Green: `SKIPPED`
+- [ ] Deploy Legacy Candidate: `SKIPPED`
+
+### Deploy backend autorizado (etapa separada)
+
+- [ ] Autorização explícita de production deploy registrada
+- [ ] GitHub → Actions → `CI/CD Pipeline` → `Run workflow`
+- [ ] Branch/ref: `main`
+- [ ] `deploy_strategy=blue-green`
+- [ ] `confirm_legacy` vazio
+- [ ] Job Deploy blue-green: `deploy-blue-green.sh` executando
   - [ ] Build da imagem no runner (não na VM)
   - [ ] Transfer `docker save | gzip | scp` para VM
   - [ ] Container candidato subindo
