@@ -3,9 +3,9 @@
 **Documento:** Estratégia de Blue-Green Deploy  
 **Versão:** 3.0  
 **Data:** 30/05/2026  
-**Status:** ✅ **Deploy Padrão Automático (ZD3 ativo)**
+**Status:** ✅ **Deploy Padrão Manual Explícito (ZD3 ativo)**
 
-> **ZD3:** Blue-green é o deploy padrão. Todo push para main dispara deploy automático após checks. Rollback global em ~3s via troca de upstream Nginx sem tocar banco.
+> **ZD3:** Blue-green é o deploy padrão de produção, mas exige execução manual explícita via `workflow_dispatch` com `deploy_strategy=blue-green`. Push para `main` executa CI/checks e não autoriza deploy de produção. Rollback global em ~3s via troca de upstream Nginx sem tocar banco.
 
 ---
 
