@@ -45,6 +45,9 @@ export class BackupRecord {
   @Column({ name: 'backup_type', type: 'varchar', length: 64, default: 'database' })
   backupType: string;
 
+  @Column({ name: 'backup_run_id', type: 'uuid', nullable: true })
+  backupRunId: string | null;
+
   @Column({ name: 'origin', type: 'varchar', length: 32, default: 'imported' })
   origin: BackupOrigin;
 

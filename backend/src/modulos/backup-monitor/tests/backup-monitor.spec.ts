@@ -207,6 +207,23 @@ describe('BackupMonitorService', () => {
     expect(result.created).toBe(1);
   });
 
+  it('scanBackupDirectory: preserves automatic origin for C3 pub_system_auto backups', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['pub_system_auto_2026-08-09T10-00-00-000Z_run.sql.gz'] as any);
+    const mtime = new Date(Date.now() - 1 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 4096, mtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    recordRepo.findOne.mockResolvedValue(null);
+
+    await service.scanBackupDirectory();
+
+    expect(recordRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      fileName: 'pub_system_auto_2026-08-09T10-00-00-000Z_run.sql.gz',
+      origin: 'automatic',
+    }));
+  });
+
   it('scanBackupDirectory returns unavailable if dir not found', async () => {
     mockFs.existsSync.mockReturnValue(false);
     const result = await service.scanBackupDirectory();

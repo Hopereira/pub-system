@@ -2,11 +2,21 @@ import { DataSource } from 'typeorm';
 import { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
 import { TENANT_RECOVERY_ENTITY_CLASSES } from '../../src/modulos/tenant-recovery/tenant-recovery-entity.registry';
 import { TenantRecoveryPackage } from '../../src/modulos/tenant-recovery/entities/tenant-recovery-package.entity';
+import { BackupCoverageBatch } from '../../src/modulos/backup-monitor/entities/backup-coverage-batch.entity';
+import { BackupCoverageMembership } from '../../src/modulos/backup-monitor/entities/backup-coverage-membership.entity';
+import { BackupRecord } from '../../src/modulos/backup-monitor/entities/backup-record.entity';
+import { BackupValidationEvent } from '../../src/modulos/backup-monitor/entities/backup-validation-event.entity';
+import { Tenant } from '../../src/common/tenant/entities/tenant.entity';
 import { assertSafeTestDatabase } from './assert-safe-test-database';
 
 const integrationEntities = Array.from(new Set([
   ...TENANT_RECOVERY_ENTITY_CLASSES,
   TenantRecoveryPackage,
+  Tenant,
+  BackupRecord,
+  BackupValidationEvent,
+  BackupCoverageBatch,
+  BackupCoverageMembership,
 ]));
 
 export interface PostgresIntegrationContext {

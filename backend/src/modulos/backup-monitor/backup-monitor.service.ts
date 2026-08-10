@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import * as fs from 'fs';
@@ -8,6 +8,7 @@ import * as zlib from 'zlib';
 import { execFile } from 'child_process';
 import { BackupOrigin, BackupRecord, BackupStatus, IntegrityStatus } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
+import { BackupCoverageCoordinatorService } from './backup-coverage-coordinator.service';
 import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backups-query.dto';
 import { CleanupPolicyDto } from './dto/backup-actions.dto';
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
@@ -123,6 +124,8 @@ export class BackupMonitorService {
     @InjectRepository(BackupValidationEvent)
     private readonly eventRepo: Repository<BackupValidationEvent>,
     private readonly dataSource: DataSource,
+    @Optional()
+    private readonly coverageCoordinator?: BackupCoverageCoordinatorService,
   ) {
     this.backupDir = process.env.BACKUP_DIR || '';
     this.maxAgeHours = parseInt(process.env.BACKUP_MAX_AGE_HOURS || '24', 10);
@@ -474,7 +477,15 @@ export class BackupMonitorService {
 
   // ─── createBackup ─────────────────────────────────────────────────────────
 
-  async createBackup(): Promise<{ fileName: string; fileSizeBytes: number; durationMs: number; checksumSha256: string }> {
+  async createBackup(origin: BackupOrigin = 'manual'): Promise<{ fileName: string; fileSizeBytes: number; durationMs: number; checksumSha256: string; backupRunId?: string; coverageBatchId?: string }> {
+    if (this.coverageCoordinator) {
+      return this.coverageCoordinator.createBackupWithCoverage({
+        backupDir: this.backupDir,
+        minSizeBytes: this.minSizeBytes,
+        origin,
+      });
+    }
+
     if (!this.backupDir) {
       throw new BadRequestException({
         message: 'Backup directory is not configured. Set BACKUP_DIR environment variable pointing to a writable persistent volume.',
@@ -1083,8 +1094,8 @@ export class BackupMonitorService {
   }
 
   private inferOrigin(fileName: string): BackupOrigin {
-    if (/^(pub_system_daily_|pubsystem_backup_)/i.test(fileName)) return 'automatic';
-    if (/^backup_/i.test(fileName)) return 'manual';
+    if (/^(pub_system_(daily_|weekly_|auto_)|pubsystem_backup_)/i.test(fileName)) return 'automatic';
+    if (/^(pub_system_(manual_|deploy_)|backup_)/i.test(fileName)) return 'manual';
     return 'imported';
   }
 
