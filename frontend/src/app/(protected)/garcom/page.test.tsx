@@ -4,11 +4,18 @@ import '@testing-library/jest-dom';
 import GarcomPage from './page';
 
 let mockFeatures = new Set<string>(['analytics']);
+let mockUser: any = { id: 'garcom-1', cargo: 'GARCOM', role: 'GARCOM', nome: 'Garçom Teste' };
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: 'garcom-1', cargo: 'GARCOM', nome: 'Garçom Teste' },
+    user: mockUser,
   }),
+}));
+
+jest.mock('@/components/guards/RoleGuard', () => ({
+  RoleGuard: ({ allowedRoles, children }: { allowedRoles: string[]; children: React.ReactNode }) => (
+    allowedRoles.includes(mockUser.cargo) ? <>{children}</> : null
+  ),
 }));
 
 jest.mock('@/context/TurnoContext', () => ({
@@ -59,8 +66,8 @@ jest.mock('@/components/pedidos/DeixarNoAmbienteModal', () => ({
 }));
 
 jest.mock('@/services/pedidoService', () => ({
-  getPedidos: jest.fn().mockResolvedValue([]),
-  getItensDeixadosNoAmbiente: jest.fn().mockResolvedValue([]),
+  getPedidos: jest.fn(() => new Promise(() => {})),
+  getItensDeixadosNoAmbiente: jest.fn(() => new Promise(() => {})),
   retirarItem: jest.fn(),
   marcarComoEntregue: jest.fn(),
   deixarNoAmbiente: jest.fn(),
@@ -76,6 +83,7 @@ jest.mock('sonner', () => ({
 describe('GarcomPage ações rápidas', () => {
   beforeEach(() => {
     mockFeatures = new Set<string>(['analytics']);
+    mockUser = { id: 'garcom-1', cargo: 'GARCOM', role: 'GARCOM', nome: 'Garçom Teste' };
     jest.clearAllMocks();
   });
 
@@ -93,6 +101,16 @@ describe('GarcomPage ações rápidas', () => {
 
     render(<GarcomPage />);
 
+    expect(screen.queryByRole('link', { name: /Meu Desempenho/i })).not.toBeInTheDocument();
+  });
+
+  it('COZINHEIRO não monta a superfície GARCOM', () => {
+    mockUser = { id: 'coz-1', cargo: 'COZINHEIRO', role: 'COZINHEIRO', nome: 'Cozinheiro Teste' };
+
+    render(<GarcomPage />);
+
+    expect(screen.queryByRole('link', { name: /Novo Pedido/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Mapa Visual/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Meu Desempenho/i })).not.toBeInTheDocument();
   });
 });

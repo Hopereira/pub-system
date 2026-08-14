@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { MapaVisual } from '@/components/mapa/MapaVisual';
-import { RoleGuard } from '@/components/guards/RoleGuard';
 import { useAuth } from '@/context/AuthContext';
 import { MesaMapa, PontoEntregaMapa } from '@/types/mapa';
 import {
@@ -15,8 +14,17 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { GarcomRouteGuard } from '../GarcomRouteGuard';
 
 export default function MapaGarcomPage() {
+  return (
+    <GarcomRouteGuard>
+      <MapaGarcomPageContent />
+    </GarcomRouteGuard>
+  );
+}
+
+function MapaGarcomPageContent() {
   const router = useRouter();
   const { user, isLoading } = useAuth();
   const [mesaSelecionada, setMesaSelecionada] = useState<MesaMapa | null>(null);
@@ -64,8 +72,7 @@ export default function MapaGarcomPage() {
   }
 
   return (
-    <RoleGuard allowedRoles={['GARCOM', 'ADMIN', 'GERENTE']}>
-      <div className="container mx-auto p-4 space-y-4">
+    <div className="container mx-auto p-4 space-y-4">
         {/* Header */}
         <div className="flex items-center gap-4">
           <Button
@@ -180,7 +187,6 @@ export default function MapaGarcomPage() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
-    </RoleGuard>
+    </div>
   );
 }

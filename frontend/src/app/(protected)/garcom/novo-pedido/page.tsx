@@ -22,6 +22,7 @@ import { Ambiente } from '@/types/ambiente';
 import { PontoEntrega } from '@/types/ponto-entrega';
 import { toast } from 'sonner';
 import { logger } from '@/lib/logger';
+import { GarcomRouteGuard } from '../GarcomRouteGuard';
 
 interface ItemCarrinho {
   produto: Produto;
@@ -30,6 +31,14 @@ interface ItemCarrinho {
 }
 
 export default function NovoPedidoPage() {
+  return (
+    <GarcomRouteGuard>
+      <NovoPedidoPageContent />
+    </GarcomRouteGuard>
+  );
+}
+
+function NovoPedidoPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();

@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RoleGuard } from '@/components/guards/RoleGuard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,7 +11,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { QRCodeSVG } from 'qrcode.react';
 import { getAllComandas } from '@/services/comandaService';
-import { Comanda, ComandaStatus } from '@/types/comanda';
+import { Comanda } from '@/types/comanda';
 import { useSocket } from '@/context/SocketContext';
 import { logger } from '@/lib/logger';
 import {
@@ -25,8 +24,20 @@ import {
   QrComandaOrdenacao,
   QrComandaStatusFiltro,
 } from '@/utils/qrcodeComanda';
+import { GarcomRouteGuard } from '../GarcomRouteGuard';
+import type { UserRole } from '@/types/auth';
+
+const QRCODE_COMANDA_ROUTE_ROLES: UserRole[] = ['GARCOM', 'ADMIN'];
 
 export default function QRCodeComandaPage() {
+  return (
+    <GarcomRouteGuard allowedRoles={QRCODE_COMANDA_ROUTE_ROLES}>
+      <QRCodeComandaPageContent />
+    </GarcomRouteGuard>
+  );
+}
+
+function QRCodeComandaPageContent() {
   const router = useRouter();
   const { subscribe, unsubscribe } = useSocket();
   const [busca, setBusca] = useState('');
@@ -163,8 +174,7 @@ export default function QRCodeComandaPage() {
   };
 
   return (
-    <RoleGuard allowedRoles={['GARCOM', 'ADMIN']}>
-      <div className="container mx-auto p-4 space-y-6">
+    <div className="container mx-auto p-4 space-y-6">
         {/* Header */}
         <div className="flex items-center gap-4">
           <Button variant="ghost" size="sm" onClick={() => router.push('/garcom')}>
@@ -369,7 +379,6 @@ export default function QRCodeComandaPage() {
             })}
           </div>
         )}
-      </div>
-    </RoleGuard>
+    </div>
   );
 }
