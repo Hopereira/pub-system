@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react';
 import { MapaVisual } from '@/components/mapa/MapaVisual';
-import { RoleGuard } from '@/components/guards/RoleGuard';
 import { useAuth } from '@/context/AuthContext';
 import { getAmbientes } from '@/services/ambienteService';
 import { getComandasByPontoEntrega } from '@/services/comandaService';
@@ -18,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft, Clock, MapPin, Package, Plus, User } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { GarcomRouteGuard } from '../GarcomRouteGuard';
 
 function formatarMoeda(valor: number): string {
   return new Intl.NumberFormat('pt-BR', {
@@ -45,6 +45,14 @@ function getAmbientePontoLabel(ponto?: PontoEntregaMapa | null): string {
 }
 
 export default function MapaVisualGarcomPage() {
+  return (
+    <GarcomRouteGuard>
+      <MapaVisualGarcomPageContent />
+    </GarcomRouteGuard>
+  );
+}
+
+function MapaVisualGarcomPageContent() {
   const router = useRouter();
   const { user, isLoading } = useAuth();
   const [mesaSelecionada, setMesaSelecionada] = useState<MesaMapa | null>(null);
@@ -136,8 +144,7 @@ export default function MapaVisualGarcomPage() {
   }
 
   return (
-    <RoleGuard allowedRoles={['GARCOM', 'ADMIN', 'GERENTE']}>
-      <div className="container mx-auto p-4 space-y-4">
+    <div className="container mx-auto p-4 space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
@@ -362,7 +369,6 @@ export default function MapaVisualGarcomPage() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
-    </RoleGuard>
+    </div>
   );
 }
