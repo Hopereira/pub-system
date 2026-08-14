@@ -432,6 +432,104 @@ describe('BackupRestoreTestService', () => {
         cmd: 'psql',
         args: expect.arrayContaining(['-v', 'ON_ERROR_STOP=1']),
       });
+      spawnSpy.mockRestore();
+    });
+
+    it('trata EPIPE após falha antecipada do psql e encerra o gunzip', async () => {
+      const childProcess = require('child_process');
+      const spawned: Array<{ cmd: string; proc: any }> = [];
+      const spawnSpy = jest.spyOn(childProcess, 'spawn').mockImplementation((cmd: string) => {
+        const proc = new EventEmitter() as any;
+        proc.stdout = new PassThrough();
+        proc.stdin = new PassThrough();
+        proc.stderr = new PassThrough();
+        proc.kill = jest.fn(() => {
+          if (cmd === 'gunzip') process.nextTick(() => proc.emit('close', 143));
+        });
+        spawned.push({ cmd, proc });
+        return proc;
+      });
+
+      const restore = (service as any).execPipedRestoreGzip(
+        '/tmp/large-backup.sql.gz',
+        'postgresql://user:pass@localhost:5433/restore_test_1',
+        30_000,
+      );
+      const psql = spawned.find(({ cmd }) => cmd === 'psql')!.proc;
+      const gunzip = spawned.find(({ cmd }) => cmd === 'gunzip')!.proc;
+
+      psql.emit('close', 1);
+      psql.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+
+      await expect(restore).rejects.toThrow('Restore falhou (exit 1)');
+      expect(gunzip.kill).toHaveBeenCalledWith('SIGTERM');
+      spawnSpy.mockRestore();
+    });
+
+    it('falha quando o gunzip encerra com exit non-zero', async () => {
+      const childProcess = require('child_process');
+      const spawned: Array<{ cmd: string; proc: any }> = [];
+      const spawnSpy = jest.spyOn(childProcess, 'spawn').mockImplementation((cmd: string) => {
+        const proc = new EventEmitter() as any;
+        proc.stdout = new PassThrough();
+        proc.stdin = new PassThrough();
+        proc.stderr = new PassThrough();
+        proc.kill = jest.fn(() => {
+          if (cmd === 'psql') process.nextTick(() => proc.emit('close', 143));
+        });
+        spawned.push({ cmd, proc });
+        return proc;
+      });
+
+      const restore = (service as any).execPipedRestoreGzip('/tmp/corrupt.sql.gz', 'postgresql://restore', 30_000);
+      const gunzip = spawned.find(({ cmd }) => cmd === 'gunzip')!.proc;
+      gunzip.emit('close', 2);
+
+      await expect(restore).rejects.toThrow('gunzip falhou (exit 2)');
+      expect(spawned.find(({ cmd }) => cmd === 'psql')!.proc.kill).toHaveBeenCalledWith('SIGTERM');
+      spawnSpy.mockRestore();
+    });
+
+    it('resolve quando gunzip e psql encerram com exit zero', async () => {
+      const childProcess = require('child_process');
+      const spawned: Array<{ cmd: string; proc: any }> = [];
+      const spawnSpy = jest.spyOn(childProcess, 'spawn').mockImplementation((cmd: string) => {
+        const proc = new EventEmitter() as any;
+        proc.stdout = new PassThrough();
+        proc.stdin = new PassThrough();
+        proc.stderr = new PassThrough();
+        proc.kill = jest.fn();
+        spawned.push({ cmd, proc });
+        return proc;
+      });
+
+      const restore = (service as any).execPipedRestoreGzip('/tmp/valid.sql.gz', 'postgresql://restore', 30_000);
+      spawned.find(({ cmd }) => cmd === 'gunzip')!.proc.emit('close', 0);
+      spawned.find(({ cmd }) => cmd === 'psql')!.proc.emit('close', 0);
+
+      await expect(restore).resolves.toBeUndefined();
+      spawnSpy.mockRestore();
+    });
+
+    it('encerra os dois processos e falha no timeout', async () => {
+      const childProcess = require('child_process');
+      const spawned: Array<{ cmd: string; proc: any }> = [];
+      const spawnSpy = jest.spyOn(childProcess, 'spawn').mockImplementation((cmd: string) => {
+        const proc = new EventEmitter() as any;
+        proc.stdout = new PassThrough();
+        proc.stdin = new PassThrough();
+        proc.stderr = new PassThrough();
+        proc.kill = jest.fn(() => process.nextTick(() => proc.emit('close', 143)));
+        spawned.push({ cmd, proc });
+        return proc;
+      });
+
+      const restore = (service as any).execPipedRestoreGzip('/tmp/hanging.sql.gz', 'postgresql://restore', 10);
+
+      await expect(restore).rejects.toThrow('Timeout após 0s no restore');
+      expect(spawned).toHaveLength(2);
+      expect(spawned.every(({ proc }) => proc.kill.mock.calls[0]?.[0] === 'SIGTERM')).toBe(true);
+      spawnSpy.mockRestore();
     });
   });
 
