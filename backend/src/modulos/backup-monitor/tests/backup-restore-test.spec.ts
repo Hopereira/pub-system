@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
 import { BackupRestoreTestService, BackupRestoreTestStatus } from '../backup-restore-test.service';
 import { BackupRecord } from '../entities/backup-record.entity';
 import { BackupValidationEvent } from '../entities/backup-validation-event.entity';
@@ -376,6 +378,97 @@ describe('BackupRestoreTestService', () => {
         expect.objectContaining({
           restoreTestStatus: 'failed',
           metadata: expect.objectContaining({ restoreTestSafeError: 'psql falhou: exit 1' }),
+        }),
+      );
+    });
+  });
+
+  // ─── execRestoreCommand — strict SQL ─────────────────────────────────────
+
+  describe('execRestoreCommand() — strict SQL', () => {
+    it('passa ON_ERROR_STOP para restore plain .sql', async () => {
+      const execSpy = jest
+        .spyOn(service as any, 'execWithTimeout')
+        .mockResolvedValue(undefined);
+
+      await (service as any).execRestoreCommand(
+        '/tmp/backup.sql',
+        'backup.sql',
+        'postgresql://user:pass@localhost:5433/restore',
+        'restore_test_1',
+      );
+
+      expect(execSpy).toHaveBeenCalledWith(
+        'psql',
+        expect.arrayContaining(['-v', 'ON_ERROR_STOP=1', '-f', '/tmp/backup.sql']),
+        expect.any(Number),
+      );
+    });
+
+    it('passa ON_ERROR_STOP para restore .sql.gz via psql', async () => {
+      const childProcess = require('child_process');
+      const spawned: Array<{ cmd: string; args: string[] }> = [];
+      const spawnSpy = jest
+        .spyOn(childProcess, 'spawn')
+        .mockImplementation((cmd: string, args: string[]) => {
+          spawned.push({ cmd, args });
+          const proc = new EventEmitter() as any;
+          proc.stdout = new PassThrough();
+          proc.stdin = new PassThrough();
+          proc.stderr = new PassThrough();
+          proc.kill = jest.fn();
+          process.nextTick(() => proc.emit('close', 0));
+          return proc;
+        });
+
+      await (service as any).execPipedRestoreGzip(
+        '/tmp/backup.sql.gz',
+        'postgresql://user:pass@localhost:5433/restore_test_1',
+        30_000,
+      );
+
+      expect(spawnSpy).toHaveBeenCalled();
+      expect(spawned).toContainEqual({
+        cmd: 'psql',
+        args: expect.arrayContaining(['-v', 'ON_ERROR_STOP=1']),
+      });
+    });
+  });
+
+  // ─── runRestoreTest — restore failure ────────────────────────────────────
+
+  describe('runRestoreTest() — erro SQL no restore', () => {
+    it('retorna FAILED quando o restore SQL falha', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL =
+        'postgresql://user:pass@localhost:5433/restore';
+
+      const record = {
+        id: 'rec-sql-fail',
+        fileName: 'backup.sql',
+        fileSizeBytes: 1024,
+        metadata: {},
+      } as any;
+
+      jest.spyOn(service as any, 'checkPsqlAvailable').mockResolvedValue(true);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({
+        record,
+        filePath: '/tmp/backup.sql',
+      });
+      jest.spyOn(service as any, 'execWithTimeout').mockResolvedValue(undefined);
+      jest
+        .spyOn(service as any, 'execRestoreCommand')
+        .mockRejectedValue(new Error('psql falhou: SQL error'));
+      jest.spyOn(service as any, 'dropTempDb').mockResolvedValue(undefined);
+
+      const result = await service.runRestoreTest('scheduled');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(result.safeErrorMessage).toContain('psql falhou');
+      expect(recordRepo.update).toHaveBeenCalledWith(
+        'rec-sql-fail',
+        expect.objectContaining({
+          restoreTestStatus: BackupRestoreTestStatus.FAILED,
         }),
       );
     });

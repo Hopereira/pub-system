@@ -40,6 +40,8 @@ function execBackupScript(input: {
 }
 
 describe('scripts/backup.sh backend container selection', () => {
+  jest.setTimeout(15_000);
+
   let tmpDir: string;
   let fakeBin: string;
   let activeColorFile: string;

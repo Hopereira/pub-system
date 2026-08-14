@@ -4,7 +4,7 @@ import { LoggerService } from '../common/logger/logger.service';
 import { SentryService } from '../common/monitoring/sentry.service';
 import { BackupMonitorService } from '../modulos/backup-monitor/backup-monitor.service';
 import { BackupRestoreTestService, BackupRestoreTestStatus } from '../modulos/backup-monitor/backup-restore-test.service';
-import { IncidentsService } from '../modulos/incidents/incidents.service';
+import { IncidentAutomationService } from '../modulos/incidents/incident-automation.service';
 import { SuperAdminAlertService, SuperAdminAlertType } from '../modulos/support/super-admin-alert.service';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -21,7 +21,7 @@ export class BackupCheckJob {
     private readonly logger: LoggerService,
     @Optional() private readonly backupMonitorService?: BackupMonitorService,
     @Optional() private readonly restoreTestService?: BackupRestoreTestService,
-    @Optional() private readonly incidentsService?: IncidentsService,
+    @Optional() private readonly incidentAutomationService?: IncidentAutomationService,
     @Optional() private readonly sentryService?: SentryService,
     @Optional() private readonly alertService?: SuperAdminAlertService,
   ) {
@@ -30,7 +30,7 @@ export class BackupCheckJob {
   }
 
   // Executa todos os dias às 8h
-  @Cron(CronExpression.EVERY_DAY_AT_8AM)
+  @Cron(CronExpression.EVERY_DAY_AT_8AM, { name: 'backup-check-daily' })
   async checkBackups() {
     this.logger.log('Iniciando verificação de backups...', 'BackupCheckJob');
 
@@ -125,7 +125,7 @@ export class BackupCheckJob {
   }
 
   private async maybeCreateIncident(status: { status: string; warnings: string[]; lastBackup: any }): Promise<void> {
-    if (!this.incidentsService) return;
+    if (!this.incidentAutomationService) return;
     try {
       const severity = status.status === 'critical' || status.status === 'unavailable' ? 'critical' : 'high';
       const title = status.status === 'unavailable'
@@ -136,7 +136,7 @@ export class BackupCheckJob {
             ? `Backup desatualizado: ${status.lastBackup?.ageHours?.toFixed(1) ?? '?'}h`
             : `Alerta de backup: ${status.warnings[0] ?? status.status}`;
 
-      await this.incidentsService.autoCreateOrUpdate({
+      await this.incidentAutomationService.autoCreateOrUpdate({
         title,
         service: 'backup',
         source: 'backup_monitor',
@@ -159,7 +159,7 @@ export class BackupCheckJob {
   }
 
   // Executa toda segunda-feira às 3h (semanal)
-  @Cron('0 3 * * 1')
+  @Cron('0 3 * * 1', { name: 'backup-restore-test-weekly' })
   async runScheduledRestoreTest() {
     if (!this.restoreTestService?.isEnabled()) {
       this.logger.log('Restore test desabilitado por env. Pulando job semanal.', 'BackupCheckJob');
@@ -193,8 +193,8 @@ export class BackupCheckJob {
         this.lastRestoreStatus = BackupRestoreTestStatus.PASSED;
       }
 
-      if (result.status === BackupRestoreTestStatus.FAILED && this.incidentsService) {
-        await this.incidentsService.autoCreateOrUpdate({
+      if (result.status === BackupRestoreTestStatus.FAILED && this.incidentAutomationService) {
+        await this.incidentAutomationService.autoCreateOrUpdate({
           title: 'Restore test de backup falhou',
           service: 'backup',
           source: 'backup_restore_test',

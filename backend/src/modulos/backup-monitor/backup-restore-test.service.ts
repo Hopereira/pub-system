@@ -9,6 +9,8 @@ import { BackupRecord } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
 
+const PSQL_STRICT_ARGS = ['-v', 'ON_ERROR_STOP=1'];
+
 export enum BackupRestoreTestStatus {
   NOT_CONFIGURED = 'not_configured',
   DISABLED = 'disabled',
@@ -326,7 +328,7 @@ export class BackupRestoreTestService {
       const tempRestoreUrl = this.buildTempDbUrl(restoreUrl, tempDbName);
       await this.execWithTimeout(
         'psql',
-        ['-d', tempRestoreUrl, '-f', filePath, '--quiet'],
+        ['-d', tempRestoreUrl, ...PSQL_STRICT_ARGS, '-f', filePath, '--quiet'],
         timeoutMs,
       );
     }
@@ -336,7 +338,7 @@ export class BackupRestoreTestService {
     return new Promise((resolve, reject) => {
       const { spawn } = require('child_process');
       const gunzip = spawn('gunzip', ['-c', filePath]);
-      const psql = spawn('psql', ['-d', dbUrl, '--quiet']);
+      const psql = spawn('psql', ['-d', dbUrl, ...PSQL_STRICT_ARGS, '--quiet']);
       let settled = false;
 
       const settle = (fn: () => void) => {

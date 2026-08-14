@@ -4,6 +4,7 @@ import { Incident } from './entities/incident.entity';
 import { IncidentEvent } from './entities/incident-event.entity';
 import { IncidentAffectedTenant } from './entities/incident-affected-tenant.entity';
 import { ClientErrorReport } from '../client-errors/entities/client-error-report.entity';
+import { IncidentAutomationService } from './incident-automation.service';
 import { IncidentsService } from './incidents.service';
 import { IncidentsController } from './incidents.controller';
 import { PublicStatusController } from './public-status.controller';
@@ -23,7 +24,7 @@ import { RunbooksModule } from '../runbooks/runbooks.module';
     RunbooksModule,
   ],
   controllers: [IncidentsController, PublicStatusController],
-  providers: [IncidentsService],
-  exports: [IncidentsService],
+  providers: [IncidentsService, IncidentAutomationService],
+  exports: [IncidentsService, IncidentAutomationService],
 })
 export class IncidentsModule {}
