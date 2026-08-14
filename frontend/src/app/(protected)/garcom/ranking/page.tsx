@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Trophy, TrendingUp, Clock, Zap, Target, RefreshCw, Award } from 'lucide-react';
 import { toast } from 'sonner';
+import { GarcomRouteGuard } from '../GarcomRouteGuard';
 
 type Periodo = 'hoje' | 'semana' | 'mes';
 
@@ -25,6 +26,14 @@ interface ProgressoMedalhas {
 }
 
 export default function RankingPage() {
+  return (
+    <GarcomRouteGuard>
+      <RankingPageContent />
+    </GarcomRouteGuard>
+  );
+}
+
+function RankingPageContent() {
   const { user } = useAuth();
   const { hasFeature, loading: loadingFeatures } = usePlanFeatures();
   const hasAnalytics = hasFeature(Feature.ANALYTICS);

@@ -22,6 +22,13 @@ jest.mock('@/context/AuthContext', () => ({
   }),
 }));
 
+jest.mock('@/components/guards/RoleGuard', () => ({
+  RoleGuard: ({ allowedRoles, children }: { allowedRoles: string[]; children: React.ReactNode }) => {
+    const role = mockUser.cargo || mockUser.role;
+    return role && allowedRoles.includes(role) ? <>{children}</> : null;
+  },
+}));
+
 jest.mock('@/hooks/usePlanFeatures', () => {
   const Feature = {
     ANALYTICS: 'analytics',
@@ -252,6 +259,19 @@ describe('RankingPage', () => {
     expect(screen.queryByText('Pódio de Hoje')).not.toBeInTheDocument();
     expect(screen.queryByText('Ranking Completo')).not.toBeInTheDocument();
     expect(screen.getByText('Meu Desempenho')).toBeInTheDocument();
+  });
+
+  it('COZINHEIRO não monta ranking GARCOM nem dispara analytics', () => {
+    mockUser = { id: 'coz-1', cargo: 'COZINHEIRO', role: 'COZINHEIRO', nome: 'Cozinheiro Teste' };
+
+    render(<RankingPage />);
+
+    expect(screen.queryByText('Meu Desempenho')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ranking de Garçons')).not.toBeInTheDocument();
+    expect(getRanking).not.toHaveBeenCalled();
+    expect(getEstatisticas).not.toHaveBeenCalled();
+    expect(getMedalhas).not.toHaveBeenCalled();
+    expect(getProgressoMedalhas).not.toHaveBeenCalled();
   });
 
   it('GERENTE com analytics vê ranking geral', async () => {

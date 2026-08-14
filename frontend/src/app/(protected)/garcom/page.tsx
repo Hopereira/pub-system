@@ -16,6 +16,7 @@ import { usePedidosSubscription } from '@/hooks/usePedidosSubscription';
 import { Feature, usePlanFeatures } from '@/hooks/usePlanFeatures';
 import { PedidoProntoCard } from '@/components/pedidos/PedidoProntoCard';
 import { DeixarNoAmbienteModal } from '@/components/pedidos/DeixarNoAmbienteModal';
+import { GarcomRouteGuard } from './GarcomRouteGuard';
 import {
   upsertPedido,
   removePedido,
@@ -141,6 +142,14 @@ function getPedidoCardGarcom(pedido: Pedido, itens: ItemPedido[]): PedidoCardGar
 // ─── componente ─────────────────────────────────────────────────────────────
 
 export default function GarcomPage() {
+  return (
+    <GarcomRouteGuard>
+      <GarcomPageContent />
+    </GarcomRouteGuard>
+  );
+}
+
+function GarcomPageContent() {
   const { user } = useAuth();
   const { temCheckIn, verificando: verificandoTurno } = useTurno();
   const { hasFeature } = usePlanFeatures();
