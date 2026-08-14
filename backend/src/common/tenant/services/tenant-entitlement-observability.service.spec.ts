@@ -13,6 +13,7 @@ import { TrialPolicyDecision } from './trial-expiration-policy.util';
 
 const TENANT_A = '550e8400-e29b-41d4-a716-446655440001';
 const TENANT_B = '550e8400-e29b-41d4-a716-446655440002';
+const TEST_NOW = new Date('2026-08-14T11:00:00.000Z');
 const FUTURE = new Date('2026-08-14T12:00:00.000Z');
 const PAST = new Date('2026-06-14T12:00:00.000Z');
 
@@ -75,12 +76,15 @@ function makeService(options?: {
 
 describe('TenantEntitlementObservabilityService', () => {
   beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(TEST_NOW);
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
+    jest.useRealTimers();
   });
 
   it('usa paginacao default e limite maximo', async () => {
