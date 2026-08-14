@@ -9,6 +9,8 @@ import { BackupRecord } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
 
+const PSQL_STRICT_ARGS = ['-v', 'ON_ERROR_STOP=1'];
+
 export enum BackupRestoreTestStatus {
   NOT_CONFIGURED = 'not_configured',
   DISABLED = 'disabled',
@@ -326,7 +328,7 @@ export class BackupRestoreTestService {
       const tempRestoreUrl = this.buildTempDbUrl(restoreUrl, tempDbName);
       await this.execWithTimeout(
         'psql',
-        ['-d', tempRestoreUrl, '-f', filePath, '--quiet'],
+        ['-d', tempRestoreUrl, ...PSQL_STRICT_ARGS, '-f', filePath, '--quiet'],
         timeoutMs,
       );
     }
@@ -336,38 +338,97 @@ export class BackupRestoreTestService {
     return new Promise((resolve, reject) => {
       const { spawn } = require('child_process');
       const gunzip = spawn('gunzip', ['-c', filePath]);
-      const psql = spawn('psql', ['-d', dbUrl, '--quiet']);
-      let settled = false;
+      const psql = spawn('psql', ['-d', dbUrl, ...PSQL_STRICT_ARGS, '--quiet']);
+      let promiseSettled = false;
+      let cleanupRequested = false;
+      let firstError: Error | null = null;
+      let gunzipClosed = false;
+      let psqlClosed = false;
+      let gunzipExitCode: number | null = null;
+      let psqlExitCode: number | null = null;
+      let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
 
-      const settle = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
+      const finish = () => {
+        if (promiseSettled || !cleanupRequested) return;
+        if (!gunzipClosed || !psqlClosed) return;
+
+        promiseSettled = true;
         clearTimeout(timer);
-        fn();
+        if (cleanupTimer) clearTimeout(cleanupTimer);
+
+        if (firstError) reject(firstError);
+        else if (gunzipExitCode !== 0) reject(new Error(`gunzip falhou (exit ${gunzipExitCode ?? 'desconhecido'})`));
+        else if (psqlExitCode !== 0) reject(new Error(`Restore falhou (exit ${psqlExitCode ?? 'desconhecido'})`));
+        else resolve();
+      };
+
+      const stopChildren = () => {
+        gunzip.stdout?.unpipe(psql.stdin);
+        if (psql.stdin && !psql.stdin.destroyed) psql.stdin.destroy();
+        if (!gunzipClosed) gunzip.kill('SIGTERM');
+        if (!psqlClosed) psql.kill('SIGTERM');
+
+        // A child can fail to emit close after kill. Do not leave the restore
+        // promise pending forever, but give both children time to report close.
+        if (!cleanupTimer) {
+          cleanupTimer = setTimeout(() => {
+            gunzipClosed = true;
+            psqlClosed = true;
+            finish();
+          }, 1_000);
+        }
+      };
+
+      const fail = (err: Error) => {
+        if (!firstError) firstError = err;
+        cleanupRequested = true;
+        stopChildren();
+        finish();
       };
 
       gunzip.stdout.pipe(psql.stdin);
 
       const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        gunzip.kill('SIGTERM');
-        psql.kill('SIGTERM');
-        reject(new Error(`Timeout após ${Math.round(timeoutMs / 1000)}s no restore`));
+        fail(new Error(`Timeout após ${Math.round(timeoutMs / 1000)}s no restore`));
       }, timeoutMs);
 
       psql.stderr.on('data', (d: Buffer) => { /* silencioso — não acumular em memória */ void d; });
       gunzip.stderr.on('data', (d: Buffer) => { void d; });
 
-      psql.on('close', (code: number) => {
-        settle(() => {
-          if (code !== 0) reject(new Error(`Restore falhou (exit ${code})`));
-          else resolve();
-        });
+      psql.stdin.on('error', (err: Error & { code?: string }) => {
+        // EPIPE/ERR_STREAM_DESTROYED after psql has already failed is a
+        // consequence of the producer writing to a closed stdin. It must be
+        // observed, but must not replace the original psql failure.
+        if (psqlClosed && firstError) return;
+        fail(new Error(`psql stdin erro: ${err.message}`));
       });
 
-      gunzip.on('error', (err: Error) => { settle(() => reject(new Error(`gunzip erro: ${err.message}`))); });
-      psql.on('error', (err: Error) => { settle(() => reject(new Error(`psql erro: ${err.message}`))); });
+      psql.on('close', (code: number | null) => {
+        psqlClosed = true;
+        psqlExitCode = code;
+        if (code !== 0) {
+          fail(new Error(`Restore falhou (exit ${code ?? 'desconhecido'})`));
+        } else if (!gunzipClosed) {
+          fail(new Error('Restore falhou: psql encerrou antes do gunzip'));
+        } else {
+          cleanupRequested = true;
+          finish();
+        }
+      });
+
+      gunzip.on('close', (code: number | null) => {
+        gunzipClosed = true;
+        gunzipExitCode = code;
+        if (code !== 0) {
+          fail(new Error(`gunzip falhou (exit ${code ?? 'desconhecido'})`));
+        } else if (psqlClosed && psqlExitCode === 0) {
+          cleanupRequested = true;
+          finish();
+        }
+      });
+
+      gunzip.on('error', (err: Error) => { fail(new Error(`gunzip erro: ${err.message}`)); });
+      psql.on('error', (err: Error) => { fail(new Error(`psql erro: ${err.message}`)); });
     });
   }
 
