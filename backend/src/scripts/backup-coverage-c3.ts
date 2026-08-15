@@ -27,12 +27,18 @@ function activeHandleTypes(): string {
   const handles = diagnosticProcess._getActiveHandles?.() ?? [];
   const requests = diagnosticProcess._getActiveRequests?.() ?? [];
   const counts = new Map<string, number>();
+  const socketPorts = new Map<number, number>();
   for (const handle of handles) {
     const type = handle?.constructor?.name ?? 'Unknown';
     counts.set(type, (counts.get(type) ?? 0) + 1);
+    if (type === 'Socket' && typeof (handle as { remotePort?: unknown }).remotePort === 'number') {
+      const port = (handle as { remotePort: number }).remotePort;
+      socketPorts.set(port, (socketPorts.get(port) ?? 0) + 1);
+    }
   }
   const handleSummary = [...counts.entries()].map(([type, count]) => `${type}x${count}`).join(',') || 'none';
-  return `handles=${handleSummary} requests=${requests.length}`;
+  const socketSummary = [...socketPorts.entries()].map(([port, count]) => `${port}x${count}`).join(',');
+  return `handles=${handleSummary}${socketSummary ? ` socketPorts=${socketSummary}` : ''} requests=${requests.length}`;
 }
 
 function registerDiagnosticLifecycle(): void {
