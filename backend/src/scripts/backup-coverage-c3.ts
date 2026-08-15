@@ -47,6 +47,12 @@ function registerDiagnosticLifecycle(): void {
   process.once('exit', (code) => diagnosticMarker('EXIT', `code=${code}`));
 }
 
+async function emitPostCloseDiagnostics(): Promise<void> {
+  if (!diagnosticsEnabled) return;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  diagnosticMarker('POST_CLOSE_T250', activeHandleTypes());
+}
+
 function defaultBootstrap(): Promise<CliApp> {
   const { AppModule } = require('../app.module') as typeof import('../app.module');
   return NestFactory.createApplicationContext(AppModule, {
@@ -81,6 +87,7 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
     diagnosticMarker('APP_CLOSE_START');
     await app.close();
     diagnosticMarker('APP_CLOSE_DONE', activeHandleTypes());
+    await emitPostCloseDiagnostics();
   }
 }
 

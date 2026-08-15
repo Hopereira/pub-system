@@ -12,7 +12,7 @@ type CliResult = {
   watchdogTriggered: boolean;
 };
 
-const CLI_TIMEOUT_MS = 90_000;
+const CLI_TIMEOUT_MS = 30_000;
 
 function runRealCli(backupDir: string): Promise<CliResult> {
   const backendDir = path.resolve(__dirname, '../..');
@@ -58,7 +58,11 @@ function runRealCli(backupDir: string): Promise<CliResult> {
   });
 }
 
-function marker(stderr: string, name: string): string | undefined {
+function hasMarker(stderr: string, name: string): boolean {
+  return stderr.split(/\r?\n/).some((line) => line.includes(`C3_DIAG ${name}`));
+}
+
+function markerLine(stderr: string, name: string): string | undefined {
   return stderr.split(/\r?\n/).find((line) => line.includes(`C3_DIAG ${name}`));
 }
 
@@ -70,13 +74,6 @@ function resultJson(stdout: string): { backupRunId: string } {
     .find((entry) => entry.startsWith('{'));
   if (!line) throw new Error(`CLI did not emit a JSON result. stdout=${stdout}`);
   return JSON.parse(line) as { backupRunId: string };
-}
-
-function diagnosticLines(stderr: string): string {
-  return stderr
-    .split(/\r?\n/)
-    .filter((line) => line.includes('C3_DIAG'))
-    .join('\n');
 }
 
 async function cleanupBackupRun(backupRunId: string): Promise<void> {
@@ -118,35 +115,37 @@ async function cleanupBackupRun(backupRunId: string): Promise<void> {
 describe('real C3 CLI lifecycle', () => {
   jest.setTimeout(CLI_TIMEOUT_MS + 15_000);
 
-  it('runs the compiled CLI with the real AppModule and exits naturally', async () => {
+  it('exits naturally after the real application closes', async () => {
     const backupDir = await mkdtemp(path.join(process.env.RUNNER_TEMP || tmpdir(), 'pubsystem-c3-lifecycle-'));
     let backupRunId: string | undefined;
 
     try {
       const result = await runRealCli(backupDir);
-      const expectedMarkers = [
+      process.stderr.write(`C3_REGRESSION watchdog=${result.watchdogTriggered} code=${result.code} signal=${result.signal}\n${result.stderr}\n`);
+
+      expect(result.watchdogTriggered).toBe(false);
+      expect(result.signal).toBeNull();
+      expect(result.code).toBe(0);
+      for (const marker of [
         'CLI_START',
         'APP_CREATED',
         'BACKUP_START',
         'BACKUP_DONE',
         'APP_CLOSE_START',
         'APP_CLOSE_DONE',
+        'POST_CLOSE_T250',
         'BEFORE_EXIT',
         'EXIT',
-      ];
-
-      if (result.watchdogTriggered || result.code !== 0 || result.signal !== null) {
-        throw new Error(
-          `real C3 CLI did not exit naturally: code=${result.code} signal=${result.signal} watchdog=${result.watchdogTriggered}\n${diagnosticLines(result.stderr)}`,
-        );
+      ]) {
+        expect(hasMarker(result.stderr, marker)).toBe(true);
       }
-      for (const expectedMarker of expectedMarkers) {
-        expect(marker(result.stderr, expectedMarker)).toBeDefined();
-      }
+      const redisPort = process.env.REDIS_PORT || '6379';
+      const postCloseLine = markerLine(result.stderr, 'POST_CLOSE_T250');
+      expect(postCloseLine).toBeDefined();
+      expect(postCloseLine ?? '').not.toContain(`${redisPort}x`);
+      expect(result.stderr).toContain('C3_DIAG EXIT');
       expect(result.stderr).toContain('code=0');
-
       backupRunId = resultJson(result.stdout).backupRunId;
-      expect(backupRunId).toMatch(/^[0-9a-f-]{36}$/);
     } finally {
       if (backupRunId) await cleanupBackupRun(backupRunId);
       await rm(backupDir, { recursive: true, force: true });

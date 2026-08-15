@@ -54,6 +54,7 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stderr).toContain('C3_DIAG BACKUP_DONE');
     expect(result.stderr).toContain('C3_DIAG APP_CLOSE_START');
     expect(result.stderr).toContain('C3_DIAG APP_CLOSE_DONE');
+    expect(result.stderr).toContain('C3_DIAG POST_CLOSE_T250');
     expect(result.stderr).toContain('C3_DIAG BEFORE_EXIT');
     expect(result.stderr).toContain('C3_DIAG EXIT');
     expect(result.stderr).toContain('code=0');
@@ -66,6 +67,7 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stderr).toContain('C3_DIAG BACKUP_START');
     expect(result.stderr).toContain('C3_DIAG APP_CLOSE_START');
     expect(result.stderr).toContain('C3_DIAG APP_CLOSE_DONE');
+    expect(result.stderr).toContain('C3_DIAG POST_CLOSE_T250');
     expect(result.stderr).toContain('C3_DIAG BEFORE_EXIT');
     expect(result.stderr).toContain('C3_DIAG EXIT');
     expect(result.stderr).toContain('code=1');
