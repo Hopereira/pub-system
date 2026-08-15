@@ -28,7 +28,7 @@ O CI executa `bash -n scripts/backup.sh` em runner Ubuntu antes de liberar o dep
 Cron esperado, a ser aplicado pelo processo operacional aprovado, nunca durante desenvolvimento:
 
 ```cron
-0 3 * * * /home/ubuntu/pub-system/scripts/backup.sh --daily >> /home/ubuntu/pub-system/logs/backup.log 2>&1
+0 3 * * * /usr/bin/bash /home/ubuntu/pub-system/scripts/backup.sh --daily >> /home/ubuntu/pub-system/logs/backup.log 2>&1
 ```
 
 Verificação somente leitura:
