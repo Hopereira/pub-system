@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as childProcess from 'child_process';
 import { BackupMonitorService } from '../backup-monitor.service';
+import { BackupRestoreTestService } from '../backup-restore-test.service';
 import { BackupRecord } from '../entities/backup-record.entity';
 import { BackupValidationEvent } from '../entities/backup-validation-event.entity';
 
@@ -35,11 +36,16 @@ describe('BackupMonitorService', () => {
   let recordRepo: ReturnType<typeof makeRepo>;
   let eventRepo: ReturnType<typeof makeRepo>;
   let dataSource: ReturnType<typeof makeDataSource>;
+  let restoreTestService: { isEnabled: jest.Mock; isConfigured: jest.Mock };
 
   beforeEach(async () => {
     recordRepo = makeRepo();
     eventRepo = makeRepo();
     dataSource = makeDataSource();
+    restoreTestService = {
+      isEnabled: jest.fn().mockReturnValue(false),
+      isConfigured: jest.fn().mockReturnValue(false),
+    };
 
     // Default: save returns argument
     recordRepo.save.mockImplementation(async (e: any) => ({ id: 'rec-1', ...e }));
@@ -59,6 +65,7 @@ describe('BackupMonitorService', () => {
         { provide: getRepositoryToken(BackupRecord), useValue: recordRepo },
         { provide: getRepositoryToken(BackupValidationEvent), useValue: eventRepo },
         { provide: DataSource, useValue: dataSource },
+        { provide: BackupRestoreTestService, useValue: restoreTestService },
       ],
     }).compile();
 
@@ -123,6 +130,103 @@ describe('BackupMonitorService', () => {
     expect(result.lastBackup?.fileName).toBe('backup_20261201_120000.sql');
     expect(result.lastBackup?.isEmpty).toBe(false);
     expect(result.lastBackup?.isRecent).toBe(true);
+  });
+
+  it('does not warn for a recent valid backup that is configured but not yet tested', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['backup_20261201_120000.sql'] as any);
+    const recentMtime = new Date(Date.now() - 2 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 1024, mtime: recentMtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    restoreTestService.isEnabled.mockReturnValue(true);
+    restoreTestService.isConfigured.mockReturnValue(true);
+    recordRepo.findOne.mockResolvedValue({
+      id: 'rec-untested',
+      fileName: 'backup_20261201_120000.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'not_tested',
+      lastModifiedAt: recentMtime,
+    });
+
+    const result = await service.getCurrentStatus();
+
+    expect(result.status).toBe('ok');
+    expect(result.warnings).not.toContain('Restore test não está configurado');
+    expect(result.lastBackup?.restoreTestStatus).toBe('not_tested');
+  });
+
+  it('does not infer missing configuration from a legacy not_configured record', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['legacy.sql'] as any);
+    const recentMtime = new Date(Date.now() - 2 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 1024, mtime: recentMtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    restoreTestService.isEnabled.mockReturnValue(true);
+    restoreTestService.isConfigured.mockReturnValue(true);
+    recordRepo.findOne.mockResolvedValue({
+      id: 'rec-legacy',
+      fileName: 'legacy.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'not_configured',
+      lastModifiedAt: recentMtime,
+    });
+
+    const result = await service.getCurrentStatus();
+
+    expect(result.status).toBe('ok');
+    expect(result.warnings).not.toContain('Restore test não está configurado');
+  });
+
+  it('warns when restore is enabled but its database URL is absent', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['backup.sql'] as any);
+    const recentMtime = new Date(Date.now() - 2 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 1024, mtime: recentMtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    restoreTestService.isEnabled.mockReturnValue(true);
+    restoreTestService.isConfigured.mockReturnValue(false);
+    recordRepo.findOne.mockResolvedValue({
+      id: 'rec-missing-config',
+      fileName: 'backup.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'not_tested',
+      lastModifiedAt: recentMtime,
+    });
+
+    const result = await service.getCurrentStatus();
+
+    expect(result.status).toBe('warning');
+    expect(result.warnings).toContain('Restore test não está configurado');
+  });
+
+  it('does not report not_configured when restore test is intentionally disabled', async () => {
+    mockFs.existsSync.mockReturnValue(true);
+    mockFs.readdirSync.mockReturnValue(['backup.sql'] as any);
+    const recentMtime = new Date(Date.now() - 2 * 3600_000);
+    mockFs.statSync.mockReturnValue({ size: 1024, mtime: recentMtime } as any);
+    mockFs.openSync.mockReturnValue(3 as any);
+    mockFs.closeSync.mockReturnValue(undefined);
+    restoreTestService.isEnabled.mockReturnValue(false);
+    restoreTestService.isConfigured.mockReturnValue(false);
+    recordRepo.findOne.mockResolvedValue({
+      id: 'rec-disabled',
+      fileName: 'backup.sql',
+      status: 'ok',
+      integrityStatus: 'valid',
+      restoreTestStatus: 'not_tested',
+      lastModifiedAt: recentMtime,
+    });
+
+    const result = await service.getCurrentStatus();
+
+    expect(result.status).toBe('ok');
+    expect(result.warnings).not.toContain('Restore test não está configurado');
   });
 
   it('returns critical when backup is older than maxAgeHours', async () => {
@@ -205,6 +309,7 @@ describe('BackupMonitorService', () => {
     const result = await service.scanBackupDirectory();
     expect(result.scanned).toBe(1);
     expect(result.created).toBe(1);
+    expect(recordRepo.save).toHaveBeenCalledWith(expect.objectContaining({ restoreTestStatus: 'not_tested' }));
   });
 
   it('scanBackupDirectory: preserves automatic origin for C3 pub_system_auto backups', async () => {

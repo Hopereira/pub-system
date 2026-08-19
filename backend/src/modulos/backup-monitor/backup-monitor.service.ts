@@ -9,6 +9,7 @@ import { execFile } from 'child_process';
 import { BackupOrigin, BackupRecord, BackupStatus, IntegrityStatus } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
 import { BackupCoverageCoordinatorService } from './backup-coverage-coordinator.service';
+import { BackupRestoreTestService } from './backup-restore-test.service';
 import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backups-query.dto';
 import { CleanupPolicyDto } from './dto/backup-actions.dto';
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
@@ -124,6 +125,7 @@ export class BackupMonitorService {
     @InjectRepository(BackupValidationEvent)
     private readonly eventRepo: Repository<BackupValidationEvent>,
     private readonly dataSource: DataSource,
+    private readonly restoreTestService: BackupRestoreTestService,
     @Optional()
     private readonly coverageCoordinator?: BackupCoverageCoordinatorService,
   ) {
@@ -268,7 +270,7 @@ export class BackupMonitorService {
     } else if (latestRecord.restoreTestStatus === 'failed') {
       status = 'critical';
       warnings.push('Restore test falhou para o backup mais recente');
-    } else if (latestRecord.restoreTestStatus === 'not_configured') {
+    } else if (this.isRestoreTestConfigurationMissing()) {
       status = 'warning';
       warnings.push('Restore test não está configurado');
     }
@@ -994,8 +996,12 @@ export class BackupMonitorService {
     if (latest.isEmpty || !latest.isReadable) return 'critical';
     if (!latest.isRecent) return 'critical';
     if (latest.restoreTestStatus === 'failed') return 'critical';
-    if (latest.restoreTestStatus === 'not_configured') return 'warning';
+    if (this.isRestoreTestConfigurationMissing()) return 'warning';
     return 'ok';
+  }
+
+  private isRestoreTestConfigurationMissing(): boolean {
+    return this.restoreTestService.isEnabled() && !this.restoreTestService.isConfigured();
   }
 
   private resolveHealthRiskReason(currentStatus: BackupCurrentStatus): string {
@@ -1403,7 +1409,7 @@ export class BackupMonitorService {
     const record = existing ?? this.recordRepo.create({
       fileName: data.fileName,
       integrityStatus: 'unknown',
-      restoreTestStatus: 'not_configured',
+      restoreTestStatus: 'not_tested',
       detectedAt: new Date(),
     });
 

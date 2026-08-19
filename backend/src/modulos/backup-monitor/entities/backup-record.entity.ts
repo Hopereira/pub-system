@@ -90,7 +90,7 @@ export class BackupRecord {
   @Column({ name: 'integrity_status', type: 'varchar', length: 64, default: 'unknown' })
   integrityStatus: IntegrityStatus;
 
-  @Column({ name: 'restore_test_status', type: 'varchar', length: 64, default: 'not_configured' })
+  @Column({ name: 'restore_test_status', type: 'varchar', length: 64, default: 'not_tested' })
   restoreTestStatus: RestoreTestStatus;
 
   @Column({ name: 'last_restore_test_at', type: 'timestamp', nullable: true })
