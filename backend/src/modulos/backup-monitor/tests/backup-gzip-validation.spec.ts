@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import * as crypto from 'crypto';
 import { BackupMonitorService } from '../backup-monitor.service';
+import { BackupRestoreTestService } from '../backup-restore-test.service';
 import { BackupRecord } from '../entities/backup-record.entity';
 import { BackupValidationEvent } from '../entities/backup-validation-event.entity';
 
@@ -54,6 +55,13 @@ describe('BackupMonitorService — validação gzip (fs/zlib reais)', () => {
         { provide: getRepositoryToken(BackupRecord), useValue: recordRepo },
         { provide: getRepositoryToken(BackupValidationEvent), useValue: eventRepo },
         { provide: DataSource, useValue: makeDataSource() },
+        {
+          provide: BackupRestoreTestService,
+          useValue: {
+            isEnabled: jest.fn().mockReturnValue(false),
+            isConfigured: jest.fn().mockReturnValue(false),
+          },
+        },
       ],
     }).compile();
 

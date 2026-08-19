@@ -13,6 +13,7 @@ const PSQL_STRICT_ARGS = ['-v', 'ON_ERROR_STOP=1'];
 
 export enum BackupRestoreTestStatus {
   NOT_CONFIGURED = 'not_configured',
+  NOT_TESTED = 'not_tested',
   DISABLED = 'disabled',
   RUNNING = 'running',
   PASSED = 'passed',
@@ -57,6 +58,10 @@ export class BackupRestoreTestService {
     return process.env.BACKUP_RESTORE_TEST_DATABASE_URL ?? '';
   }
 
+  isConfigured(): boolean {
+    return this.isEnabled() && Boolean(this.getRestoreDbUrl());
+  }
+
   getTimeoutMs(): number {
     const v = parseInt(process.env.BACKUP_RESTORE_TEST_TIMEOUT_SECONDS ?? '300', 10);
     return isNaN(v) ? DEFAULT_TIMEOUT_MS : v * 1000;
@@ -88,7 +93,15 @@ export class BackupRestoreTestService {
       .getOne();
 
     if (!lastRecord || !lastRecord.lastRestoreTestAt) {
-      return this.buildResult(BackupRestoreTestStatus.NOT_CONFIGURED, null, null);
+      if (lastRecord?.restoreTestStatus === BackupRestoreTestStatus.RUNNING) {
+        const meta = lastRecord.metadata as Record<string, unknown> | null;
+        return this.buildResult(
+          BackupRestoreTestStatus.RUNNING,
+          lastRecord,
+          (meta?.restoreTestStartedAt as string) ?? null,
+        );
+      }
+      return this.buildResult(BackupRestoreTestStatus.NOT_TESTED, null, null);
     }
 
     const meta = lastRecord.metadata as Record<string, unknown> | null;

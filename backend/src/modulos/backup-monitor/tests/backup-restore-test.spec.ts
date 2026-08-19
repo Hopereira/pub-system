@@ -70,6 +70,24 @@ describe('BackupRestoreTestService', () => {
     });
   });
 
+  describe('isConfigured()', () => {
+    it('retorna false quando a feature está desabilitada', () => {
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
+      expect(service.isConfigured()).toBe(false);
+    });
+
+    it('retorna false quando a URL de restore está ausente', () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      expect(service.isConfigured()).toBe(false);
+    });
+
+    it('retorna true quando feature e URL estão presentes', () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
+      expect(service.isConfigured()).toBe(true);
+    });
+  });
+
   // ─── getTimeoutMs ──────────────────────────────────────────────────────────
 
   describe('getTimeoutMs()', () => {
@@ -237,7 +255,7 @@ describe('BackupRestoreTestService', () => {
       expect(result.status).toBe(BackupRestoreTestStatus.NOT_CONFIGURED);
     });
 
-    it('retorna NOT_CONFIGURED quando não há registro no banco', async () => {
+    it('retorna NOT_TESTED quando não há restore executado', async () => {
       process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
       process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
       const qb: any = {
@@ -246,7 +264,7 @@ describe('BackupRestoreTestService', () => {
       };
       (recordRepo as any).createQueryBuilder.mockReturnValue(qb);
       const result = await service.getLastResult();
-      expect(result.status).toBe(BackupRestoreTestStatus.NOT_CONFIGURED);
+      expect(result.status).toBe(BackupRestoreTestStatus.NOT_TESTED);
     });
 
     it('não retorna safeErrorMessage quando status é passed — mesmo com dado legado no JSONB', async () => {
