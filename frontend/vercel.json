@@ -4,6 +4,11 @@
   "buildCommand": "npm run build",
   "installCommand": "npm install --force",
   "outputDirectory": ".next",
+  "git": {
+    "deploymentEnabled": {
+      "main": false
+    }
+  },
   "regions": ["gru1"],
   "functions": {
     "src/app/api/proxy/[...path]/route.ts": {
