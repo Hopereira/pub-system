@@ -1,6 +1,7 @@
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import { PUBLIC_COMANDA_SCOPE } from './public-comanda.constants';
 
 export interface PublicComandaTokenPayload {
   tenantId: string;
@@ -10,7 +11,6 @@ export interface PublicComandaTokenPayload {
   exp: number;
 }
 
-const SCOPE = 'public_comanda';
 const DEFAULT_TTL_MINUTES = 720;
 
 /**
@@ -64,7 +64,7 @@ export class PublicComandaTokenService {
     const payload: PublicComandaTokenPayload = {
       tenantId,
       comandaId,
-      scope: SCOPE,
+      scope: PUBLIC_COMANDA_SCOPE,
       iat: now,
       exp: now + this.ttlMinutes * 60,
     };
@@ -90,8 +90,22 @@ export class PublicComandaTokenService {
 
     const [payloadB64, receivedSig] = parts;
 
+    if (
+      !payloadB64 ||
+      !receivedSig ||
+      !/^[A-Za-z0-9_-]+$/.test(payloadB64) ||
+      !/^[A-Za-z0-9_-]+$/.test(receivedSig)
+    ) {
+      throw new UnauthorizedException('Formato de token inválido');
+    }
+
     const expectedSig = this.sign(payloadB64);
-    if (!crypto.timingSafeEqual(Buffer.from(receivedSig), Buffer.from(expectedSig))) {
+    const receivedSignatureBuffer = Buffer.from(receivedSig);
+    const expectedSignatureBuffer = Buffer.from(expectedSig);
+    if (
+      receivedSignatureBuffer.length !== expectedSignatureBuffer.length ||
+      !crypto.timingSafeEqual(receivedSignatureBuffer, expectedSignatureBuffer)
+    ) {
       throw new UnauthorizedException('Assinatura do token inválida');
     }
 
@@ -102,24 +116,46 @@ export class PublicComandaTokenService {
       throw new UnauthorizedException('Token malformado');
     }
 
-    const now = Math.floor(Date.now() / 1000);
-    if (payload.exp < now) {
-      throw new UnauthorizedException('Token de comanda expirado');
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      typeof payload.tenantId !== 'string' ||
+      payload.tenantId.length === 0 ||
+      typeof payload.comandaId !== 'string' ||
+      payload.comandaId.length === 0 ||
+      payload.scope !== PUBLIC_COMANDA_SCOPE ||
+      !Number.isSafeInteger(payload.iat) ||
+      !Number.isSafeInteger(payload.exp)
+    ) {
+      throw new UnauthorizedException('Token malformado');
     }
 
-    if (payload.scope !== SCOPE) {
-      throw new UnauthorizedException('Escopo de token inválido');
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.exp <= now) {
+      throw new UnauthorizedException('Token de comanda expirado');
     }
 
     if (payload.comandaId !== expectedComandaId) {
       throw new UnauthorizedException('Token não pertence a esta comanda');
     }
 
-    if (!payload.tenantId) {
-      throw new UnauthorizedException('Token sem tenantId');
+    return payload;
+  }
+
+  /**
+   * Returns the expiry from the verified payload without recomputing the TTL.
+   */
+  getExpiresAt(payload: Pick<PublicComandaTokenPayload, 'exp'>): string {
+    if (!Number.isSafeInteger(payload.exp) || payload.exp <= 0) {
+      throw new Error('Payload de capability com exp inválido');
     }
 
-    return payload;
+    const expiresAt = new Date(payload.exp * 1000);
+    if (Number.isNaN(expiresAt.getTime())) {
+      throw new Error('Payload de capability com exp inválido');
+    }
+
+    return expiresAt.toISOString();
   }
 
   private sign(data: string): string {
