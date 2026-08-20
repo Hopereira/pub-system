@@ -26,6 +26,7 @@ import { Public } from 'src/auth/decorators/public.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { SkipRateLimit } from '../../common/tenant/guards/tenant-rate-limit.guard';
+import { PublicComandaAccessDto } from '../../common/public-comanda/public-comanda-access.dto';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -93,6 +94,24 @@ export class ComandaController {
   })
   findPublicOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.comandaService.findPublicOne(id);
+  }
+
+  @Post(':id/public-token')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Cargo.ADMIN, Cargo.GARCOM)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Emite ou reemite a capability pública de uma comanda aberta',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Capability pública emitida com sucesso.',
+    type: PublicComandaAccessDto,
+  })
+  @ApiResponse({ status: 403, description: 'Comanda não está aberta.' })
+  @ApiResponse({ status: 404, description: 'Comanda não encontrada.' })
+  issuePublicAccess(@Param('id', ParseUUIDPipe) id: string) {
+    return this.comandaService.issuePublicAccess(id);
   }
 
   @Get()

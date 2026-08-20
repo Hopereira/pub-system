@@ -17,9 +17,10 @@ import { CacheInvalidationService } from '../../cache/cache-invalidation.service
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 import { Comanda, ComandaStatus } from './entities/comanda.entity';
 import { MesaStatus } from '../mesa/entities/mesa.entity';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PedidoStatus } from '../pedido/enums/pedido-status.enum';
 import { FormaPagamento } from '../caixa/dto/create-venda.dto';
+import { PublicComandaTokenService } from '../../common/public-comanda/public-comanda-token.service';
 
 describe('ComandaService', () => {
   let service: ComandaService;
@@ -166,6 +167,18 @@ describe('ComandaService', () => {
     status: 'ABERTO',
   };
 
+  const mockPublicComandaTokenService = {
+    issue: jest.fn().mockReturnValue('public-capability-token'),
+    verify: jest.fn().mockReturnValue({
+      tenantId: 'tenant-uuid-1',
+      comandaId: 'comanda-uuid-1',
+      scope: 'public_comanda',
+      iat: 1_750_000_000,
+      exp: 1_750_043_200,
+    }),
+    getExpiresAt: jest.fn().mockReturnValue('2026-08-21T00:00:00.000Z'),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -230,6 +243,10 @@ describe('ComandaService', () => {
           provide: REQUEST,
           useValue: { tenantId: 'tenant-uuid' },
         },
+        {
+          provide: PublicComandaTokenService,
+          useValue: mockPublicComandaTokenService,
+        },
       ],
     }).compile();
 
@@ -248,6 +265,107 @@ describe('ComandaService', () => {
 
   it('deve estar definido', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('issuePublicAccess', () => {
+    const issuerTenantId = 'tenant-uuid-1';
+
+    beforeEach(() => {
+      mockComandaRepository.findOne.mockResolvedValue({
+        id: mockComanda.id,
+        tenantId: issuerTenantId,
+        status: ComandaStatus.ABERTA,
+      });
+    });
+
+    it('emite DTO mínimo usando lookup tenant-aware e exp real', async () => {
+      const result = await service.issuePublicAccess(mockComanda.id);
+
+      expect(mockComandaRepository.findOne).toHaveBeenCalledWith({
+        where: { id: mockComanda.id },
+      });
+      expect(mockComandaRepository.rawRepository.findOne).not.toHaveBeenCalled();
+      expect(mockPublicComandaTokenService.issue).toHaveBeenCalledWith(
+        issuerTenantId,
+        mockComanda.id,
+      );
+      expect(mockPublicComandaTokenService.verify).toHaveBeenCalledWith(
+        'public-capability-token',
+        mockComanda.id,
+      );
+      expect(mockPublicComandaTokenService.getExpiresAt).toHaveBeenCalledWith(
+        expect.objectContaining({ exp: 1_750_043_200 }),
+      );
+      expect(result).toEqual({
+        comandaId: mockComanda.id,
+        publicAccessToken: 'public-capability-token',
+        expiresAt: '2026-08-21T00:00:00.000Z',
+      });
+    });
+
+    it('não emite para comanda fechada', async () => {
+      mockComandaRepository.findOne.mockResolvedValue({
+        ...mockComanda,
+        status: ComandaStatus.FECHADA,
+      });
+
+      await expect(service.issuePublicAccess(mockComanda.id)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockPublicComandaTokenService.issue).not.toHaveBeenCalled();
+    });
+
+    it('não emite para comanda paga', async () => {
+      mockComandaRepository.findOne.mockResolvedValue({
+        ...mockComanda,
+        status: ComandaStatus.PAGA,
+      });
+
+      await expect(service.issuePublicAccess(mockComanda.id)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockPublicComandaTokenService.issue).not.toHaveBeenCalled();
+    });
+
+    it('retorna 404 quando o lookup tenant-aware não encontra a comanda', async () => {
+      mockComandaRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.issuePublicAccess(mockComanda.id)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockPublicComandaTokenService.issue).not.toHaveBeenCalled();
+    });
+
+    it('falha fechado quando tenantId está ausente', async () => {
+      mockComandaRepository.findOne.mockResolvedValue({
+        ...mockComanda,
+        tenantId: null,
+      });
+
+      await expect(service.issuePublicAccess(mockComanda.id)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockPublicComandaTokenService.issue).not.toHaveBeenCalled();
+    });
+
+    it('não retorna DTO parcial quando a emissão falha', async () => {
+      mockPublicComandaTokenService.issue.mockImplementationOnce(() => {
+        throw new Error('issuer failure');
+      });
+
+      await expect(service.issuePublicAccess(mockComanda.id)).rejects.toThrow('issuer failure');
+    });
+
+    it('não aceita binding de tenant divergente no token emitido', async () => {
+      mockPublicComandaTokenService.verify.mockReturnValueOnce({
+        ...mockPublicComandaTokenService.verify(),
+        tenantId: 'other-tenant',
+      });
+
+      await expect(service.issuePublicAccess(mockComanda.id)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
   });
 
   // ============================================
