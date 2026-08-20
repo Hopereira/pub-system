@@ -27,6 +27,7 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SkipTenantGuard } from '../../common/tenant/guards/tenant.guard';
 import { SkipRateLimit } from '../../common/tenant/guards/tenant-rate-limit.guard';
 import { PublicComandaAccessDto } from '../../common/public-comanda/public-comanda-access.dto';
+import { PublicComandaCreateResponseDto } from '../../common/public-comanda/public-comanda-create-response.dto';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -57,6 +58,20 @@ export class ComandaController {
   @ApiResponse({ status: 201, description: 'Comanda criada com sucesso.' })
   create(@Body() createComandaDto: CreateComandaDto) {
     return this.comandaService.create(createComandaDto);
+  }
+
+  @Public()
+  @SkipTenantGuard()
+  @SkipRateLimit()
+  @Post('public')
+  @ApiOperation({ summary: 'Cria uma comanda pública e emite sua capability' })
+  @ApiResponse({
+    status: 201,
+    description: 'Comanda pública criada com capability emitida.',
+    type: PublicComandaCreateResponseDto,
+  })
+  createPublic(@Body() createComandaDto: CreateComandaDto) {
+    return this.comandaService.createPublicWithAccess(createComandaDto);
   }
 
   // --- As rotas abaixo continuam protegidas ---
