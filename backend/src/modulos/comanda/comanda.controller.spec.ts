@@ -7,9 +7,17 @@ import { EmployeeSessionGuard } from '../../auth/guards/employee-session.guard';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { ROLES_KEY } from '../../auth/decorators/roles.decorator';
+import { IS_PUBLIC_KEY } from '../../auth/decorators/public.decorator';
+import { SKIP_TENANT_GUARD } from '../../common/tenant/guards/tenant.guard';
+import { SKIP_RATE_LIMIT } from '../../common/tenant/guards/tenant-rate-limit.guard';
 
 const mockComandaService = {
   create: jest.fn().mockResolvedValue({ id: 'cmd-1' }),
+  createPublicWithAccess: jest.fn().mockResolvedValue({
+    comanda: { id: 'cmd-1' },
+    publicAccessToken: 'capability-token',
+    expiresAt: '2026-08-21T00:00:00.000Z',
+  }),
   findAll: jest.fn().mockResolvedValue({ data: [], total: 0 }),
   findOne: jest.fn().mockResolvedValue({ id: 'cmd-1' }),
   findAbertaByMesaId: jest.fn().mockResolvedValue({ id: 'cmd-1' }),
@@ -69,6 +77,42 @@ describe('ComandaController', () => {
 
   it('deve estar definido', () => {
     expect(controller).toBeDefined();
+  });
+
+  describe('POST /comandas — legacy compatibility lock', () => {
+    it('retorna exatamente a Comanda legada sem wrapper', async () => {
+      const legacyComanda = { id: 'legacy-cmd', status: 'ABERTA' };
+      mockComandaService.create.mockResolvedValueOnce(legacyComanda);
+
+      const result = await controller.create({ mesaId: 'mesa-1' } as any);
+
+      expect(result).toBe(legacyComanda);
+      expect(mockComandaService.create).toHaveBeenCalledWith({ mesaId: 'mesa-1' });
+    });
+  });
+
+  describe('POST /comandas/public — public create issuer', () => {
+    const handler = ComandaController.prototype.createPublic;
+
+    it('mantém o endpoint público e preserva os bypasses históricos necessários', () => {
+      expect(reflector.get(IS_PUBLIC_KEY, handler)).toBe(true);
+      expect(reflector.get(SKIP_TENANT_GUARD, handler)).toBe(true);
+      expect(reflector.get(SKIP_RATE_LIMIT, handler)).toBe(true);
+    });
+
+    it('delega somente para createPublicWithAccess e retorna o wrapper', async () => {
+      const dto = { paginaEventoId: 'pagina-1' };
+
+      const result = await controller.createPublic(dto as any);
+
+      expect(mockComandaService.createPublicWithAccess).toHaveBeenCalledWith(dto);
+      expect(result).toEqual({
+        comanda: { id: 'cmd-1' },
+        publicAccessToken: 'capability-token',
+        expiresAt: '2026-08-21T00:00:00.000Z',
+      });
+      expect(mockComandaService.create).not.toHaveBeenCalled();
+    });
   });
 
   // ─── GET /comandas — findAll ────────────────────────────────────────────────

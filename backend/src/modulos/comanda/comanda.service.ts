@@ -51,7 +51,9 @@ import { PedidosGateway } from '../pedido/pedidos.gateway';
 // Serviços
 import { CaixaService } from '../caixa/caixa.service';
 import { PublicComandaAccessDto } from '../../common/public-comanda/public-comanda-access.dto';
+import { PublicComandaCreateResponseDto } from '../../common/public-comanda/public-comanda-create-response.dto';
 import { PublicComandaTokenService } from '../../common/public-comanda/public-comanda-token.service';
+import { PUBLIC_COMANDA_SCOPE } from '../../common/public-comanda/public-comanda.constants';
 
 import Decimal from 'decimal.js';
 
@@ -105,6 +107,129 @@ export class ComandaService {
     const tenantId = this.getTenantId();
     if (!tenantId) return null;
     return `comandas:${tenantId}:${params}`;
+  }
+
+  private async resolveTrustedPublicCreateTenantId(
+    createComandaDto: CreateComandaDto,
+  ): Promise<string> {
+    const sources = [
+      {
+        id: createComandaDto.paginaEventoId,
+        label: 'Página de evento',
+        repository: this.paginaEventoRepository.rawRepository,
+      },
+      {
+        id: createComandaDto.eventoId,
+        label: 'Evento',
+        repository: this.eventoRepository.rawRepository,
+      },
+      {
+        id: createComandaDto.mesaId,
+        label: 'Mesa',
+        repository: this.mesaRepository.rawRepository,
+      },
+      {
+        id: createComandaDto.pontoEntregaId,
+        label: 'Ponto de entrega',
+        repository: this.pontoEntregaRepository.rawRepository,
+      },
+    ];
+
+    const tenantIds = new Set<string>();
+
+    for (const source of sources) {
+      if (!source.id) continue;
+
+      const resource = await source.repository.findOne({
+        where: { id: source.id },
+        select: ['id', 'tenantId'],
+      });
+
+      if (!resource?.tenantId) {
+        throw new NotFoundException(`${source.label} não encontrada.`);
+      }
+
+      tenantIds.add(resource.tenantId);
+    }
+
+    if (tenantIds.size === 0) {
+      throw new BadRequestException(
+        'Nenhum recurso tenant-bound informado. Impossível criar comanda pública.',
+      );
+    }
+
+    if (tenantIds.size > 1) {
+      throw new ForbiddenException(
+        'Os recursos informados pertencem a tenants diferentes.',
+      );
+    }
+
+    return [...tenantIds][0];
+  }
+
+  async createPublicWithAccess(
+    createComandaDto: CreateComandaDto,
+  ): Promise<PublicComandaCreateResponseDto> {
+    const trustedTenantId = await this.resolveTrustedPublicCreateTenantId(
+      createComandaDto,
+    );
+
+    const existingTenantId = this.getTenantId();
+    if (existingTenantId && existingTenantId !== trustedTenantId) {
+      throw new ForbiddenException('Tenant do contexto não corresponde ao recurso.');
+    }
+
+    if (!this.publicComandaTokenService) {
+      throw new ForbiddenException('Emissão de capability pública indisponível.');
+    }
+
+    if (this.request) {
+      this.request.tenant = {
+        ...(this.request.tenant ?? {}),
+        id: trustedTenantId,
+      };
+      this.request.tenantSource = 'public-resource';
+    }
+
+    if (!existingTenantId) {
+      this.tenantContext?.setTenantId?.(trustedTenantId);
+    }
+
+    const comanda = await this.create(createComandaDto);
+
+    if (
+      !comanda?.id ||
+      !comanda.tenantId ||
+      comanda.status !== ComandaStatus.ABERTA ||
+      comanda.tenantId !== trustedTenantId
+    ) {
+      throw new ForbiddenException(
+        'Comanda pública criada sem binding tenant válido.',
+      );
+    }
+
+    const publicAccessToken = this.publicComandaTokenService.issue(
+      comanda.tenantId,
+      comanda.id,
+    );
+    const payload = this.publicComandaTokenService.verify(
+      publicAccessToken,
+      comanda.id,
+    );
+
+    if (
+      payload.tenantId !== comanda.tenantId ||
+      payload.comandaId !== comanda.id ||
+      payload.scope !== PUBLIC_COMANDA_SCOPE
+    ) {
+      throw new ForbiddenException('Binding da capability pública inválido.');
+    }
+
+    return new PublicComandaCreateResponseDto(
+      comanda,
+      publicAccessToken,
+      this.publicComandaTokenService.getExpiresAt(payload),
+    );
   }
 
   async create(createComandaDto: CreateComandaDto): Promise<Comanda> {

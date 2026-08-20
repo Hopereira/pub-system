@@ -79,10 +79,12 @@ describe('ComandaService', () => {
 
   const mockPaginaEventoRepository = {
     findOne: jest.fn(),
+    rawRepository: { findOne: jest.fn() },
   };
 
   const mockEventoRepository = {
     findOne: jest.fn(),
+    rawRepository: { findOne: jest.fn() },
   };
 
   const mockPedidoRepository = {
@@ -179,6 +181,14 @@ describe('ComandaService', () => {
     getExpiresAt: jest.fn().mockReturnValue('2026-08-21T00:00:00.000Z'),
   };
 
+  const mockTenantContext = {
+    getTenantId: jest.fn().mockReturnValue('tenant-uuid'),
+    hasTenant: jest.fn().mockReturnValue(true),
+    setTenantId: jest.fn(),
+  };
+
+  const mockRequest: any = { tenantId: 'tenant-uuid' };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -237,11 +247,11 @@ describe('ComandaService', () => {
         },
         {
           provide: TenantContextService,
-          useValue: { getTenantId: jest.fn().mockReturnValue('tenant-uuid'), hasTenant: jest.fn().mockReturnValue(true) },
+          useValue: mockTenantContext,
         },
         {
           provide: REQUEST,
-          useValue: { tenantId: 'tenant-uuid' },
+          useValue: mockRequest,
         },
         {
           provide: PublicComandaTokenService,
@@ -261,6 +271,11 @@ describe('ComandaService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+    mockTenantContext.getTenantId.mockReturnValue('tenant-uuid');
+    mockTenantContext.hasTenant.mockReturnValue(true);
+    mockRequest.tenant = undefined;
+    mockRequest.user = undefined;
+    mockRequest.headers = undefined;
   });
 
   it('deve estar definido', () => {
@@ -365,6 +380,196 @@ describe('ComandaService', () => {
       await expect(service.issuePublicAccess(mockComanda.id)).rejects.toThrow(
         ForbiddenException,
       );
+    });
+  });
+
+  describe('createPublicWithAccess', () => {
+    const publicComanda = {
+      ...mockComanda,
+      id: 'comanda-uuid-1',
+      tenantId: 'tenant-uuid-1',
+      status: ComandaStatus.ABERTA,
+    } as Comanda;
+
+    const sourceCases = [
+      ['paginaEventoId', mockPaginaEventoRepository],
+      ['eventoId', mockEventoRepository],
+      ['mesaId', mockMesaRepository],
+      ['pontoEntregaId', mockPontoEntregaRepository],
+    ] as const;
+
+    beforeEach(() => {
+      mockTenantContext.hasTenant.mockReturnValue(false);
+      mockTenantContext.getTenantId.mockReturnValue(null);
+      mockRequest.tenant = undefined;
+      mockRequest.user = undefined;
+      jest.spyOn(service, 'create').mockResolvedValue(publicComanda);
+      mockPublicComandaTokenService.verify.mockReturnValue({
+        tenantId: publicComanda.tenantId,
+        comandaId: publicComanda.id,
+        scope: 'public_comanda',
+        iat: 1_750_000_000,
+        exp: 1_750_043_200,
+      });
+    });
+
+    it.each(sourceCases)('resolve tenant via %s', async (field, repository) => {
+      repository.rawRepository.findOne.mockResolvedValue({
+        id: `${field}-id`,
+        tenantId: publicComanda.tenantId,
+      });
+
+      const result = await service.createPublicWithAccess({
+        [field]: `${field}-id`,
+      } as any);
+
+      expect(result).toEqual({
+        comanda: publicComanda,
+        publicAccessToken: 'public-capability-token',
+        expiresAt: '2026-08-21T00:00:00.000Z',
+      });
+    });
+
+    it('permite múltiplas fontes do mesmo tenant', async () => {
+      mockPaginaEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'pagina-1',
+        tenantId: publicComanda.tenantId,
+      });
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'evento-1',
+        tenantId: publicComanda.tenantId,
+      });
+
+      await expect(
+        service.createPublicWithAccess({
+          paginaEventoId: 'pagina-1',
+          eventoId: 'evento-1',
+        } as any),
+      ).resolves.toMatchObject({ comanda: publicComanda });
+    });
+
+    it('nega múltiplas fontes de tenants diferentes', async () => {
+      mockPaginaEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'pagina-1',
+        tenantId: 'tenant-a',
+      });
+      mockEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'evento-1',
+        tenantId: 'tenant-b',
+      });
+
+      await expect(
+        service.createPublicWithAccess({
+          paginaEventoId: 'pagina-1',
+          eventoId: 'evento-1',
+        } as any),
+      ).rejects.toThrow(ForbiddenException);
+      expect(service.create).not.toHaveBeenCalled();
+    });
+
+    it('nega conflito entre recurso confiável e tenant do request', async () => {
+      mockPaginaEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'pagina-1',
+        tenantId: 'tenant-b',
+      });
+      mockRequest.tenant = { id: 'tenant-a' };
+
+      await expect(
+        service.createPublicWithAccess({ paginaEventoId: 'pagina-1' } as any),
+      ).rejects.toThrow(ForbiddenException);
+      expect(service.create).not.toHaveBeenCalled();
+    });
+
+    it('nega criação sem recurso tenant-bound', async () => {
+      await expect(
+        service.createPublicWithAccess({ clienteId: 'cliente-1' } as any),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.create).not.toHaveBeenCalled();
+    });
+
+    it('não emite token quando create falha', async () => {
+      mockPaginaEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'pagina-1',
+        tenantId: publicComanda.tenantId,
+      });
+      jest.spyOn(service, 'create').mockRejectedValueOnce(new Error('create failure'));
+
+      await expect(
+        service.createPublicWithAccess({ paginaEventoId: 'pagina-1' } as any),
+      ).rejects.toThrow('create failure');
+      expect(mockPublicComandaTokenService.issue).not.toHaveBeenCalled();
+      expect(mockPublicComandaTokenService.verify).not.toHaveBeenCalled();
+    });
+
+    it('falha antes de criar quando o token service não está disponível', async () => {
+      mockPaginaEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'pagina-1',
+        tenantId: publicComanda.tenantId,
+      });
+      (service as any).publicComandaTokenService = undefined;
+
+      await expect(
+        service.createPublicWithAccess({ paginaEventoId: 'pagina-1' } as any),
+      ).rejects.toThrow(ForbiddenException);
+      expect(service.create).not.toHaveBeenCalled();
+    });
+
+    it('falha fechado se o resultado não for ABERTA', async () => {
+      mockPaginaEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'pagina-1',
+        tenantId: publicComanda.tenantId,
+      });
+      jest.spyOn(service, 'create').mockResolvedValueOnce({
+        ...publicComanda,
+        status: ComandaStatus.FECHADA,
+      });
+
+      await expect(
+        service.createPublicWithAccess({ paginaEventoId: 'pagina-1' } as any),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockPublicComandaTokenService.issue).not.toHaveBeenCalled();
+    });
+
+    it('valida binding do token e exp real', async () => {
+      mockPaginaEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'pagina-1',
+        tenantId: publicComanda.tenantId,
+      });
+
+      const result = await service.createPublicWithAccess({
+        paginaEventoId: 'pagina-1',
+      } as any);
+
+      expect(mockPublicComandaTokenService.issue).toHaveBeenCalledWith(
+        publicComanda.tenantId,
+        publicComanda.id,
+      );
+      expect(mockPublicComandaTokenService.verify).toHaveBeenCalledWith(
+        'public-capability-token',
+        publicComanda.id,
+      );
+      expect(mockPublicComandaTokenService.getExpiresAt).toHaveBeenCalledWith(
+        expect.objectContaining({ exp: 1_750_043_200 }),
+      );
+      expect(result.expiresAt).toBe('2026-08-21T00:00:00.000Z');
+    });
+
+    it('nega token com tenant divergente', async () => {
+      mockPaginaEventoRepository.rawRepository.findOne.mockResolvedValue({
+        id: 'pagina-1',
+        tenantId: publicComanda.tenantId,
+      });
+      mockPublicComandaTokenService.verify.mockReturnValueOnce({
+        tenantId: 'tenant-other',
+        comandaId: publicComanda.id,
+        scope: 'public_comanda',
+        iat: 1_750_000_000,
+        exp: 1_750_043_200,
+      });
+
+      await expect(
+        service.createPublicWithAccess({ paginaEventoId: 'pagina-1' } as any),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 
