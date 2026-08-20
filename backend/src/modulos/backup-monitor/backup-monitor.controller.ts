@@ -65,7 +65,6 @@ export class BackupMonitorController {
     this.auditService.log({
       action: AuditAction.BACKUP_CREATED,
       entityName: 'BackupMonitor',
-      entityId: 'global',
       actorId: user?.sub ?? user?.id,
       funcionarioEmail: user?.email,
       description: `Backup manual solicitado por ${user?.email}`,
@@ -87,7 +86,6 @@ export class BackupMonitorController {
     await this.auditService.log({
       action: AuditAction.BACKUP_SCAN_REQUESTED,
       entityName: 'BackupMonitor',
-      entityId: 'global',
       actorId: user?.sub ?? user?.id,
       funcionarioEmail: user?.email,
       description: `Scan de backup solicitado por ${user?.email}`,
@@ -101,7 +99,6 @@ export class BackupMonitorController {
       await this.auditService.log({
         action: AuditAction.BACKUP_SCAN_COMPLETED,
         entityName: 'BackupMonitor',
-        entityId: 'global',
         actorId: user?.sub ?? user?.id,
         funcionarioEmail: user?.email,
         description: `Scan concluído: ${result.scanned} processados, ${result.missing} ausentes`,
@@ -161,7 +158,6 @@ export class BackupMonitorController {
     await this.auditService.log({
       action: AuditAction.BACKUP_CLEANUP_PREVIEW,
       entityName: 'BackupMonitor',
-      entityId: 'global',
       actorId: user?.sub ?? user?.id,
       funcionarioEmail: user?.email,
       description: `Preview de limpeza gerado com ${result.quantidade} candidato(s)`,
@@ -189,7 +185,6 @@ export class BackupMonitorController {
     await this.auditService.log({
       action: AuditAction.BACKUP_CLEANUP_EXECUTED,
       entityName: 'BackupMonitor',
-      entityId: 'global',
       actorId: user?.sub ?? user?.id,
       funcionarioEmail: user?.email,
       description: `Limpeza executada: ${result.deleted.length} removido(s), ${result.failed.length} falha(s)`,
@@ -313,7 +308,6 @@ export class BackupMonitorController {
     this.auditService.log({
       action: AuditAction.BACKUP_RESTORE_TEST_STARTED,
       entityName: 'BackupRestoreTest',
-      entityId: 'global',
       actorId: user?.sub ?? user?.id,
       funcionarioEmail: user?.email,
       description: `Restore test manual solicitado por ${user?.email}`,
@@ -325,7 +319,6 @@ export class BackupMonitorController {
       this.auditService.log({
         action: AuditAction.BACKUP_RESTORE_TEST_PASSED,
         entityName: 'BackupRestoreTest',
-        entityId: 'global',
         actorId: user?.sub ?? user?.id,
         funcionarioEmail: user?.email,
         description: `Restore test passou em ${result.durationMs}ms`,
@@ -334,7 +327,6 @@ export class BackupMonitorController {
       this.auditService.log({
         action: AuditAction.BACKUP_RESTORE_TEST_FAILED,
         entityName: 'BackupRestoreTest',
-        entityId: 'global',
         actorId: user?.sub ?? user?.id,
         funcionarioEmail: user?.email,
         description: `Restore test falhou`,
