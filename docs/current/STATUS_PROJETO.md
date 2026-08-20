@@ -6,12 +6,12 @@
 >
 > ÚLTIMA EVIDÊNCIA DISPONÍVEL, não verificação executada agora:
 >
-> - `origin/main` chegou a `a39377c4d66e97fab3ab03e5eb6c4c7527ea41ad` após merges de governança de deploy, C3 backup coverage e dependências.
+> - MAIN/runtime certificado no Gate 6: `13767fca1e734fc72d9b1c7ccf657a85dd474cce`.
 > - CI/CD Pipeline principal em `main` ficou verde após esses merges.
 > - Deploy backend/Oracle não é mais autorizado por push/merge em `main`; o caminho oficial é GitHub Actions `workflow_dispatch` com `deploy_strategy=blue-green`.
 > - O último deploy backend Blue-Green auditado foi manual, teve health externo confirmado e não acionou rollback.
 > - Infra health foi comprovado nesse ciclo, mas business capability health não foi comprovado para todas as jornadas.
-> - Backup coverage C3 existe e foi publicado/deployado; restore/DR continua não certificado.
+> - Backup C3, restore/DR e auditabilidade foram certificados no Roadmap Gate 6; retenção de longo prazo continua uma pendência separada.
 > - Billing automático real permanece NÃO COMPROVADO.
 > - LGPD operacional permanece PARCIAL.
 > - Multi-tenant permanece PARCIALMENTE COMPROVADO, exigindo certificação rota a rota.
@@ -21,9 +21,28 @@
 >
 > Para novas tarefas de IA, seguir `.agents/README.md` e `.agents/core/PROTOCOLO_FERRAMENTAS.md` antes de concluir qualquer estado como pronto.
 
-**Data da atualização:** 2026-07-24
-**Última revisão:** 2026-07-24
+**Data da atualização:** 2026-08-20
+**Última revisão:** 2026-08-20
 **Origem das informações:** consolidação da documentação existente em `docs/current`, `docs/architecture`, `docs/sessions`, `docs/deploy`, `docs/security`, `docs/business`, `docs/plans`, `docs/legal`, `docs/observability` e `.agents`.
+
+## CERTIFICAÇÃO DR — ROADMAP GATE 6
+
+- MAIN/runtime certificado: `13767fca1e734fc72d9b1c7ccf657a85dd474cce`.
+- BACKUP CONTROL PLANE: COMPROVADO.
+- C3 OS CRON: COMPROVADO.
+- CANONICAL BACKUP: COMPROVADO.
+- EXTERNAL PG17 RESTORE: COMPROVADO.
+- INTERNAL RESTORE: COMPROVADO.
+- RESTORE AUDITABILITY: COMPROVADA.
+- BACKUP MONITOR: OK.
+- FALSE `NOT_CONFIGURED`: ELIMINADO.
+- INCIDENT LIFECYCLE: CLOSED.
+- ACTIVE DR P0: NÃO.
+- ACTIVE DR P1: NÃO.
+- **ROADMAP GATE 6 — RESTORE / DR: ✅ CLOSED — RESULT A.**
+- **GATE 7 — TENANT ISOLATION: RELEASED.** Tenant Isolation permanece parcial e não está marcado como concluído.
+
+Resíduos não bloqueantes permanecem em backlog: `CI-ENV-UPDATE-001` (OPEN/P2), `DR-LAB-CLEANUP-RESIDUAL-001` (OPEN/NON-BLOCKING), `DR-EXTERNAL-PG17-CLEANUP-001` (C — PARTIAL), `DRA-001`, `DRA-002`, `DRA-006`, `DRA-008` e `DRA-009`.
 
 **Documentos consultados:**
 
@@ -87,7 +106,7 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 - [x] Roadmap oficial criado.
 - [x] Deploy blue-green documentado.
 - [-] `STATUS_PROJETO` criado agora e deve ser mantido por microsprint.
-- [-] Backup/restore exige validação operacional contínua.
+- [x] Backup/restore/DR certificado no Roadmap Gate 6; novas validações dependem de regressão ou mudança operacional.
 - [-] P0 2026-07-24 mitigado: login/API restaurados, mas prevenção contra auto-refresh do Docker Snap ainda pendente.
 - [ ] Criar checklists obrigatórios em `.agents`: frontend, backend, UI, PR e deploy.
 
@@ -202,7 +221,7 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 
 - Analytics com endpoint de estatísticas do garçom usando parâmetro incorreto em auditoria de 2026-07-02. Justificativa: pode quebrar tela ou gerar dado incorreto.
 - Métricas financeiras/pagamentos com confiabilidade parcial em pontos documentados. Justificativa: impacto comercial e contábil.
-- Backup funcional, agendamento e retenção ainda precisam validação operacional. Justificativa: produção e recuperação de desastre.
+- Retenção de backup ao longo de toda a política ainda não foi certificada. Justificativa: o Gate 6 comprovou C3, integridade e restore, mas não um ciclo completo de retenção histórica.
 
 ## Média
 
@@ -224,7 +243,7 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 | Risco | Impacto | Probabilidade | Prioridade |
 |---|---|---:|---|
 | Multi-tenant regressivo | Vazamento ou corrupção cross-tenant. | Média | P0 |
-| Backup não validado | Perda de capacidade de recuperação. | Média | P0 |
+| Retenção de backup não comprovada integralmente | Risco operacional caso a política de retenção futura diverja do esperado. | Média | P2 |
 | Billing parcial | Cobrança incorreta, perda comercial ou suporte manual. | Alta | P1 |
 | LGPD parcial | Risco jurídico/compliance e evidência incompleta de aceite. | Média | P1 |
 | Observabilidade limitada | Diagnóstico lento em incidentes de escala. | Média | P2 |
@@ -252,7 +271,7 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 | Redis | 🟡 Parcial | Redis documentado; alguns recursos/metrics dependem de estar ativo/configurado. |
 | BullMQ | 🟡 Parcial | Usado em auditoria/observabilidade; stats limitados quando Redis não está ativo. |
 | SMTP | 🟡 Parcial | Email/SMTP documentado; deve ser validado por fluxo quando tarefa envolver lifecycle/onboarding. |
-| Backup | 🟡 Parcial | Backup dir, status e rotinas documentadas; funcionalidade agendada/retenção aparece pendente no go-to-market. |
+| Backup | 🟡 Parcial | Control plane, C3, integridade, restore externo/interno e auditabilidade certificados no Gate 6; retenção integral permanece pendente. |
 
 Regras absolutas de produção:
 
@@ -317,11 +336,20 @@ Modelo permanente. Nunca remover histórico; acrescentar novas linhas ao final.
 
 ---
 
+# BACKLOG PÓS-GATE 6
+
+- `CI-ENV-UPDATE-001`: OPEN / P2; erro de `sed` observado no deploy, com env final estruturalmente válido nas certificações.
+- `DR-LAB-CLEANUP-RESIDUAL-001`: OPEN / NON-BLOCKING; higiene local residual, sem impacto em produção ou recoverability.
+- `DR-EXTERNAL-PG17-CLEANUP-001`: C — PARTIAL; export removido e porta 55432 sem listener, mas container/volume/network não comprovados como ausentes.
+- `DRA-001`, `DRA-002`, `DRA-006`, `DRA-008` e `DRA-009`: backlog conforme severidade original.
+
+Nenhum item acima é DR causal ativo ou reabre o Gate 6.
+
 # PRÓXIMAS PRIORIDADES
 
 ## P0
 
-- Validar/garantir backup funcional, retenção e caminho de restore antes de qualquer mudança destrutiva.
+- Preservar o control plane C3 certificado e validar retenção apenas em microsprint própria, sem reabrir o Gate 6 sem nova evidência causal.
 - Proteger qualquer mudança que toque multi-tenant, autenticação, permissões, deploy, banco, FeatureGate ou auditoria.
 - Corrigir prevenção do P0 de Docker Snap auto-refresh antes de retomar certificação de Categorias ou conceder novos selos verdes.
 - Inventariar e aprovar a segunda VM Oracle, rede privada, storage, staging isolado e estratégia de migração sem downtime conforme o plano histórico `docs/architecture/PLANO_NOVA_INFRAESTRUTURA_SEM_DOWNTIME.md`, quando esse documento estiver disponível no baseline auditado.

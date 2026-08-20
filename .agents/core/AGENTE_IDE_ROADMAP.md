@@ -71,6 +71,7 @@ Os itens abaixo existem no código ou na arquitetura, mas não devem ser tratado
 - [x] Deploy backend/Oracle blue-green manual explícito via GitHub Actions (`workflow_dispatch` + `deploy_strategy=blue-green`); push/merge em `main` executa CI/checks e deve deixar deploy backend `SKIPPED`.
 - [x] Migrations automáticas no deploy e política de não alterar migrations existentes.
 - [x] Hardening de segurança Fase 15 aprovado para produção.
+- [x] Backup / Restore / DR comprovado no Gate 6: C3 backup canônico, cron automático real, integridade, restore PostgreSQL 17 isolado, restore interno, auditabilidade, monitor e lifecycle do incidente.
 - [-] Páginas jurídicas básicas e estrutura inicial LGPD; LGPD operacional completa segue não comprovada sem certificação de aceite, reaceite, cookies, auditoria, exportação e anonimização/exclusão.
 - [x] Leads comerciais e onboarding documentados.
 
@@ -86,7 +87,6 @@ Fontes:
 ## PARCIAL
 
 - [-] Billing e cobrança: planos e entidades existem, mas cobrança real automática deve permanecer `NÃO COMPROVADO` até certificação sandbox e homologação controlada.
-- [-] Backup/restore: C3 backup coverage foi publicado/deployado, mas `BACKUP EXISTE ≠ RESTORE CERTIFICADO`; DR exige restauração em PostgreSQL efêmero e relatório específico.
 - [-] Observabilidade: base implementada, mas sem stack centralizada tipo ELK/Grafana e com lacunas conhecidas.
 - [-] LGPD: estrutura, páginas e tabelas existem; aceite V2/reaceite/cookie preferences persistidas e auditoria completa de aceites ainda dependem de rollout.
 - [-] Analytics: vários endpoints existem, mas há contratos parciais, filtros incompletos e baixa cobertura específica em pontos gerenciais.
@@ -95,6 +95,13 @@ Fontes:
 - [-] Cobertura de testes por capability: há suites e E2E importantes, mas a auditoria registra muitas capabilities sem cobertura forte.
 - [-] RLS: estratégia e infraestrutura existem, mas o modo estrito/enforce deve seguir rollout gradual.
 - [-] QR fixo de mesa: a auditoria encontrou QR de comanda e garçom na mesa implementados; QR fixo de mesa não deve ser considerado entregue.
+
+## GATES DE ROADMAP
+
+- **ROADMAP GATE 6 — RESTORE / DR: ✅ CLOSED — RESULT A.** A certificação comprova backup control plane, C3 OS cron, artefato e integridade, restore externo PostgreSQL 17, restore interno, limpeza do banco temporário, semântica de status, auditabilidade e lifecycle do incidente.
+- **GATE 7 — TENANT ISOLATION: RELEASED.** O gate está liberado para planejamento posterior, mas Tenant Isolation não está concluído nem certificado. A classificação permanece parcial até auditoria rota a rota de `@Public`, `@SkipTenantGuard`, WebSocket, jobs, cache e exports.
+
+Restrições da certificação: não foram definidos RPO, RTO ou SLA contratual. Retenção de longo prazo permanece pendência separada.
 
 Fontes:
 
@@ -108,7 +115,7 @@ Fontes:
 ## PENDENTE
 
 - [ ] `PUBLIC_COMANDA_TOKEN_SECRET` confirmado em GitHub Secrets, quando ainda não validado no ambiente alvo.
-- [ ] Backup funcional agendado e retenção validados em produção.
+- [ ] Política completa de retenção de backup validada ao longo do tempo; C3, integridade e restore do Gate 6 já estão comprovados.
 - [ ] Auditoria de órfãos em produção.
 - [ ] NOT NULL amplo em `tenant_id`, somente após auditoria de órfãos.
 - [ ] Landing page comercial com proposta de valor clara.
@@ -131,7 +138,7 @@ Objetivo: manter produção confiável e reduzir regressões antes de ampliar es
 Itens:
 
 - Fechar pendências P0/P1 de segurança, tenant, auth, FeatureGate e deploy.
-- Validar backup funcional, retenção e restore test em ambiente seguro; nunca restaurar sobre produção.
+- Preservar os controles C3 e restore certificados; validar a política completa de retenção em gate separado e nunca restaurar sobre produção.
 - Corrigir contratos parciais antes de criar telas novas.
 - Ampliar cobertura nas capabilities críticas sem cobertura forte.
 - Atualizar `STATUS_PROJETO` a cada microsprint.
