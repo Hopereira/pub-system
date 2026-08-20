@@ -20,6 +20,11 @@ const mockComandaService = {
   search: jest.fn().mockResolvedValue([]),
   recuperarComandaPublica: jest.fn().mockResolvedValue({ id: 'cmd-1' }),
   findPublicOne: jest.fn().mockResolvedValue({ id: 'cmd-1' }),
+  issuePublicAccess: jest.fn().mockResolvedValue({
+    comandaId: 'cmd-1',
+    publicAccessToken: 'capability-token',
+    expiresAt: '2026-08-21T00:00:00.000Z',
+  }),
   updateLocal: jest.fn().mockResolvedValue({ id: 'cmd-1' }),
   updatePontoEntrega: jest.fn().mockResolvedValue({ id: 'cmd-1' }),
   findAgregadosPublic: jest.fn().mockResolvedValue([]),
@@ -109,6 +114,38 @@ describe('ComandaController', () => {
     it('findAll → delega para comandaService.findAll', async () => {
       await controller.findAll({} as any);
       expect(mockComandaService.findAll).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ─── POST /comandas/:id/public-token — issuePublicAccess ──────────────────
+  describe('POST /comandas/:id/public-token — @Roles(ADMIN,GARCOM)', () => {
+    const handler = ComandaController.prototype.issuePublicAccess;
+
+    it('deve permitir somente ADMIN e GARCOM', () => {
+      expect(reflector.get<Cargo[]>(ROLES_KEY, handler)).toEqual([
+        Cargo.ADMIN,
+        Cargo.GARCOM,
+      ]);
+    });
+
+    it('ADMIN → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.ADMIN, handler) as any)).toBe(true);
+    });
+
+    it('GARCOM → canActivate true', () => {
+      expect(rolesGuard.canActivate(makeContext(Cargo.GARCOM, handler) as any)).toBe(true);
+    });
+
+    it.each([Cargo.GERENTE, Cargo.CAIXA, Cargo.COZINHEIRO, Cargo.BARTENDER])(
+      '%s → canActivate false',
+      (cargo) => {
+        expect(rolesGuard.canActivate(makeContext(cargo, handler) as any)).toBe(false);
+      },
+    );
+
+    it('delega o UUID exclusivamente ao service', async () => {
+      await controller.issuePublicAccess('cmd-1');
+      expect(mockComandaService.issuePublicAccess).toHaveBeenCalledWith('cmd-1');
     });
   });
 

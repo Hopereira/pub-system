@@ -1,6 +1,7 @@
 // Caminho: backend/src/modulos/comanda/comanda.service.ts
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Logger,
@@ -49,6 +50,7 @@ import { PedidosGateway } from '../pedido/pedidos.gateway';
 
 // Serviços
 import { CaixaService } from '../caixa/caixa.service';
+import { PublicComandaAccessDto } from '../../common/public-comanda/public-comanda-access.dto';
 import { PublicComandaTokenService } from '../../common/public-comanda/public-comanda-token.service';
 
 import Decimal from 'decimal.js';
@@ -668,6 +670,43 @@ export class ComandaService {
           )
         : undefined,
     };
+  }
+
+  async issuePublicAccess(id: string): Promise<PublicComandaAccessDto> {
+    const comanda = await this.comandaRepository.findOne({ where: { id } });
+
+    if (!comanda) {
+      throw new NotFoundException(`Comanda "${id}" não encontrada.`);
+    }
+
+    if (comanda.status !== ComandaStatus.ABERTA) {
+      throw new ForbiddenException(
+        'A capability pública só pode ser emitida para comandas abertas.',
+      );
+    }
+
+    if (!comanda.tenantId || !this.publicComandaTokenService) {
+      throw new ForbiddenException('Emissão de capability pública indisponível.');
+    }
+
+    const publicAccessToken = this.publicComandaTokenService.issue(
+      comanda.tenantId,
+      comanda.id,
+    );
+    const payload = this.publicComandaTokenService.verify(
+      publicAccessToken,
+      comanda.id,
+    );
+
+    if (payload.tenantId !== comanda.tenantId) {
+      throw new ForbiddenException('Binding de tenant da capability inválido.');
+    }
+
+    return new PublicComandaAccessDto(
+      comanda.id,
+      publicAccessToken,
+      this.publicComandaTokenService.getExpiresAt(payload),
+    );
   }
 
   async fecharComanda(id: string, dto: FecharComandaDto, funcionarioId?: string): Promise<Comanda> {
