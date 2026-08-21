@@ -212,46 +212,79 @@ smoke_critical() {
     return 0
 }
 
-# Registrar release
+# Registrar release com identidade canônica e escrita atômica.
 register_release() {
     local color="$1"
     local commit="$2"
     local image="$3"
+    local image_id="$4"
+    local container_name="$5"
     local timestamp
-    timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    local temp_file
 
-    # Se já existe releases.json, ler valores atuais como previous
-    local previous_color=""
-    local previous_commit=""
-    local previous_image=""
-    local previous_deployed_at=""
+    [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] || {
+        error "Release commit não é um SHA-1 completo"
+        return 1
+    }
+    [[ -n "${image_id}" && -n "${container_name}" ]] || {
+        error "Metadados de imagem/container incompletos"
+        return 1
+    }
+    command -v jq > /dev/null 2>&1 || {
+        error "jq é obrigatório para registrar releases atomically"
+        return 1
+    }
+    timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    temp_file=$(mktemp "${RELEASES_FILE}.tmp.XXXXXX")
 
     if [[ -f "${RELEASES_FILE}" ]]; then
-        previous_color=$(jq -r '.active.color // empty' "${RELEASES_FILE}" 2>/dev/null || true)
-        previous_commit=$(jq -r '.active.commit // empty' "${RELEASES_FILE}" 2>/dev/null || true)
-        previous_image=$(jq -r '.active.image // empty' "${RELEASES_FILE}" 2>/dev/null || true)
-        previous_deployed_at=$(jq -r '.active.deployedAt // empty' "${RELEASES_FILE}" 2>/dev/null || true)
+        jq --arg color "${color}" \
+           --arg commit "${commit}" \
+           --arg image "${image}" \
+           --arg image_id "${image_id}" \
+           --arg container_name "${container_name}" \
+           --arg timestamp "${timestamp}" \
+           '. as $root |
+            {
+              active: {
+                color: $color,
+                commit: $commit,
+                image: $image,
+                imageId: $image_id,
+                containerName: $container_name,
+                deployedAt: $timestamp
+              },
+              previous: ($root.active // {
+                color: "",
+                commit: "",
+                image: "",
+                deployedAt: ""
+              })
+            } + (if $root.rollback then {rollback: $root.rollback} else {} end)
+              + (if $root.rollbackEvents then {rollbackEvents: $root.rollbackEvents} else {} end)' \
+           "${RELEASES_FILE}" > "${temp_file}"
+    else
+        jq -n --arg color "${color}" \
+              --arg commit "${commit}" \
+              --arg image "${image}" \
+              --arg image_id "${image_id}" \
+              --arg container_name "${container_name}" \
+              --arg timestamp "${timestamp}" \
+              '{
+                active: {
+                  color: $color,
+                  commit: $commit,
+                  image: $image,
+                  imageId: $image_id,
+                  containerName: $container_name,
+                  deployedAt: $timestamp
+                },
+                previous: {color: "", commit: "", image: "", deployedAt: ""}
+              }' > "${temp_file}"
     fi
 
-    # Criar novo releases.json
-    cat > "${RELEASES_FILE}" <<EOF
-{
-  "active": {
-    "color": "${color}",
-    "commit": "${commit}",
-    "image": "${image}",
-    "deployedAt": "${timestamp}"
-  },
-  "previous": {
-    "color": "${previous_color}",
-    "commit": "${previous_commit}",
-    "image": "${previous_image}",
-    "deployedAt": "${previous_deployed_at}"
-  }
-}
-EOF
-
-    success "Release registrada em ${RELEASES_FILE}"
+    mv -f "${temp_file}" "${RELEASES_FILE}"
+    success "Release registrada atomicamente em ${RELEASES_FILE}"
 }
 
 # Garantir que o Nginx tem timeouts extendidos para rotas de backup.
@@ -366,7 +399,8 @@ smoke_via_domain() {
     if curl -sf "https://api.pubsystem.com.br/health/ready" > /dev/null 2>&1; then
         success "Smoke via domínio OK (ready)"
     else
-        warn "Smoke via domínio: /health/ready não disponível (não-bloqueante)"
+        error "Smoke via domínio FALHOU (ready)"
+        return 1
     fi
 
     return 0
@@ -402,19 +436,74 @@ diagnose_candidate_container() {
     error "Verifique ${LOG_FILE} para detalhes completos"
 }
 
-# Remover container da cor inativa (limpeza segura)
-cleanup_inactive() {
-    local inactive_color="$1"
-    local inactive_name
+# Preservar o container anterior parado para rollback imediato.
+park_previous_container() {
+    local previous_color="$1"
+    local previous_name
+    local status
+    previous_name=$(get_container_name_for_color "${previous_color}")
+
+    if ! status=$(docker inspect "${previous_name}" --format '{{.State.Status}}' 2>/dev/null); then
+        error "Container anterior ${previous_name} não existe; rollback candidate não preservado"
+        return 1
+    fi
+    if [[ "${status}" == "running" ]]; then
+        docker stop "${previous_name}" > /dev/null
+    fi
+    status=$(docker inspect "${previous_name}" --format '{{.State.Status}}' 2>/dev/null) || {
+        error "Não foi possível confirmar o estado de ${previous_name} após park"
+        return 1
+    }
+    case "${status}" in
+        exited|stopped)
+            success "Container anterior ${previous_name} parado e preservado"
+            ;;
+        *)
+            error "Container anterior ${previous_name} não está parado (estado: ${status})"
+            return 1
+            ;;
+    esac
+}
+
+# O candidato parado só pode ser substituído depois que o ativo atual estiver
+# saudável e pronto.  Isso mantém o único rollback candidate intacto em caso
+# de falha antes do switch.
+remove_stale_inactive_container() {
+    local active_color="$1"
+    local inactive_color="$2"
+    local active_name inactive_name status
+    active_name=$(get_container_name_for_color "${active_color}")
     inactive_name=$(get_container_name_for_color "${inactive_color}")
 
-    log "Removendo container inativo ${inactive_name}..."
+    if ! status=$(docker inspect "${active_name}" --format '{{.State.Status}}' 2>/dev/null); then
+        error "Ativo ${active_name} ausente; não remover candidate anterior"
+        return 1
+    fi
+    [[ "${status}" == "running" ]] || {
+        error "Ativo ${active_name} não está running (estado: ${status})"
+        return 1
+    }
+    health_check "$(get_port_for_color "${active_color}")" 3
+    readiness_check "$(get_port_for_color "${active_color}")" 3
 
-    # Parar e remover apenas o container inativo
-    docker stop "${inactive_name}" 2>/dev/null || true
-    docker rm "${inactive_name}" 2>/dev/null || true
-
-    success "Container inativo ${inactive_name} removido"
+    if ! status=$(docker inspect "${inactive_name}" --format '{{.State.Status}}' 2>/dev/null); then
+        log "Nenhum candidate parado antigo em ${inactive_name}"
+        return 0
+    fi
+    case "${status}" in
+        exited|stopped)
+            docker rm "${inactive_name}" > /dev/null
+            success "Candidate parado antigo ${inactive_name} removido antes do novo deploy"
+            ;;
+        running)
+            error "Container inativo ${inactive_name} está running; abortando para não remover rollback candidate"
+            return 1
+            ;;
+        *)
+            error "Estado inesperado para ${inactive_name}: ${status}"
+            return 1
+            ;;
+    esac
 }
 
 # === FLUXO PRINCIPAL ===
@@ -474,10 +563,10 @@ main() {
     log "Porta da cor inativa: ${INACTIVE_PORT}"
     log "Nome do container candidato: ${INACTIVE_NAME}"
 
-    # 1. Parar container inativo se existir (limpeza prévia)
-    log "Parando container inativo existente (se houver)..."
-    docker stop "${INACTIVE_NAME}" 2>/dev/null || true
-    docker rm "${INACTIVE_NAME}" 2>/dev/null || true
+    # 1. Substituir somente um candidate anterior parado, depois de provar
+    # que o ativo atual continua running/healthy/ready.
+    log "Verificando candidate inativo anterior antes da substituição..."
+    remove_stale_inactive_container "${ACTIVE_COLOR}" "${INACTIVE_COLOR}"
 
     # 2. Subir nova versão na cor inativa
     log "Subindo nova versão na cor ${INACTIVE_COLOR}..."
@@ -559,23 +648,31 @@ main() {
     if ! smoke_via_domain; then
         DEPLOY_SMOKE_STATUS="failed"
         notify_internal_deploy "deploy_failed"
-        error "Smoke via domínio falhou! Iniciando rollback automático..."
-        bash "${HOME}/pub-system/scripts/rollback-global.sh" --force || true
+        error "Smoke via domínio falhou; o workflow de control plane será responsável pelo rollback elegível"
         exit 1
     fi
     DEPLOY_SMOKE_STATUS="ok"
 
     # 9. Registrar release
-    local commit_hash
-    commit_hash=$(cd "${HOME}/pub-system" && git rev-parse --short HEAD 2>/dev/null || echo "${IMAGE_TAG}")
+    local commit_hash image_id
+    commit_hash=$(cd "${HOME}/pub-system" && git rev-parse HEAD)
+    [[ "${commit_hash}" =~ ^[0-9a-f]{40}$ ]] || {
+        error "Não foi possível obter SHA completo para release"
+        exit 1
+    }
+    image_id=$(docker image inspect "pub-backend:${IMAGE_TAG}" --format '{{.Id}}')
+    [[ -n "${image_id}" ]] || {
+        error "Não foi possível obter image ID da release"
+        exit 1
+    }
 
-    register_release "${INACTIVE_COLOR}" "${commit_hash}" "pub-backend:${IMAGE_TAG}"
+    register_release "${INACTIVE_COLOR}" "${commit_hash}" "pub-backend:${IMAGE_TAG}" "${image_id}" "${INACTIVE_NAME}"
 
     # 10. Cleanup (remover container antigo após um delay seguro)
     log "=== Fase 6: Cleanup ==="
     sleep 10  # Garantir que não há conexões pendentes no container antigo
 
-    cleanup_inactive "${ACTIVE_COLOR}"
+    park_previous_container "${ACTIVE_COLOR}"
 
     success "=========================================="
     notify_internal_deploy "deploy_succeeded"
@@ -588,5 +685,7 @@ main() {
     log "Releases: ${RELEASES_FILE}"
 }
 
-# Executar
-main "$@"
+# Executar somente quando invocado diretamente; permite testes por source.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

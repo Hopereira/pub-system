@@ -76,7 +76,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      
+
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -129,6 +129,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Deploy control-plane regression tests
+        working-directory: .
+        run: |
+          python3 scripts/tests/test_update_env_safe.py
+          python3 scripts/tests/test_control_plane.py
 
       - name: Type check
         run: npx tsc --noEmit
@@ -1027,41 +1033,44 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           PUBLIC_COMANDA_TOKEN_SECRET: ${{ secrets.PUBLIC_COMANDA_TOKEN_SECRET }}
         run: |
+          set -euo pipefail
+          umask 077
           mkdir -p ~/.ssh
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
+          PATCH_FILE="$(mktemp)"
+          REMOTE_PATCH="pub-system/deploy/.env-patch.json"
+          REMOTE_PATCH_TMP="pub-system/deploy/.env-patch.json.tmp"
+          cleanup_env_patch() {
+            ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "$SSH_USER@$SSH_HOST" \
+              "rm -f \"\$HOME/$REMOTE_PATCH\" \"\$HOME/$REMOTE_PATCH_TMP\"" >/dev/null 2>&1 || true
+            rm -f "$PATCH_FILE" ~/.ssh/deploy_key
+          }
+          trap cleanup_env_patch EXIT
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
-          ssh $SSH_OPTS $SSH_USER@$SSH_HOST "
-            set_env() {
-              local key=\$1 val=\$2 file=~/pub-system/.env
-              if grep -q \"^\${key}=\" \"\$file\" 2>/dev/null; then
-                sed -i \"s|^\${key}=.*|\${key}=\${val}|\" \"\$file\"
-              else
-                echo \"\${key}=\${val}\" >> \"\$file\"
-              fi
-            }
-            [ -n '$EMAIL_ENABLED' ] && set_env EMAIL_ENABLED '$EMAIL_ENABLED'
-            [ -n '$SMTP_HOST' ] && set_env SMTP_HOST '$SMTP_HOST'
-            [ -n '$SMTP_PORT' ] && set_env SMTP_PORT '$SMTP_PORT'
-            [ -n '$SMTP_USER' ] && set_env SMTP_USER '$SMTP_USER'
-            [ -n '$SMTP_PASS' ] && set_env SMTP_PASS '$SMTP_PASS'
-            [ -n '$SMTP_FROM' ] && set_env SMTP_FROM '$SMTP_FROM'
-            [ -n '$FRONTEND_URL' ] && set_env FRONTEND_URL '$FRONTEND_URL'
-            [ -n '$CLOUDFLARE_API_TOKEN' ] && set_env CLOUDFLARE_API_TOKEN '$CLOUDFLARE_API_TOKEN'
-            [ -n '$CLOUDFLARE_ZONE_ID' ] && set_env CLOUDFLARE_ZONE_ID '$CLOUDFLARE_ZONE_ID'
-            [ -n '$SENTRY_DSN' ] && set_env SENTRY_DSN '$SENTRY_DSN'
-            set_env SENTRY_ENABLED 'true'
-            set_env SENTRY_ENVIRONMENT 'production'
-            set_env SENTRY_TRACES_SAMPLE_RATE '0'
-            set_env BACKUP_DIR /backups
-            [ -n '$PUBLIC_COMANDA_TOKEN_SECRET' ] && set_env PUBLIC_COMANDA_TOKEN_SECRET '$PUBLIC_COMANDA_TOKEN_SECRET'
-            set_env PAYMENT_WEBHOOK_REQUIRE_SIGNATURE 'true'
-            set_env SUPER_ADMIN_HARD_DELETE_ENABLED 'false'
-            mkdir -p ~/pub-system/backups && chmod 750 ~/pub-system/backups
-            echo '✅ .env atualizado'
-          "
-          rm -f ~/.ssh/deploy_key
+
+          export SENTRY_ENABLED=true
+          export SENTRY_ENVIRONMENT=production
+          export SENTRY_TRACES_SAMPLE_RATE=0
+          export BACKUP_DIR=/backups
+          export PAYMENT_WEBHOOK_REQUIRE_SIGNATURE=true
+          export SUPER_ADMIN_HARD_DELETE_ENABLED=false
+          python3 scripts/update-env-safe.py prepare --output "$PATCH_FILE"
+
+          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" \
+            'set -euo pipefail; command -v python3 >/dev/null; test -f "$HOME/pub-system/.env"; mkdir -p "$HOME/pub-system/deploy"; rm -f "$HOME/pub-system/deploy/.env-patch.json" "$HOME/pub-system/deploy/.env-patch.json.tmp"'
+          scp $SSH_OPTS "$PATCH_FILE" "$SSH_USER@$SSH_HOST:$REMOTE_PATCH_TMP"
+          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" '
+            set -euo pipefail
+            command -v python3 >/dev/null
+            PATCH="$HOME/pub-system/deploy/.env-patch.json"
+            PATCH_TMP="$HOME/pub-system/deploy/.env-patch.json.tmp"
+            trap '\''rm -f "$PATCH" "$PATCH_TMP"'\'' EXIT
+            mv "$PATCH_TMP" "$PATCH"
+            python3 "$HOME/pub-system/scripts/update-env-safe.py" apply \
+              --patch "$PATCH" --env-file "$HOME/pub-system/.env"
+          '
 
       - name: Execute Blue-Green deploy
         id: bg
@@ -1070,26 +1079,32 @@ jobs:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
         run: |
+          set -euo pipefail
           mkdir -p ~/.ssh
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
           ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
           SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=30"
           BEFORE=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/active-color 2>/dev/null || echo NOT_SET")
           echo "active_before=$BEFORE" >> $GITHUB_OUTPUT
           echo "🚀 Cor antes: $BEFORE"
+          set +e
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
             set -euo pipefail
             cd ~/pub-system
             bash scripts/deploy-blue-green.sh latest
           '
-          AFTER=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/active-color 2>/dev/null || echo UNKNOWN")
+          DEPLOY_STATUS=$?
+          set -e
+          AFTER=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/active-color 2>/dev/null || echo UNKNOWN" || echo UNKNOWN)
           echo "active_after=$AFTER" >> $GITHUB_OUTPUT
           echo "✅ Cor depois: $AFTER"
-          rm -f ~/.ssh/deploy_key
+          exit "$DEPLOY_STATUS"
         continue-on-error: false
 
       - name: Verify external health
+        id: external_health
         env:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
@@ -1100,44 +1115,51 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
           SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
-          OK=false
+          HEALTH_OK=false
           for i in $(seq 1 12); do
-            if ssh $SSH_OPTS $SSH_USER@$SSH_HOST "curl -sf https://api.pubsystem.com.br/health" 2>/dev/null; then
-              echo " ✅ Health externo OK"; OK=true; break
+            if ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" \
+              "curl -sf https://api.pubsystem.com.br/health >/dev/null && curl -sf https://api.pubsystem.com.br/health/ready >/dev/null" 2>/dev/null; then
+              echo " ✅ Health e readiness externos OK"; HEALTH_OK=true; break
             fi
             echo "Tentativa $i/12..."; sleep 5
           done
           rm -f ~/.ssh/deploy_key
-          [ "$OK" = "true" ] || { echo "❌ Health externo falhou"; exit 1; }
+          [ "$HEALTH_OK" = "true" ] || { echo "❌ Health/readiness externos falharam"; exit 1; }
         continue-on-error: false
 
       - name: Rollback on failure (rollback-global.sh --force)
-        if: failure()
+        if: ${{ failure() && steps.bg.outputs.active_before != '' && steps.bg.outputs.active_after != '' && steps.bg.outputs.active_after != steps.bg.outputs.active_before && (steps.bg.outcome == 'failure' || steps.external_health.outcome == 'failure') }}
         env:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
         run: |
+          set -euo pipefail
           echo "🔄 ROLLBACK code-only — banco NÃO será tocado..."
           mkdir -p ~/.ssh
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
           ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
           SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
-          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+          EXPECTED_ROLLBACK_COLOR="${{ steps.bg.outputs.active_before }}"
+          case "$EXPECTED_ROLLBACK_COLOR" in blue|green) ;; *) echo "❌ active_before ausente/inválido"; exit 1 ;; esac
+          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "EXPECTED_ROLLBACK_COLOR='$EXPECTED_ROLLBACK_COLOR' bash -s" <<'REMOTE_ROLLBACK'
             set -euo pipefail
             cd ~/pub-system
-            bash scripts/rollback-global.sh --force 2>&1 || true
-            for i in $(seq 1 12); do
-              if curl -sf http://localhost:3001/health >/dev/null 2>&1 || curl -sf http://localhost:3002/health >/dev/null 2>&1; then
-                echo "✅ Backend OK após rollback"; break
-              fi
-              sleep 5
-            done
-            echo "Cor ativa: $(cat ~/pub-system/deploy/active-color 2>/dev/null || echo UNKNOWN)"
-          '
+            bash scripts/rollback-global.sh --force
+            actual_color="$(cat ~/pub-system/deploy/active-color)"
+            test "$actual_color" = "$EXPECTED_ROLLBACK_COLOR"
+            expected_container="pub-backend-$EXPECTED_ROLLBACK_COLOR"
+            test "$(docker inspect "$expected_container" --format '{{.State.Status}}')" = "running"
+            curl -sf "http://localhost:$(test "$EXPECTED_ROLLBACK_COLOR" = green && echo 3002 || echo 3001)/health" >/dev/null
+            curl -sf "http://localhost:$(test "$EXPECTED_ROLLBACK_COLOR" = green && echo 3002 || echo 3001)/health/ready" >/dev/null
+            curl -sf https://api.pubsystem.com.br/health >/dev/null
+            curl -sf https://api.pubsystem.com.br/health/ready >/dev/null
+            echo "✅ Rollback validado: cor=$actual_color container=$expected_container health=PASS ready=PASS"
+          REMOTE_ROLLBACK
           rm -f ~/.ssh/deploy_key
-          echo "⚠️ Rollback executado — banco intocado"
+          echo "✅ Rollback executado e validado — banco intocado"
 
       - name: Deploy report
         if: always()
