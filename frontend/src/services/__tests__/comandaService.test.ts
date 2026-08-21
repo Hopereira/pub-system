@@ -90,12 +90,17 @@ describe('comandaService', () => {
 
   describe('abrirComandaPublica', () => {
     it('deve abrir comanda pública', async () => {
-      (publicApi.post as jest.Mock).mockResolvedValue({ data: mockComanda });
+      const response = {
+        comanda: mockComanda,
+        publicAccessToken: 'fake-capability-token',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      (publicApi.post as jest.Mock).mockResolvedValue({ data: response });
 
       const result = await abrirComandaPublica({ clienteId: 'cliente-1' });
 
-      expect(publicApi.post).toHaveBeenCalledWith('/comandas', { clienteId: 'cliente-1' });
-      expect(result).toEqual(mockComanda);
+      expect(publicApi.post).toHaveBeenCalledWith('/comandas/public', { clienteId: 'cliente-1' });
+      expect(result).toEqual(response);
     });
   });
 

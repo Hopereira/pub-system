@@ -5,6 +5,12 @@ import { UpdatePontoComandaDto } from "@/types/ponto-entrega.dto";
 import api, { publicApi } from "./api";
 import { logger } from "@/lib/logger";
 
+export interface PublicComandaCreateResponse {
+  comanda: Comanda;
+  publicAccessToken: string;
+  expiresAt: string;
+}
+
 // Buscar todas as comandas
 export const getAllComandas = async (): Promise<Comanda[]> => {
     try {
@@ -46,9 +52,11 @@ export const abrirComanda = async (data: CreateComandaDto): Promise<Comanda> => 
 }
 
 // ✅ NOVA FUNÇÃO ADICIONADA: para o cliente se cadastrar sem estar logado
-export const abrirComandaPublica = async (data: CreateComandaDto): Promise<Comanda> => {
+export const abrirComandaPublica = async (
+  data: CreateComandaDto,
+): Promise<PublicComandaCreateResponse> => {
   try {
-    const response = await publicApi.post<Comanda>('/comandas', data);
+    const response = await publicApi.post<PublicComandaCreateResponse>('/comandas/public', data);
     return response.data;
   } catch (error) {
     console.error('Erro ao abrir comanda pública:', error);

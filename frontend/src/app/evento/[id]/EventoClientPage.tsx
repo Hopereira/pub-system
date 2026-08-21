@@ -15,6 +15,7 @@ import { PaginaEvento } from '@/types/pagina-evento';
 // ✅ IMPORTAÇÕES CORRIGIDAS: Agora inclui a lógica Buscar ou Criar
 import { createCliente, getClienteByCpf } from '@/services/clienteService'; 
 import { abrirComandaPublica } from '@/services/comandaService';
+import { storePublicComandaCapability } from '@/lib/public-comanda-capability';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -87,7 +88,7 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
       clienteFinal = await findOrCreateClient(values);
       
       // ✅ PASSO 2: ABRIR NOVA COMANDA
-      const novaComanda = await abrirComandaPublica({
+      const result = await abrirComandaPublica({
         clienteId: clienteFinal.id,
         mesaId: mesaId,
         paginaEventoId: paginaEvento.id,
@@ -97,7 +98,13 @@ export default function EventoClientPage({ evento, paginaEvento, mesaId }: Event
       
       toast.success(`Bem-vindo(a), ${clienteFinal.nome || 'Cliente'}! Comanda aberta.`);
 
-      router.push(`/portal-cliente/${novaComanda.id}`);
+      storePublicComandaCapability(
+        result.comanda.id,
+        result.publicAccessToken,
+        result.expiresAt,
+      );
+
+      router.push(`/portal-cliente/${result.comanda.id}`);
 
     } catch (error: any) {
       const errorMessage = error.response?.data?.message || 'Ocorreu um erro ao criar a sua sessão. Tente novamente.';

@@ -14,6 +14,7 @@ import { Evento } from '@/types/evento';
 import { PaginaEvento } from '@/types/pagina-evento';
 import { createCliente, findOrCreateClient } from '@/services/clienteService';
 import { abrirComandaPublica } from '@/services/comandaService';
+import { storePublicComandaCapability } from '@/lib/public-comanda-capability';
 
 // Componentes de UI
 import { Button } from '@/components/ui/button';
@@ -86,7 +87,7 @@ export default function EntradaClienteFormulario({ evento, paginaEvento, mesaId 
 
       // ✅ Se paginaEvento.id estiver vazio, significa que é um fallback virtual
       // Nesse caso, não enviar paginaEventoId - apenas o eventoId é suficiente
-      const novaComanda = await abrirComandaPublica({
+      const result = await abrirComandaPublica({
         clienteId: novoCliente.id,
         mesaId: mesaId,
         paginaEventoId: paginaEvento.id || undefined, // Não enviar ID vazio
@@ -95,7 +96,13 @@ export default function EntradaClienteFormulario({ evento, paginaEvento, mesaId 
 
       toast.success(`Bem-vindo(a), ${novoCliente.nome}! Sua comanda foi aberta com sucesso.`);
       
-      router.push(`/portal-cliente/${novaComanda.id}`);
+      storePublicComandaCapability(
+        result.comanda.id,
+        result.publicAccessToken,
+        result.expiresAt,
+      );
+
+      router.push(`/portal-cliente/${result.comanda.id}`);
     } catch (error: any) {
       const errorMessage = error.response?.data?.message || 'Erro ao tentar acessar. Tente novamente.';
       toast.error(errorMessage);
