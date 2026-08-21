@@ -39,6 +39,8 @@ class SafeEnvUpdaterTests(unittest.TestCase):
 
     def run_cli(self, *args: str, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         environment = os.environ.copy()
+        for key in UPDATER.WHITELIST:
+            environment.pop(key, None)
         if extra_env:
             environment.update(extra_env)
         return subprocess.run(
@@ -125,11 +127,57 @@ class SafeEnvUpdaterTests(unittest.TestCase):
     def test_optional_absent_does_not_replace_existing_value(self) -> None:
         original = "SMTP_PASS=keep-me\n"
         self.env_file.write_text(original, encoding="utf-8")
-        result = self.run_cli("prepare", "--output", str(self.patch_file), extra_env={"SMTP_PASS": ""})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.run_cli("apply", "--patch", str(self.patch_file), "--env-file", str(self.env_file))
-        self.assertEqual(result.returncode, 0, result.stderr)
+        inherited = os.environ.get("FRONTEND_URL")
+        os.environ["FRONTEND_URL"] = "http://ci-parent.example"
+        try:
+            result = self.run_cli("prepare", "--output", str(self.patch_file), extra_env={"SMTP_PASS": ""})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = self.run_cli("apply", "--patch", str(self.patch_file), "--env-file", str(self.env_file))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        finally:
+            if inherited is None:
+                os.environ.pop("FRONTEND_URL", None)
+            else:
+                os.environ["FRONTEND_URL"] = inherited
         self.assertEqual(self.env_file.read_text(encoding="utf-8"), original)
+
+    def test_cli_harness_does_not_inherit_parent_whitelisted_env(self) -> None:
+        inherited = os.environ.get("FRONTEND_URL")
+        os.environ["FRONTEND_URL"] = "http://ci-parent.example"
+        try:
+            result = self.run_cli(
+                "prepare",
+                "--output",
+                str(self.patch_file),
+                extra_env={"SMTP_PASS": "controlled"},
+            )
+        finally:
+            if inherited is None:
+                os.environ.pop("FRONTEND_URL", None)
+            else:
+                os.environ["FRONTEND_URL"] = inherited
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(self.patch_file.read_text(encoding="utf-8"))
+        self.assertEqual(set(payload["values"]), {"SMTP_PASS"})
+
+    def test_prepare_includes_multiple_explicit_whitelisted_keys(self) -> None:
+        result = self.run_cli(
+            "prepare",
+            "--output",
+            str(self.patch_file),
+            extra_env={"SMTP_PASS": "secret", "FRONTEND_URL": "https://example.test"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(self.patch_file.read_text(encoding="utf-8"))
+        self.assertEqual(set(payload["values"]), {"SMTP_PASS", "FRONTEND_URL"})
+        self.assertEqual(
+            payload["values"]["SMTP_PASS"],
+            base64.urlsafe_b64encode(b"secret").decode().rstrip("="),
+        )
+        self.assertEqual(
+            payload["values"]["FRONTEND_URL"],
+            base64.urlsafe_b64encode(b"https://example.test").decode().rstrip("="),
+        )
 
     def test_duplicate_target_fails_and_original_is_byte_identical(self) -> None:
         original = b"SMTP_PASS=one\nSMTP_PASS=two\n"
