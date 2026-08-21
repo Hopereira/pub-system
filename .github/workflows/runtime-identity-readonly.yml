@@ -1,0 +1,258 @@
+name: Production Runtime Identity — Read Only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: none
+
+concurrency:
+  group: runtime-identity-readonly
+  cancel-in-progress: false
+
+jobs:
+  runtime-identity:
+    name: SSH runtime identity (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Collect production runtime identity
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+
+          echo "::add-mask::$ORACLE_HOST"
+          echo "::add-mask::$ORACLE_USER"
+
+          if [[ -z "$ORACLE_HOST" || -z "$ORACLE_USER" || -z "$ORACLE_SSH_KEY" ]]; then
+            echo "Runtime identity blocked: canonical SSH inputs unavailable."
+            exit 1
+          fi
+
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          cleanup() {
+            rm -f "$key_file" "$known_hosts_file"
+          }
+          trap cleanup EXIT
+
+          umask 077
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+
+          if ! timeout 15 ssh-keyscan -T 10 -H "$ORACLE_HOST" > "$known_hosts_file" 2>/dev/null; then
+            echo "Runtime identity blocked: SSH host-key scan failed."
+            exit 1
+          fi
+          if [[ ! -s "$known_hosts_file" ]]; then
+            echo "Runtime identity blocked: SSH host-key scan returned no keys."
+            exit 1
+          fi
+          chmod 600 "$known_hosts_file"
+
+          ssh_opts=(
+            -i "$key_file"
+            -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$known_hosts_file"
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15
+            -o ConnectionAttempts=1
+            -o ServerAliveInterval=5
+            -o ServerAliveCountMax=3
+          )
+
+          set +e
+          runtime_output="$(timeout 240 ssh "${ssh_opts[@]}" "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE_RUNTIME_IDENTITY'
+          set -euo pipefail
+          set +x
+
+          DEPLOY_DIR="$HOME/pub-system/deploy"
+          audit_status="PASS"
+          blocking_reason=""
+          checked_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+
+          nginx_port=""
+          active_color=""
+          active_port=""
+          container_name=""
+          container_status=""
+          container_running=false
+          container_health=""
+          container_started_at=""
+          container_image_id=""
+          container_image_tag=""
+          image_id=""
+          image_created=""
+          image_revision_label=""
+          release_fields='{"releaseActiveColor":null,"releaseActiveCommit":null,"releaseActiveImage":null,"releaseActiveImageId":null,"releaseActiveContainer":null,"releaseDeployedAt":null,"releasePreviousColor":null,"releasePreviousCommit":null}'
+          vm_repository_head=""
+          local_health=""
+          local_ready=""
+          external_health=""
+          external_ready=""
+
+          block() {
+            audit_status="BLOCKED"
+            blocking_reason="$1"
+          }
+
+          emit_json() {
+            jq -n \
+              --arg auditStatus "$audit_status" \
+              --arg checkedAt "$checked_at" \
+              --arg nginxPort "$nginx_port" \
+              --arg activeColor "$active_color" \
+              --arg activePort "$active_port" \
+              --arg containerName "$container_name" \
+              --arg containerStatus "$container_status" \
+              --argjson containerRunning "$container_running" \
+              --arg containerHealth "$container_health" \
+              --arg containerStartedAt "$container_started_at" \
+              --arg containerImageId "$container_image_id" \
+              --arg containerImageTag "$container_image_tag" \
+              --arg imageId "$image_id" \
+              --arg imageCreated "$image_created" \
+              --arg imageRevisionLabel "$image_revision_label" \
+              --arg vmRepositoryHead "$vm_repository_head" \
+              --arg localHealth "$local_health" \
+              --arg localReady "$local_ready" \
+              --arg externalHealth "$external_health" \
+              --arg externalReady "$external_ready" \
+              --arg blockingReason "$blocking_reason" \
+              --argjson release "$release_fields" \
+              '{
+                auditStatus: $auditStatus,
+                checkedAt: $checkedAt,
+                nginxPort: (if $nginxPort == "" then null else ($nginxPort | tonumber) end),
+                activeColor: ($activeColor // null),
+                activePort: (if $activePort == "" then null else ($activePort | tonumber) end),
+                containerName: ($containerName // null),
+                containerStatus: ($containerStatus // null),
+                containerRunning: $containerRunning,
+                containerHealth: ($containerHealth // null),
+                containerStartedAt: ($containerStartedAt // null),
+                containerImageId: ($containerImageId // null),
+                containerImageTag: ($containerImageTag // null),
+                imageId: ($imageId // null),
+                imageCreated: ($imageCreated // null),
+                imageRevisionLabel: ($imageRevisionLabel // null),
+                vmRepositoryHead: ($vmRepositoryHead // null),
+                localHealth: ($localHealth // null),
+                localReady: ($localReady // null),
+                externalHealth: ($externalHealth // null),
+                externalReady: ($externalReady // null),
+                blockingReason: ($blockingReason // null)
+              } + $release'
+          }
+
+          if ! command -v jq >/dev/null 2>&1; then
+            block "JQ_UNAVAILABLE"
+            echo 'RUNTIME_IDENTITY_JSON_BEGIN'
+            echo '{"auditStatus":"BLOCKED","blockingReason":"JQ_UNAVAILABLE"}'
+            echo 'RUNTIME_IDENTITY_JSON_END'
+            exit 1
+          fi
+
+          if [[ ! -r "$DEPLOY_DIR/active-color" ]]; then
+            block "ACTIVE_COLOR_UNREADABLE"
+          else
+            active_color="$(<"$DEPLOY_DIR/active-color")"
+            active_color="${active_color//$'\n'/}"
+            case "$active_color" in
+              blue) active_port=3001; container_name="pub-backend-blue" ;;
+              green) active_port=3002; container_name="pub-backend-green" ;;
+              *) block "ACTIVE_COLOR_INVALID" ;;
+            esac
+          fi
+
+          if [[ "$audit_status" == PASS ]]; then
+            nginx_config=""
+            if [[ -r /etc/nginx/conf.d/backend-upstream.conf ]]; then
+              nginx_config="$(cat /etc/nginx/conf.d/backend-upstream.conf)"
+            elif command -v sudo >/dev/null 2>&1 && nginx_config="$(sudo -n -u root cat /etc/nginx/conf.d/backend-upstream.conf 2>/dev/null)"; then
+              :
+            else
+              block "NGINX_UPSTREAM_UNREADABLE"
+            fi
+            if [[ "$audit_status" == PASS ]]; then
+              nginx_port="$(printf '%s\n' "$nginx_config" | grep -Eo '127\.0\.0\.1:(3001|3002)' | head -n1 | cut -d: -f2 || true)"
+              if [[ -z "$nginx_port" || "$nginx_port" != "$active_port" ]]; then
+                block "NGINX_ACTIVE_COLOR_MISMATCH"
+              fi
+            fi
+          fi
+
+          if [[ "$audit_status" == PASS ]]; then
+            if ! container_inspect="$(docker inspect "$container_name" --format '{{.State.Status}}\t{{.State.Running}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}\t{{.Image}}\t{{.Config.Image}}\t{{.State.StartedAt}}' 2>/dev/null)"; then
+              block "ACTIVE_CONTAINER_UNREADABLE"
+            else
+              IFS=$'\t' read -r container_status running_value container_health container_image_id container_image_tag container_started_at <<< "$container_inspect"
+              if [[ "$running_value" == true ]]; then container_running=true; fi
+              if [[ "$container_running" != true ]]; then block "ACTIVE_CONTAINER_NOT_RUNNING"; fi
+              if [[ "$container_health" != healthy ]]; then block "ACTIVE_CONTAINER_NOT_HEALTHY"; fi
+              if [[ ! "$container_image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then block "IMMUTABLE_IMAGE_ID_MISSING"; fi
+            fi
+          fi
+
+          if [[ "$audit_status" == PASS ]]; then
+            image_id="$container_image_id"
+            if ! image_created="$(docker image inspect "$image_id" --format '{{.Created}}' 2>/dev/null)"; then block "IMAGE_INSPECT_FAILED"; fi
+            image_revision_label="$(docker image inspect "$image_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
+          fi
+
+          if [[ ! -r "$DEPLOY_DIR/releases.json" ]]; then
+            block "RELEASE_METADATA_UNREADABLE"
+          elif ! release_fields="$(jq -e -c '.active as $active | .previous as $previous | {
+            releaseActiveColor: ($active.color // null),
+            releaseActiveCommit: ($active.commit // null),
+            releaseActiveImage: ($active.image // null),
+            releaseActiveImageId: ($active.imageId // null),
+            releaseActiveContainer: ($active.containerName // null),
+            releaseDeployedAt: ($active.deployedAt // null),
+            releasePreviousColor: ($previous.color // null),
+            releasePreviousCommit: ($previous.commit // null)
+          }' "$DEPLOY_DIR/releases.json" 2>/dev/null)"; then
+            block "RELEASE_METADATA_INVALID"
+          fi
+
+          if [[ "$audit_status" == PASS ]]; then
+            release_image_id="$(jq -r '.releaseActiveImageId // empty' <<< "$release_fields")"
+            if [[ -n "$release_image_id" && "$release_image_id" != "$image_id" ]]; then block "RELEASE_IMAGE_MISMATCH"; fi
+          fi
+
+          vm_repository_head="$(git -C "$HOME/pub-system" rev-parse HEAD 2>/dev/null || true)"
+          local_health="$(curl --fail --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${active_port}/health" 2>/dev/null || true)"
+          local_ready="$(curl --fail --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${active_port}/health/ready" 2>/dev/null || true)"
+          external_health="$(curl --fail --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' https://api.pubsystem.com.br/health 2>/dev/null || true)"
+          external_ready="$(curl --fail --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' https://api.pubsystem.com.br/health/ready 2>/dev/null || true)"
+
+          if [[ "$local_health" != 200 || "$local_ready" != 200 || "$external_health" != 200 || "$external_ready" != 200 ]]; then block "HEALTH_CHECK_FAILED"; fi
+
+          echo 'RUNTIME_IDENTITY_JSON_BEGIN'
+          emit_json
+          echo 'RUNTIME_IDENTITY_JSON_END'
+
+          if [[ "$audit_status" != PASS ]]; then exit 1; fi
+          REMOTE_RUNTIME_IDENTITY
+          )"
+          ssh_code=$?
+          set -e
+
+          if [[ "$ssh_code" -ne 0 ]]; then
+            printf '%s\n' "$runtime_output"
+            echo "Runtime identity collection failed closed."
+            exit 1
+          fi
+          printf '%s\n' "$runtime_output"
+
+      - name: Cleanup temporary SSH material
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f ~/.ssh/oracle.key
