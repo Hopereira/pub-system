@@ -135,6 +135,7 @@ jobs:
         run: |
           python3 scripts/tests/test_update_env_safe.py
           python3 scripts/tests/test_control_plane.py
+          python3 scripts/tests/test_runtime_identity_workflow.py
 
       - name: Type check
         run: npx tsc --noEmit
