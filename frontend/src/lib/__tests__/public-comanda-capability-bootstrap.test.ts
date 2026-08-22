@@ -103,4 +103,35 @@ describe('public comanda capability bootstrap', () => {
   it('does not claim browser HMAC verification', () => {
     expect(parsePublicComandaCapabilityToken(makeToken(validPayload()), 'comanda-a')).not.toBeNull();
   });
+
+  it.each([
+    { tenantId: '', iat: 1, exp: 2 },
+    { tenantId: 'tenant-a', iat: 1.5, exp: 2 },
+    { tenantId: 'tenant-a', iat: 1, exp: 2.5 },
+    { tenantId: 'tenant-a', iat: 1, exp: Number.NaN },
+    { tenantId: 'tenant-a', iat: 1, exp: Number.MAX_SAFE_INTEGER + 1 },
+  ])('rejeita payload estrutural inválido %#', (overrides) => {
+    const token = makeToken({ ...validPayload('comanda-a'), ...overrides, exp: overrides.exp });
+    expect(parsePublicComandaCapabilityToken(token, 'comanda-a')).toBeNull();
+  });
+
+  it('rejeita explicitamente token B na rota A e remove o hash', () => {
+    const token = makeToken(validPayload('comanda-b'));
+    window.history.replaceState({}, '', `/acesso-cliente/comanda-a?source=qr#cap=${encodeURIComponent(token)}`);
+
+    expect(bootstrapPublicComandaCapabilityFromHash('comanda-a').status).toBe('REJECTED');
+    expect(window.location.hash).toBe('');
+    expect(window.location.search).toBe('?source=qr');
+    expect(sessionStorage.getItem('public_comanda_capability:comanda-a')).toBeNull();
+  });
+
+  it.each([
+    '#cap=token-a&cap=token-b',
+    '#cap=token-a&other=value',
+  ])('rejeita fragmento duplicado ou com chave adicional: %s', (hash) => {
+    window.history.replaceState({}, '', `/acesso-cliente/comanda-a${hash}`);
+    expect(bootstrapPublicComandaCapabilityFromHash('comanda-a').status).toBe('REJECTED');
+    expect(window.location.hash).toBe('');
+    expect(sessionStorage.getItem('public_comanda_capability:comanda-a')).toBeNull();
+  });
 });

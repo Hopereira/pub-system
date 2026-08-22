@@ -24,4 +24,32 @@ describe('PublicComandaBootstrapBoundary', () => {
     resolveBootstrap?.();
     await waitFor(() => expect(screen.getByTestId('consumer')).toBeInTheDocument());
   });
+
+  it('reboots on comanda change before mounting the new consumer', async () => {
+    const pending: Record<string, { resolve: () => void }> = {};
+    (bootstrapPublicComandaCapabilityFromHash as jest.Mock).mockImplementation((comandaId: string) => (
+      new Promise<void>((resolve) => { pending[comandaId] = { resolve }; })
+    ));
+
+    const { rerender } = render(
+      <PublicComandaBootstrapBoundary comandaId="comanda-a">
+        <div data-testid="consumer">consumer</div>
+      </PublicComandaBootstrapBoundary>,
+    );
+    await waitFor(() => expect(pending['comanda-a']).toBeDefined());
+    pending['comanda-a'].resolve();
+    await waitFor(() => expect(screen.getByTestId('consumer')).toBeInTheDocument());
+
+    rerender(
+      <PublicComandaBootstrapBoundary comandaId="comanda-b">
+        <div data-testid="consumer">consumer-b</div>
+      </PublicComandaBootstrapBoundary>,
+    );
+    expect(screen.queryByTestId('consumer')).not.toBeInTheDocument();
+    await waitFor(() => expect(pending['comanda-b']).toBeDefined());
+    pending['comanda-b'].resolve();
+    await waitFor(() => expect(screen.getByTestId('consumer')).toHaveTextContent('consumer-b'));
+    expect(bootstrapPublicComandaCapabilityFromHash).toHaveBeenCalledWith('comanda-a');
+    expect(bootstrapPublicComandaCapabilityFromHash).toHaveBeenCalledWith('comanda-b');
+  });
 });

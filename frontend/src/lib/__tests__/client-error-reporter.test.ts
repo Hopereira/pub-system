@@ -1,4 +1,4 @@
-import { sanitizeUrl } from '../client-error-reporter';
+import { sanitizeErrorPayload, sanitizeUrl } from '../client-error-reporter';
 
 describe('client error URL safety', () => {
   it('removes fragments from absolute URLs', () => {
@@ -12,5 +12,12 @@ describe('client error URL safety', () => {
 
   it('removes fragments from relative fallback URLs', () => {
     expect(sanitizeUrl('/acesso-cliente/a#cap=SECRET')).toBe('/acesso-cliente/a');
+  });
+
+  it('sanitizes apiUrl fragments in error payloads', () => {
+    expect(sanitizeErrorPayload({
+      message: 'request failed',
+      apiUrl: 'https://host/api/x#cap=SECRET',
+    }).apiUrl).toBe('https://host/api/x');
   });
 });

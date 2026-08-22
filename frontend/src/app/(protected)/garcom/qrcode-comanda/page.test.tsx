@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import QRCodeComandaPage from './page';
 import { getAllComandas, issuePublicComandaAccess } from '@/services/comandaService';
+import { toast } from 'sonner';
 
 const mockSubscribe = jest.fn();
 const mockUnsubscribe = jest.fn();
@@ -40,7 +41,9 @@ jest.mock('next/navigation', () => ({
 }));
 
 jest.mock('qrcode.react', () => ({
-  QRCodeSVG: ({ value }: { value: string }) => <svg data-testid="qr-code" data-value={value} />,
+  QRCodeSVG: ({ value, id }: { value: string; id?: string }) => (
+    <svg id={id} data-testid="qr-code" data-value={value} />
+  ),
 }));
 
 jest.mock('@/services/comandaService', () => ({
@@ -70,6 +73,8 @@ describe('QRCodeComandaPage route guard', () => {
       nome: 'Garcom Teste',
     };
     jest.clearAllMocks();
+    (getAllComandas as jest.Mock).mockResolvedValue([]);
+    (issuePublicComandaAccess as jest.Mock).mockReset();
   });
 
   it('GARCOM monta a tela e inicia services/subscriptions', async () => {
@@ -143,5 +148,151 @@ describe('QRCodeComandaPage route guard', () => {
       'data-value',
       'http://localhost/acesso-cliente/comanda-a#cap=synthetic-token',
     );
+  });
+
+  it('mostra loading e impede uma segunda emissão enquanto a primeira está pendente', async () => {
+    let resolveIssuer: ((value: unknown) => void) | undefined;
+    (getAllComandas as jest.Mock).mockResolvedValue([{
+      id: 'comanda-a', status: 'ABERTA', cliente: { nome: 'Cliente A' }, mesa: { numero: 1 },
+    }]);
+    (issuePublicComandaAccess as jest.Mock).mockImplementation(() => new Promise((resolve) => {
+      resolveIssuer = resolve;
+    }));
+
+    render(<QRCodeComandaPage />);
+    const button = await screen.findByRole('button', { name: /Gerar QR Seguro/i });
+    fireEvent.click(button);
+    expect(await screen.findByRole('button', { name: 'Gerando QR seguro...' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Gerando QR seguro...' }));
+    expect(issuePublicComandaAccess).toHaveBeenCalledTimes(1);
+
+    resolveIssuer?.({
+      comandaId: 'comanda-a',
+      publicAccessToken: 'synthetic-secret-capability',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Reemitir QR Seguro/i })).toBeInTheDocument());
+  });
+
+  it.each([
+    [403, 'Esta comanda não está disponível para gerar QR seguro.'],
+    [404, 'Comanda não encontrada.'],
+  ])('trata issuer %s sem vazar token', async (status, message) => {
+    (getAllComandas as jest.Mock).mockResolvedValue([{
+      id: 'comanda-a', status: 'ABERTA', cliente: { nome: 'Cliente A' }, mesa: { numero: 1 },
+    }]);
+    (issuePublicComandaAccess as jest.Mock).mockRejectedValue({
+      response: { status },
+      data: { publicAccessToken: 'synthetic-secret-capability' },
+    });
+
+    render(<QRCodeComandaPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Gerar QR Seguro/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message));
+    expect(screen.queryByText('synthetic-secret-capability')).not.toBeInTheDocument();
+    expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('synthetic-secret-capability'));
+  });
+
+  it.each([
+    { comandaId: 'other-comanda', publicAccessToken: 'synthetic-secret-capability', expiresAt: new Date(Date.now() + 3600_000).toISOString() },
+    { comandaId: 'comanda-a', publicAccessToken: '', expiresAt: new Date(Date.now() + 3600_000).toISOString() },
+    { comandaId: 'comanda-a', publicAccessToken: 'synthetic-secret-capability', expiresAt: 'invalid-date' },
+  ])('não cria QR seguro para resposta inválida do issuer', async (response) => {
+    (getAllComandas as jest.Mock).mockResolvedValue([{
+      id: 'comanda-a', status: 'ABERTA', cliente: { nome: 'Cliente A' }, mesa: { numero: 1 },
+    }]);
+    (issuePublicComandaAccess as jest.Mock).mockResolvedValue(response);
+
+    render(<QRCodeComandaPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Gerar QR Seguro/i }));
+    await waitFor(() => expect(issuePublicComandaAccess).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('qr-code')).toHaveAttribute(
+      'data-value',
+      'http://localhost/acesso-cliente/comanda-a',
+    );
+    expect(screen.queryByText('synthetic-secret-capability')).not.toBeInTheDocument();
+  });
+
+  it('reissue substitui somente o QR da mesma comanda e isola A de B', async () => {
+    (getAllComandas as jest.Mock).mockResolvedValue([
+      { id: 'comanda-a', status: 'ABERTA', cliente: { nome: 'Cliente A' }, mesa: { numero: 1 } },
+      { id: 'comanda-b', status: 'ABERTA', cliente: { nome: 'Cliente B' }, mesa: { numero: 2 } },
+    ]);
+    (issuePublicComandaAccess as jest.Mock)
+      .mockResolvedValueOnce({ comandaId: 'comanda-a', publicAccessToken: 'token-a-1', expiresAt: new Date(Date.now() + 3600_000).toISOString() })
+      .mockResolvedValueOnce({ comandaId: 'comanda-a', publicAccessToken: 'token-a-2', expiresAt: new Date(Date.now() + 3600_000).toISOString() });
+
+    render(<QRCodeComandaPage />);
+    await screen.findAllByTestId('qr-code');
+    const buttons = await screen.findAllByRole('button', { name: /Gerar QR Seguro/i });
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(screen.getAllByTestId('qr-code')[0]).toHaveAttribute('data-value', expect.stringContaining('#cap=token-a-1')));
+    expect(screen.getAllByTestId('qr-code')[1]).toHaveAttribute('data-value', 'http://localhost/acesso-cliente/comanda-b');
+
+    fireEvent.click(screen.getByRole('button', { name: /Reemitir QR Seguro/i }));
+    await waitFor(() => expect(screen.getAllByTestId('qr-code')[0]).toHaveAttribute('data-value', expect.stringContaining('#cap=token-a-2')));
+    expect(screen.getAllByTestId('qr-code')[1]).toHaveAttribute('data-value', 'http://localhost/acesso-cliente/comanda-b');
+    expect(issuePublicComandaAccess).toHaveBeenNthCalledWith(1, 'comanda-a');
+    expect(issuePublicComandaAccess).toHaveBeenNthCalledWith(2, 'comanda-a');
+  });
+
+  it('copia a URL legacy antes da emissão e a mesma URL segura depois', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    (getAllComandas as jest.Mock).mockResolvedValue([{
+      id: 'comanda-a', status: 'ABERTA', cliente: { nome: 'Cliente A' }, mesa: { numero: 1 },
+    }]);
+    (issuePublicComandaAccess as jest.Mock).mockResolvedValue({
+      comandaId: 'comanda-a', publicAccessToken: 'token-a', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+
+    render(<QRCodeComandaPage />);
+    const copy = await screen.findByRole('button', { name: 'Copiar Link Público' });
+    fireEvent.click(copy);
+    expect(writeText).toHaveBeenLastCalledWith('http://localhost/acesso-cliente/comanda-a');
+
+    fireEvent.click(screen.getByRole('button', { name: /Gerar QR Seguro/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Reemitir QR Seguro/i })).toBeInTheDocument());
+    fireEvent.click(copy);
+    expect(writeText).toHaveBeenLastCalledWith('http://localhost/acesso-cliente/comanda-a#cap=token-a');
+  });
+
+  it('download e print usam o mesmo QR renderizado após emissão segura', async () => {
+    const serialized = '<svg data-value="secure-qr"></svg>';
+    const serializeToString = jest.fn().mockReturnValue(serialized);
+    Object.defineProperty(global, 'XMLSerializer', { configurable: true, value: jest.fn(() => ({ serializeToString })) });
+    const createObjectURL = jest.fn().mockReturnValue('blob:qr');
+    const revokeObjectURL = jest.fn();
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL });
+    const click = jest.fn();
+    const originalCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
+      const element = originalCreateElement(tagName);
+      if (tagName === 'a') {
+        Object.defineProperty(element, 'click', { configurable: true, value: click });
+      }
+      return element;
+    }) as typeof document.createElement);
+    const print = jest.fn();
+    const printWindow = { document: { write: jest.fn(), close: jest.fn() }, print };
+    jest.spyOn(window, 'open').mockReturnValue(printWindow as unknown as Window);
+    (getAllComandas as jest.Mock).mockResolvedValue([{
+      id: 'comanda-a', status: 'ABERTA', cliente: { nome: 'Cliente A' }, mesa: { numero: 1 },
+    }]);
+    (issuePublicComandaAccess as jest.Mock).mockResolvedValue({
+      comandaId: 'comanda-a', publicAccessToken: 'token-a', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+
+    render(<QRCodeComandaPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Gerar QR Seguro/i }));
+    await waitFor(() => expect(screen.getByTestId('qr-code')).toHaveAttribute('data-value', expect.stringContaining('#cap=token-a')));
+    fireEvent.click(screen.getByRole('button', { name: 'Baixar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+
+    expect(serializeToString).toHaveBeenCalledWith(expect.objectContaining({ id: 'qr-comanda-a' }));
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(printWindow.document.write).toHaveBeenCalledWith(expect.stringContaining('data-value="http://localhost/acesso-cliente/comanda-a#cap=token-a"'));
+    expect(print).toHaveBeenCalledTimes(1);
   });
 });
