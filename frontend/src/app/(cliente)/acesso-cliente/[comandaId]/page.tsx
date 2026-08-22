@@ -14,6 +14,7 @@ import { ComandaStatus } from '@/types/comanda';
 import { MudarLocalModal } from '@/components/pontos-entrega/MudarLocalModal';
 import ModalAvaliacao from '@/components/avaliacao/ModalAvaliacao';
 import PublicComandaBootstrapBoundary from '@/components/public-comanda/PublicComandaBootstrapBoundary';
+import { getPublicComandaCapability } from '@/lib/public-comanda-capability';
 
 // Interface para garantir que nosso item processado tem a referência ao pedido pai
 interface EnrichedItemPedido {
@@ -49,7 +50,11 @@ export default function ComandaClientePage() {
 }
 
 function ComandaClienteContent({ comandaId }: { comandaId: string }) {
-    const { comanda, isLoading, error, changedPedidos, audioConsentNeeded, handleAllowAudio } = useComandaSubscription(comandaId);
+    const storedPublicAccessToken = getPublicComandaCapability(comandaId);
+    const { comanda, isLoading, error, changedPedidos, audioConsentNeeded, handleAllowAudio } = useComandaSubscription(
+        comandaId,
+        storedPublicAccessToken,
+    );
     const [isLocalModalOpen, setIsLocalModalOpen] = useState(false);
     const [isAvaliacaoModalOpen, setIsAvaliacaoModalOpen] = useState(false);
     const [avaliacaoJaExibida, setAvaliacaoJaExibida] = useState(false);

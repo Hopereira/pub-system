@@ -781,6 +781,51 @@ describe('PedidoService', () => {
       expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
     });
 
+    it('emite allowlist sanitizada para a room pública e preserva payload interno nas rooms autenticadas', async () => {
+      const itemRetirado = {
+        ...mockItemPedido,
+        status: PedidoStatus.RETIRADO,
+        retiradoPorGarcomId: mockFuncionario.id,
+        retiradoEm: new Date(),
+        ambienteRetirada: { id: 'ambiente-1', nome: 'Bar' },
+        pedido: {
+          ...mockPedido,
+          comanda: {
+            ...mockComanda,
+            pontoEntrega: { id: 'ponto-1', nome: 'Balcão' },
+          },
+        },
+      };
+
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemRetirado);
+      mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
+      mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
+      mockItemPedidoRepository.save.mockImplementation((item) => Promise.resolve(item));
+
+      await service.deixarNoAmbiente(mockItemPedido.id, executorId, deixarNoAmbienteDto);
+
+      expect(mockPedidosGateway.server.to).toHaveBeenNthCalledWith(
+        3,
+        `public_comanda_tenant-uuid_${mockComanda.id}`,
+      );
+      const publicPayload = mockPedidosGateway.server.emit.mock.calls[2][1];
+      expect(publicPayload).toEqual({
+        itemId: mockItemPedido.id,
+        pedidoId: mockPedido.id,
+        comandaId: mockComanda.id,
+        status: PedidoStatus.DEIXADO_NO_AMBIENTE,
+        ambienteRetirada: { id: 'ambiente-1', nome: 'Bar' },
+        produto: { id: mockProduto.id, nome: mockProduto.nome },
+      });
+      expect(publicPayload).not.toHaveProperty('tenantId');
+      expect(publicPayload).not.toHaveProperty('comanda.cliente');
+      expect(publicPayload).not.toHaveProperty('garcom');
+      expect(publicPayload).not.toHaveProperty('motivo');
+
+      expect(mockPedidosGateway.server.to).toHaveBeenNthCalledWith(4, `comanda_tenant-uuid_${mockComanda.id}`);
+      expect(mockPedidosGateway.server.emit.mock.calls[0][1]).toHaveProperty('garcom');
+    });
+
     it('deve lançar BadRequestException se item não estiver RETIRADO', async () => {
       const itemPronto = {
         ...mockItemPedido,

@@ -1241,9 +1241,25 @@ export class PedidoService {
         .to(`tenant_${tenantId}`)
         .emit('pedido_item_status_atualizado', payload);
       if (comanda) {
+        const publicPayload = {
+          itemId: item.id,
+          pedidoId: item.pedido.id,
+          comandaId: comanda.id,
+          status: PedidoStatus.DEIXADO_NO_AMBIENTE,
+          ambienteRetirada: {
+            id: ambienteRetirada.id,
+            nome: ambienteRetirada.nome,
+          },
+          produto: item.produto
+            ? {
+                id: item.produto.id,
+                nome: item.produto.nome,
+              }
+            : undefined,
+        };
         this.pedidosGateway.server
           .to(`public_comanda_${tenantId}_${comanda.id}`)
-          .emit('item_deixado_no_ambiente', payload);
+          .emit('item_deixado_no_ambiente', publicPayload);
         this.pedidosGateway.server
           .to(`comanda_${tenantId}_${comanda.id}`)
           .emit('item_deixado_no_ambiente', payload);
