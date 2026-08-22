@@ -39,6 +39,7 @@ export function dedupeClientError(msg: string, route: string, traceId?: string):
 export function sanitizeUrl(raw: string): string {
   try {
     const u = new URL(raw);
+    u.hash = '';
     let changed = false;
     for (const key of SENSITIVE_PARAMS) {
       if (u.searchParams.has(key)) {
@@ -46,12 +47,12 @@ export function sanitizeUrl(raw: string): string {
         changed = true;
       }
     }
-    if (!changed) return raw.substring(0, 2048);
+    if (!changed) return u.toString().substring(0, 2048);
     const base = `${u.origin}${u.pathname}`;
     const params = u.searchParams.toString();
     return (params ? `${base}?${params}` : base).substring(0, 2048);
   } catch {
-    return raw.substring(0, 2048);
+    return raw.split('#', 1)[0].substring(0, 2048);
   }
 }
 

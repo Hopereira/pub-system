@@ -12,6 +12,19 @@ export interface PublicComandaCreateResponse {
   expiresAt: string;
 }
 
+export interface PublicComandaAccessResponse {
+  comandaId: string;
+  publicAccessToken: string;
+  expiresAt: string;
+}
+
+export const issuePublicComandaAccess = async (
+  id: string,
+): Promise<PublicComandaAccessResponse> => {
+  const response = await api.post<PublicComandaAccessResponse>(`/comandas/${id}/public-token`);
+  return response.data;
+};
+
 // Buscar todas as comandas
 export const getAllComandas = async (): Promise<Comanda[]> => {
     try {
