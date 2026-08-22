@@ -6,6 +6,7 @@ These tests never contact GitHub, SSH, Docker, a VM, or production.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import unittest
@@ -59,13 +60,13 @@ class RuntimeIdentityWorkflowTests(unittest.TestCase):
             "org.opencontainers.image.revision",
             'git -C "$HOME/pub-system" rev-parse HEAD',
             "127.0.0.1:${active_port}/health",
-            "127.0.0.1:${active_port}/health/ready",
             "https://api.pubsystem.com.br/health",
-            "https://api.pubsystem.com.br/health/ready",
             "RUNTIME_IDENTITY_JSON_BEGIN",
             "RUNTIME_IDENTITY_JSON_END",
+            'readiness_probe_reason="SKIPPED_NON_READ_ONLY_ENDPOINT"',
         ):
             self.assertIn(required, self.remote)
+        self.assertNotIn("/health/ready", self.source)
 
     def test_remote_block_fails_closed_and_never_defaults_active_color(self) -> None:
         self.assertIn("ACTIVE_COLOR_INVALID", self.remote)
@@ -73,6 +74,7 @@ class RuntimeIdentityWorkflowTests(unittest.TestCase):
         self.assertIn("ACTIVE_CONTAINER_NOT_RUNNING", self.remote)
         self.assertIn("ACTIVE_CONTAINER_NOT_HEALTHY", self.remote)
         self.assertIn("IMMUTABLE_IMAGE_ID_MISSING", self.remote)
+        self.assertIn("IMAGE_ID_MISMATCH", self.remote)
         self.assertIn("RELEASE_METADATA_INVALID", self.remote)
         self.assertIn("HEALTH_CHECK_FAILED", self.remote)
         self.assertNotIn("active_color=blue", self.remote)
@@ -105,6 +107,75 @@ class RuntimeIdentityWorkflowTests(unittest.TestCase):
         )
         for pattern in forbidden:
             self.assertIsNone(re.search(pattern, self.remote, re.IGNORECASE), pattern)
+
+    def test_old_tab_parser_is_removed_and_json_parser_is_required(self) -> None:
+        self.assertNotRegex(self.remote, r"IFS=\$'\\t'")
+        self.assertNotRegex(self.remote, r"docker inspect[^\n]*--format")
+        for required in (
+            'container_json="$(docker inspect "$container_name" 2>/dev/null)"',
+            "jq -r '.[0].State.Status // empty'",
+            "jq -r 'if .[0].State.Running == true then \"true\" else \"false\" end'",
+            "jq -r '.[0].State.Health.Status // \"not-configured\"'",
+            "jq -r '.[0].Image // empty'",
+            "jq -r '.[0].Config.Image // empty'",
+            "jq -r '.[0].State.StartedAt // empty'",
+            'image_json="$(docker image inspect "$container_image_id" 2>/dev/null)"',
+            "jq -r '.[0].Id // empty'",
+            "jq -r '.[0].Created // empty'",
+        ):
+            self.assertIn(required, self.remote)
+
+    def test_first_blocking_reason_is_preserved(self) -> None:
+        self.assertIn(
+            'if [[ "$audit_status" == PASS ]]; then\n'
+            '              blocking_reason="$1"\n'
+            '            fi\n'
+            '            audit_status="BLOCKED"',
+            self.remote,
+        )
+
+    def test_docker_container_fixture_contract(self) -> None:
+        fixture = json.loads(
+            """[
+              {
+                "State": {
+                  "Status": "running",
+                  "Running": true,
+                  "Health": {"Status": "healthy"},
+                  "StartedAt": "2026-08-20T20:26:19.688376789Z"
+                },
+                "Image": "sha256:65d09d8128f6038b04b23c5acbd8547d8d1adf63be6576f67a02488f8d5bb914",
+                "Config": {"Image": "pub-backend:latest"}
+              }
+            ]"""
+        )[0]
+        self.assertEqual(fixture["State"]["Status"], "running")
+        self.assertTrue(fixture["State"]["Running"])
+        self.assertEqual(fixture["State"]["Health"]["Status"], "healthy")
+        self.assertRegex(fixture["Image"], r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(fixture["Config"]["Image"], "pub-backend:latest")
+        self.assertEqual(fixture["State"]["StartedAt"], "2026-08-20T20:26:19.688376789Z")
+
+    def test_docker_image_fixture_contract_and_optional_revision(self) -> None:
+        fixture = json.loads(
+            """[
+              {
+                "Id": "sha256:65d09d8128f6038b04b23c5acbd8547d8d1adf63be6576f67a02488f8d5bb914",
+                "Created": "2026-08-20T20:22:38Z",
+                "Config": {"Labels": {}}
+              }
+            ]"""
+        )[0]
+        self.assertRegex(fixture["Id"], r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(fixture["Created"], "2026-08-20T20:22:38Z")
+        self.assertIsNone(fixture["Config"]["Labels"].get("org.opencontainers.image.revision"))
+
+    def test_readiness_probe_is_explicitly_skipped(self) -> None:
+        self.assertNotIn("/health/ready", self.remote)
+        self.assertIn('readiness_probe_executed=false', self.remote)
+        self.assertIn('readiness_probe_reason="SKIPPED_NON_READ_ONLY_ENDPOINT"', self.remote)
+        self.assertIn('readinessProbeExecuted: $readinessProbeExecuted', self.remote)
+        self.assertIn('readinessProbeReason: $readinessProbeReason', self.remote)
 
     def test_backup_diagnostic_is_unchanged_from_head(self) -> None:
         self.assertTrue(BACKUP_WORKFLOW.is_file())
