@@ -8,6 +8,7 @@ import {
   searchComandas,
   fecharComanda,
   getPublicComandaById,
+  issuePublicComandaAccess,
   updateComanda,
   getComandasByPontoEntrega,
 } from '../comandaService';
@@ -200,6 +201,21 @@ describe('comandaService', () => {
       const result = await getPublicComandaById('invalid-id');
 
       expect(result).toBeNull();
+    });
+  });
+
+  describe('issuePublicComandaAccess', () => {
+    it('emite a capability usando a API autenticada do funcionário', async () => {
+      const response = {
+        comandaId: 'comanda-uuid-1',
+        publicAccessToken: 'synthetic-token',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      (api.post as jest.Mock).mockResolvedValue({ data: response });
+
+      await expect(issuePublicComandaAccess('comanda-uuid-1')).resolves.toEqual(response);
+      expect(api.post).toHaveBeenCalledWith('/comandas/comanda-uuid-1/public-token');
+      expect(publicApi.post).not.toHaveBeenCalled();
     });
   });
 

@@ -52,8 +52,18 @@ export function captureSupportContext(): SupportContext {
 
   const ua = navigator.userAgent ?? '';
 
+  const safeUrl = (() => {
+    try {
+      const url = new URL(window.location.href);
+      url.hash = '';
+      return url.toString();
+    } catch {
+      return window.location.href.split('#', 1)[0];
+    }
+  })();
+
   return {
-    url: window.location.href.substring(0, 2048),
+    url: safeUrl.substring(0, 2048),
     pathname: window.location.pathname.substring(0, 512),
     userAgent: ua.substring(0, 512),
     browser: detectBrowser(ua),

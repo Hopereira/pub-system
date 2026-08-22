@@ -17,6 +17,7 @@ import { AddProdutoDialog } from '@/components/cardapio/AddProdutoDialog';
 import { EditItemDialog } from '@/components/cardapio/EditItemDialog';
 import { Produto } from '@/types/produto';
 import { getProdutosPublic } from '@/services/produtoService';
+import { getPublicComandaById } from '@/services/comandaService';
 
 interface CarrinhoItem {
   id?: string;
@@ -40,10 +41,13 @@ const groupProdutosByCategoria = (produtos: Produto[]) => {
 };
 
 interface CardapioClientPageProps {
-  comanda: Comanda;
+  comandaId: string;
 }
 
-export default function CardapioClientPage({ comanda }: CardapioClientPageProps) {
+export default function CardapioClientPage({ comandaId }: CardapioClientPageProps) {
+  const [comanda, setComanda] = useState<Comanda | null>(null);
+  const [isLoadingComanda, setIsLoadingComanda] = useState(true);
+  const [comandaError, setComandaError] = useState(false);
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [isLoadingProdutos, setIsLoadingProdutos] = useState(true);
   const [carrinho, setCarrinho] = useState<CarrinhoItem[]>([]);
@@ -55,6 +59,25 @@ export default function CardapioClientPage({ comanda }: CardapioClientPageProps)
 
   const [termoBusca, setTermoBusca] = useState('');
   const [categoriaSelecionada, setCategoriaSelecionada] = useState<string>('Todos');
+
+  useEffect(() => {
+    let active = true;
+
+    getPublicComandaById(comandaId)
+      .then((data) => {
+        if (!active) return;
+        setComanda(data);
+        setComandaError(!data);
+      })
+      .catch(() => {
+        if (active) setComandaError(true);
+      })
+      .finally(() => {
+        if (active) setIsLoadingComanda(false);
+      });
+
+    return () => { active = false; };
+  }, [comandaId]);
 
   // Buscar produtos no client side para que o header X-Tenant-ID seja enviado corretamente
   useEffect(() => {
@@ -139,11 +162,11 @@ export default function CardapioClientPage({ comanda }: CardapioClientPageProps)
     }));
 
     try {
-      await createPedidoFromCliente({ comandaId: comanda.id, itens });
+      await createPedidoFromCliente({ comandaId, itens });
       toast.success("Pedido enviado para preparo!");
       setCarrinho([]);
       setIsCarrinhoOpen(false);
-      router.push(`/acesso-cliente/${comanda.id}`);
+      router.push(`/acesso-cliente/${comandaId}`);
     } catch (error) {
       toast.error("Falha ao enviar o pedido. Tente novamente.");
     } finally {
@@ -162,6 +185,14 @@ export default function CardapioClientPage({ comanda }: CardapioClientPageProps)
   const produtosAgrupados = useMemo(() => groupProdutosByCategoria(produtosFiltrados), [produtosFiltrados]);
   
   const todasCategorias = useMemo(() => ['Todos', ...Object.keys(groupProdutosByCategoria(produtos))], [produtos]);
+
+  if (isLoadingComanda) {
+    return <div className="p-8 text-center">Carregando comanda...</div>;
+  }
+
+  if (comandaError || !comanda) {
+    return <div className="p-8 text-center text-red-500">Comanda não encontrada ou inválida.</div>;
+  }
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto">

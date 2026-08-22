@@ -3,7 +3,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -13,6 +13,7 @@ import { CheckCircle, Volume2, AlertCircle, MapPin, RefreshCw } from 'lucide-rea
 import { ComandaStatus } from '@/types/comanda';
 import { MudarLocalModal } from '@/components/pontos-entrega/MudarLocalModal';
 import ModalAvaliacao from '@/components/avaliacao/ModalAvaliacao';
+import PublicComandaBootstrapBoundary from '@/components/public-comanda/PublicComandaBootstrapBoundary';
 
 // Interface para garantir que nosso item processado tem a referência ao pedido pai
 interface EnrichedItemPedido {
@@ -33,16 +34,22 @@ const formatCurrency = (value: number) => {
 };
 
 export default function ComandaClientePage() {
-    const params = useParams();
-    const router = useRouter();
-    
-    // ==================================================================
-    // ## A CORREÇÃO ESTÁ AQUI ##
-    // Alterado de params.id para params.comandaId para seguir o padrão
+    const params = useParams<{ comandaId: string }>();
     const comandaId = Array.isArray(params.comandaId) ? params.comandaId[0] : params.comandaId;
-    // ==================================================================
 
-    const { comanda, isLoading, error, changedPedidos, audioConsentNeeded, handleAllowAudio } = useComandaSubscription(comandaId ?? null);
+    if (!comandaId) {
+        return <div className="flex justify-center items-center h-screen bg-slate-50 text-red-500">ID da comanda não fornecido.</div>;
+    }
+
+    return (
+        <PublicComandaBootstrapBoundary comandaId={comandaId}>
+            <ComandaClienteContent comandaId={comandaId} />
+        </PublicComandaBootstrapBoundary>
+    );
+}
+
+function ComandaClienteContent({ comandaId }: { comandaId: string }) {
+    const { comanda, isLoading, error, changedPedidos, audioConsentNeeded, handleAllowAudio } = useComandaSubscription(comandaId);
     const [isLocalModalOpen, setIsLocalModalOpen] = useState(false);
     const [isAvaliacaoModalOpen, setIsAvaliacaoModalOpen] = useState(false);
     const [avaliacaoJaExibida, setAvaliacaoJaExibida] = useState(false);
@@ -88,9 +95,6 @@ export default function ComandaClientePage() {
 
     if (!comanda) {
         // Adicionando uma verificação para o caso de o comandaId não ser encontrado pelo hook
-        if (!comandaId) {
-            return <div className="flex justify-center items-center h-screen bg-slate-50 text-red-500">ID da comanda não fornecido.</div>
-        }
         return <div className="flex justify-center items-center h-screen bg-slate-50">Comanda não encontrada.</div>;
     }
 

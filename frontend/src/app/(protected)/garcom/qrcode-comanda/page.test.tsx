@@ -1,8 +1,8 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import QRCodeComandaPage from './page';
-import { getAllComandas } from '@/services/comandaService';
+import { getAllComandas, issuePublicComandaAccess } from '@/services/comandaService';
 
 const mockSubscribe = jest.fn();
 const mockUnsubscribe = jest.fn();
@@ -40,11 +40,12 @@ jest.mock('next/navigation', () => ({
 }));
 
 jest.mock('qrcode.react', () => ({
-  QRCodeSVG: () => <svg data-testid="qr-code" />,
+  QRCodeSVG: ({ value }: { value: string }) => <svg data-testid="qr-code" data-value={value} />,
 }));
 
 jest.mock('@/services/comandaService', () => ({
   getAllComandas: jest.fn().mockResolvedValue([]),
+  issuePublicComandaAccess: jest.fn(),
 }));
 
 jest.mock('sonner', () => ({
@@ -113,5 +114,34 @@ describe('QRCodeComandaPage route guard', () => {
     expect(screen.queryByTestId('qr-code')).not.toBeInTheDocument();
     expect(getAllComandas).not.toHaveBeenCalled();
     expect(mockSubscribe).not.toHaveBeenCalled();
+  });
+
+  it('emite QR seguro somente após ação explícita e mantém a URL coerente', async () => {
+    (getAllComandas as jest.Mock).mockResolvedValue([{
+      id: 'comanda-a',
+      status: 'ABERTA',
+      cliente: { nome: 'Cliente A' },
+      mesa: { numero: 1 },
+    }]);
+    (issuePublicComandaAccess as jest.Mock).mockResolvedValue({
+      comandaId: 'comanda-a',
+      publicAccessToken: 'synthetic-token',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+
+    render(<QRCodeComandaPage />);
+    expect(issuePublicComandaAccess).not.toHaveBeenCalled();
+    expect(await screen.findByTestId('qr-code')).toHaveAttribute(
+      'data-value',
+      'http://localhost/acesso-cliente/comanda-a',
+    );
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Gerar QR Seguro/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Gerar QR Seguro/i }));
+    await waitFor(() => expect(issuePublicComandaAccess).toHaveBeenCalledWith('comanda-a'));
+    expect(screen.getByTestId('qr-code')).toHaveAttribute(
+      'data-value',
+      'http://localhost/acesso-cliente/comanda-a#cap=synthetic-token',
+    );
   });
 });

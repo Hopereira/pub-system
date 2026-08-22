@@ -10,7 +10,7 @@ import { ArrowLeft, Search, QrCode, Download, Printer, ExternalLink, Filter, Arr
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { QRCodeSVG } from 'qrcode.react';
-import { getAllComandas } from '@/services/comandaService';
+import { getAllComandas, issuePublicComandaAccess } from '@/services/comandaService';
 import { Comanda } from '@/types/comanda';
 import { useSocket } from '@/context/SocketContext';
 import { logger } from '@/lib/logger';
@@ -45,11 +45,49 @@ function QRCodeComandaPageContent() {
   const [ordenacao, setOrdenacao] = useState<QrComandaOrdenacao>('alfabetica');
   const [comandas, setComandas] = useState<Comanda[]>([]);
   const [carregando, setCarregando] = useState(false);
+  const [secureUrls, setSecureUrls] = useState<Record<string, string>>({});
+  const [secureExpiresAt, setSecureExpiresAt] = useState<Record<string, string>>({});
+  const [issuingComandaId, setIssuingComandaId] = useState<string | null>(null);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // URL base para acompanhamento de pedido
   const getUrlAcompanhamento = (comandaId: string) => {
-    return `${window.location.origin}/acesso-cliente/${comandaId}`;
+    return secureUrls[comandaId] ?? `${window.location.origin}/acesso-cliente/${comandaId}`;
+  };
+
+  const gerarQrSeguro = async (comandaId: string) => {
+    if (issuingComandaId) return;
+    setIssuingComandaId(comandaId);
+
+    try {
+      const response = await issuePublicComandaAccess(comandaId);
+      const expiresAtTimestamp = Date.parse(response.expiresAt);
+      if (
+        response.comandaId !== comandaId
+        || typeof response.publicAccessToken !== 'string'
+        || response.publicAccessToken.trim().length === 0
+        || !Number.isFinite(expiresAtTimestamp)
+        || expiresAtTimestamp <= Date.now()
+      ) {
+        throw new Error('invalid issuer response');
+      }
+
+      const secureUrl = `${window.location.origin}/acesso-cliente/${comandaId}#cap=${encodeURIComponent(response.publicAccessToken)}`;
+      setSecureUrls((current) => ({ ...current, [comandaId]: secureUrl }));
+      setSecureExpiresAt((current) => ({ ...current, [comandaId]: response.expiresAt }));
+      toast.success('QR seguro gerado com sucesso!');
+    } catch (error) {
+      const status = (error as { response?: { status?: number } }).response?.status;
+      if (status === 403) {
+        toast.error('Esta comanda não está disponível para gerar QR seguro.');
+      } else if (status === 404) {
+        toast.error('Comanda não encontrada.');
+      } else {
+        toast.error('Não foi possível gerar o QR seguro. Tente novamente.');
+      }
+    } finally {
+      setIssuingComandaId(null);
+    }
   };
 
   // URL de recuperação de comanda
@@ -354,6 +392,26 @@ function QRCodeComandaPageContent() {
                     </div>
 
                     <div className="grid grid-cols-1 gap-2">
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={() => gerarQrSeguro(comanda.id)}
+                        disabled={issuingComandaId === comanda.id}
+                        className="w-full"
+                      >
+                        <QrCode className="h-4 w-4 mr-2" />
+                        {issuingComandaId === comanda.id
+                          ? 'Gerando QR seguro...'
+                          : secureUrls[comanda.id] ? 'Reemitir QR Seguro' : 'Gerar QR Seguro'}
+                      </Button>
+                      {secureExpiresAt[comanda.id] && (
+                        <p className="text-xs text-center text-muted-foreground">
+                          Válido até {new Date(secureExpiresAt[comanda.id]).toLocaleTimeString('pt-BR', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      )}
                       <Button
                         variant="secondary"
                         size="sm"
