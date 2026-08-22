@@ -52,6 +52,127 @@ class SafeEnvUpdaterTests(unittest.TestCase):
             check=False,
         )
 
+    def _is_ci(self) -> bool:
+        return os.environ.get("CI", "").lower() == "true"
+
+    def _docker_image_or_skip(self) -> tuple[str, str]:
+        docker = shutil.which("docker")
+        if docker is None:
+            if self._is_ci():
+                self.fail("Docker contract probe requires Docker on the GitHub-hosted runner")
+            self.skipTest("Docker is not available locally")
+
+        version = subprocess.run(
+            [docker, "--version"],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(version.returncode, 0, version.stderr)
+        for image in ("redis:7-alpine", "postgres:17-alpine"):
+            inspected = subprocess.run(
+                [docker, "image", "inspect", image],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if inspected.returncode == 0:
+                return docker, image
+
+        message = "No approved local Docker image is available; refusing an implicit pull"
+        if self._is_ci():
+            self.fail(message)
+        self.skipTest(message)
+
+    def _run_docker_env_file(
+        self,
+        docker: str,
+        env_file: Path,
+        image: str,
+        keys: tuple[str, ...],
+    ) -> dict[str, str]:
+        result = subprocess.run(
+            [
+                docker,
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--env-file",
+                str(env_file),
+                "--entrypoint",
+                "env",
+                image,
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wanted = set(keys)
+        observed: dict[str, str] = {}
+        for line in result.stdout.splitlines():
+            key, separator, value = line.partition("=")
+            if separator and key in wanted:
+                observed[key] = value
+        self.assertEqual(set(observed), wanted, result.stdout)
+        return observed
+
+    def _render_docker_env(self, env_file: Path | None = None) -> Path:
+        source = env_file or self.env_file
+        output = self.root / "docker-runtime.env"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "render-docker-env",
+                "--env-file",
+                str(source),
+                "--output",
+                str(output),
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return output
+
+    def _render_result(self, source: Path, output: Path | None = None) -> subprocess.CompletedProcess[str]:
+        destination = output or (self.root / "rendered.env")
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "render-docker-env",
+                "--env-file",
+                str(source),
+                "--output",
+                str(destination),
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def _apply_dummy_values(self, values: dict[str, str]) -> None:
+        self.env_file.write_text(
+            "".join(f"{key}=old\n" for key in values),
+            encoding="utf-8",
+        )
+        result = self.run_cli("prepare", "--output", str(self.patch_file), extra_env=values)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_cli(
+            "apply",
+            "--patch",
+            str(self.patch_file),
+            "--env-file",
+            str(self.env_file),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_whitelist_is_exactly_the_control_plane_contract(self) -> None:
         self.assertEqual(
             set(UPDATER.WHITELIST),
@@ -123,6 +244,270 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         )
         self.assertEqual(parsed.returncode, 0, parsed.stderr)
         self.assertEqual(json.loads(parsed.stdout), value)
+
+    def test_render_docker_env_preserves_canonical_dotenv_semantics_as_raw_values(self) -> None:
+        values = {
+            "FRONTEND_URL": "https://example.test",
+            "SENTRY_ENABLED": "true",
+            "EMAIL_ENABLED": "false",
+            "SMTP_PORT": "587",
+            "SENTRY_TRACES_SAMPLE_RATE": "0",
+            "PAYMENT_WEBHOOK_REQUIRE_SIGNATURE": "true",
+            "SPECIAL_EQUALS": "a=b",
+            "SPECIAL_HASH": "value#fragment",
+            "SPECIAL_DOLLAR": "$VALUE",
+            "SPECIAL_BACKSLASH": r"a\b",
+            "SPECIAL_SINGLE": "a'b",
+            "SPECIAL_DOUBLE": 'a"b',
+            "SPECIAL_SPACES": "a b c",
+        }
+        canonical = self.root / "canonical.env"
+        canonical.write_text(
+            "\n".join(
+                f"{key}={UPDATER._dotenv_quote(value)}" for key, value in values.items()
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        output = self._render_docker_env(canonical)
+        rendered = {}
+        for line in output.read_text(encoding="utf-8").splitlines():
+            key, separator, value = line.partition("=")
+            self.assertTrue(separator)
+            rendered[key] = value
+
+        self.assertEqual(rendered, values)
+        self.assertNotIn("FRONTEND_URL='", output.read_text(encoding="utf-8"))
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+
+    def test_render_docker_env_rejects_unsafe_malformed_and_duplicate_input(self) -> None:
+        for invalid in (
+            "KEY=value\x00marker\n",
+            "KEY=value\nKEY=other\n",
+            "KEY='unclosed\n",
+            "KEY='ambiguous'junk\n",
+            "KEY=value\nnot an assignment\n",
+            "INVALID-KEY=value\n",
+        ):
+            source = self.root / "invalid.env"
+            source.write_text(invalid, encoding="utf-8")
+            result = self._render_result(source)
+            self.assertNotEqual(result.returncode, 0, invalid)
+            self.assertNotIn("marker", result.stdout + result.stderr)
+
+        for unsafe in ("KEY=line\nvalue\n", "KEY=line\rvalue\n"):
+            source = self.root / "unsafe.env"
+            source.write_bytes(unsafe.encode("utf-8"))
+            result = self._render_result(source)
+            self.assertNotEqual(result.returncode, 0, unsafe.encode("unicode_escape"))
+
+    def test_render_docker_env_round_trip_in_container(self) -> None:
+        docker, image = self._docker_image_or_skip()
+        values = {
+            "FRONTEND_URL": "https://example.test",
+            "SENTRY_ENABLED": "true",
+            "EMAIL_ENABLED": "false",
+            "SMTP_PORT": "587",
+            "SENTRY_TRACES_SAMPLE_RATE": "0",
+            "PAYMENT_WEBHOOK_REQUIRE_SIGNATURE": "true",
+            "SPECIAL_EQUALS": "a=b",
+            "SPECIAL_HASH": "value#fragment",
+            "SPECIAL_DOLLAR": "$VALUE",
+            "SPECIAL_BACKSLASH": r"a\b",
+            "SPECIAL_SINGLE": "a'b",
+            "SPECIAL_DOUBLE": 'a"b',
+            "SPECIAL_SPACES": "a b c",
+        }
+        canonical = self.root / "canonical.env"
+        canonical.write_text(
+            "\n".join(
+                f"{key}={UPDATER._dotenv_quote(value)}" for key, value in values.items()
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        output = self._render_docker_env(canonical)
+        observed = self._run_docker_env_file(docker, output, image, tuple(values))
+        self.assertEqual(observed, values)
+
+    def test_render_docker_env_round_trip_in_compose_when_available(self) -> None:
+        docker, image = self._docker_image_or_skip()
+        version = subprocess.run(
+            [docker, "compose", "version"],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if version.returncode != 0:
+            self.skipTest("Docker Compose is not available without installing a dependency")
+
+        values = {
+            "FRONTEND_URL": "https://example.test",
+            "SENTRY_ENABLED": "true",
+            "SMTP_PORT": "587",
+            "SPECIAL": "a=b#c $VALUE a\\b 'quote' \"double\" space",
+        }
+        canonical = self.root / "canonical.env"
+        canonical.write_text(
+            "\n".join(
+                f"{key}={UPDATER._dotenv_quote(value)}" for key, value in values.items()
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        output = self._render_docker_env(canonical)
+        compose_file = self.root / "compose.yml"
+        compose_file.write_text(
+            "services:\n"
+            "  probe:\n"
+            f"    image: {image}\n"
+            "    env_file:\n"
+            "      - docker-runtime.env\n"
+            "    command:\n"
+            "      - sh\n"
+            "      - -c\n"
+            "      - |\n"
+            "        printf 'FRONTEND_URL=%s\\nSENTRY_ENABLED=%s\\nSMTP_PORT=%s\\nSPECIAL=%s\\n' \"$FRONTEND_URL\" \"$SENTRY_ENABLED\" \"$SMTP_PORT\" \"$SPECIAL\"\n",
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [
+                docker,
+                "compose",
+                "--ansi",
+                "never",
+                "--project-directory",
+                str(self.root),
+                "-f",
+                str(compose_file),
+                "run",
+                "--rm",
+                "--no-deps",
+                "--pull",
+                "never",
+                "probe",
+            ],
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        observed = {}
+        for line in result.stdout.splitlines():
+            key, separator, value = line.partition("=")
+            if separator and key in values:
+                observed[key] = value
+        self.assertEqual(observed, values)
+
+    def test_render_docker_env_never_logs_synthetic_secret_values(self) -> None:
+        marker = "SECRET-DO-NOT-LOG-123"
+        source = self.root / "secret.env"
+        source.write_text(
+            f"SMTP_PASS='{marker}'\nBROKEN='unclosed\n",
+            encoding="utf-8",
+        )
+        result = self._render_result(source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(marker, result.stdout + result.stderr)
+
+    def test_deploy_and_rollback_use_docker_projection_not_canonical_env(self) -> None:
+        deploy = (ROOT / "scripts" / "deploy-blue-green.sh").read_text(encoding="utf-8")
+        rollback = (ROOT / "scripts" / "rollback.sh").read_text(encoding="utf-8")
+        self.assertIn("render-docker-env", deploy)
+        self.assertIn('--env-file "${DOCKER_ENV_FILE}"', deploy)
+        deploy_run = deploy[deploy.index("docker run -d") :]
+        self.assertNotIn('--env-file "${ENV_FILE}"', deploy_run)
+        self.assertIn("render-docker-env", rollback)
+        self.assertIn('--env-file "${DOCKER_ENV_FILE}"', rollback)
+        rollback_run = rollback[rollback.index("docker run -d") :]
+        self.assertNotIn('--env-file "${PROJECT_DIR}/.env"', rollback_run)
+
+    def test_shell_source_round_trip_for_safe_writer_values(self) -> None:
+        if os.name == "nt":
+            self.skipTest("shell source contract runs on the GitHub Ubuntu runner")
+        bash = shutil.which("bash")
+        if bash is None:
+            if self._is_ci():
+                self.fail("Shell source contract probe requires bash on CI")
+            self.skipTest("bash is not available locally")
+        values = {
+            "FRONTEND_URL": "https://example.test",
+            "SENTRY_ENABLED": "true",
+            "SMTP_PORT": "587",
+        }
+        self._apply_dummy_values(values)
+        script = (
+            "set -a; . \"$1\"; set +a; "
+            "printf 'FRONTEND_URL=%s\\nSENTRY_ENABLED=%s\\nSMTP_PORT=%s\\n' "
+            "\"$FRONTEND_URL\" \"$SENTRY_ENABLED\" \"$SMTP_PORT\""
+        )
+        result = subprocess.run(
+            [bash, "-c", script, "shell-contract", str(self.env_file)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "FRONTEND_URL=https://example.test\nSENTRY_ENABLED=true\nSMTP_PORT=587\n",
+        )
+
+    def test_backtick_delimiter_is_detected_without_shell_execution(self) -> None:
+        marker = "dummy'$(printf SHOULD_NOT_EXECUTE)"
+        self._apply_dummy_values({"SMTP_PASS": marker})
+        assignment = next(
+            line for line in self.env_file.read_text(encoding="utf-8").splitlines() if line.startswith("SMTP_PASS=")
+        )
+        self.assertTrue(assignment.startswith("SMTP_PASS=`"))
+        self.assertTrue(assignment.endswith("`"))
+        self.assertIn("SHOULD_NOT_EXECUTE", assignment)
+
+    def test_rendered_values_match_the_backend_joi_contract_when_installed(self) -> None:
+        node = shutil.which("node")
+        joi_entry = ROOT / "backend" / "node_modules" / "joi"
+        if node is None or not joi_entry.exists():
+            if self._is_ci():
+                self.fail("Joi contract probe requires backend dependencies on CI")
+            self.skipTest("backend Joi dependency is installed by the CI job before this test")
+
+        values = {
+            "FRONTEND_URL": "https://example.test",
+            "SENTRY_ENABLED": "true",
+            "SENTRY_DSN": "https://public.example.test/1",
+            "SENTRY_TRACES_SAMPLE_RATE": "0",
+            "EMAIL_ENABLED": "false",
+            "SMTP_PORT": "587",
+            "PAYMENT_WEBHOOK_REQUIRE_SIGNATURE": "true",
+        }
+        quoted = {key: f"'{value}'" for key, value in values.items()}
+        node_script = (
+            "const Joi=require(process.argv[1]);"
+            "const schema=Joi.object({"
+            "FRONTEND_URL:Joi.string().uri().required(),"
+            "SENTRY_ENABLED:Joi.string().valid('true','false').default('false'),"
+            "SENTRY_DSN:Joi.string().uri().optional(),"
+            "SENTRY_TRACES_SAMPLE_RATE:Joi.number().min(0).max(1).default(0),"
+            "EMAIL_ENABLED:Joi.string().valid('true','false').default('false'),"
+            "SMTP_PORT:Joi.number().default(587),"
+            "PAYMENT_WEBHOOK_REQUIRE_SIGNATURE:Joi.string().valid('true','false').default('true')"
+            "});"
+            "const raw=JSON.parse(process.argv[2]);"
+            "const quoted=JSON.parse(process.argv[3]);"
+            "process.stdout.write(JSON.stringify({raw:schema.validate(raw).error===undefined,quoted:schema.validate(quoted).error!==undefined}));"
+        )
+        result = subprocess.run(
+            [node, "-e", node_script, str(joi_entry), json.dumps(values), json.dumps(quoted)],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"raw": True, "quoted": True})
 
     def test_optional_absent_does_not_replace_existing_value(self) -> None:
         original = "SMTP_PASS=keep-me\n"

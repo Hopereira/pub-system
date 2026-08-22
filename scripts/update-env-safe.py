@@ -113,6 +113,37 @@ def _parse_serialized_value(line: str) -> str:
     return raw[1:-1]
 
 
+def _parse_canonical_assignment(line: str) -> tuple[str, str] | None:
+    """Parse one canonical dotenv assignment without invoking a shell."""
+
+    if "\x00" in line:
+        raise SafeEnvError(".env contains NUL")
+    content = line[:-2] if line.endswith("\r\n") else line.rstrip("\r\n")
+    if not content.strip() or content.lstrip().startswith("#"):
+        return None
+
+    match = re.fullmatch(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)", content)
+    if not match:
+        raise SafeEnvError("invalid .env assignment")
+
+    key = match.group(1)
+    raw = match.group(2).strip()
+    if raw.startswith(("'", "`", '"')):
+        delimiter = raw[0]
+        if len(raw) < 2 or raw[-1] != delimiter:
+            raise SafeEnvError(f"unclosed dotenv quote for {key}")
+        value = raw[1:-1]
+        if delimiter in value:
+            raise SafeEnvError(f"ambiguous dotenv quote for {key}")
+        if delimiter == '"':
+            value = value.replace("\\n", "\n").replace("\\r", "\r")
+    else:
+        value = raw.strip()
+
+    _reject_unsafe_value(key, value)
+    return key, value
+
+
 def _line_key(line: str) -> str | None:
     match = ASSIGNMENT_RE.match(line)
     if not match:
@@ -269,6 +300,25 @@ def apply_patch(patch_path: Path, env_path: Path) -> None:
     print(f"applied version={PATCH_VERSION} keys={len(values)}")
 
 
+def render_docker_env(env_path: Path, output_path: Path) -> None:
+    """Render canonical dotenv values for Docker's raw --env-file contract."""
+
+    text, _ = _read_env(env_path)
+    values: dict[str, str] = {}
+    for line in text.splitlines(keepends=True):
+        parsed = _parse_canonical_assignment(line)
+        if parsed is None:
+            continue
+        key, value = parsed
+        if key in values:
+            raise SafeEnvError(f"duplicate key in .env: {key}")
+        values[key] = value
+
+    rendered = "".join(f"{key}={value}\n" for key, value in values.items()).encode("utf-8")
+    _atomic_write(output_path, rendered, 0o600)
+    print(f"rendered docker-env version=1 keys={len(values)}")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Safe versioned dotenv patch updater")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -279,6 +329,13 @@ def _parser() -> argparse.ArgumentParser:
     apply_parser = subparsers.add_parser("apply", help="atomically apply a prepared patch")
     apply_parser.add_argument("--patch", required=True, type=Path)
     apply_parser.add_argument("--env-file", required=True, type=Path)
+
+    render_parser = subparsers.add_parser(
+        "render-docker-env",
+        help="render canonical dotenv values for Docker --env-file",
+    )
+    render_parser.add_argument("--env-file", required=True, type=Path)
+    render_parser.add_argument("--output", required=True, type=Path)
     return parser
 
 
@@ -287,8 +344,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "prepare":
             prepare(args.output)
-        else:
+        elif args.command == "apply":
             apply_patch(args.patch, args.env_file)
+        else:
+            render_docker_env(args.env_file, args.output)
     except (SafeEnvError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
