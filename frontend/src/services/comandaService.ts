@@ -4,6 +4,7 @@ import { CreateComandaDto } from "@/types/comanda.dto";
 import { UpdatePontoComandaDto } from "@/types/ponto-entrega.dto";
 import api, { publicApi } from "./api";
 import { logger } from "@/lib/logger";
+import { getPublicComandaCapabilityHeaders } from "@/lib/public-comanda-capability";
 
 export interface PublicComandaCreateResponse {
   comanda: Comanda;
@@ -126,7 +127,9 @@ export interface PublicComandaResponse extends Comanda {
 
 export const getPublicComandaById = async (id: string): Promise<PublicComandaResponse | null> => {
   try {
-    const response = await publicApi.get<PublicComandaResponse>(`/comandas/${id}/public`);
+    const response = await publicApi.get<PublicComandaResponse>(`/comandas/${id}/public`, {
+      headers: getPublicComandaCapabilityHeaders(id),
+    });
     return response.data;
   } catch (error) {
     console.error(`Erro ao buscar comanda pública ${id}:`, error);
@@ -145,7 +148,9 @@ export const updateComanda = async (
     });
 
     // Usar publicApi para endpoint público
-    const response = await publicApi.patch<Comanda>(`/comandas/${id}/local`, data);
+    const response = await publicApi.patch<Comanda>(`/comandas/${id}/local`, data, {
+      headers: getPublicComandaCapabilityHeaders(id),
+    });
 
     logger.log('✅ Local da comanda atualizado', { module: 'ComandaService' });
     return response.data;

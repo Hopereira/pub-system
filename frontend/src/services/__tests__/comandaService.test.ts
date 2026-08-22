@@ -27,6 +27,10 @@ jest.mock('../api', () => ({
   },
 }));
 
+jest.mock('@/lib/public-comanda-capability', () => ({
+  getPublicComandaCapabilityHeaders: jest.fn(),
+}));
+
 jest.mock('@/lib/logger', () => ({
   logger: {
     log: jest.fn(),
@@ -47,6 +51,9 @@ describe('comandaService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest
+      .requireMock('@/lib/public-comanda-capability')
+      .getPublicComandaCapabilityHeaders.mockReturnValue({});
   });
 
   describe('getAllComandas', () => {
@@ -166,8 +173,25 @@ describe('comandaService', () => {
 
       const result = await getPublicComandaById('comanda-uuid-1');
 
-      expect(publicApi.get).toHaveBeenCalledWith('/comandas/comanda-uuid-1/public');
+      expect(publicApi.get).toHaveBeenCalledWith('/comandas/comanda-uuid-1/public', {
+        headers: {},
+      });
       expect(result).toEqual(mockComanda);
+    });
+
+    it('envia a capability da comanda solicitada', async () => {
+      const headers = { 'X-Public-Comanda-Token': 'token-comanda-uuid-1' };
+      jest
+        .requireMock('@/lib/public-comanda-capability')
+        .getPublicComandaCapabilityHeaders.mockReturnValue(headers);
+      (publicApi.get as jest.Mock).mockResolvedValue({ data: mockComanda });
+
+      await getPublicComandaById('comanda-uuid-1');
+
+      expect(
+        jest.requireMock('@/lib/public-comanda-capability').getPublicComandaCapabilityHeaders,
+      ).toHaveBeenCalledWith('comanda-uuid-1');
+      expect(publicApi.get).toHaveBeenCalledWith('/comandas/comanda-uuid-1/public', { headers });
     });
 
     it('deve retornar null em caso de erro', async () => {
@@ -187,7 +211,7 @@ describe('comandaService', () => {
 
       expect(publicApi.patch).toHaveBeenCalledWith('/comandas/comanda-uuid-1/local', {
         mesaId: 'mesa-2',
-      });
+      }, { headers: {} });
       expect(result).toEqual(mockComanda);
     });
   });
