@@ -53,12 +53,52 @@ export class PedidosGateway
     if (tenantId) {
       this.logger.log(`✅ Cliente ${client.id} conectado ao tenant: ${tenantId}`);
     }
-    // Sem tenantId → BaseTenantGateway já desconectou o cliente
+    // Sem tenantId → conexão pública permitida; a room exige capability.
   }
 
   handleDisconnect(client: Socket) {
+    this.clearPublicMembership(client);
     this.leaveTenantRoom(client);
     this.logger.log(`❌ Cliente desconectado: ${client.id}`);
+  }
+
+  private clearPublicMembership(client: Socket): void {
+    const roomName = client.data.publicComandaRoomName as string | undefined;
+    const expiryTimer = client.data.publicComandaExpiryTimer as NodeJS.Timeout | undefined;
+
+    if (expiryTimer) {
+      clearTimeout(expiryTimer);
+    }
+    if (roomName) {
+      client.leave(roomName);
+    }
+
+    client.data.publicComandaMembershipGeneration =
+      (client.data.publicComandaMembershipGeneration || 0) + 1;
+    delete client.data.publicComandaRoomName;
+    delete client.data.publicComandaRoomTenantId;
+    delete client.data.publicComandaId;
+    delete client.data.publicComandaExpiresAt;
+    delete client.data.publicComandaExpiryTimer;
+  }
+
+  private schedulePublicMembershipExpiry(
+    client: Socket,
+    expiresAt: number,
+  ): void {
+    const generation = (client.data.publicComandaMembershipGeneration || 0) + 1;
+    const delay = Math.max(0, expiresAt * 1000 - Date.now());
+    const expiryTimer = setTimeout(() => {
+      if (client.data.publicComandaMembershipGeneration !== generation) {
+        return;
+      }
+      this.clearPublicMembership(client);
+    }, delay);
+
+    const maybeUnref = expiryTimer as NodeJS.Timeout & { unref?: () => void };
+    maybeUnref.unref?.();
+    client.data.publicComandaMembershipGeneration = generation;
+    client.data.publicComandaExpiryTimer = expiryTimer;
   }
 
   /**
@@ -104,9 +144,15 @@ export class PedidosGateway
         comandaId,
       );
       const roomName = `public_comanda_${tokenPayload.tenantId}_${comandaId}`;
+
+      // Verify first. A rejected replacement must not evict a valid room.
+      this.clearPublicMembership(client);
       client.join(roomName);
       client.data.publicComandaRoomTenantId = tokenPayload.tenantId;
       client.data.publicComandaId = comandaId;
+      client.data.publicComandaRoomName = roomName;
+      client.data.publicComandaExpiresAt = tokenPayload.exp;
+      this.schedulePublicMembershipExpiry(client, tokenPayload.exp);
       this.logger.log(`Cliente público ${client.id} entrou no room: ${roomName}`);
       return { success: true, room: roomName };
     } catch (err) {
@@ -127,19 +173,18 @@ export class PedidosGateway
   ) {
     const clientTenantId = client.data.tenantId;
     const comandaId = typeof payload === 'string' ? payload : payload?.comandaId;
-    if (!comandaId) return { success: false, error: 'comandaId obrigatório' };
 
     if (clientTenantId) {
+      if (!comandaId) return { success: false, error: 'comandaId obrigatório' };
       const roomName = `comanda_${clientTenantId}_${comandaId}`;
       client.leave(roomName);
       return { success: true, room: roomName };
     }
 
-    const publicTenantId = client.data.publicComandaRoomTenantId;
-    if (publicTenantId) {
-      const roomName = `public_comanda_${publicTenantId}_${comandaId}`;
-      client.leave(roomName);
-      return { success: true, room: roomName };
+    const publicRoomName = client.data.publicComandaRoomName as string | undefined;
+    if (publicRoomName) {
+      this.clearPublicMembership(client);
+      return { success: true, room: publicRoomName };
     }
 
     return { success: true };

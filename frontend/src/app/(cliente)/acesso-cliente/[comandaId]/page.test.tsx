@@ -4,6 +4,7 @@ import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
 import ComandaClientePage from './page';
 import { bootstrapPublicComandaCapabilityFromHash } from '@/lib/public-comanda-capability-bootstrap';
+import { getPublicComandaCapability } from '@/lib/public-comanda-capability';
 import { useComandaSubscription } from '@/hooks/useComandaSubscription';
 
 jest.mock('next/navigation', () => ({
@@ -18,6 +19,10 @@ jest.mock('@/lib/public-comanda-capability-bootstrap', () => ({
   bootstrapPublicComandaCapabilityFromHash: jest.fn(),
 }));
 
+jest.mock('@/lib/public-comanda-capability', () => ({
+  getPublicComandaCapability: jest.fn(),
+}));
+
 jest.mock('@/components/pontos-entrega/MudarLocalModal', () => () => null);
 jest.mock('@/components/avaliacao/ModalAvaliacao', () => () => null);
 
@@ -27,12 +32,17 @@ const source = fs.readFileSync(
 );
 
 describe('acesso-cliente bootstrap boundary', () => {
+  beforeEach(() => {
+    (getPublicComandaCapability as jest.Mock).mockReturnValue('token-a');
+  });
+
   it('mounts the HTTP/WS consumer only inside the bootstrap boundary', () => {
     expect(source).toContain('PublicComandaBootstrapBoundary');
     expect(source.indexOf('PublicComandaBootstrapBoundary')).toBeLessThan(
       source.indexOf('ComandaClienteContent'),
     );
-    expect(source).toContain('useComandaSubscription(comandaId)');
+    expect(source).toContain('useComandaSubscription(');
+    expect(source).toContain('storedPublicAccessToken');
   });
 
   it('não inicia useComandaSubscription antes do bootstrap e usa o ID correto depois', async () => {
@@ -52,6 +62,7 @@ describe('acesso-cliente bootstrap boundary', () => {
     await act(async () => { render(<ComandaClientePage />); });
     expect(useComandaSubscription).not.toHaveBeenCalled();
     resolveBootstrap?.();
-    await waitFor(() => expect(useComandaSubscription).toHaveBeenCalledWith('comanda-runtime'));
+    await waitFor(() => expect(useComandaSubscription).toHaveBeenCalledWith('comanda-runtime', 'token-a'));
+    expect(getPublicComandaCapability).toHaveBeenCalledWith('comanda-runtime');
   });
 });
