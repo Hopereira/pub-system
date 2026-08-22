@@ -31,8 +31,8 @@ export default function ResumoPedidoClientPage() {
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const router = useRouter();
-    const params = useParams();
-    const comandaId = params.id as string;
+    const params = useParams<{ comandaId: string }>();
+    const comandaId = params.comandaId;
 
     useEffect(() => {
         try {

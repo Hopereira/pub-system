@@ -187,4 +187,28 @@ describe('/api/proxy/plans/public', () => {
     expect(response.headers.get('cache-control')).toBeNull();
     await expect(response.json()).resolves.toEqual({ ok: true });
   });
+
+  it('encaminha o header de capability público sem depender do casing', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const request = new NextRequest('http://localhost/api/proxy/comandas/comanda-a/public', {
+      headers: { 'X-Public-Comanda-Token': 'capability-test-token' },
+    });
+
+    await GET(request, {
+      params: Promise.resolve({ path: ['comandas', 'comanda-a', 'public'] }),
+    });
+
+    const fetchHeaders = (global.fetch as jest.Mock).mock.calls[0][1].headers as Record<string, string>;
+    const capabilityHeader = Object.entries(fetchHeaders).find(
+      ([name]) => name.toLowerCase() === 'x-public-comanda-token',
+    );
+
+    expect(capabilityHeader?.[1]).toBe('capability-test-token');
+  });
 });

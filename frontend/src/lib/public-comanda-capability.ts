@@ -107,6 +107,14 @@ export const getPublicComandaCapability = (comandaId: string): string | null => 
   }
 };
 
+export const getPublicComandaCapabilityHeaders = (
+  comandaId: string,
+): Record<string, string> => {
+  const token = getPublicComandaCapability(comandaId);
+
+  return token ? { 'X-Public-Comanda-Token': token } : {};
+};
+
 export const removePublicComandaCapability = (comandaId: string): void => {
   if (typeof comandaId !== 'string' || comandaId.trim().length === 0) {
     return;

@@ -3,6 +3,7 @@ import { CreatePontoEntregaDto, UpdatePontoEntregaDto, UpdatePontoComandaDto } f
 import api, { publicApi } from './api';
 import { logger } from '@/lib/logger';
 import { AxiosError } from 'axios';
+import { getPublicComandaCapabilityHeaders } from '@/lib/public-comanda-capability';
 
 /**
  * Lista pontos de entrega ativos (Rota Pública para clientes)
@@ -219,7 +220,9 @@ export const updatePontoComanda = async (
       module: 'PontoEntregaService',
       data: { pontoId: data.pontoEntregaId, agregados: data.agregados?.length || 0 },
     });
-    const response = await api.patch(`/comandas/${comandaId}/ponto-entrega`, data);
+    const response = await publicApi.patch(`/comandas/${comandaId}/ponto-entrega`, data, {
+      headers: getPublicComandaCapabilityHeaders(comandaId),
+    });
     logger.log('✅ Ponto da comanda atualizado', { module: 'PontoEntregaService' });
     return response.data;
   } catch (error) {

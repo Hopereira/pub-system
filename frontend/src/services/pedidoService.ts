@@ -2,7 +2,8 @@ import { Pedido, ItemPedido } from '@/types/pedido';
 import { AddItemPedidoDto, CreatePedidoDto, UpdateItemPedidoStatusDto } from '@/types/pedido.dto';
 import { DeixarNoAmbienteDto } from '@/types/ponto-entrega.dto';
 import { logger } from '@/lib/logger';
-import api from './api';
+import api, { publicApi } from './api';
+import { getPublicComandaCapabilityHeaders } from '@/lib/public-comanda-capability';
 
 // ✅ CORREÇÃO: Interfaces tipadas para retornos de API
 export interface ItemPedidoAtualizado extends ItemPedido {
@@ -57,7 +58,9 @@ export const createPedidoFromCliente = async (payload: CreatePedidoDto): Promise
       module: 'PedidoService',
       data: { comandaId: payload.comandaId } 
     });
-    const response = await api.post<Pedido>('/pedidos/cliente', payload);
+    const response = await publicApi.post<Pedido>('/pedidos/cliente', payload, {
+      headers: getPublicComandaCapabilityHeaders(payload.comandaId),
+    });
     logger.log('✅ Pedido do cliente criado', { 
       module: 'PedidoService',
       data: { pedidoId: response.data.id } 

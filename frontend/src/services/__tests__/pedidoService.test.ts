@@ -11,7 +11,7 @@ import {
   retirarItem,
   marcarComoEntregue,
 } from '../pedidoService';
-import api from '../api';
+import api, { publicApi } from '../api';
 
 jest.mock('../api', () => ({
   __esModule: true,
@@ -20,6 +20,15 @@ jest.mock('../api', () => ({
     post: jest.fn(),
     patch: jest.fn(),
   },
+  publicApi: {
+    get: jest.fn(),
+    post: jest.fn(),
+    patch: jest.fn(),
+  },
+}));
+
+jest.mock('@/lib/public-comanda-capability', () => ({
+  getPublicComandaCapabilityHeaders: jest.fn(),
 }));
 
 jest.mock('@/lib/logger', () => ({
@@ -49,6 +58,9 @@ describe('pedidoService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest
+      .requireMock('@/lib/public-comanda-capability')
+      .getPublicComandaCapabilityHeaders.mockReturnValue({});
   });
 
   describe('adicionarItensAoPedido', () => {
@@ -70,14 +82,23 @@ describe('pedidoService', () => {
 
   describe('createPedidoFromCliente', () => {
     it('deve criar pedido do cliente', async () => {
-      (api.post as jest.Mock).mockResolvedValue({ data: mockPedido });
-
-      const result = await createPedidoFromCliente({
+      const payload = {
         comandaId: 'comanda-uuid-1',
         itens: [{ produtoId: 'prod-1', quantidade: 1 }],
-      });
+      };
+      const headers = { 'X-Public-Comanda-Token': 'token-comanda-uuid-1' };
+      jest
+        .requireMock('@/lib/public-comanda-capability')
+        .getPublicComandaCapabilityHeaders.mockReturnValue(headers);
+      (publicApi.post as jest.Mock).mockResolvedValue({ data: mockPedido });
 
-      expect(api.post).toHaveBeenCalledWith('/pedidos/cliente', expect.any(Object));
+      const result = await createPedidoFromCliente(payload);
+
+      expect(publicApi.post).toHaveBeenCalledWith('/pedidos/cliente', payload, { headers });
+      expect(api.post).not.toHaveBeenCalled();
+      expect(
+        jest.requireMock('@/lib/public-comanda-capability').getPublicComandaCapabilityHeaders,
+      ).toHaveBeenCalledWith('comanda-uuid-1');
       expect(result).toEqual(mockPedido);
     });
   });

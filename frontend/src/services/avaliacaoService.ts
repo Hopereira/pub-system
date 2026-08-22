@@ -1,6 +1,7 @@
 import api, { publicApi } from './api';
 import { Avaliacao, CreateAvaliacaoDto, EstatisticasSatisfacao } from '@/types/avaliacao';
 import { logger } from '@/lib/logger';
+import { getPublicComandaCapabilityHeaders } from '@/lib/public-comanda-capability';
 
 /**
  * Cria uma avaliação de cliente (usa API pública com X-Tenant-ID)
@@ -13,7 +14,9 @@ export const createAvaliacao = async (data: CreateAvaliacaoDto): Promise<Avaliac
       data: { comandaId: data.comandaId, nota: data.nota },
     });
     // Usa publicApi que envia X-Tenant-ID baseado no subdomínio
-    const response = await publicApi.post<Avaliacao>('/avaliacoes', data);
+    const response = await publicApi.post<Avaliacao>('/avaliacoes', data, {
+      headers: getPublicComandaCapabilityHeaders(data.comandaId),
+    });
     logger.log('✅ Avaliação criada com sucesso', {
       module: 'AvaliacaoService',
       data: { avaliacaoId: response.data.id },
