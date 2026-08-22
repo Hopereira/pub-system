@@ -81,6 +81,93 @@ describe('PedidosGateway public capability lifecycle', () => {
     expect(client.data.publicComandaId).toBeUndefined();
   });
 
+  it('keeps membership before exp and evicts it after the exact expiry boundary', () => {
+    const client = createClient();
+    const now = Date.parse('2026-08-22T20:00:00.000Z');
+    jest.setSystemTime(now);
+    const exp = Math.floor(now / 1000) + 10;
+    tokenService.verify.mockReturnValue(validPayload('tenant-a', 'comanda-a', exp));
+
+    gateway.handleJoinComanda(client as any, {
+      comandaId: 'comanda-a',
+      publicAccessToken: 'token-a',
+    });
+
+    jest.advanceTimersByTime(9_999);
+    expect(client.rooms).toEqual(new Set(['public_comanda_tenant-a_comanda-a']));
+    expect(client.data.publicComandaId).toBe('comanda-a');
+
+    jest.advanceTimersByTime(1);
+    expect(client.rooms).toEqual(new Set());
+    expect(client.data.publicComandaId).toBeUndefined();
+    expect(client.data.publicComandaExpiryTimer).toBeUndefined();
+  });
+
+  it('does not let a stale expiry timer evict a replacement public room', () => {
+    const client = createClient();
+    const now = Date.parse('2026-08-22T20:00:00.000Z');
+    jest.setSystemTime(now);
+    tokenService.verify
+      .mockReturnValueOnce(validPayload('tenant-a', 'comanda-a', Math.floor(now / 1000) + 5))
+      .mockReturnValueOnce(validPayload('tenant-b', 'comanda-b', Math.floor(now / 1000) + 60));
+
+    gateway.handleJoinComanda(client as any, {
+      comandaId: 'comanda-a',
+      publicAccessToken: 'token-a',
+    });
+    jest.advanceTimersByTime(1_000);
+    gateway.handleJoinComanda(client as any, {
+      comandaId: 'comanda-b',
+      publicAccessToken: 'token-b',
+    });
+
+    expect(client.rooms).toEqual(new Set(['public_comanda_tenant-b_comanda-b']));
+    expect(client.data.publicComandaId).toBe('comanda-b');
+
+    jest.advanceTimersByTime(3_999);
+    expect(client.rooms).toEqual(new Set(['public_comanda_tenant-b_comanda-b']));
+    expect(client.data.publicComandaId).toBe('comanda-b');
+
+    jest.advanceTimersByTime(55_000);
+    expect(client.rooms).toEqual(new Set(['public_comanda_tenant-b_comanda-b']));
+    expect(client.data.publicComandaId).toBe('comanda-b');
+
+    jest.advanceTimersByTime(1);
+    expect(client.rooms).toEqual(new Set());
+    expect(client.data.publicComandaId).toBeUndefined();
+  });
+
+  it('keeps the valid membership and timer after an invalid replacement attempt', () => {
+    const client = createClient();
+    const now = Date.parse('2026-08-22T20:00:00.000Z');
+    jest.setSystemTime(now);
+    const exp = Math.floor(now / 1000) + 5;
+    tokenService.verify
+      .mockReturnValueOnce(validPayload('tenant-a', 'comanda-a', exp))
+      .mockImplementationOnce(() => { throw new Error('invalid'); });
+
+    gateway.handleJoinComanda(client as any, {
+      comandaId: 'comanda-a',
+      publicAccessToken: 'token-a',
+    });
+    const rejected = gateway.handleJoinComanda(client as any, {
+      comandaId: 'comanda-b',
+      publicAccessToken: 'bad-token',
+    });
+
+    expect(rejected).toEqual({
+      success: false,
+      error: 'Acesso público da comanda não autorizado.',
+    });
+    expect(client.rooms).toEqual(new Set(['public_comanda_tenant-a_comanda-a']));
+    expect(client.data.publicComandaId).toBe('comanda-a');
+
+    jest.advanceTimersByTime(4_999);
+    expect(client.rooms).toEqual(new Set(['public_comanda_tenant-a_comanda-a']));
+    jest.advanceTimersByTime(1);
+    expect(client.rooms).toEqual(new Set());
+  });
+
   it('replaces one public membership only after the replacement token verifies', () => {
     const client = createClient();
     tokenService.verify
