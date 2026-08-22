@@ -89,17 +89,21 @@ jobs:
           container_image_tag=""
           image_id=""
           image_created=""
-          image_revision_label=""
+          image_revision_label_json="null"
           release_fields='{"releaseActiveColor":null,"releaseActiveCommit":null,"releaseActiveImage":null,"releaseActiveImageId":null,"releaseActiveContainer":null,"releaseDeployedAt":null,"releasePreviousColor":null,"releasePreviousCommit":null}'
           vm_repository_head=""
           local_health=""
           local_ready=""
           external_health=""
           external_ready=""
+          readiness_probe_executed=false
+          readiness_probe_reason="SKIPPED_NON_READ_ONLY_ENDPOINT"
 
           block() {
+            if [[ "$audit_status" == "PASS" ]]; then
+              blocking_reason="$1"
+            fi
             audit_status="BLOCKED"
-            blocking_reason="$1"
           }
 
           emit_json() {
@@ -118,13 +122,15 @@ jobs:
               --arg containerImageTag "$container_image_tag" \
               --arg imageId "$image_id" \
               --arg imageCreated "$image_created" \
-              --arg imageRevisionLabel "$image_revision_label" \
               --arg vmRepositoryHead "$vm_repository_head" \
               --arg localHealth "$local_health" \
               --arg localReady "$local_ready" \
               --arg externalHealth "$external_health" \
               --arg externalReady "$external_ready" \
+              --argjson readinessProbeExecuted "$readiness_probe_executed" \
+              --arg readinessProbeReason "$readiness_probe_reason" \
               --arg blockingReason "$blocking_reason" \
+              --argjson imageRevisionLabel "$image_revision_label_json" \
               --argjson release "$release_fields" \
               '{
                 auditStatus: $auditStatus,
@@ -141,12 +147,14 @@ jobs:
                 containerImageTag: ($containerImageTag // null),
                 imageId: ($imageId // null),
                 imageCreated: ($imageCreated // null),
-                imageRevisionLabel: ($imageRevisionLabel // null),
+                imageRevisionLabel: $imageRevisionLabel,
                 vmRepositoryHead: ($vmRepositoryHead // null),
                 localHealth: ($localHealth // null),
-                localReady: ($localReady // null),
+                localReady: (if $localReady == "" then null else $localReady end),
                 externalHealth: ($externalHealth // null),
-                externalReady: ($externalReady // null),
+                externalReady: (if $externalReady == "" then null else $externalReady end),
+                readinessProbeExecuted: $readinessProbeExecuted,
+                readinessProbeReason: $readinessProbeReason,
                 blockingReason: ($blockingReason // null)
               } + $release'
           }
@@ -189,21 +197,66 @@ jobs:
           fi
 
           if [[ "$audit_status" == PASS ]]; then
-            if ! container_inspect="$(docker inspect "$container_name" --format '{{.State.Status}}\t{{.State.Running}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}\t{{.Image}}\t{{.Config.Image}}\t{{.State.StartedAt}}' 2>/dev/null)"; then
+            if ! container_json="$(docker inspect "$container_name" 2>/dev/null)"; then
               block "ACTIVE_CONTAINER_UNREADABLE"
+            elif ! jq -e 'type == "array" and length >= 1' <<< "$container_json" >/dev/null; then
+              block "ACTIVE_CONTAINER_INVALID_JSON"
             else
-              IFS=$'\t' read -r container_status running_value container_health container_image_id container_image_tag container_started_at <<< "$container_inspect"
-              if [[ "$running_value" == true ]]; then container_running=true; fi
-              if [[ "$container_running" != true ]]; then block "ACTIVE_CONTAINER_NOT_RUNNING"; fi
-              if [[ "$container_health" != healthy ]]; then block "ACTIVE_CONTAINER_NOT_HEALTHY"; fi
-              if [[ ! "$container_image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then block "IMMUTABLE_IMAGE_ID_MISSING"; fi
+              if ! container_status="$(jq -er '.[0].State.Status' <<< "$container_json")"; then
+                block "CONTAINER_STATUS_MISSING"
+              fi
+              if ! container_running="$(jq -r '.[0].State.Running | if type == "boolean" then . else error("Running must be boolean") end' <<< "$container_json")"; then
+                container_running=false
+                block "CONTAINER_RUNNING_INVALID"
+              fi
+              if ! container_health="$(jq -er '.[0].State.Health.Status // "not-configured"' <<< "$container_json")"; then
+                block "CONTAINER_HEALTH_MISSING"
+              fi
+              if ! container_image_id="$(jq -er '.[0].Image' <<< "$container_json")"; then
+                block "CONTAINER_IMAGE_ID_MISSING"
+              fi
+              if ! container_image_tag="$(jq -er '.[0].Config.Image' <<< "$container_json")"; then
+                block "CONTAINER_IMAGE_TAG_MISSING"
+              fi
+              if ! container_started_at="$(jq -er '.[0].State.StartedAt' <<< "$container_json")"; then
+                block "CONTAINER_STARTED_AT_MISSING"
+              fi
+
+              if [[ "$audit_status" == PASS ]]; then
+                if [[ -z "$container_status" || -z "$container_health" || -z "$container_image_tag" || -z "$container_started_at" ]]; then
+                  block "CONTAINER_IDENTITY_INCOMPLETE"
+                elif [[ "$container_running" != true && "$container_running" != false ]]; then
+                  block "CONTAINER_RUNNING_INVALID"
+                elif [[ ! "$container_image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                  block "IMMUTABLE_IMAGE_ID_MISSING"
+                elif [[ "$container_running" != true ]]; then
+                  block "ACTIVE_CONTAINER_NOT_RUNNING"
+                elif [[ "$container_health" != healthy ]]; then
+                  block "ACTIVE_CONTAINER_NOT_HEALTHY"
+                fi
+              fi
             fi
           fi
 
           if [[ "$audit_status" == PASS ]]; then
-            image_id="$container_image_id"
-            if ! image_created="$(docker image inspect "$image_id" --format '{{.Created}}' 2>/dev/null)"; then block "IMAGE_INSPECT_FAILED"; fi
-            image_revision_label="$(docker image inspect "$image_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
+            if ! image_json="$(docker image inspect "$container_image_id" 2>/dev/null)"; then
+              block "IMAGE_INSPECT_FAILED"
+            elif ! jq -e 'type == "array" and length >= 1' <<< "$image_json" >/dev/null; then
+              block "IMAGE_INSPECT_INVALID_JSON"
+            else
+              if ! image_id="$(jq -er '.[0].Id' <<< "$image_json")"; then block "IMAGE_ID_MISSING"; fi
+              if ! image_created="$(jq -er '.[0].Created' <<< "$image_json")"; then block "IMAGE_CREATED_MISSING"; fi
+              if ! image_revision_label_json="$(jq -c '.[0].Config.Labels["org.opencontainers.image.revision"] // null' <<< "$image_json")"; then block "IMAGE_LABELS_INVALID"; fi
+              if [[ "$audit_status" == PASS ]]; then
+                if [[ ! "$image_id" =~ ^sha256:[0-9a-f]{64}$ || ! "$container_image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                  block "IMAGE_ID_INVALID"
+                elif [[ "$container_image_id" != "$image_id" ]]; then
+                  block "IMAGE_ID_MISMATCH"
+                elif [[ -z "$image_created" ]]; then
+                  block "IMAGE_CREATED_MISSING"
+                fi
+              fi
+            fi
           fi
 
           if [[ ! -r "$DEPLOY_DIR/releases.json" ]]; then
@@ -228,11 +281,9 @@ jobs:
 
           vm_repository_head="$(git -C "$HOME/pub-system" rev-parse HEAD 2>/dev/null || true)"
           local_health="$(curl --fail --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${active_port}/health" 2>/dev/null || true)"
-          local_ready="$(curl --fail --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${active_port}/health/ready" 2>/dev/null || true)"
           external_health="$(curl --fail --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' https://api.pubsystem.com.br/health 2>/dev/null || true)"
-          external_ready="$(curl --fail --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' https://api.pubsystem.com.br/health/ready 2>/dev/null || true)"
 
-          if [[ "$local_health" != 200 || "$local_ready" != 200 || "$external_health" != 200 || "$external_ready" != 200 ]]; then block "HEALTH_CHECK_FAILED"; fi
+          if [[ "$container_running" != true || "$container_health" != healthy || "$local_health" != 200 || "$external_health" != 200 ]]; then block "HEALTH_CHECK_FAILED"; fi
 
           echo 'RUNTIME_IDENTITY_JSON_BEGIN'
           emit_json
