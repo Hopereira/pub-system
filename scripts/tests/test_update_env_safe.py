@@ -364,12 +364,13 @@ class SafeEnvUpdaterTests(unittest.TestCase):
             "  probe:\n"
             f"    image: {image}\n"
             "    env_file:\n"
-            "      - docker-runtime.env\n"
+            "      - path: docker-runtime.env\n"
+            "        format: raw\n"
             "    command:\n"
             "      - sh\n"
             "      - -c\n"
             "      - |\n"
-            "        printf 'FRONTEND_URL=%s\\nSENTRY_ENABLED=%s\\nSMTP_PORT=%s\\nSPECIAL=%s\\n' \"$FRONTEND_URL\" \"$SENTRY_ENABLED\" \"$SMTP_PORT\" \"$SPECIAL\"\n",
+            "        printf 'FRONTEND_URL=%s\\nSENTRY_ENABLED=%s\\nSMTP_PORT=%s\\nSPECIAL=%s\\n' \"$$FRONTEND_URL\" \"$$SENTRY_ENABLED\" \"$$SMTP_PORT\" \"$$SPECIAL\"\n",
             encoding="utf-8",
         )
         result = subprocess.run(
