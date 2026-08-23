@@ -26,6 +26,7 @@ HEALTH_INTERVAL=5
 MODE="code-only"
 BACKUP_FILE=""
 FORCE=false
+DOCKER_ENV_FILE=""
 
 # Cores
 RED='\033[0;31m'
@@ -38,6 +39,15 @@ log_step() { echo -e "\n${BLUE}[STEP]${NC} $1"; }
 log_info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
+
+cleanup_docker_env_projection() {
+    if [[ -n "${DOCKER_ENV_FILE}" && -f "${DOCKER_ENV_FILE}" ]]; then
+        rm -f -- "${DOCKER_ENV_FILE}" || true
+        DOCKER_ENV_FILE=""
+    fi
+}
+
+trap cleanup_docker_env_projection EXIT
 
 # Parse argumentos
 while [[ $# -gt 0 ]]; do
@@ -253,10 +263,14 @@ rebuild_container() {
 
     # Iniciar container com docker run direto (sem docker compose)
     log_info "Iniciando container..."
+    DOCKER_ENV_FILE=$(mktemp "${PROJECT_DIR}/.docker-runtime-env.XXXXXX")
+    python3 "${SCRIPT_DIR}/update-env-safe.py" render-docker-env \
+        --env-file "${PROJECT_DIR}/.env" \
+        --output "${DOCKER_ENV_FILE}"
     docker run -d --name pub-backend \
         --network pub-network \
         -p 3000:3000 \
-        --env-file "${PROJECT_DIR}/.env" \
+        --env-file "${DOCKER_ENV_FILE}" \
         -e NODE_ENV=production \
         -e "NODE_OPTIONS=--max-old-space-size=384" \
         -e DB_HOST=postgres \

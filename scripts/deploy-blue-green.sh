@@ -17,6 +17,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # Configurações
 DEPLOY_DIR="${HOME}/pub-system/deploy"
 ACTIVE_COLOR_FILE="${DEPLOY_DIR}/active-color"
@@ -32,6 +34,7 @@ GREEN_NAME="pub-backend-green"
 # Argumentos
 IMAGE_TAG="${1:-latest}"
 ENV_FILE="${2:-${HOME}/pub-system/.env}"
+DOCKER_ENV_FILE=""
 
 # Caminho do arquivo de credenciais GCS
 # Deve coincidir com GCS_CREDENTIALS_HOST_PATH no docker-compose.micro.yml
@@ -85,6 +88,15 @@ notify_internal_deploy() {
 
 # Criar diretório de deploy se não existir
 mkdir -p "${DEPLOY_DIR}"
+
+cleanup_docker_env_projection() {
+    if [[ -n "${DOCKER_ENV_FILE}" && -f "${DOCKER_ENV_FILE}" ]]; then
+        rm -f -- "${DOCKER_ENV_FILE}" || true
+        DOCKER_ENV_FILE=""
+    fi
+}
+
+trap cleanup_docker_env_projection EXIT
 
 # Descobrir cor ativa
 get_active_color() {
@@ -522,6 +534,18 @@ main() {
         exit 1
     fi
 
+    # O .env canônico usa delimitadores dotenv. Docker's --env-file trata esses
+    # delimitadores como dados literais, então o runtime recebe uma projeção
+    # raw temporária e fail-closed, nunca o arquivo canônico diretamente.
+    DOCKER_ENV_FILE=$(mktemp "${DEPLOY_DIR}/.docker-runtime-env.XXXXXX")
+    if ! python3 "${SCRIPT_DIR}/update-env-safe.py" render-docker-env \
+        --env-file "${ENV_FILE}" \
+        --output "${DOCKER_ENV_FILE}"; then
+        error "Falha ao renderizar projeção Docker do .env"
+        exit 1
+    fi
+    success "Projeção Docker do .env renderizada com segurança"
+
     # Verificar arquivo de credenciais GCS (obrigatório para uploads de imagem)
     if [[ ! -f "${GCS_CREDENTIALS_HOST_PATH}" ]]; then
         error "Arquivo de credenciais GCS não encontrado: ${GCS_CREDENTIALS_HOST_PATH}"
@@ -573,7 +597,7 @@ main() {
 
     docker run -d \
         --name "${INACTIVE_NAME}" \
-        --env-file "${ENV_FILE}" \
+        --env-file "${DOCKER_ENV_FILE}" \
         -e DB_HOST=postgres \
         -e DB_PORT=5432 \
         -e NODE_ENV=production \
