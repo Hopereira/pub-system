@@ -60,6 +60,7 @@ describe('ComandaService', () => {
       save: jest.fn(),
       manager: {
         transaction: jest.fn((cb) => cb(mockTransactionManager)),
+        createQueryBuilder: jest.fn(),
       },
     },
   };
@@ -1126,6 +1127,82 @@ describe('ComandaService', () => {
           pontoEntregaId: mockPontoEntrega.id,
         }),
       ).rejects.toThrow(/está desativado/);
+    });
+  });
+
+  // ============================================
+  // TESTES: recuperarComandaPublica()
+  // ============================================
+  describe('recuperarComandaPublica', () => {
+    it('exige tenant no branch CPF e falha fechado sem contexto', async () => {
+      mockTenantContext.hasTenant.mockReturnValue(false);
+
+      await expect(
+        service.recuperarComandaPublica('12345678901'),
+      ).rejects.toMatchObject({
+        response: {
+          statusCode: 400,
+          message:
+            'Estabelecimento não identificado. Acesse a recuperação pelo link ou QR Code do estabelecimento.',
+        },
+      });
+
+      expect(
+        mockComandaRepository.rawRepository.manager.createQueryBuilder,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('filtra o branch CPF por tenant e mantém CPF/status/data de abertura', async () => {
+      const mockQueryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockComanda),
+      };
+      mockComandaRepository.rawRepository.manager.createQueryBuilder.mockReturnValue(
+        mockQueryBuilder as any,
+      );
+
+      const result = await service.recuperarComandaPublica('123.456.789-01');
+
+      expect(result.id).toBe(mockComanda.id);
+      expect(mockQueryBuilder.where).toHaveBeenCalledWith(
+        'cliente.cpf = :cpf',
+        { cpf: '12345678901' },
+      );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'comanda.status = :status',
+        { status: ComandaStatus.ABERTA },
+      );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'comanda.tenantId = :tenantId',
+        { tenantId: 'tenant-uuid' },
+      );
+      expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith(
+        'comanda.dataAbertura',
+        'DESC',
+      );
+    });
+
+    it('preserva a recuperação por UUID sem exigir tenant', async () => {
+      mockTenantContext.hasTenant.mockReturnValue(false);
+      mockComandaRepository.rawRepository.findOne.mockResolvedValue(mockComanda);
+      const validComandaUuid = '00000000-0000-0000-0000-000000000001';
+
+      const result = await service.recuperarComandaPublica(validComandaUuid);
+
+      expect(result.id).toBe(mockComanda.id);
+      expect(mockComandaRepository.rawRepository.findOne).toHaveBeenCalledWith({
+        where: {
+          id: validComandaUuid,
+          status: ComandaStatus.ABERTA,
+        },
+        relations: ['cliente', 'mesa', 'pontoEntrega'],
+      });
+      expect(
+        mockComandaRepository.rawRepository.manager.createQueryBuilder,
+      ).not.toHaveBeenCalled();
     });
   });
 
