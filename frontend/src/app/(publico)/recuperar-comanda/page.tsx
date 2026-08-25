@@ -10,8 +10,22 @@ import { Input } from '@/components/ui/input';
 import { Search, QrCode, AlertCircle, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { getFriendlyErrorMessage } from '@/lib/errors';
+import { recuperarComandaPublica } from '@/services/comandaService';
 
 type BuscaTipo = 'codigo' | 'cpf';
+
+const TENANT_CONTEXT_ERROR_MESSAGE =
+  'Não foi possível identificar o estabelecimento. Acesse a recuperação pelo link ou QR Code do estabelecimento.';
+
+function isTenantContextError(error: unknown): boolean {
+  const apiError = error as {
+    response?: { status?: number; data?: { message?: string | string[] } };
+  };
+  const message = apiError.response?.data?.message;
+  const normalizedMessage = Array.isArray(message) ? message.join(' ') : message;
+
+  return apiError.response?.status === 400 && /estabelecimento|tenant/i.test(normalizedMessage ?? '');
+}
 
 export default function RecuperarComandaPage() {
   const router = useRouter();
@@ -45,15 +59,7 @@ export default function RecuperarComandaPage() {
     setLoading(true);
     
     try {
-      // Usa o endpoint público /comandas/recuperar
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/comandas/recuperar?q=${encodeURIComponent(termoBusca)}`);
-      
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || 'Comanda não encontrada');
-      }
-
-      const comanda = await response.json();
+      const comanda = await recuperarComandaPublica(termoBusca);
 
       // Redireciona para a página de acompanhamento
       toast.success(`Comanda encontrada! Bem-vindo(a)${comanda.cliente?.nome ? ', ' + comanda.cliente.nome : ''}!`);
@@ -63,7 +69,10 @@ export default function RecuperarComandaPage() {
 
     } catch (error: any) {
       console.error('Erro ao buscar comanda:', error);
-      toast.error(getFriendlyErrorMessage(error, 'Não foi possível encontrar a comanda. Verifique o código e tente novamente.'));
+      const message = isTenantContextError(error)
+        ? TENANT_CONTEXT_ERROR_MESSAGE
+        : getFriendlyErrorMessage(error, 'Não foi possível encontrar a comanda. Verifique o código e tente novamente.');
+      toast.error(message);
       setLoading(false);
     }
   };

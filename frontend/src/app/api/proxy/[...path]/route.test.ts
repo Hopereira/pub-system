@@ -211,4 +211,28 @@ describe('/api/proxy/plans/public', () => {
 
     expect(capabilityHeader?.[1]).toBe('capability-test-token');
   });
+
+  it('encaminha X-Tenant-ID para o backend no proxy público', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: 'comanda-a' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const request = new NextRequest('http://localhost/api/proxy/comandas/recuperar?q=12345678901', {
+      headers: { 'X-Tenant-ID': 'tenant-a' },
+    });
+
+    await GET(request, {
+      params: Promise.resolve({ path: ['comandas', 'recuperar'] }),
+    });
+
+    const fetchHeaders = (global.fetch as jest.Mock).mock.calls[0][1].headers as Record<string, string>;
+    const tenantHeader = Object.entries(fetchHeaders).find(
+      ([name]) => name.toLowerCase() === 'x-tenant-id',
+    );
+
+    expect(tenantHeader?.[1]).toBe('tenant-a');
+  });
 });

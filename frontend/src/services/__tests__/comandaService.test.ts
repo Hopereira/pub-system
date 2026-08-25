@@ -3,6 +3,7 @@ import {
   getComandasAbertas,
   abrirComanda,
   abrirComandaPublica,
+  recuperarComandaPublica,
   getComandaById,
   getComandaAbertaPorMesa,
   searchComandas,
@@ -119,6 +120,20 @@ describe('comandaService', () => {
       const result = await getComandaById('comanda-uuid-1');
 
       expect(api.get).toHaveBeenCalledWith('/comandas/comanda-uuid-1', expect.any(Object));
+      expect(result).toEqual(mockComanda);
+    });
+  });
+
+  describe('recuperarComandaPublica', () => {
+    it('busca a comanda pública usando publicApi e envia o termo como q', async () => {
+      (publicApi.get as jest.Mock).mockResolvedValue({ data: mockComanda });
+
+      const result = await recuperarComandaPublica('12345678901');
+
+      expect(publicApi.get).toHaveBeenCalledWith('/comandas/recuperar', {
+        params: { q: '12345678901' },
+      });
+      expect(api.get).not.toHaveBeenCalledWith('/comandas/recuperar', expect.anything());
       expect(result).toEqual(mockComanda);
     });
   });
