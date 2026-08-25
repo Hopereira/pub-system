@@ -18,6 +18,14 @@ export interface PublicComandaAccessResponse {
   expiresAt: string;
 }
 
+export interface RecuperarComandaPublicaResponse {
+  id: string;
+  status: ComandaStatus;
+  cliente?: { nome: string } | null;
+  mesa?: { id: string; numero: number } | null;
+  pontoEntrega?: { id: string; nome: string } | null;
+}
+
 export const issuePublicComandaAccess = async (
   id: string,
 ): Promise<PublicComandaAccessResponse> => {
@@ -77,6 +85,15 @@ export const abrirComandaPublica = async (
     throw error;
   }
 }
+
+export const recuperarComandaPublica = async (
+  termo: string,
+): Promise<RecuperarComandaPublicaResponse> => {
+  const response = await publicApi.get<RecuperarComandaPublicaResponse>('/comandas/recuperar', {
+    params: { q: termo },
+  });
+  return response.data;
+};
 
 // ... (resto do arquivo)
 export const getComandaById = async (id: string): Promise<Comanda> => {
