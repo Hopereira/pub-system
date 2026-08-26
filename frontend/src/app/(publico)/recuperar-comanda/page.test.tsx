@@ -3,9 +3,11 @@ import RecuperarComandaPage from './page';
 import { recuperarComandaPublica } from '@/services/comandaService';
 
 const mockPush = jest.fn();
+let mockSearchParams = new URLSearchParams('tenant=tenant-a');
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
+  useSearchParams: () => mockSearchParams,
 }));
 
 jest.mock('sonner', () => ({
@@ -24,6 +26,7 @@ describe('RecuperarComandaPage', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSearchParams = new URLSearchParams('tenant=tenant-a');
   });
 
   it('normaliza CPF, usa o service tenant-aware e redireciona após sucesso', async () => {
@@ -38,7 +41,7 @@ describe('RecuperarComandaPage', () => {
     fireEvent.change(screen.getByLabelText('CPF'), { target: { value: '123.456.789-01' } });
     fireEvent.click(screen.getByRole('button', { name: /buscar comanda/i }));
 
-    await waitFor(() => expect(recuperarComandaPublica).toHaveBeenCalledWith('12345678901'));
+    await waitFor(() => expect(recuperarComandaPublica).toHaveBeenCalledWith('12345678901', 'tenant-a'));
     expect(mockPush).not.toHaveBeenCalled();
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/portal-cliente/comanda-cpf'), {
@@ -62,6 +65,21 @@ describe('RecuperarComandaPage', () => {
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/portal-cliente/comanda-uuid'), {
       timeout: 1000,
     });
+  });
+
+  it('mantém CPF sem tenant explícito para o backend recusar fail-closed', async () => {
+    mockSearchParams = new URLSearchParams();
+    (recuperarComandaPublica as jest.Mock).mockResolvedValue({
+      id: 'comanda-cpf',
+      status: 'ABERTA',
+    });
+
+    render(<RecuperarComandaPage />);
+    fireEvent.click(screen.getByRole('button', { name: /cpf/i }));
+    fireEvent.change(screen.getByLabelText('CPF'), { target: { value: '12345678901' } });
+    fireEvent.click(screen.getByRole('button', { name: /buscar comanda/i }));
+
+    await waitFor(() => expect(recuperarComandaPublica).toHaveBeenCalledWith('12345678901', undefined));
   });
 
   it('mostra mensagem segura quando o backend recusa a resolução do tenant', async () => {

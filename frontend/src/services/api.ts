@@ -22,7 +22,7 @@ const getApiBaseUrl = () => {
  * Extrai o slug do tenant do subdomínio atual
  * Ex: casarao-pub-423.pubsystem.com.br → casarao-pub-423
  */
-const getTenantSlugFromHostname = (): string | null => {
+export const getTenantSlugFromHostname = (): string | null => {
   if (isServer) return null;
   
   const hostname = window.location.hostname;
