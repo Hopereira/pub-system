@@ -2,7 +2,7 @@
 import { Comanda, ComandaStatus } from "@/types/comanda";
 import { CreateComandaDto } from "@/types/comanda.dto";
 import { UpdatePontoComandaDto } from "@/types/ponto-entrega.dto";
-import api, { publicApi } from "./api";
+import api, { getTenantSlugFromHostname, publicApi } from "./api";
 import { logger } from "@/lib/logger";
 import { getPublicComandaCapabilityHeaders } from "@/lib/public-comanda-capability";
 
@@ -88,10 +88,35 @@ export const abrirComandaPublica = async (
 
 export const recuperarComandaPublica = async (
   termo: string,
+  tenantSlug?: string,
 ): Promise<RecuperarComandaPublicaResponse> => {
-  const response = await publicApi.get<RecuperarComandaPublicaResponse>('/comandas/recuperar', {
+  const explicitTenantSlug = tenantSlug?.trim() || null;
+  const hostnameTenantSlug = getTenantSlugFromHostname();
+
+  if (
+    explicitTenantSlug
+    && hostnameTenantSlug
+    && explicitTenantSlug !== hostnameTenantSlug
+  ) {
+    throw new Error('Não foi possível validar o estabelecimento para esta recuperação.');
+  }
+
+  const requestConfig: {
+    params: { q: string };
+    headers?: Record<string, string>;
+  } = {
     params: { q: termo },
-  });
+  };
+
+  const effectiveTenantSlug = explicitTenantSlug ?? hostnameTenantSlug;
+  if (effectiveTenantSlug) {
+    requestConfig.headers = { 'X-Tenant-ID': effectiveTenantSlug };
+  }
+
+  const response = await publicApi.get<RecuperarComandaPublicaResponse>(
+    '/comandas/recuperar',
+    requestConfig,
+  );
   return response.data;
 };
 

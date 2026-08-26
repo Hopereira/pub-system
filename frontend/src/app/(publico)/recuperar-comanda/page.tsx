@@ -2,8 +2,8 @@
 
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,8 +27,10 @@ function isTenantContextError(error: unknown): boolean {
   return apiError.response?.status === 400 && /estabelecimento|tenant/i.test(normalizedMessage ?? '');
 }
 
-export default function RecuperarComandaPage() {
+function RecuperarComandaPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const tenantSlug = searchParams.get('tenant')?.trim() || undefined;
   const [buscaTipo, setBuscaTipo] = useState<BuscaTipo>('codigo');
   const [codigo, setCodigo] = useState('');
   const [cpf, setCpf] = useState('');
@@ -59,7 +61,9 @@ export default function RecuperarComandaPage() {
     setLoading(true);
     
     try {
-      const comanda = await recuperarComandaPublica(termoBusca);
+      const comanda = buscaTipo === 'cpf'
+        ? await recuperarComandaPublica(termoBusca, tenantSlug)
+        : await recuperarComandaPublica(termoBusca);
 
       // Redireciona para a página de acompanhamento
       toast.success(`Comanda encontrada! Bem-vindo(a)${comanda.cliente?.nome ? ', ' + comanda.cliente.nome : ''}!`);
@@ -232,5 +236,13 @@ export default function RecuperarComandaPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export default function RecuperarComandaPage() {
+  return (
+    <Suspense fallback={null}>
+      <RecuperarComandaPageContent />
+    </Suspense>
   );
 }

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import QRCodeComandaPage from './page';
 import { getAllComandas, issuePublicComandaAccess } from '@/services/comandaService';
+import { getSlug } from '@/services/tenantSettingsService';
 import { toast } from 'sonner';
 
 const mockSubscribe = jest.fn();
@@ -51,6 +52,10 @@ jest.mock('@/services/comandaService', () => ({
   issuePublicComandaAccess: jest.fn(),
 }));
 
+jest.mock('@/services/tenantSettingsService', () => ({
+  getSlug: jest.fn(),
+}));
+
 jest.mock('sonner', () => ({
   toast: {
     error: jest.fn(),
@@ -75,6 +80,7 @@ describe('QRCodeComandaPage route guard', () => {
     jest.clearAllMocks();
     (getAllComandas as jest.Mock).mockResolvedValue([]);
     (issuePublicComandaAccess as jest.Mock).mockReset();
+    (getSlug as jest.Mock).mockResolvedValue({ slug: 'tenant-a', publicUrl: null });
   });
 
   it('GARCOM monta a tela e inicia services/subscriptions', async () => {
@@ -84,6 +90,29 @@ describe('QRCodeComandaPage route guard', () => {
     await waitFor(() => expect(getAllComandas).toHaveBeenCalledTimes(1));
     expect(mockSubscribe).toHaveBeenCalledWith('comanda_atualizada', expect.any(Function));
     expect(mockSubscribe).toHaveBeenCalledWith('novo_pedido', expect.any(Function));
+  });
+
+  it('gera link de recuperação com o slug canônico do tenant', async () => {
+    render(<QRCodeComandaPage />);
+
+    expect(await screen.findByText('http://localhost/recuperar-comanda?tenant=tenant-a')).toBeInTheDocument();
+    expect(getSlug).toHaveBeenCalledTimes(1);
+  });
+
+  it('codifica o slug no link e falha fechado quando o slug não está disponível', async () => {
+    (getSlug as jest.Mock).mockResolvedValueOnce({ slug: 'tenant & a', publicUrl: null });
+    const { unmount } = render(<QRCodeComandaPage />);
+
+    expect(await screen.findByText('http://localhost/recuperar-comanda?tenant=tenant+%26+a')).toBeInTheDocument();
+    unmount();
+
+    (getSlug as jest.Mock).mockResolvedValueOnce({ slug: null, publicUrl: null });
+    render(<QRCodeComandaPage />);
+
+    expect(await screen.findByText(
+      'Não foi possível identificar o estabelecimento para gerar o link de recuperação.',
+    )).toBeInTheDocument();
+    expect(screen.queryByText('http://localhost/recuperar-comanda')).not.toBeInTheDocument();
   });
 
   it('ADMIN permanece permitido conforme policy da rota', async () => {

@@ -27,6 +27,7 @@ jest.mock('../api', () => ({
     post: jest.fn(),
     patch: jest.fn(),
   },
+  getTenantSlugFromHostname: jest.fn(() => null),
 }));
 
 jest.mock('@/lib/public-comanda-capability', () => ({
@@ -135,6 +136,40 @@ describe('comandaService', () => {
       });
       expect(api.get).not.toHaveBeenCalledWith('/comandas/recuperar', expect.anything());
       expect(result).toEqual(mockComanda);
+    });
+
+    it('envia o slug explícito no header sem alterar o parâmetro q', async () => {
+      (publicApi.get as jest.Mock).mockResolvedValue({ data: mockComanda });
+
+      await recuperarComandaPublica('12345678901', ' tenant-a ');
+
+      expect(publicApi.get).toHaveBeenCalledWith('/comandas/recuperar', {
+        params: { q: '12345678901' },
+        headers: { 'X-Tenant-ID': 'tenant-a' },
+      });
+    });
+
+    it('permite tenant explícito igual ao tenant do hostname', async () => {
+      const mockedApi = jest.requireMock('../api');
+      mockedApi.getTenantSlugFromHostname.mockReturnValue('tenant-a');
+      (publicApi.get as jest.Mock).mockResolvedValue({ data: mockComanda });
+
+      await recuperarComandaPublica('12345678901', 'tenant-a');
+
+      expect(publicApi.get).toHaveBeenCalledWith('/comandas/recuperar', {
+        params: { q: '12345678901' },
+        headers: { 'X-Tenant-ID': 'tenant-a' },
+      });
+    });
+
+    it('recusa conflito entre tenant da URL e tenant do hostname', async () => {
+      const mockedApi = jest.requireMock('../api');
+      mockedApi.getTenantSlugFromHostname.mockReturnValue('tenant-a');
+
+      await expect(recuperarComandaPublica('12345678901', 'tenant-b')).rejects.toThrow(
+        'Não foi possível validar o estabelecimento para esta recuperação.',
+      );
+      expect(publicApi.get).not.toHaveBeenCalled();
     });
   });
 
