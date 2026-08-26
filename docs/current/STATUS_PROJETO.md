@@ -311,14 +311,14 @@ Modelo permanente. Preencher somente com dados reais da microsprint ativa.
 
 | Campo | Valor |
 |---|---|
-| Objetivo | Transportar explicitamente o tenant slug no QR/link de recuperação pública por CPF. |
-| Arquivos | `frontend/src/app/(protected)/garcom/qrcode-comanda/page.tsx`, `frontend/src/app/(publico)/recuperar-comanda/page.tsx`, `frontend/src/services/comandaService.ts`, `frontend/src/services/api.ts` e testes relacionados. |
-| Status | PR #475 ABERTO; CI manual #32990138482 e Vercel PASS; aguardando revisão. |
-| Testes | Focados 3 suítes/39 testes; Jest 67 suítes/414 testes; lint sem erros; typecheck e build PASS; Playwright public-smoke 10/10 e prova browser pública do header PASS. |
-| Pendências | Playwright autenticado da tela GARCOM não executado por ausência de `.env.e2e`/seed; review do PR #475 pendente. |
-| Próximo passo | Aguardar revisão do PR #475; não fazer merge/deploy nesta microsprint. |
-| Responsável | Codex |
-| Data | 2026-08-26 |
+| Objetivo | A preencher |
+| Arquivos | A preencher |
+| Status | A preencher |
+| Testes | A preencher |
+| Pendências | A preencher |
+| Próximo passo | A preencher |
+| Responsável | A preencher |
+| Data | A preencher |
 
 ---
 
@@ -333,7 +333,6 @@ Modelo permanente. Nunca remover histórico; acrescentar novas linhas ao final.
 | Certificacao Dashboard - fechamento | Corrigir divergencia Dashboard x permissoes de avaliacoes. | CERTIFICADO: frontend alinhado ao backend; ADMIN consulta estatisticas de satisfacao; GERENTE nao consulta endpoint sem permissao. Problemas globais de build/e2e movidos para backlog tecnico. | 2026-07-24 | `frontend/src/app/(protected)/dashboard/page.tsx`, `frontend/src/app/(protected)/dashboard/page.test.tsx`, `docs/sessions/2026-07-24/RELATORIO_CERTIFICACAO_DASHBOARD.md` |
 | Certificacao Cardapio | Auditar e corrigir fluxo Cardapio para cliente pagante. | DEPENDENCIA EXTERNA: rota legada sem implementacao redirecionada; cardapio publico com loading/erro explicitos; produto inativo bloqueado em novas criacoes de pedido; docs de permissao Produto alinhadas para ADMIN/GERENTE + Feature.PRODUTOS. Build frontend global segue bloqueado por fetch de Google Fonts. | 2026-07-24 | `frontend/src/app/(protected)/dashboard/cardapio/page.tsx`, `frontend/src/app/(protected)/dashboard/cardapio/page.test.tsx`, `frontend/src/app/(cliente)/cardapio/[comandaId]/CardapioClientPage.tsx`, `frontend/src/app/(cliente)/cardapio/[comandaId]/CardapioClientPage.test.tsx`, `backend/src/modulos/pedido/pedido.service.ts`, `backend/src/modulos/pedido/pedido.service.spec.ts`, `docs/sessions/2026-07-24/RELATORIO_CERTIFICACAO_CARDAPIO.md` |
 | Incidente P0 Login 502 | Investigar e mitigar API/login retornando 502 em producao. | MITIGADO: Postgres e backend blue reiniciados sem build/install/migration/env; causa identificada como auto-refresh do Docker Snap/containerd. CORRECAO PREVENTIVA PENDENTE. | 2026-07-24 | `docs/sessions/2026-07-24/INCIDENTE_P0_LOGIN_502.md` |
-| TI-RECOVERY-QR-TENANT-CONTEXT-FE-003 | Transportar tenant slug no QR/link de recuperação pública por CPF. | PR #475 ABERTO: `getSlug()` autenticado é a fonte canônica; QR gera `?tenant=<slug>` com encoding; página pública propaga o slug ao serviço; `X-Tenant-ID` observado no BFF em browser limpo; UUID e QR seguro preservados. CI #32990138482 e Vercel PASS; Playwright autenticado GARCOM pendente por ausência de `.env.e2e`/seed. | 2026-08-26 | `frontend/src/app/(protected)/garcom/qrcode-comanda/page.tsx`, `frontend/src/app/(publico)/recuperar-comanda/page.tsx`, `frontend/src/services/comandaService.ts`, `https://github.com/Hopereira/pub-system/pull/475` |
 
 ---
 

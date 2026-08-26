@@ -149,6 +149,19 @@ describe('comandaService', () => {
       });
     });
 
+    it('permite tenant explícito igual ao tenant do hostname', async () => {
+      const mockedApi = jest.requireMock('../api');
+      mockedApi.getTenantSlugFromHostname.mockReturnValue('tenant-a');
+      (publicApi.get as jest.Mock).mockResolvedValue({ data: mockComanda });
+
+      await recuperarComandaPublica('12345678901', 'tenant-a');
+
+      expect(publicApi.get).toHaveBeenCalledWith('/comandas/recuperar', {
+        params: { q: '12345678901' },
+        headers: { 'X-Tenant-ID': 'tenant-a' },
+      });
+    });
+
     it('recusa conflito entre tenant da URL e tenant do hostname', async () => {
       const mockedApi = jest.requireMock('../api');
       mockedApi.getTenantSlugFromHostname.mockReturnValue('tenant-a');

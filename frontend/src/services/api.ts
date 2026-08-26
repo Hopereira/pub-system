@@ -25,17 +25,30 @@ const getApiBaseUrl = () => {
 export const getTenantSlugFromHostname = (): string | null => {
   if (isServer) return null;
   
-  const hostname = window.location.hostname;
-  // Ignora localhost e domínios sem subdomínio
-  if (hostname === 'localhost' || hostname === '127.0.0.1') return null;
-  
-  // Extrai subdomínio: casarao-pub-423.pubsystem.com.br → casarao-pub-423
-  const parts = hostname.split('.');
-  if (parts.length >= 3 && parts[0] !== 'www' && parts[0] !== 'api') {
-    return parts[0];
+  const hostname = window.location.hostname.toLowerCase();
+  const tenantDomain = '.pubsystem.com.br';
+
+  // Hosts locais, apex, infraestrutura e previews não representam tenants.
+  if (
+    hostname === 'localhost'
+    || hostname === '127.0.0.1'
+    || hostname === 'pubsystem.com.br'
+    || hostname === 'www.pubsystem.com.br'
+    || hostname === 'pub-system.vercel.app'
+    || hostname.endsWith('.vercel.app')
+  ) {
+    return null;
   }
-  
-  return null;
+
+  // Só o subdomínio direto do domínio oficial identifica um tenant.
+  if (!hostname.endsWith(tenantDomain)) return null;
+
+  const subdomain = hostname.slice(0, -tenantDomain.length);
+  if (!subdomain || subdomain.includes('.') || subdomain === 'www' || subdomain === 'api') {
+    return null;
+  }
+
+  return subdomain;
 };
 
 // --- Instância 1: API Autenticada (para o admin) ---
