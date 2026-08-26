@@ -6,6 +6,7 @@ import {
   Logger,
   UnauthorizedException,
   BadRequestException,
+  Scope,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Observable } from 'rxjs';
@@ -32,7 +33,7 @@ import { REQUIRES_TENANT_KEY } from '../../auth/decorators/public.decorator';
  * 
  * Para rotas protegidas, valida se o tenant do JWT coincide com o da URL.
  */
-@Injectable()
+@Injectable({ scope: Scope.REQUEST })
 export class TenantInterceptor implements NestInterceptor {
   private readonly logger = new Logger(TenantInterceptor.name);
 
