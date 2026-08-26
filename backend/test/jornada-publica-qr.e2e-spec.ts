@@ -501,7 +501,6 @@ describe('Jornada Pública QR / Cliente (e2e)', () => {
     it('Comanda criada herda o tenant da mesa informada (resolução por recurso)', async () => {
       const res = await request(app.getHttpServer())
         .post('/comandas')
-        .set('x-tenant-id', testTenantId)
         .send({ mesaId: otherMesaId });
 
       expect(res.status).toBe(201);
