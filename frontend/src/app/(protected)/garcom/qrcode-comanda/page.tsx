@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { QRCodeSVG } from 'qrcode.react';
 import { getAllComandas, issuePublicComandaAccess } from '@/services/comandaService';
+import { getSlug } from '@/services/tenantSettingsService';
 import { Comanda } from '@/types/comanda';
 import { useSocket } from '@/context/SocketContext';
 import { logger } from '@/lib/logger';
@@ -48,6 +49,8 @@ function QRCodeComandaPageContent() {
   const [secureUrls, setSecureUrls] = useState<Record<string, string>>({});
   const [secureExpiresAt, setSecureExpiresAt] = useState<Record<string, string>>({});
   const [issuingComandaId, setIssuingComandaId] = useState<string | null>(null);
+  const [tenantSlug, setTenantSlug] = useState<string | null>(null);
+  const [tenantSlugLoading, setTenantSlugLoading] = useState(true);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // URL base para acompanhamento de pedido
@@ -92,7 +95,11 @@ function QRCodeComandaPageContent() {
 
   // URL de recuperação de comanda
   const getUrlRecuperacao = () => {
-    return `${window.location.origin}/recuperar-comanda`;
+    if (!tenantSlug) return null;
+
+    const url = new URL('/recuperar-comanda', window.location.origin);
+    url.searchParams.set('tenant', tenantSlug);
+    return url.toString();
   };
 
   const buscarComandas = useCallback(async () => {
@@ -128,6 +135,35 @@ function QRCodeComandaPageContent() {
       }
     };
   }, [buscarComandas]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getSlug()
+      .then(({ slug }) => {
+        if (!cancelled) {
+          setTenantSlug(slug?.trim() || null);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setTenantSlug(null);
+        }
+        logger.error('Erro ao carregar slug do tenant para recuperação', {
+          module: 'QRCodeComandaPage',
+          error: error as Error,
+        });
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setTenantSlugLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     subscribe('comanda_atualizada', scheduleRefresh);
@@ -309,9 +345,19 @@ function QRCodeComandaPageContent() {
                 <p className="text-sm text-blue-800 mb-3">
                   O cliente pode recuperar o acesso à comanda visitando:
                 </p>
-                <code className="block bg-white px-3 py-2 rounded border border-blue-300 text-sm font-mono text-blue-900 mb-2">
-                  {getUrlRecuperacao()}
-                </code>
+                {tenantSlugLoading ? (
+                  <p className="bg-white px-3 py-2 rounded border border-blue-300 text-sm text-blue-900 mb-2">
+                    Carregando link de recuperação...
+                  </p>
+                ) : getUrlRecuperacao() ? (
+                  <code className="block bg-white px-3 py-2 rounded border border-blue-300 text-sm font-mono text-blue-900 mb-2 break-all">
+                    {getUrlRecuperacao()}
+                  </code>
+                ) : (
+                  <p className="bg-white px-3 py-2 rounded border border-blue-300 text-sm text-blue-900 mb-2">
+                    Não foi possível identificar o estabelecimento para gerar o link de recuperação.
+                  </p>
+                )}
                 <p className="text-xs text-blue-700">
                   Basta digitar o <strong>código da comanda</strong> mostrado no card. Hoje o código aceito é o ID completo da comanda, salvo quando houver código amigável.
                 </p>
