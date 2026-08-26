@@ -82,7 +82,7 @@ DIFF
 PR
 - número: #475
 - URL: https://github.com/Hopereira/pub-system/pull/475
-- HEAD: `d741521eac63bd69dcf42b71e11a51880d083dd0`
+- HEAD: `132e159ce0fe7adf1970c07249907fa4d1b9b387` (inclui o commit documental; implementação em `d741521eac63bd69dcf42b71e11a51880d083dd0`).
 - CI: workflow `32990138482` PASS — Backend, Frontend, E2E Public Smoke, Multi-Tenant Isolation e Security Audit; deploy jobs SKIPPED.
 - Vercel: PASS (`DEdEcFeddnVtPd7XwQFNHp1BRjds`).
 - estado: aberto, aguardando review.
