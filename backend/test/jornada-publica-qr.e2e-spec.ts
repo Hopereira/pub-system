@@ -19,6 +19,9 @@ const SUPER_ADMIN_PASSWORD = process.env.CI_ADMIN_PASSWORD || 'admin123';
 
 const tenantSlug = 'jornada-publica-qr-e2e';
 const otherTenantSlug = 'jornada-publica-qr-outro';
+const recoveryCpf = '12345678901';
+const recoveryOtherOnlyCpf = '12345678902';
+const recoveryClosedCpf = '12345678903';
 
 /**
  * E2E da Jornada Pública QR / Cliente.
@@ -59,6 +62,9 @@ describe('Jornada Pública QR / Cliente (e2e)', () => {
   let comandaId: string;
   let comandaFechadaId: string;
   let pedidoId: string;
+  let recoveryComandaTenantAId: string;
+  let recoveryComandaTenantBId: string;
+  let recoveryClosedComandaId: string;
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -166,6 +172,89 @@ describe('Jornada Pública QR / Cliente (e2e)', () => {
       `UPDATE comandas SET status = 'FECHADA' WHERE id = $1`,
       [comandaFechadaId],
     );
+
+    const recoveryClientRes = await dataSource.query(
+      `INSERT INTO clientes (cpf, nome, tenant_id) VALUES ($1, 'Cliente Recovery Compartilhado', NULL) RETURNING id`,
+      [recoveryCpf],
+    );
+    const recoveryOtherOnlyClientRes = await dataSource.query(
+      `INSERT INTO clientes (cpf, nome, tenant_id) VALUES ($1, 'Cliente Recovery Outro Tenant', NULL) RETURNING id`,
+      [recoveryOtherOnlyCpf],
+    );
+    const recoveryClosedClientRes = await dataSource.query(
+      `INSERT INTO clientes (cpf, nome, tenant_id) VALUES ($1, 'Cliente Recovery Fechado', NULL) RETURNING id`,
+      [recoveryClosedCpf],
+    );
+
+    const createRecoveryComanda = async (
+      tenantId: string,
+      mesaId: string,
+      clienteId: string,
+    ) => {
+      const response = await request(app.getHttpServer())
+        .post('/comandas')
+        .set('x-tenant-id', tenantId)
+        .send({ mesaId, clienteId });
+
+      expect(response.status).toBe(201);
+      return response.body.id as string;
+    };
+
+    const recoveryClosedMesaA = await dataSource.query(
+      `INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (207, 'LIVRE', $1, $2) RETURNING id`,
+      [testTenantId, ambienteId],
+    );
+    const recoveryOpenMesaA = await dataSource.query(
+      `INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (208, 'LIVRE', $1, $2) RETURNING id`,
+      [testTenantId, ambienteId],
+    );
+    const recoveryOpenMesaB = await dataSource.query(
+      `INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (209, 'LIVRE', $1, $2) RETURNING id`,
+      [otherTenantId, otherAmbienteId],
+    );
+    const recoveryOtherOnlyMesaB = await dataSource.query(
+      `INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (210, 'LIVRE', $1, $2) RETURNING id`,
+      [otherTenantId, otherAmbienteId],
+    );
+    const recoveryClosedOnlyMesaA = await dataSource.query(
+      `INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (211, 'LIVRE', $1, $2) RETURNING id`,
+      [testTenantId, ambienteId],
+    );
+
+    const recoveryClosedHistoryId = await createRecoveryComanda(
+      testTenantId,
+      recoveryClosedMesaA[0].id,
+      recoveryClientRes[0].id,
+    );
+    await dataSource.query(
+      `UPDATE comandas SET status = 'FECHADA' WHERE id = $1`,
+      [recoveryClosedHistoryId],
+    );
+
+    recoveryComandaTenantAId = await createRecoveryComanda(
+      testTenantId,
+      recoveryOpenMesaA[0].id,
+      recoveryClientRes[0].id,
+    );
+    recoveryComandaTenantBId = await createRecoveryComanda(
+      otherTenantId,
+      recoveryOpenMesaB[0].id,
+      recoveryClientRes[0].id,
+    );
+    await createRecoveryComanda(
+      otherTenantId,
+      recoveryOtherOnlyMesaB[0].id,
+      recoveryOtherOnlyClientRes[0].id,
+    );
+    recoveryClosedComandaId = await createRecoveryComanda(
+      testTenantId,
+      recoveryClosedOnlyMesaA[0].id,
+      recoveryClosedClientRes[0].id,
+    );
+    await dataSource.query(
+      `UPDATE comandas SET status = 'FECHADA' WHERE id = $1`,
+      [recoveryClosedComandaId],
+    );
   }, 60000);
 
   afterAll(async () => {
@@ -193,6 +282,10 @@ describe('Jornada Pública QR / Cliente (e2e)', () => {
       await dataSource.query('DELETE FROM ambientes WHERE tenant_id = $1', [otherTenantId]).catch(() => {});
       await dataSource.query('DELETE FROM clientes WHERE tenant_id = $1', [testTenantId]).catch(() => {});
       await dataSource.query('DELETE FROM clientes WHERE tenant_id = $1', [otherTenantId]).catch(() => {});
+      await dataSource.query(
+        'DELETE FROM clientes WHERE cpf IN ($1, $2, $3)',
+        [recoveryCpf, recoveryOtherOnlyCpf, recoveryClosedCpf],
+      ).catch(() => {});
       await dataSource.query('DELETE FROM tenants WHERE slug IN ($1, $2)', [tenantSlug, otherTenantSlug]).catch(() => {});
     } catch {
       // Ignora erros de limpeza
@@ -277,6 +370,98 @@ describe('Jornada Pública QR / Cliente (e2e)', () => {
       expect(res.body.mesa.id).toBe(mesaId);
     });
 
+    it('CPF com tenant A retorna somente a comanda aberta do tenant A', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/comandas/recuperar?q=${recoveryCpf}`)
+        .set('x-tenant-id', testTenantId)
+        .send();
+
+      expect(res.status).toBe(200);
+      expect(res.body.id).toBe(recoveryComandaTenantAId);
+      expect(res.body.id).not.toBe(recoveryComandaTenantBId);
+    });
+
+    it('CPF com tenant B retorna somente a comanda aberta do tenant B', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/comandas/recuperar?q=${recoveryCpf}`)
+        .set('x-tenant-id', otherTenantId)
+        .send();
+
+      expect(res.status).toBe(200);
+      expect(res.body.id).toBe(recoveryComandaTenantBId);
+      expect(res.body.id).not.toBe(recoveryComandaTenantAId);
+    });
+
+    it('CPF sem tenant falha fechado com 400', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/comandas/recuperar?q=${recoveryCpf}`)
+        .send();
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/estabelecimento não identificado/i);
+    });
+
+    it('CPF com tenant inexistente não retorna dados de outro tenant', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/comandas/recuperar?q=${recoveryCpf}`)
+        .set('x-tenant-id', 'slug-inexistente-recovery')
+        .send();
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/estabelecimento não identificado/i);
+    });
+
+    it('CPF existente somente em outro tenant retorna 404', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/comandas/recuperar?q=${recoveryOtherOnlyCpf}`)
+        .set('x-tenant-id', testTenantId)
+        .send();
+
+      expect(res.status).toBe(404);
+      expect(res.body.id).toBeUndefined();
+      expect(res.body.message).toMatch(/nenhuma comanda aberta/i);
+    });
+
+    it('comanda fechada no tenant não é retornada por CPF', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/comandas/recuperar?q=${recoveryClosedCpf}`)
+        .set('x-tenant-id', testTenantId)
+        .send();
+
+      expect(res.status).toBe(404);
+      expect(res.body.id).toBeUndefined();
+      expect(res.body.message).toMatch(/nenhuma comanda aberta/i);
+      expect(recoveryClosedComandaId).toBeDefined();
+    });
+
+    it('CPF com histórico fechado retorna somente a comanda aberta mais recente', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/comandas/recuperar?q=${recoveryCpf}`)
+        .set('x-tenant-id', testTenantId)
+        .send();
+
+      expect(res.status).toBe(200);
+      expect(res.body.id).toBe(recoveryComandaTenantAId);
+    });
+
+    it('UUID continua funcionando sem exigir tenant', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/comandas/recuperar?q=${comandaId}`)
+        .send();
+
+      expect(res.status).toBe(200);
+      expect(res.body.id).toBe(comandaId);
+    });
+
+    it('UUID inválido continua retornando 404', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/comandas/recuperar?q=uuid-invalido')
+        .send();
+
+      expect(res.status).toBe(404);
+      expect(res.body.id).toBeUndefined();
+    });
+
     it('CLIENTE consulta comanda pública via QR', async () => {
       const res = await request(app.getHttpServer())
         .get(`/comandas/${comandaId}/public`)
@@ -316,7 +501,6 @@ describe('Jornada Pública QR / Cliente (e2e)', () => {
     it('Comanda criada herda o tenant da mesa informada (resolução por recurso)', async () => {
       const res = await request(app.getHttpServer())
         .post('/comandas')
-        .set('x-tenant-id', testTenantId)
         .send({ mesaId: otherMesaId });
 
       expect(res.status).toBe(201);

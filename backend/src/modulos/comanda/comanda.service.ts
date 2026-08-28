@@ -677,6 +677,13 @@ export class ComandaService {
     let comanda: Comanda | null = null;
 
     if (isCpf) {
+      const tenantId = this.getTenantId();
+      if (!tenantId) {
+        throw new BadRequestException(
+          'Estabelecimento não identificado. Acesse a recuperação pelo link ou QR Code do estabelecimento.',
+        );
+      }
+
       // Busca por CPF - retorna a comanda ABERTA mais recente
       // ⚠️ Não usar findOne({ where: { cliente: { cpf } } }) — TypeORM não faz JOIN
       //    automático em relações aninhadas; é necessário QueryBuilder explícito.
@@ -687,6 +694,7 @@ export class ComandaService {
         .leftJoinAndSelect('comanda.pontoEntrega', 'pontoEntrega')
         .where('cliente.cpf = :cpf', { cpf: cpfNumeros })
         .andWhere('comanda.status = :status', { status: ComandaStatus.ABERTA })
+        .andWhere('comanda.tenantId = :tenantId', { tenantId })
         .orderBy('comanda.dataAbertura', 'DESC')
         .getOne();
     } else if (isUuid) {
