@@ -37,6 +37,9 @@ describe('ClienteService', () => {
     cpf: '12345678901',
     email: 'maria@email.com',
     celular: '11999999999',
+    tenantId: 'tenant-a',
+    ambienteId: 'ambiente-a',
+    pontoEntregaId: 'ponto-a',
   };
 
   const mockCliente2: Partial<Cliente> = {
@@ -93,8 +96,11 @@ describe('ClienteService', () => {
 
       const result = await service.create(createDto);
 
-      expect(result).toBeDefined();
-      expect(result.cpf).toBe(createDto.cpf);
+      expect(result).toEqual({
+        id: 'new-cliente-uuid',
+        nome: createDto.nome,
+        cpf: createDto.cpf,
+      });
     });
 
     it('deve lançar ConflictException se CPF já existir', async () => {
@@ -125,8 +131,11 @@ describe('ClienteService', () => {
 
       const result = await service.createRapido(dto);
 
-      expect(result).toBeDefined();
-      expect(result.cpf).toBe(dto.cpf);
+      expect(result).toEqual({
+        id: 'new-cliente-uuid',
+        nome: dto.nome,
+        cpf: dto.cpf,
+      });
     });
 
     it('deve retornar cliente existente se CPF já existir', async () => {
@@ -135,7 +144,12 @@ describe('ClienteService', () => {
 
       const result = await service.createRapido(dto);
 
-      expect(result).toBe(mockCliente);
+      expect(result).toEqual({
+        id: mockCliente.id,
+        nome: mockCliente.nome,
+        cpf: mockCliente.cpf,
+      });
+      expect(result).not.toBe(mockCliente);
       expect(mockClienteRepository.savePublic).not.toHaveBeenCalled();
     });
 
@@ -153,8 +167,11 @@ describe('ClienteService', () => {
 
       const result = await service.createRapido(dto);
 
-      expect(result).toBeDefined();
-      expect(result.cpf).toMatch(/^999/); // CPF temporário começa com 999
+      expect(result).toEqual({
+        id: 'new-cliente-uuid',
+        nome: dto.nome,
+        cpf: expect.stringMatching(/^999/),
+      });
     });
 
     it('deve criar cliente com telefone e pontoEntregaId', async () => {
@@ -173,7 +190,11 @@ describe('ClienteService', () => {
 
       const result = await service.createRapido(dto);
 
-      expect(result).toBeDefined();
+      expect(result).toEqual({
+        id: 'new-cliente-uuid',
+        nome: dto.nome,
+        cpf: dto.cpf,
+      });
     });
   });
 
@@ -208,8 +229,16 @@ describe('ClienteService', () => {
 
       const result = await service.findByCpf(mockCliente.cpf);
 
-      expect(result).toBeDefined();
-      expect(result.cpf).toBe(mockCliente.cpf);
+      expect(result).toEqual({
+        id: mockCliente.id,
+        nome: mockCliente.nome,
+        cpf: mockCliente.cpf,
+      });
+      expect(result).not.toHaveProperty('email');
+      expect(result).not.toHaveProperty('celular');
+      expect(result).not.toHaveProperty('tenantId');
+      expect(result).not.toHaveProperty('ambienteId');
+      expect(result).not.toHaveProperty('pontoEntregaId');
     });
 
     it('deve lançar NotFoundException se CPF não existir', async () => {
