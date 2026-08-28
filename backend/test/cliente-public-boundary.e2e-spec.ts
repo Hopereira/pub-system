@@ -63,13 +63,21 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
     );
     pontoEntregaAId = pontoEntrega[0].id;
 
-    const cliente = await dataSource.query(
-      `INSERT INTO clientes (cpf, nome, email, celular, tenant_id, ambiente_id, ponto_entrega_id)
-       VALUES ($1, 'Cliente Global Boundary', 'privado@example.test', '11999999999', NULL, $2, $3)
-       RETURNING id`,
-      [cpf, ambienteAId, pontoEntregaAId],
+    const clienteResponse = await request(app.getHttpServer())
+      .post('/clientes')
+      .send({
+        nome: 'Cliente Global Boundary',
+        cpf,
+        email: 'privado@example.test',
+        celular: '11999999999',
+      });
+    expect(clienteResponse.status).toBe(201);
+    clienteGlobalId = clienteResponse.body.id;
+
+    await dataSource.query(
+      `UPDATE clientes SET tenant_id = NULL, ambiente_id = $2, ponto_entrega_id = $3 WHERE id = $1`,
+      [clienteGlobalId, ambienteAId, pontoEntregaAId],
     );
-    clienteGlobalId = cliente[0].id;
   }, 60000);
 
   afterAll(async () => {
