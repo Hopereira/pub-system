@@ -157,7 +157,7 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
       .send({ nome: 'Nome ignorado', cpf })
       .set('x-tenant-id', tenantBId);
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(201);
     expectPublicIdentity(response.body, {
       id: clienteGlobalId,
       nome: 'Cliente Global Boundary',
