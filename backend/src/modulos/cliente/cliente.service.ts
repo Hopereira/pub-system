@@ -9,6 +9,7 @@ import { Brackets } from 'typeorm';
 import { CreateClienteDto } from './dto/create-cliente.dto';
 import { CreateClienteRapidoDto } from './dto/create-cliente-rapido.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
+import { PublicClienteIdentityDto } from './dto/public-cliente-identity.dto';
 import { Cliente } from './entities/cliente.entity';
 import { ClienteRepository } from './cliente.repository';
 import { ComandaStatus } from '../comanda/entities/comanda.entity';
@@ -49,7 +50,7 @@ export class ClienteService {
     private readonly clienteRepository: ClienteRepository,
   ) {}
 
-  async create(createClienteDto: CreateClienteDto): Promise<Cliente> {
+  async create(createClienteDto: CreateClienteDto): Promise<PublicClienteIdentityDto> {
     // ==========================================================
     // ✅ VALIDAÇÃO DE CPF (Comentada para Futuro Desbloqueio)
     // ==========================================================
@@ -73,18 +74,18 @@ export class ClienteService {
     // Usar métodos públicos para criar cliente (sem exigir tenant)
     // O tenantId será definido quando o cliente for associado a uma comanda
     const cliente = this.clienteRepository.createPublic(createClienteDto);
-    return this.clienteRepository.savePublic(cliente);
+    return this.toPublicClienteIdentity(await this.clienteRepository.savePublic(cliente));
   }
 
   // ✅ NOVO: Criar cliente rápido (campos mínimos) - Rota Pública
-  async createRapido(dto: CreateClienteRapidoDto): Promise<Cliente> {
+  async createRapido(dto: CreateClienteRapidoDto): Promise<PublicClienteIdentityDto> {
     // Se CPF foi fornecido, verifica se já existe (usando método público)
     if (dto.cpf) {
       const clienteExistente = await this.clienteRepository.findByCpfPublic(dto.cpf);
 
       if (clienteExistente) {
         // Retorna o cliente existente ao invés de erro
-        return clienteExistente;
+        return this.toPublicClienteIdentity(clienteExistente);
       }
     }
 
@@ -101,7 +102,7 @@ export class ClienteService {
       pontoEntregaId: dto.pontoEntregaId || null,
     });
 
-    return this.clienteRepository.savePublic(cliente);
+    return this.toPublicClienteIdentity(await this.clienteRepository.savePublic(cliente));
   }
 
   // Gera CPF temporário único
@@ -119,7 +120,7 @@ export class ClienteService {
 
   // Função para buscar o cliente pelo CPF (essencial para o fluxo de entrada pública)
   // Usa busca SEM filtro de tenant pois CPF é único globalmente
-  async findByCpf(cpf: string): Promise<Cliente> {
+  async findByCpf(cpf: string): Promise<PublicClienteIdentityDto> {
     const cliente = await this.clienteRepository.findByCpfPublic(cpf);
 
     if (!cliente) {
@@ -127,7 +128,15 @@ export class ClienteService {
       throw new NotFoundException(`Cliente com CPF "${cpf}" não encontrado.`);
     }
 
-    return cliente;
+    return this.toPublicClienteIdentity(cliente);
+  }
+
+  private toPublicClienteIdentity(cliente: Cliente): PublicClienteIdentityDto {
+    return {
+      id: cliente.id,
+      nome: cliente.nome,
+      cpf: cliente.cpf,
+    };
   }
 
   // Busca flexível por nome ou CPF — filtrada por tenant

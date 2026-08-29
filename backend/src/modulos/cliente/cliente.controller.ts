@@ -13,6 +13,7 @@ import {
 import { ClienteService } from './cliente.service';
 import { CreateClienteDto } from './dto/create-cliente.dto';
 import { CreateClienteRapidoDto } from './dto/create-cliente-rapido.dto';
+import { PublicClienteIdentityDto } from './dto/public-cliente-identity.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import {
@@ -43,7 +44,7 @@ export class ClienteController {
   @Public()
   @Post()
   @ApiOperation({ summary: 'Cria um novo cliente no sistema (Rota Pública)' })
-  @ApiResponse({ status: 201, description: 'Cliente criado com sucesso.' })
+  @ApiResponse({ status: 201, description: 'Cliente criado com sucesso.', type: PublicClienteIdentityDto })
   @ApiResponse({ status: 409, description: 'Cliente com este CPF já existe.' })
   create(@Body() createClienteDto: CreateClienteDto) {
     return this.clienteService.create(createClienteDto);
@@ -55,7 +56,7 @@ export class ClienteController {
   @ApiOperation({
     summary: 'Cria um cliente rapidamente com campos mínimos (Rota Pública)',
   })
-  @ApiResponse({ status: 201, description: 'Cliente criado com sucesso.' })
+  @ApiResponse({ status: 201, description: 'Cliente criado com sucesso.', type: PublicClienteIdentityDto })
   @ApiResponse({
     status: 200,
     description: 'Cliente já existe, retornado existente.',
@@ -101,7 +102,7 @@ export class ClienteController {
   @Public()
   @Get('by-cpf') // Novo endpoint: /clientes/by-cpf?cpf=...
   @ApiOperation({ summary: 'Busca um cliente por CPF (Rota Pública).' })
-  @ApiResponse({ status: 200, description: 'Cliente encontrado.' })
+  @ApiResponse({ status: 200, description: 'Cliente encontrado.', type: PublicClienteIdentityDto })
   @ApiResponse({ status: 404, description: 'Cliente não encontrado.' })
   findByCpfPublic(@Query('cpf') cpf: string) {
     return this.clienteService.findByCpf(cpf); // Assumindo que findByCpf lança 404
