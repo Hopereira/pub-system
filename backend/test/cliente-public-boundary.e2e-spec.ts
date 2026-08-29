@@ -14,6 +14,32 @@ process.env.DB_PASSWORD = process.env.DB_PASSWORD || 'admin';
 process.env.DB_DATABASE = process.env.DB_DATABASE || 'pub_system_db';
 process.env.FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3001';
 
+function generateTestCpf(): string {
+  const entropy = `${Date.now()}${Math.random()}`.replace(/\D/g, '');
+  const digits = entropy
+    .padStart(9, '0')
+    .slice(-9)
+    .split('')
+    .map(Number);
+
+  if (digits.every((digit) => digit === digits[0])) {
+    digits[0] = (digits[0] + 1) % 10;
+  }
+
+  for (let length = 9; length <= 10; length += 1) {
+    const sum = digits
+      .slice(0, length)
+      .reduce(
+        (total, digit, index) => total + digit * (length + 1 - index),
+        0,
+      );
+    const remainder = sum % 11;
+    digits.push(remainder < 2 ? 0 : 11 - remainder);
+  }
+
+  return digits.join('');
+}
+
 describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
@@ -22,7 +48,7 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
   let ambienteAId: string;
   let pontoEntregaAId: string;
   let clienteGlobalId: string;
-  const cpf = '52998224725';
+  const cpf = generateTestCpf();
   const slugSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const tenantASlug = `cliente-public-a-${slugSuffix}`;
   const tenantBSlug = `cliente-public-b-${slugSuffix}`;
@@ -82,24 +108,31 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
 
   afterAll(async () => {
     if (dataSource?.isInitialized) {
-      await dataSource
-        .query('DELETE FROM clientes WHERE cpf = $1 OR id = $2', [
-          cpf,
-          clienteGlobalId,
-        ])
-        .catch(() => {});
-      await dataSource
-        .query('DELETE FROM pontos_entrega WHERE id = $1', [pontoEntregaAId])
-        .catch(() => {});
-      await dataSource
-        .query('DELETE FROM ambientes WHERE id = $1', [ambienteAId])
-        .catch(() => {});
-      await dataSource
-        .query('DELETE FROM tenants WHERE id IN ($1, $2)', [
-          tenantAId,
-          tenantBId,
-        ])
-        .catch(() => {});
+      if (clienteGlobalId) {
+        await dataSource
+          .query('DELETE FROM clientes WHERE id = $1', [clienteGlobalId])
+          .catch(() => {});
+      }
+      if (pontoEntregaAId) {
+        await dataSource
+          .query('DELETE FROM pontos_entrega WHERE id = $1', [pontoEntregaAId])
+          .catch(() => {});
+      }
+      if (ambienteAId) {
+        await dataSource
+          .query('DELETE FROM ambientes WHERE id = $1', [ambienteAId])
+          .catch(() => {});
+      }
+      if (tenantAId) {
+        await dataSource
+          .query('DELETE FROM tenants WHERE id = $1', [tenantAId])
+          .catch(() => {});
+      }
+      if (tenantBId) {
+        await dataSource
+          .query('DELETE FROM tenants WHERE id = $1', [tenantBId])
+          .catch(() => {});
+      }
     }
     if (app) await app.close();
   }, 30000);
@@ -169,14 +202,18 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
     const response = await request(app.getHttpServer())
       .post('/clientes/rapido')
       .send({ nome: 'Cliente Rápido Boundary' });
+    const rapidoClienteId =
+      response.status === 201 ? response.body.id : undefined;
 
     expect(response.status).toBe(201);
     expect(Object.keys(response.body).sort()).toEqual(['cpf', 'id', 'nome']);
     expect(response.body.nome).toBe('Cliente Rápido Boundary');
     expect(response.body.cpf).toMatch(/^999/);
-    await dataSource.query('DELETE FROM clientes WHERE id = $1', [
-      response.body.id,
-    ]);
+    if (rapidoClienteId) {
+      await dataSource.query('DELETE FROM clientes WHERE id = $1', [
+        rapidoClienteId,
+      ]);
+    }
   });
 
   it('POST /clientes para nova identidade retorna a mesma projeção mínima', async () => {
@@ -187,6 +224,8 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
       email: 'novo-privado@example.test',
       celular: '11888888888',
     });
+    const novoClienteId =
+      response.status === 201 ? response.body.id : undefined;
 
     expect(response.status).toBe(201);
     expectPublicIdentity(response.body, {
@@ -194,7 +233,11 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
       nome: 'Cliente Novo Boundary',
       cpf: newCpf,
     });
-    await dataSource.query('DELETE FROM clientes WHERE cpf = $1', [newCpf]);
+    if (novoClienteId) {
+      await dataSource.query('DELETE FROM clientes WHERE id = $1', [
+        novoClienteId,
+      ]);
+    }
   });
 
   it('CPF inexistente preserva 404 sem payload de cliente', async () => {
