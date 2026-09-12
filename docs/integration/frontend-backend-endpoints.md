@@ -245,7 +245,7 @@
 | Tela/Componente | Método | Endpoint Frontend | Controller Backend | Existe? | Auth | Tenant | Payload Enviado | DTO Esperado | Status | Correção |
 |-----------------|--------|-------------------|--------------------|---------|------|--------|-----------------|--------------|--------|----------|
 | Cliente → Criar | POST | `/clientes` | `POST /clientes` | ✅ | Público | Não | `CreateClienteDto` | `CreateClienteDto` | ✅ OK | — |
-| Garçom → Criar Rápido | POST | `/clientes/rapido` | `POST /clientes/rapido` | ✅ | Público | Não | `{ nome, cpf?, telefone?, ambienteId?, pontoEntregaId? }` | `CreateClienteRapidoDto` | ✅ OK | — |
+| Garçom → Criar Rápido | POST | `/clientes/rapido` | `POST /clientes/rapido` | ✅ | Público | Não | `{ nome, cpf?, telefone? }` | `CreateClienteRapidoDto` | ✅ OK | — |
 | Cliente → Buscar por CPF | GET | `/clientes/by-cpf?cpf=` | `GET /clientes/by-cpf` | ✅ | Público | Não | `?cpf` | — | ✅ OK | — |
 | Admin → Listar Clientes | GET | `/clientes` | `GET /clientes` | ✅ | JWT + ADMIN | Sim | — | — | ✅ OK | — |
 | Caixa → Buscar Clientes | GET | `/clientes/buscar?q=` | `GET /clientes/buscar` | ✅ | JWT | Sim | `?q=termo` | — | ✅ OK | — |
