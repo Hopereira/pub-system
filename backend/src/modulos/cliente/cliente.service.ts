@@ -98,8 +98,6 @@ export class ClienteService {
       cpf: cpfFinal,
       celular: dto.telefone || null,
       email: null, // Opcional
-      ambienteId: dto.ambienteId || null,
-      pontoEntregaId: dto.pontoEntregaId || null,
     });
 
     return this.toPublicClienteIdentity(await this.clienteRepository.savePublic(cliente));
