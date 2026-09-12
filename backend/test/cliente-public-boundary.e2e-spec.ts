@@ -48,6 +48,7 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
   let ambienteAId: string;
   let pontoEntregaAId: string;
   let clienteGlobalId: string;
+  const rejectedQuickClientIds: string[] = [];
   const cpf = generateTestCpf();
   const slugSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const tenantASlug = `cliente-public-a-${slugSuffix}`;
@@ -60,7 +61,11 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
 
     app = moduleFixture.createNestApplication();
     app.useGlobalPipes(
-      new ValidationPipe({ transform: true, whitelist: true }),
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
     );
     await app.init();
     dataSource = moduleFixture.get<DataSource>(DataSource);
@@ -113,6 +118,11 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
           .query('DELETE FROM clientes WHERE id = $1', [clienteGlobalId])
           .catch(() => {});
       }
+      for (const clienteId of rejectedQuickClientIds) {
+        await dataSource
+          .query('DELETE FROM clientes WHERE id = $1', [clienteId])
+          .catch(() => {});
+      }
       if (pontoEntregaAId) {
         await dataSource
           .query('DELETE FROM pontos_entrega WHERE id = $1', [pontoEntregaAId])
@@ -152,6 +162,35 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
     expect(body).not.toHaveProperty('ambiente');
     expect(body).not.toHaveProperty('pontoEntrega');
     expect(body).not.toHaveProperty('comandas');
+  }
+
+  async function expectQuickClientOperationalFieldsRejected(
+    payload: Record<string, unknown>,
+    headers?: Record<string, string>,
+  ) {
+    const cpf = payload.cpf as string;
+    let response = request(app.getHttpServer())
+      .post('/clientes/rapido')
+      .send(payload);
+    for (const [name, value] of Object.entries(headers || {})) {
+      response = response.set(name, value);
+    }
+
+    const result = await response;
+    if (result.status === 201 && result.body?.id) {
+      rejectedQuickClientIds.push(result.body.id);
+    }
+
+    expect(result.status).toBe(400);
+    expect(result.body).toEqual(
+      expect.objectContaining({ statusCode: 400 }),
+    );
+
+    const persisted = await dataSource.query(
+      'SELECT id FROM clientes WHERE cpf = $1',
+      [cpf],
+    );
+    expect(persisted).toHaveLength(0);
   }
 
   it('GET por CPF mantém identidade global, mas não expõe estado operacional', async () => {
@@ -214,6 +253,37 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
         rapidoClienteId,
       ]);
     }
+  });
+
+  it('rejeita ambienteId válido sem contexto de tenant antes de persistir', async () => {
+    await expectQuickClientOperationalFieldsRejected({
+      nome: 'Cliente Ambiente Extra',
+      cpf: generateTestCpf(),
+      ambienteId: ambienteAId,
+    });
+  });
+
+  it('rejeita pontoEntregaId real de Tenant A no contexto do Tenant B', async () => {
+    await expectQuickClientOperationalFieldsRejected(
+      {
+        nome: 'Cliente Ponto Extra',
+        cpf: generateTestCpf(),
+        pontoEntregaId: pontoEntregaAId,
+      },
+      { 'x-tenant-id': tenantBId },
+    );
+  });
+
+  it('rejeita ambos os campos operacionais reais no contexto do Tenant B', async () => {
+    await expectQuickClientOperationalFieldsRejected(
+      {
+        nome: 'Cliente Campos Extras',
+        cpf: generateTestCpf(),
+        ambienteId: ambienteAId,
+        pontoEntregaId: pontoEntregaAId,
+      },
+      { 'x-tenant-id': tenantBId },
+    );
   });
 
   it('POST /clientes para nova identidade retorna a mesma projeção mínima', async () => {

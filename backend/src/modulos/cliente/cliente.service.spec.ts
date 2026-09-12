@@ -174,12 +174,11 @@ describe('ClienteService', () => {
       });
     });
 
-    it('deve criar cliente com telefone e pontoEntregaId', async () => {
+    it('deve criar cliente com telefone sem campos operacionais', async () => {
       const dto = {
         nome: 'Cliente Completo',
         cpf: '44455566677',
         telefone: '11666666666',
-        pontoEntregaId: 'ponto-uuid-1',
       };
       mockClienteRepository.findByCpfPublic.mockResolvedValue(null);
       mockClienteRepository.createPublic.mockReturnValue(dto);
@@ -195,6 +194,18 @@ describe('ClienteService', () => {
         nome: dto.nome,
         cpf: dto.cpf,
       });
+      expect(mockClienteRepository.createPublic).toHaveBeenCalledWith({
+        nome: dto.nome,
+        cpf: dto.cpf,
+        celular: dto.telefone,
+        email: null,
+      });
+      expect(mockClienteRepository.createPublic.mock.calls[0][0]).not.toHaveProperty(
+        'ambienteId',
+      );
+      expect(mockClienteRepository.createPublic.mock.calls[0][0]).not.toHaveProperty(
+        'pontoEntregaId',
+      );
     });
   });
 
