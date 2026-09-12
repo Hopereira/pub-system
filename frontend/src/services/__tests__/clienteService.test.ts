@@ -142,14 +142,28 @@ describe('clienteService', () => {
   });
 
   describe('criarClienteRapido', () => {
-    it('deve criar cliente rápido', async () => {
+    it('deve criar cliente rápido somente com identidade', async () => {
       (publicApi.post as jest.Mock).mockResolvedValue({ data: mockCliente });
 
-      const result = await criarClienteRapido({ nome: 'João Silva' });
+      const result = await criarClienteRapido({
+        nome: 'João Silva',
+        cpf: '52998224725',
+        telefone: '11999999999',
+      });
 
       expect(publicApi.post).toHaveBeenCalledWith('/clientes/rapido', {
         nome: 'João Silva',
+        cpf: '52998224725',
+        telefone: '11999999999',
       });
+      expect(publicApi.post).not.toHaveBeenCalledWith(
+        '/clientes/rapido',
+        expect.objectContaining({ ambienteId: expect.anything() }),
+      );
+      expect(publicApi.post).not.toHaveBeenCalledWith(
+        '/clientes/rapido',
+        expect.objectContaining({ pontoEntregaId: expect.anything() }),
+      );
       expect(result).toEqual(mockCliente);
     });
   });

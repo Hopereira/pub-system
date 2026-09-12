@@ -12,14 +12,10 @@ import { buscarClientes, criarClienteRapido } from '@/services/clienteService';
 import { criarPedidoGarcom } from '@/services/pedidoService';
 import { getProdutos } from '@/services/produtoService';
 import { getMesas } from '@/services/mesaService';
-import { getAmbientes } from '@/services/ambienteService';
-import { getPontosEntregaAtivosPublic } from '@/services/pontoEntregaService';
 import { Cliente } from '@/types/cliente';
 import { formatCpf, formatPhoneBR, isValidCpf, onlyDigits, PII_MESSAGES } from '@/lib/pii';
 import { Produto } from '@/types/produto';
 import { Mesa } from '@/types/mesa';
-import { Ambiente } from '@/types/ambiente';
-import { PontoEntrega } from '@/types/ponto-entrega';
 import { toast } from 'sonner';
 import { logger } from '@/lib/logger';
 import { GarcomRouteGuard } from '../GarcomRouteGuard';
@@ -56,8 +52,6 @@ function NovoPedidoPageContent() {
   const [nomeRapido, setNomeRapido] = useState('');
   const [cpfRapido, setCpfRapido] = useState('');
   const [telefoneRapido, setTelefoneRapido] = useState('');
-  const [ambienteRapido, setAmbienteRapido] = useState('');
-  const [pontoEntregaRapido, setPontoEntregaRapido] = useState('');
 
   // Estados de produtos e carrinho
   const [produtos, setProdutos] = useState<Produto[]>([]);
@@ -67,10 +61,6 @@ function NovoPedidoPageContent() {
   // Estados de mesa
   const [mesas, setMesas] = useState<Mesa[]>([]);
   const [mesaSelecionada, setMesaSelecionada] = useState<string>('');
-
-  // Estados de ambientes e pontos de entrega
-  const [ambientes, setAmbientes] = useState<Ambiente[]>([]);
-  const [pontosEntrega, setPontosEntrega] = useState<PontoEntrega[]>([]);
 
   // Estados de envio
   const [enviando, setEnviando] = useState(false);
@@ -109,16 +99,12 @@ function NovoPedidoPageContent() {
 
   const carregarDados = async () => {
     try {
-      const [produtosData, mesasData, ambientesData, pontosEntregaData] = await Promise.all([
+      const [produtosData, mesasData] = await Promise.all([
         getProdutos(),
         getMesas(),
-        getAmbientes(),
-        getPontosEntregaAtivosPublic(),
       ]);
       setProdutos(produtosData);
       setMesas(mesasData.filter(m => m.status === 'LIVRE' || m.status === 'OCUPADA'));
-      setAmbientes(ambientesData);
-      setPontosEntrega(pontosEntregaData);
     } catch (error) {
       logger.error('Erro ao carregar dados', { module: 'NovoPedido', error: error as Error });
       toast.error('Erro ao carregar dados');
@@ -196,16 +182,12 @@ function NovoPedidoPageContent() {
         nome: nomeRapido,
         cpf: cpfLimpo,
         telefone: telefoneLimpo || undefined,
-        ambienteId: ambienteRapido || undefined,
-        pontoEntregaId: pontoEntregaRapido || undefined,
       });
       toast.success('Cliente criado!');
       selecionarCliente(novoCliente);
       setNomeRapido('');
       setCpfRapido('');
       setTelefoneRapido('');
-      setAmbienteRapido('');
-      setPontoEntregaRapido('');
     } catch (error) {
       logger.error('Erro ao criar cliente rápido', { module: 'NovoPedido', error: error as Error });
       toast.error('Erro ao criar cliente');
@@ -385,30 +367,6 @@ function NovoPedidoPageContent() {
                         value={telefoneRapido}
                         onChange={(e) => setTelefoneRapido(formatPhoneBR(e.target.value))}
                       />
-                      <select
-                        value={ambienteRapido}
-                        onChange={(e) => setAmbienteRapido(e.target.value)}
-                        className="w-full p-2 border rounded-lg"
-                      >
-                        <option value="">Ambiente (opcional)</option>
-                        {ambientes.map((ambiente) => (
-                          <option key={ambiente.id} value={ambiente.id}>
-                            {ambiente.nome}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={pontoEntregaRapido}
-                        onChange={(e) => setPontoEntregaRapido(e.target.value)}
-                        className="w-full p-2 border rounded-lg"
-                      >
-                        <option value="">Ponto de Entrega (opcional)</option>
-                        {pontosEntrega.map((ponto) => (
-                          <option key={ponto.id} value={ponto.id}>
-                            {ponto.nome}
-                          </option>
-                        ))}
-                      </select>
                       <div className="flex gap-2">
                         <Button onClick={criarClienteRapidoHandler} className="flex-1">
                           <Check className="h-4 w-4 mr-2" />
@@ -421,8 +379,6 @@ function NovoPedidoPageContent() {
                             setNomeRapido('');
                             setCpfRapido('');
                             setTelefoneRapido('');
-                            setAmbienteRapido('');
-                            setPontoEntregaRapido('');
                           }}
                         >
                           <X className="h-4 w-4" />
