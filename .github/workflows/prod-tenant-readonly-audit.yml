@@ -23,12 +23,19 @@ jobs:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           set +x
           echo "::add-mask::$ORACLE_HOST"
           echo "::add-mask::$ORACLE_USER"
 
+          if [[ -z "$ORACLE_KNOWN_HOSTS" ]]; then
+            echo 'TENANT_AUDIT_JSON_BEGIN'
+            echo '{"auditStatus":"AUDIT_UNAVAILABLE","blockingReason":"SSH_KNOWN_HOSTS_UNAVAILABLE"}'
+            echo 'TENANT_AUDIT_JSON_END'
+            exit 1
+          fi
           if [[ -z "$ORACLE_HOST" || -z "$ORACLE_USER" || -z "$ORACLE_SSH_KEY" ]]; then
             echo 'TENANT_AUDIT_JSON_BEGIN'
             echo '{"auditStatus":"AUDIT_UNAVAILABLE","blockingReason":"SSH_INPUT_UNAVAILABLE"}'
@@ -41,12 +48,7 @@ jobs:
           printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/tenant-audit.key"
           chmod 600 "$HOME/.ssh/tenant-audit.key"
 
-          if ! timeout 15 ssh-keyscan -T 10 -H "$ORACLE_HOST" > "$HOME/.ssh/tenant-audit.known_hosts" 2>/dev/null; then
-            echo 'TENANT_AUDIT_JSON_BEGIN'
-            echo '{"auditStatus":"AUDIT_UNAVAILABLE","blockingReason":"SSH_HOST_KEY_UNAVAILABLE"}'
-            echo 'TENANT_AUDIT_JSON_END'
-            exit 1
-          fi
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$HOME/.ssh/tenant-audit.known_hosts"
           test -s "$HOME/.ssh/tenant-audit.known_hosts"
           chmod 600 "$HOME/.ssh/tenant-audit.known_hosts"
 
