@@ -10,6 +10,7 @@ import { CreateClienteDto } from './dto/create-cliente.dto';
 import { CreateClienteRapidoDto } from './dto/create-cliente-rapido.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { PublicClienteIdentityDto } from './dto/public-cliente-identity.dto';
+import { ClienteBuscaDto } from './dto/buscar-cliente.dto';
 import { Cliente } from './entities/cliente.entity';
 import { ClienteRepository } from './cliente.repository';
 import { ComandaStatus } from '../comanda/entities/comanda.entity';
@@ -137,8 +138,22 @@ export class ClienteService {
     };
   }
 
+  private toClienteBuscaDto(cliente: Cliente): ClienteBuscaDto {
+    return {
+      id: cliente.id,
+      nome: cliente.nome,
+      cpf: cliente.cpf,
+      comandas: (cliente.comandas ?? []).map((comanda) => ({
+        id: comanda.id,
+        status: comanda.status,
+        mesa: comanda.mesa ? { id: comanda.mesa.id, numero: comanda.mesa.numero, ambiente: comanda.mesa.ambiente ? { id: comanda.mesa.ambiente.id, nome: comanda.mesa.ambiente.nome } : undefined } : undefined,
+        pontoEntrega: comanda.pontoEntrega ? { id: comanda.pontoEntrega.id, nome: comanda.pontoEntrega.nome } : undefined,
+      })),
+    };
+  }
+
   // Busca flexível por nome ou CPF — filtrada por tenant
-  async buscar(termo: string): Promise<Cliente[]> {
+  async buscar(termo: string): Promise<ClienteBuscaDto[]> {
     const termoOriginal = (termo || '').trim();
     if (!termoOriginal) return [];
 
@@ -151,6 +166,13 @@ export class ClienteService {
 
     const queryBuilder = this.clienteRepository
       .createQueryBuilder('cliente')
+      .select([
+        'cliente.id', 'cliente.nome', 'cliente.cpf',
+        'comanda.id', 'comanda.status',
+        'mesa.id', 'mesa.numero',
+        'mesaAmbiente.id', 'mesaAmbiente.nome',
+        'pontoEntrega.id', 'pontoEntrega.nome',
+      ])
       .leftJoinAndSelect(
         'cliente.comandas',
         'comanda',
@@ -160,8 +182,6 @@ export class ClienteService {
       .leftJoinAndSelect('comanda.mesa', 'mesa')
       .leftJoinAndSelect('mesa.ambiente', 'mesaAmbiente')
       .leftJoinAndSelect('comanda.pontoEntrega', 'pontoEntrega')
-      .leftJoinAndSelect('cliente.ambiente', 'ambiente')
-      .leftJoinAndSelect('cliente.pontoEntrega', 'clientePontoEntrega')
       .where('(cliente.tenantId = :tenantId OR comanda.id IS NOT NULL)', { tenantId })
       .andWhere(
         new Brackets((qb) => {
@@ -186,7 +206,7 @@ export class ClienteService {
       .addOrderBy('comanda.dataAbertura', 'DESC')
       .limit(10);
 
-    return queryBuilder.getMany();
+    return (await queryBuilder.getMany()).map((cliente) => this.toClienteBuscaDto(cliente));
   }
 
   async findOne(id: string): Promise<Cliente> {
