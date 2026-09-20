@@ -3,6 +3,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
+import * as bcrypt from 'bcrypt';
 
 process.env.JWT_SECRET =
   process.env.JWT_SECRET ||
@@ -49,8 +50,16 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
   let pontoEntregaAId: string;
   let clienteGlobalId: string;
   const rejectedQuickClientIds: string[] = [];
+  const TEST_PASSWORD = 'Test@123';
+  let garcomBId: string;
+  let garcomBToken: string;
+  let ambienteBId: string;
+  let mesaBId: string;
+  let comandaBId: string;
+  let clienteSemVinculoId: string;
   const cpf = generateTestCpf();
   const slugSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const garcomBEmail = `garcom-client-boundary-${slugSuffix}@e2e.test`;
   const tenantASlug = `cliente-public-a-${slugSuffix}`;
   const tenantBSlug = `cliente-public-b-${slugSuffix}`;
 
@@ -109,10 +118,34 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
       `UPDATE clientes SET tenant_id = NULL, ambiente_id = $2, ponto_entrega_id = $3 WHERE id = $1`,
       [clienteGlobalId, ambienteAId, pontoEntregaAId],
     );
+    const senhaHash = await bcrypt.hash(TEST_PASSWORD, 10);
+    const garcom = await dataSource.query(
+      `INSERT INTO funcionarios (nome, email, senha, cargo, status, tenant_id) VALUES ($1, $2, $3, 'GARCOM', 'ATIVO', $4) RETURNING id`,
+      ['Garcom Cliente Boundary B', garcomBEmail, senhaHash, tenantBId],
+    );
+    garcomBId = garcom[0].id;
+    const login = await request(app.getHttpServer()).post('/auth/login').set('x-tenant-id', tenantBId).send({ email: garcomBEmail, senha: TEST_PASSWORD });
+    if ((login.status !== 200 && login.status !== 201) || !login.body.access_token) throw new Error(`Login GARCOM B falhou: ${login.status}`);
+    garcomBToken = login.body.access_token;
+    const ambienteB = await dataSource.query(`INSERT INTO ambientes (nome, tenant_id) VALUES ($1, $2) RETURNING id`, ['Ambiente Cliente Public B', tenantBId]);
+    ambienteBId = ambienteB[0].id;
+    const mesaB = await dataSource.query(`INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (992, 'LIVRE', $1, $2) RETURNING id`, [tenantBId, ambienteBId]);
+    mesaBId = mesaB[0].id;
+    const comanda = await request(app.getHttpServer()).post('/comandas').set('x-tenant-id', tenantBId).send({ mesaId: mesaBId, clienteId: clienteGlobalId });
+    expect(comanda.status).toBe(201);
+    expect(comanda.body.id).toBeDefined();
+    comandaBId = comanda.body.id;
+    const historico = await dataSource.query('SELECT ambiente_id, ponto_entrega_id FROM clientes WHERE id = $1', [clienteGlobalId]);
+    expect(historico[0]).toEqual(expect.objectContaining({ ambiente_id: ambienteAId, ponto_entrega_id: pontoEntregaAId }));
   }, 60000);
 
   afterAll(async () => {
     if (dataSource?.isInitialized) {
+      if (comandaBId) await dataSource.query('DELETE FROM comandas WHERE id = $1', [comandaBId]).catch(() => {});
+      if (mesaBId) await dataSource.query('DELETE FROM mesas WHERE id = $1', [mesaBId]).catch(() => {});
+      if (garcomBId) await dataSource.query('DELETE FROM funcionarios WHERE id = $1', [garcomBId]).catch(() => {});
+      if (ambienteBId) await dataSource.query('DELETE FROM ambientes WHERE id = $1', [ambienteBId]).catch(() => {});
+      if (clienteSemVinculoId) await dataSource.query('DELETE FROM clientes WHERE id = $1', [clienteSemVinculoId]).catch(() => {});
       if (clienteGlobalId) {
         await dataSource
           .query('DELETE FROM clientes WHERE id = $1', [clienteGlobalId])
@@ -308,6 +341,24 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
         novoClienteId,
       ]);
     }
+  });
+
+
+  it('GET /clientes/buscar como GARCOM B preserva vínculo B sem expor estado operacional histórico A', async () => {
+    const response = await request(app.getHttpServer()).get(`/clientes/buscar?q=${cpf}`).set('Authorization', `Bearer ${garcomBToken}`).set('x-tenant-id', tenantBId);
+    expect(response.status).toBe(200); expect(Array.isArray(response.body)).toBe(true);
+    const cliente = response.body.find((item: any) => item.id === clienteGlobalId);
+    expect(cliente).toBeDefined(); expect(cliente.id).toBe(clienteGlobalId); expect(cliente.nome).toBe('Cliente Global Boundary'); expect(cliente.cpf).toBe(cpf);
+    for (const field of ['email','celular','tenantId','ambienteId','pontoEntregaId','ambiente','pontoEntrega']) expect(cliente).not.toHaveProperty(field);
+    const comanda = cliente.comandas.find((item: any) => item.id === comandaBId);
+    expect(comanda).toBeDefined(); expect(comanda.status).toBe('ABERTA'); expect(comanda.mesa.id).toBe(mesaBId); expect(comanda.mesa.ambiente.id).toBe(ambienteBId); expect(comanda.mesa.ambiente.id).not.toBe(ambienteAId);
+  });
+
+  it('GET /clientes/buscar como GARCOM B não retorna Cliente H sem vínculo B', async () => {
+    const created = await request(app.getHttpServer()).post('/clientes').send({ nome: 'Cliente Sem Vinculo Boundary', cpf: generateTestCpf() });
+    expect(created.status).toBe(201); clienteSemVinculoId = created.body.id;
+    const response = await request(app.getHttpServer()).get(`/clientes/buscar?q=${created.body.cpf}`).set('Authorization', `Bearer ${garcomBToken}`).set('x-tenant-id', tenantBId);
+    expect(response.status).toBe(200); expect(response.body.some((item: any) => item.id === clienteSemVinculoId)).toBe(false);
   });
 
   it('CPF inexistente preserva 404 sem payload de cliente', async () => {

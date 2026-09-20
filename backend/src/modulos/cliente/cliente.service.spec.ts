@@ -267,6 +267,7 @@ describe('ClienteService', () => {
   describe('buscar', () => {
     const createBuscarQueryBuilder = (result: any[] = [mockCliente]) => ({
       leftJoinAndSelect: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
@@ -278,6 +279,7 @@ describe('ClienteService', () => {
     it('deve buscar por nome dentro do tenant', async () => {
       const mockQueryBuilder = {
         leftJoinAndSelect: jest.fn().mockReturnThis(),
+        select: jest.fn().mockReturnThis(),
         where: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
         orderBy: jest.fn().mockReturnThis(),
@@ -292,6 +294,18 @@ describe('ClienteService', () => {
       const result = await service.buscar('Maria');
 
       expect(result).toHaveLength(2);
+      expect(result[0]).toEqual({ id: mockCliente.id, nome: mockCliente.nome, cpf: mockCliente.cpf, comandas: [] });
+      expect(result[0]).not.toHaveProperty('tenantId');
+      expect(result[0]).not.toHaveProperty('ambienteId');
+      expect(result[0]).not.toHaveProperty('pontoEntregaId');
+      expect(result[0]).not.toHaveProperty('ambiente');
+      expect(result[0]).not.toHaveProperty('pontoEntrega');
+      expect(result[0]).not.toHaveProperty('email');
+      expect(result[0]).not.toHaveProperty('celular');
+      expect(mockQueryBuilder.select).toHaveBeenCalledWith(expect.arrayContaining(['cliente.id', 'cliente.nome', 'cliente.cpf']));
+      expect(mockQueryBuilder.select.mock.calls[0][0]).not.toEqual(expect.arrayContaining(['cliente.tenantId', 'cliente.ambienteId', 'cliente.pontoEntregaId', 'cliente.email', 'cliente.celular']));
+      expect(mockQueryBuilder.leftJoinAndSelect).not.toHaveBeenCalledWith('cliente.ambiente', expect.anything());
+      expect(mockQueryBuilder.leftJoinAndSelect).not.toHaveBeenCalledWith('cliente.pontoEntrega', expect.anything());
       expect(mockQueryBuilder.where).toHaveBeenCalledWith(
         '(cliente.tenantId = :tenantId OR comanda.id IS NOT NULL)',
         { tenantId: 'tenant-uuid' },
@@ -326,7 +340,7 @@ describe('ClienteService', () => {
 
       const result = await service.buscar('12345678901');
 
-      expect(result).toEqual([mockCliente]);
+      expect(result).toEqual([{ id: mockCliente.id, nome: mockCliente.nome, cpf: mockCliente.cpf, comandas: [] }]);
       expect(mockQueryBuilder.where).toHaveBeenCalledWith(
         '(cliente.tenantId = :tenantId OR comanda.id IS NOT NULL)',
         { tenantId: 'tenant-uuid' },
@@ -339,7 +353,7 @@ describe('ClienteService', () => {
 
       const result = await service.buscar('(11) 99999-9999');
 
-      expect(result).toEqual([mockCliente]);
+      expect(result).toEqual([{ id: mockCliente.id, nome: mockCliente.nome, cpf: mockCliente.cpf, comandas: [] }]);
     });
 
     it('deve buscar por telefone sem máscara', async () => {
@@ -348,7 +362,7 @@ describe('ClienteService', () => {
 
       const result = await service.buscar('11999999999');
 
-      expect(result).toEqual([mockCliente]);
+      expect(result).toEqual([{ id: mockCliente.id, nome: mockCliente.nome, cpf: mockCliente.cpf, comandas: [] }]);
     });
 
     it('deve permitir busca por id de comanda aberta sem remover tenant', async () => {
@@ -357,7 +371,7 @@ describe('ClienteService', () => {
 
       const result = await service.buscar('abc123-comanda');
 
-      expect(result).toEqual([mockCliente]);
+      expect(result).toEqual([{ id: mockCliente.id, nome: mockCliente.nome, cpf: mockCliente.cpf, comandas: [] }]);
       expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith(
         'cliente.comandas',
         'comanda',
