@@ -1,0 +1,242 @@
+name: Production Tenant Integrity — Read Only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: none
+
+concurrency:
+  group: production-tenant-readonly-audit
+  cancel-in-progress: false
+
+jobs:
+  tenant-audit:
+    name: SSH tenant integrity audit (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Validate SSH boundary and materialize temporary key
+        shell: bash
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          set +x
+          echo "::add-mask::$ORACLE_HOST"
+          echo "::add-mask::$ORACLE_USER"
+
+          if [[ -z "$ORACLE_KNOWN_HOSTS" ]]; then
+            echo 'TENANT_AUDIT_JSON_BEGIN'
+            echo '{"auditStatus":"AUDIT_UNAVAILABLE","blockingReason":"SSH_KNOWN_HOSTS_UNAVAILABLE"}'
+            echo 'TENANT_AUDIT_JSON_END'
+            exit 1
+          fi
+          if [[ -z "$ORACLE_HOST" || -z "$ORACLE_USER" || -z "$ORACLE_SSH_KEY" ]]; then
+            echo 'TENANT_AUDIT_JSON_BEGIN'
+            echo '{"auditStatus":"AUDIT_UNAVAILABLE","blockingReason":"SSH_INPUT_UNAVAILABLE"}'
+            echo 'TENANT_AUDIT_JSON_END'
+            exit 1
+          fi
+
+          install -d -m 700 "$HOME/.ssh"
+          umask 077
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/tenant-audit.key"
+          chmod 600 "$HOME/.ssh/tenant-audit.key"
+
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$HOME/.ssh/tenant-audit.known_hosts"
+          test -s "$HOME/.ssh/tenant-audit.known_hosts"
+          chmod 600 "$HOME/.ssh/tenant-audit.known_hosts"
+
+      - name: Run structured tenant integrity audit
+        shell: bash
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          set +x
+          echo "::add-mask::$ORACLE_HOST"
+          echo "::add-mask::$ORACLE_USER"
+
+          output_file="$(mktemp)"
+          trap 'rm -f "$output_file"' EXIT
+          ssh_opts=(
+            -i "$HOME/.ssh/tenant-audit.key"
+            -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$HOME/.ssh/tenant-audit.known_hosts"
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15
+            -o ConnectionAttempts=1
+            -o ServerAliveInterval=5
+            -o ServerAliveCountMax=3
+          )
+
+          set +e
+          timeout 300 ssh "${ssh_opts[@]}" "$ORACLE_USER@$ORACLE_HOST" 'bash -s' >"$output_file" <<'REMOTE_AUDIT'
+          set -euo pipefail
+          set +x
+
+          audit_status="AUDIT_FAILED"
+          blocking_reason="UNKNOWN"
+          checked_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          postgres_version=""
+          transaction_read_only=false
+          statement_timeout=""
+          q1='null'
+          q2='null'
+          q3='null'
+          q4='null'
+          q5='null'
+          q6='null'
+          q7='null'
+          q8='null'
+          q9='null'
+
+          emit_json() {
+            jq -n \
+              --arg auditStatus "$audit_status" \
+              --arg blockingReason "$blocking_reason" \
+              --arg checkedAt "$checked_at" \
+              --arg postgresVersion "$postgres_version" \
+              --arg statementTimeout "$statement_timeout" \
+              --argjson transactionReadOnly "$transaction_read_only" \
+              --argjson q1 "$q1" --argjson q2 "$q2" --argjson q3 "$q3" \
+              --argjson q4 "$q4" --argjson q5 "$q5" --argjson q6 "$q6" \
+              --argjson q7 "$q7" --argjson q8 "$q8" --argjson q9 "$q9" \
+              '{auditStatus:$auditStatus,blockingReason:(if $blockingReason == "" then null else $blockingReason end),checkedAt:$checkedAt,postgresVersion:(if $postgresVersion == "" then null else $postgresVersion end),transactionReadOnly:$transactionReadOnly,statementTimeout:(if $statementTimeout == "" then null else $statementTimeout end),q1:$q1,q2:$q2,q3:$q3,q4:$q4,q5:$q5,q6:$q6,q7:$q7,q8:$q8,q9:$q9,applicationSqlWrites:0}'
+          }
+
+          fail_closed() {
+            audit_status="$1"
+            blocking_reason="$2"
+            echo 'TENANT_AUDIT_JSON_BEGIN'
+            emit_json
+            echo 'TENANT_AUDIT_JSON_END'
+            exit "${3:-1}"
+          }
+
+          if ! command -v jq >/dev/null 2>&1; then
+            echo 'TENANT_AUDIT_JSON_BEGIN'
+            echo '{"auditStatus":"AUDIT_UNAVAILABLE","blockingReason":"JQ_UNAVAILABLE","applicationSqlWrites":0}'
+            echo 'TENANT_AUDIT_JSON_END'
+            exit 20
+          fi
+          command -v docker >/dev/null 2>&1 || fail_closed AUDIT_UNAVAILABLE DOCKER_COMMAND_UNAVAILABLE 20
+          timeout 10 docker version >/dev/null 2>&1 || fail_closed AUDIT_UNAVAILABLE DOCKER_DAEMON_UNAVAILABLE 20
+
+          container_status="$(timeout 10 docker inspect --format '{{.State.Status}}' pub-postgres 2>/dev/null)" || fail_closed AUDIT_UNAVAILABLE PUB_POSTGRES_NOT_FOUND 20
+          container_running="$(timeout 10 docker inspect --format '{{.State.Running}}' pub-postgres 2>/dev/null)" || fail_closed AUDIT_FAILED PUB_POSTGRES_INSPECT_INVALID 21
+          container_health="$(timeout 10 docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' pub-postgres 2>/dev/null)" || fail_closed AUDIT_FAILED PUB_POSTGRES_INSPECT_INVALID 21
+          [[ "$container_status" == "running" && "$container_running" == "true" ]] || fail_closed AUDIT_UNAVAILABLE PUB_POSTGRES_NOT_RUNNING 20
+          [[ "$container_health" == "healthy" || "$container_health" == "not-configured" ]] || fail_closed AUDIT_UNAVAILABLE PUB_POSTGRES_NOT_HEALTHY 20
+
+          audit_psql() {
+            local sql="$1"
+            {
+              printf '%s\n' 'BEGIN TRANSACTION READ ONLY;'
+              printf '%s\n' "SET LOCAL statement_timeout = '5s';"
+              printf '%s\n' 'SHOW transaction_read_only;'
+              printf '%s\n' 'SHOW statement_timeout;'
+              printf '%s\n' "$sql"
+              printf '%s\n' 'ROLLBACK;'
+            } | timeout 45 docker exec -i pub-postgres sh -lc 'psql -X -q -t -A -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+          }
+
+          run_json_query() {
+            local sql="$1"
+            local response
+            local -a lines
+            response="$(audit_psql "$sql")" || return 1
+            mapfile -t lines <<<"$response"
+            [[ "${lines[0]:-}" == "on" && "${lines[1]:-}" == "5s" && "${#lines[@]}" -ge 3 ]] || return 2
+            transaction_read_only=true
+            statement_timeout="${lines[1]}"
+            jq -ce . <<<"${lines[${#lines[@]}-1]}"
+          }
+
+          postgres_version="$(run_json_query "SELECT jsonb_build_object('value',version());" | jq -r '.value')" || fail_closed AUDIT_FAILED PSQL_READ_ONLY_GATE_FAILED 21
+          transaction_read_only=true
+          statement_timeout="5s"
+
+          q1="$(run_json_query "SELECT coalesce(jsonb_agg(jsonb_build_object('schema',table_schema,'table',table_name,'column',column_name,'type',data_type,'nullable',(is_nullable='YES'),'default',column_default) ORDER BY table_name),'[]'::jsonb) FROM information_schema.columns WHERE table_schema='public' AND column_name='tenant_id';")" || fail_closed AUDIT_FAILED Q1_FAILED 21
+          q2="$(run_json_query "SELECT coalesce(jsonb_agg(jsonb_build_object('childTable',child.relname,'childColumn',child_att.attname,'parentTable',parent.relname,'parentColumn',parent_att.attname) ORDER BY child.relname),'[]'::jsonb) FROM pg_constraint c JOIN pg_class child ON child.oid=c.conrelid JOIN pg_namespace child_ns ON child_ns.oid=child.relnamespace JOIN pg_class parent ON parent.oid=c.confrelid JOIN LATERAL unnest(c.conkey) WITH ORDINALITY ck(attnum,ord) ON true JOIN LATERAL unnest(c.confkey) WITH ORDINALITY fk(attnum,ord) ON fk.ord=ck.ord JOIN pg_attribute child_att ON child_att.attrelid=child.oid AND child_att.attnum=ck.attnum JOIN pg_attribute parent_att ON parent_att.attrelid=parent.oid AND parent_att.attnum=fk.attnum WHERE c.contype='f' AND child_ns.nspname='public' AND child_att.attname='tenant_id';")" || fail_closed AUDIT_FAILED Q2_FAILED 21
+          q3="$(run_json_query "SELECT coalesce(jsonb_agg(jsonb_build_object('table',tablename,'index',indexname,'definition',indexdef) ORDER BY tablename,indexname),'[]'::jsonb) FROM pg_indexes WHERE schemaname='public' AND indexdef ILIKE '%tenant_id%';")" || fail_closed AUDIT_FAILED Q3_FAILED 21
+          q4="$(run_json_query "SELECT coalesce(jsonb_agg(jsonb_build_object('table',table_name,'rlsEnabled',rls_enabled,'forceRls',force_rls,'policies',policies) ORDER BY table_name),'[]'::jsonb) FROM (SELECT c.relname AS table_name,c.relrowsecurity AS rls_enabled,c.relforcerowsecurity AS force_rls,coalesce(jsonb_agg(p.polname ORDER BY p.polname) FILTER (WHERE p.polname IS NOT NULL),'[]'::jsonb) AS policies FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace LEFT JOIN pg_policy p ON p.polrelid=c.oid WHERE n.nspname='public' AND c.relkind='r' GROUP BY c.relname,c.relrowsecurity,c.relforcerowsecurity HAVING c.relrowsecurity OR c.relforcerowsecurity OR count(p.polname)>0) r;")" || fail_closed AUDIT_FAILED Q4_FAILED 21
+
+          tenant_tables="$(jq -r '.[] | select(.table != "clientes") | .table' <<<"$q1")"
+          q5_lines=()
+          while IFS= read -r table; do
+            [[ "$table" =~ ^[a-z_]+$ ]] || fail_closed AUDIT_FAILED Q5_IDENTIFIER_INVALID 21
+            item="$(run_json_query "SELECT jsonb_build_object('table','$table','total',count(*),'nullTenant',count(*) FILTER (WHERE tenant_id IS NULL)) FROM public.\"$table\";")" || fail_closed AUDIT_FAILED Q5_FAILED 21
+            q5_lines+=("$item")
+          done <<<"$tenant_tables"
+          q5="$(printf '%s\n' "${q5_lines[@]}" | jq -cs '.')"
+
+          q6_lines=()
+          while IFS= read -r table; do
+            [[ "$table" =~ ^[a-z_]+$ ]] || fail_closed AUDIT_FAILED Q6_IDENTIFIER_INVALID 21
+            item="$(run_json_query "SELECT jsonb_build_object('table','$table','orphanTenant',count(*)) FROM public.\"$table\" c WHERE c.tenant_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.tenants t WHERE t.id=c.tenant_id);")" || fail_closed AUDIT_FAILED Q6_FAILED 21
+            q6_lines+=("$item")
+          done <<<"$tenant_tables"
+          q6="$(printf '%s\n' "${q6_lines[@]}" | jq -cs '.')"
+
+          relation_map="$(run_json_query "SELECT coalesce(jsonb_agg(jsonb_build_object('childTable',child.relname,'childColumn',child_att.attname,'parentTable',parent.relname,'parentColumn',parent_att.attname) ORDER BY child.relname,child_att.attname),'[]'::jsonb) FROM pg_constraint c JOIN pg_class child ON child.oid=c.conrelid JOIN pg_namespace child_ns ON child_ns.oid=child.relnamespace JOIN pg_class parent ON parent.oid=c.confrelid JOIN pg_namespace parent_ns ON parent_ns.oid=parent.relnamespace JOIN LATERAL unnest(c.conkey) WITH ORDINALITY ck(attnum,ord) ON true JOIN LATERAL unnest(c.confkey) WITH ORDINALITY fk(attnum,ord) ON fk.ord=ck.ord JOIN pg_attribute child_att ON child_att.attrelid=child.oid AND child_att.attnum=ck.attnum JOIN pg_attribute parent_att ON parent_att.attrelid=parent.oid AND parent_att.attnum=fk.attnum WHERE c.contype='f' AND child_ns.nspname='public' AND child_att.attname <> 'tenant_id' AND EXISTS (SELECT 1 FROM information_schema.columns x WHERE x.table_schema=child_ns.nspname AND x.table_name=child.relname AND x.column_name='tenant_id') AND EXISTS (SELECT 1 FROM information_schema.columns x WHERE x.table_schema=parent_ns.nspname AND x.table_name=parent.relname AND x.column_name='tenant_id') AND child.relname <> 'clientes' AND parent.relname <> 'clientes';")" || fail_closed AUDIT_FAILED Q7_MAP_FAILED 21
+          q7_lines=()
+          while IFS=$'\t' read -r child_table child_column parent_table parent_column; do
+            [[ "$child_table" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && "$child_column" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && "$parent_table" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && "$parent_column" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || fail_closed AUDIT_FAILED Q7_IDENTIFIER_INVALID 21
+            item="$(run_json_query "SELECT jsonb_build_object('relation','$child_table.$child_column->$parent_table.$parent_column','crossTenant',count(*)) FROM public.\"$child_table\" c JOIN public.\"$parent_table\" p ON c.\"$child_column\"=p.\"$parent_column\" WHERE c.tenant_id IS NOT NULL AND p.tenant_id IS NOT NULL AND c.tenant_id IS DISTINCT FROM p.tenant_id;")" || fail_closed AUDIT_FAILED Q7_FAILED 21
+            q7_lines+=("$item")
+          done < <(jq -r '.[] | [.childTable,.childColumn,.parentTable,.parentColumn] | @tsv' <<<"$relation_map")
+          q7="$(printf '%s\n' "${q7_lines[@]}" | jq -cs '.')"
+
+          all_fk_map="$(run_json_query "SELECT coalesce(jsonb_agg(jsonb_build_object('childTable',child.relname,'childColumn',child_att.attname,'parentTable',parent.relname,'parentColumn',parent_att.attname) ORDER BY child.relname,child_att.attname),'[]'::jsonb) FROM pg_constraint c JOIN pg_class child ON child.oid=c.conrelid JOIN pg_namespace child_ns ON child_ns.oid=child.relnamespace JOIN pg_class parent ON parent.oid=c.confrelid JOIN LATERAL unnest(c.conkey) WITH ORDINALITY ck(attnum,ord) ON true JOIN LATERAL unnest(c.confkey) WITH ORDINALITY fk(attnum,ord) ON fk.ord=ck.ord JOIN pg_attribute child_att ON child_att.attrelid=child.oid AND child_att.attnum=ck.attnum JOIN pg_attribute parent_att ON parent_att.attrelid=parent.oid AND parent_att.attnum=fk.attnum WHERE c.contype='f' AND child_ns.nspname='public' AND child_att.attname <> 'tenant_id';")" || fail_closed AUDIT_FAILED Q8_MAP_FAILED 21
+          q8_lines=()
+          while IFS=$'\t' read -r child_table child_column parent_table parent_column; do
+            [[ "$child_table" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && "$child_column" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && "$parent_table" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && "$parent_column" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || fail_closed AUDIT_FAILED Q8_IDENTIFIER_INVALID 21
+            item="$(run_json_query "SELECT jsonb_build_object('relation','$child_table.$child_column->$parent_table.$parent_column','orphan',count(*)) FROM public.\"$child_table\" c LEFT JOIN public.\"$parent_table\" p ON c.\"$child_column\"=p.\"$parent_column\" WHERE c.\"$child_column\" IS NOT NULL AND p.\"$parent_column\" IS NULL;")" || fail_closed AUDIT_FAILED Q8_FAILED 21
+            q8_lines+=("$item")
+          done < <(jq -r '.[] | [.childTable,.childColumn,.parentTable,.parentColumn] | @tsv' <<<"$all_fk_map")
+          q8="$(printf '%s\n' "${q8_lines[@]}" | jq -cs '.')"
+
+          q9="$(run_json_query "SELECT jsonb_build_object('clientsWithTenantRef',count(*) FILTER (WHERE tenant_id IS NOT NULL),'clientsWithAmbienteRef',count(*) FILTER (WHERE ambiente_id IS NOT NULL),'clientsWithPontoEntregaRef',count(*) FILTER (WHERE ponto_entrega_id IS NOT NULL),'tenantVsAmbienteCross',count(*) FILTER (WHERE tenant_id IS NOT NULL AND ambiente_id IS NOT NULL AND tenant_id IS DISTINCT FROM (SELECT a.tenant_id FROM public.ambientes a WHERE a.id=clientes.ambiente_id)),'tenantVsPontoEntregaCross',count(*) FILTER (WHERE tenant_id IS NOT NULL AND ponto_entrega_id IS NOT NULL AND tenant_id IS DISTINCT FROM (SELECT pe.tenant_id FROM public.pontos_entrega pe WHERE pe.id=clientes.ponto_entrega_id))) FROM public.clientes;")" || fail_closed AUDIT_FAILED Q9_FAILED 21
+
+          audit_status="AUDIT_OK"
+          blocking_reason=""
+          echo 'TENANT_AUDIT_JSON_BEGIN'
+          emit_json
+          echo 'TENANT_AUDIT_JSON_END'
+          REMOTE_AUDIT
+          ssh_code=$?
+          set -e
+
+          if [[ "$ssh_code" -ne 0 ]]; then
+            if grep -q '^TENANT_AUDIT_JSON_BEGIN$' "$output_file"; then
+              sed -n '/^TENANT_AUDIT_JSON_BEGIN$/,/^TENANT_AUDIT_JSON_END$/p' "$output_file"
+            else
+              echo 'TENANT_AUDIT_JSON_BEGIN'
+              echo '{"auditStatus":"AUDIT_UNAVAILABLE","blockingReason":"SSH_FAILED"}'
+              echo 'TENANT_AUDIT_JSON_END'
+            fi
+            exit 1
+          fi
+
+          if ! grep -q '^TENANT_AUDIT_JSON_BEGIN$' "$output_file" || ! grep -q '^TENANT_AUDIT_JSON_END$' "$output_file"; then
+            echo 'TENANT_AUDIT_JSON_BEGIN'
+            echo '{"auditStatus":"AUDIT_FAILED","blockingReason":"MALFORMED_OUTPUT"}'
+            echo 'TENANT_AUDIT_JSON_END'
+            exit 1
+          fi
+
+          sed -n '/^TENANT_AUDIT_JSON_BEGIN$/,/^TENANT_AUDIT_JSON_END$/p' "$output_file" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup temporary SSH material
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f "$HOME/.ssh/tenant-audit.key" "$HOME/.ssh/tenant-audit.known_hosts"
