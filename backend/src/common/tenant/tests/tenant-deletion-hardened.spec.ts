@@ -5,7 +5,7 @@ import {
   HardDeleteParams,
   TenantDeletionService,
 } from '../services/tenant-deletion.service';
-import { TenantStatus, LifecycleType } from '../entities/tenant.entity';
+import { Tenant, TenantStatus, LifecycleType } from '../entities/tenant.entity';
 import { SubscriptionStatus } from '../../../modulos/payment/entities/subscription.entity';
 import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 
@@ -314,7 +314,12 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
       detail: 'Key is still referenced.',
     });
     const manager = {
-      query: jest.fn().mockRejectedValueOnce(constraintError),
+      query: jest.fn().mockImplementation(async (sql: string) => {
+        if (sql.startsWith('DELETE FROM "support_attachments"')) {
+          throw constraintError;
+        }
+        return [[], 0];
+      }),
       delete: jest.fn(),
       update: jest.fn(),
     };
@@ -395,9 +400,12 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
   it('ignora apenas tabela opcional ausente e continua a transação', async () => {
     const missingTableError = Object.assign(new Error('relation does not exist'), { code: '42P01' });
     const manager = {
-      query: jest.fn()
-        .mockRejectedValueOnce(missingTableError)
-        .mockResolvedValue([[], 0]),
+      query: jest.fn().mockImplementation(async (sql: string) => {
+        if (sql.startsWith('DELETE FROM "support_attachments"')) {
+          throw missingTableError;
+        }
+        return [[], 0];
+      }),
       delete: jest.fn().mockResolvedValue({ affected: 1 }),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
@@ -1006,7 +1014,106 @@ describe('TenantDeletionService.executeHardDelete — audit logs', () => {
 });
 
 // ============================================================
-// 10. Timeline events
+// 10. Client error reports — anonimização no hard delete
+// ============================================================
+describe('TenantDeletionService.executeHardDelete — client error reports', () => {
+  const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
+
+  beforeAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = 'true'; });
+  afterAll(() => { process.env.SUPER_ADMIN_HARD_DELETE_ENABLED = originalEnv; });
+
+  const getAnonymizationCall = (mockManager: any) => mockManager.query.mock.calls.find(
+    ([sql]: [string]) => sql.includes('UPDATE "client_error_reports"'),
+  );
+
+  it('anonimiza somente reports do tenant alvo antes de remover o tenant', async () => {
+    const { service, mockManager } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const anonymizationCall = getAnonymizationCall(mockManager);
+    expect(anonymizationCall).toBeDefined();
+
+    const [sql, parameters] = anonymizationCall;
+    expect(parameters).toEqual(['tenant-uuid-123']);
+    expect(sql).toContain('WHERE tenant_id = $1');
+    expect(sql).not.toContain('WHERE tenant_id IS NULL');
+    expect(sql).toContain('tenant_id = NULL');
+    expect(sql).toContain('funcionario_id = NULL');
+    expect(sql).toContain('funcionario_email = NULL');
+    expect(sql).toContain('funcionario_nome = NULL');
+    expect(sql).toContain('role = NULL');
+    expect(sql).toContain('support_ticket_id = NULL');
+    expect(sql).toContain('route = NULL');
+    expect(sql).toContain('url = NULL');
+    expect(sql).toContain("message = '[anonymized after tenant hard delete]'");
+    expect(sql).toContain('stack = NULL');
+    expect(sql).toContain('component = NULL');
+    expect(sql).toContain('error_type = NULL');
+    expect(sql).toContain('metadata = NULL');
+    expect(sql).toContain('frontend_trace_id = NULL');
+    expect(sql).toContain('request_id = NULL');
+    expect(sql).toContain('api_url = NULL');
+    expect(sql).toContain('user_agent = NULL');
+    expect(sql).toContain('browser = NULL');
+    expect(sql).toContain('os = NULL');
+    expect(sql).not.toContain('severity = NULL');
+    expect(sql).not.toContain('source = NULL');
+    expect(sql).not.toContain('api_method = NULL');
+    expect(sql).not.toContain('api_status_code = NULL');
+    expect(sql).not.toContain('occurrence_count = NULL');
+
+    const anonymizationOrder = mockManager.query.mock.invocationCallOrder[
+      mockManager.query.mock.calls.indexOf(anonymizationCall)
+    ];
+    const tenantDeleteOrder = mockManager.delete.mock.invocationCallOrder[0];
+    expect(anonymizationOrder).toBeLessThan(tenantDeleteOrder);
+  });
+
+  it('tolera zero reports do tenant sem bloquear o hard delete', async () => {
+    const { service, mockManager } = makeService();
+    mockManager.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('UPDATE "client_error_reports"')) {
+        return [[], 0];
+      }
+      return [[], 0];
+    });
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+    expect(getAnonymizationCall(mockManager)[1]).toEqual(['tenant-uuid-123']);
+    expect(mockManager.delete).toHaveBeenCalledWith(Tenant, { id: 'tenant-uuid-123' });
+  });
+
+  it('aborta a transação e não remove o tenant se a anonimização falhar', async () => {
+    const anonymizationFailure = new Error('client error anonymization failed');
+    const manager = {
+      query: jest.fn().mockImplementation(async (sql: string) => {
+        if (sql.includes('UPDATE "client_error_reports"')) {
+          throw anonymizationFailure;
+        }
+        return [[], 0];
+      }),
+      delete: jest.fn(),
+      update: jest.fn(),
+    };
+    const transaction = jest.fn().mockImplementation(async (cb: any) => cb(manager));
+    const { service, mockHardDeleteAuthorizationService } = makeService(
+      {},
+      null,
+      {},
+      { transaction },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a exclusão do tenant',
+    );
+    expect(manager.delete).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// 11. Timeline events
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — timeline events', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
@@ -1038,7 +1145,7 @@ describe('TenantDeletionService.executeHardDelete — timeline events', () => {
 });
 
 // ============================================================
-// 11. Segurança — snapshot sem dados pessoais
+// 12. Segurança — snapshot sem dados pessoais
 // ============================================================
 describe('TenantDeletionService.executeHardDelete — segurança do snapshot', () => {
   const originalEnv = process.env.SUPER_ADMIN_HARD_DELETE_ENABLED;
