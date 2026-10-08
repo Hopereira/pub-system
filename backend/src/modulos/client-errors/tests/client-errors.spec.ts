@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ClientErrorsService } from '../client-errors.service';
 import { ClientErrorReport } from '../entities/client-error-report.entity';
@@ -7,10 +8,14 @@ import { SuperAdminNotification } from '../../support/entities/super-admin-notif
 import { TenantTimelineService } from '../../tenant-timeline/tenant-timeline.service';
 import { AuditService } from '../../audit/audit.service';
 import { IncidentsService } from '../../incidents/incidents.service';
+import { Tenant } from '../../../common/tenant/entities/tenant.entity';
 
 const mockTimeline = { recordEvent: jest.fn().mockResolvedValue(undefined) };
 const mockAudit = { log: jest.fn().mockResolvedValue(null) };
 const mockIncidents = { autoCreateOrUpdate: jest.fn().mockResolvedValue(undefined) };
+let lastDataSource: { transaction: jest.Mock };
+let lastManager: { getRepository: jest.Mock };
+let lastTenantRepo: { findOne: jest.Mock };
 
 const makeReport = (overrides: Partial<ClientErrorReport> = {}): ClientErrorReport =>
   Object.assign(new ClientErrorReport(), {
@@ -56,7 +61,16 @@ const makeNotificationRepo = () => ({
 const makeService = async (
   repo: ReturnType<typeof makeRepo>,
   notifRepo?: ReturnType<typeof makeNotificationRepo>,
+  lockedTenant: { id: string } | null = { id: 'tenant-a' },
 ) => {
+  const tenantRepo = { findOne: jest.fn().mockResolvedValue(lockedTenant) };
+  const manager = {
+    getRepository: jest.fn().mockImplementation((entity) => entity === Tenant ? tenantRepo : repo),
+  };
+  const dataSource = { transaction: jest.fn().mockImplementation(async (cb: any) => cb(manager)) };
+  lastDataSource = dataSource;
+  lastManager = manager;
+  lastTenantRepo = tenantRepo;
   const module: TestingModule = await Test.createTestingModule({
     providers: [
       ClientErrorsService,
@@ -65,6 +79,7 @@ const makeService = async (
       { provide: TenantTimelineService, useValue: mockTimeline },
       { provide: AuditService, useValue: mockAudit },
       { provide: IncidentsService, useValue: mockIncidents },
+      { provide: DataSource, useValue: dataSource },
     ],
   }).compile();
   return module.get<ClientErrorsService>(ClientErrorsService);
@@ -85,9 +100,28 @@ describe('ClientErrorsService', () => {
       const repo = makeRepo(null);
       const service = await makeService(repo);
       await service.reportError({ message: 'Something broke', stack: 'at fn:10' }, tenantActor);
+      expect(lastDataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(lastManager.getRepository).toHaveBeenCalledWith(Tenant);
+      expect(lastTenantRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'tenant-a' },
+        select: { id: true },
+        lock: { mode: 'pessimistic_read' },
+      });
+      expect(lastManager.getRepository).toHaveBeenCalledWith(ClientErrorReport);
       expect(repo.create).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: 'tenant-a', funcionarioId: 'func-1' }),
       );
+    });
+
+    it('rejeita tenant ausente antes de persistir um report tenant-scoped', async () => {
+      const repo = makeRepo(null);
+      const service = await makeService(repo, undefined, null);
+
+      await expect(service.reportError({ message: 'Tenant removido' }, tenantActor)).rejects.toThrow(NotFoundException);
+
+      expect(lastTenantRepo.findOne).toHaveBeenCalledTimes(1);
+      expect(repo.findOne).not.toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
     });
 
     it('ignora tenantId vindo do body (body não tem tenantId — service toma do actor)', async () => {

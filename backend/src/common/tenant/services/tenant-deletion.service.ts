@@ -299,6 +299,10 @@ export class TenantDeletionService {
     // 9. Execução da deleção
     try {
       await this.dataSource.transaction(async (manager) => {
+        const lockedTenant = await manager.query('SELECT id FROM tenants WHERE id = $1 FOR UPDATE', [tenantId]);
+        if (!lockedTenant[0]) {
+          throw new ConflictException('Tenant não encontrado durante hard delete.');
+        }
         const tables: Array<{ table: string; column: string; indirect?: { via: string; joinColumn: string } }> = [
           { table: 'support_attachments', column: 'tenant_id' },
           { table: 'support_ticket_comments', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
@@ -332,33 +336,6 @@ export class TenantDeletionService {
           { table: 'payment_transactions', column: '"tenantId"' },
           { table: 'tenant_timeline_events', column: 'tenant_id' },
         ];
-
-        // Client error reports remain as anonymized technical observability data.
-        // They must not retain an orphan tenant reference or any correlatable/user content.
-        await manager.query(
-          `UPDATE "client_error_reports"
-           SET tenant_id = NULL,
-               funcionario_id = NULL,
-               funcionario_email = NULL,
-               funcionario_nome = NULL,
-               role = NULL,
-               support_ticket_id = NULL,
-               route = NULL,
-               url = NULL,
-               message = '[anonymized after tenant hard delete]',
-               stack = NULL,
-               component = NULL,
-               error_type = NULL,
-               frontend_trace_id = NULL,
-               request_id = NULL,
-               api_url = NULL,
-               user_agent = NULL,
-               browser = NULL,
-               os = NULL,
-               metadata = NULL
-           WHERE tenant_id = $1`,
-          [tenantId],
-        );
 
         for (const entry of tables) {
           try {
@@ -407,6 +384,11 @@ export class TenantDeletionService {
             detail: dbError.detail,
           });
         }
+
+        await manager.query(
+          `UPDATE "client_error_reports" SET tenant_id = NULL, funcionario_id = NULL, funcionario_email = NULL, funcionario_nome = NULL, role = NULL, support_ticket_id = NULL, route = NULL, url = NULL, message = '[anonymized after tenant hard delete]', stack = NULL, component = NULL, error_type = NULL, frontend_trace_id = NULL, request_id = NULL, api_url = NULL, user_agent = NULL, browser = NULL, os = NULL, metadata = NULL WHERE tenant_id = $1`,
+          [tenantId],
+        );
 
         await this.hardDeleteAuthorizationService.markAuthorizationUsedForHardDelete(
           tenantId,

@@ -1067,7 +1067,7 @@ describe('TenantDeletionService.executeHardDelete — client error reports', () 
       mockManager.query.mock.calls.indexOf(anonymizationCall)
     ];
     const tenantDeleteOrder = mockManager.delete.mock.invocationCallOrder[0];
-    expect(anonymizationOrder).toBeLessThan(tenantDeleteOrder);
+    expect(anonymizationOrder).toBeGreaterThan(tenantDeleteOrder);
   });
 
   it('tolera zero reports do tenant sem bloquear o hard delete', async () => {
@@ -1107,7 +1107,8 @@ describe('TenantDeletionService.executeHardDelete — client error reports', () 
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
       'Falha durante a exclusão do tenant',
     );
-    expect(manager.delete).not.toHaveBeenCalled();
+    // The final anonymization happens after DELETE; the enclosing transaction rolls both back.
+    expect(manager.delete).toHaveBeenCalledWith(Tenant, { id: 'tenant-uuid-123' });
     expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
   });
 });

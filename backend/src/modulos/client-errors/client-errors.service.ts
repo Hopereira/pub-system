@@ -8,7 +8,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThanOrEqual, IsNull } from 'typeorm';
+import { DataSource, Repository, MoreThanOrEqual, IsNull } from 'typeorm';
 import { ClientErrorReport, ErrorSeverity, ErrorSource } from './entities/client-error-report.entity';
 import { SuperAdminNotification } from '../support/entities/super-admin-notification.entity';
 import { SuperAdminAlertType } from '../support/super-admin-alert.service';
@@ -18,6 +18,7 @@ import { TenantTimelineService } from '../tenant-timeline/tenant-timeline.servic
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 import { IncidentsService } from '../incidents/incidents.service';
+import { Tenant } from '../../common/tenant/entities/tenant.entity';
 
 const SENSITIVE_PARAMS = [
   'token', 'access_token', 'refresh_token', 'password', 'senha', 'secret', 'code', 'authorization',
@@ -103,6 +104,7 @@ export class ClientErrorsService {
     private readonly auditService: AuditService,
     @Inject(forwardRef(() => IncidentsService))
     private readonly incidentsService: IncidentsService,
+    private readonly dataSource: DataSource,
   ) {}
 
   async reportError(
@@ -117,26 +119,16 @@ export class ClientErrorsService {
   ): Promise<ClientErrorReport> {
     const sanitized = sanitizePayload(dto);
 
-    // Deduplication: same tenant + route + message + frontendTraceId in last 10 min
-    const since = new Date(Date.now() - DEDUP_WINDOW_MS);
-    const existing = await this.repo.findOne({
-      where: {
-        tenantId: actor.tenantId ?? undefined,
-        route: sanitized.route ?? undefined,
-        message: sanitized.message,
-        frontendTraceId: sanitized.frontendTraceId ?? undefined,
-        lastSeenAt: MoreThanOrEqual(since),
-      },
-    });
-
-    if (existing) {
-      existing.occurrenceCount += 1;
-      existing.lastSeenAt = new Date();
-      return this.repo.save(existing);
-    }
-
-    const now = new Date();
-    const report = this.repo.create({
+    const persist = async (repo: Repository<ClientErrorReport>): Promise<ClientErrorReport> => {
+      const since = new Date(Date.now() - DEDUP_WINDOW_MS);
+      const existing = await repo.findOne({ where: { tenantId: actor.tenantId ?? undefined, route: sanitized.route ?? undefined, message: sanitized.message, frontendTraceId: sanitized.frontendTraceId ?? undefined, lastSeenAt: MoreThanOrEqual(since) } });
+      if (existing) {
+        existing.occurrenceCount += 1;
+        existing.lastSeenAt = new Date();
+        return repo.save(existing);
+      }
+      const now = new Date();
+      const report = repo.create({
       tenantId: actor.tenantId,
       funcionarioId: actor.funcionarioId,
       funcionarioEmail: actor.email,
@@ -162,9 +154,21 @@ export class ClientErrorsService {
       occurrenceCount: 1,
       firstSeenAt: now,
       lastSeenAt: now,
-    });
+      });
+      return repo.save(report);
+    };
 
-    const saved = await this.repo.save(report);
+    const saved = actor.tenantId
+      ? await this.dataSource.transaction(async (manager) => {
+        const tenant = await manager.getRepository(Tenant).findOne({
+          where: { id: actor.tenantId },
+          select: { id: true },
+          lock: { mode: 'pessimistic_read' },
+        });
+        if (!tenant) throw new NotFoundException('Tenant não encontrado');
+        return persist(manager.getRepository(ClientErrorReport));
+      })
+      : await persist(this.repo);
 
     this.maybeCreateIncident(saved, actor).catch(() => {});
     this.maybeSpikeAlert(saved, actor).catch(() => {});
