@@ -28,6 +28,7 @@ type Fixture = {
   trialPlan: Plan;
   freePlan: Plan;
   paidPlan: Plan;
+  createdPlanIds: string[];
 };
 
 const executeDto = {
@@ -37,8 +38,10 @@ const executeDto = {
 
 describe('TrialExpirationTransitionService (PostgreSQL)', () => {
   let context: PostgresIntegrationContext;
-  let cacheSpy: jest.SpyInstance;
-  let fixture: Fixture;
+  let cacheSpy: jest.SpyInstance | undefined;
+  let fixture!: Fixture;
+  let fixtureCreated = false;
+  let createdPlanIds: string[] = [];
   let serviceA: TrialExpirationTransitionService;
   let serviceB: TrialExpirationTransitionService;
   let cleanupStatements: string[];
@@ -50,7 +53,10 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
   beforeEach(async () => {
     cacheSpy = jest.spyOn(FeatureGuard, 'invalidateCache').mockImplementation(() => undefined);
     cleanupStatements = [];
+    fixtureCreated = false;
+    createdPlanIds = [];
     fixture = await createFixture();
+    fixtureCreated = true;
     serviceA = new TrialExpirationTransitionService(
       context.dataSourceA.getRepository(Tenant),
       context.dataSourceA,
@@ -65,15 +71,17 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
     for (const statement of cleanupStatements) {
       await context.observer.query(statement);
     }
-    await context.observer.getRepository(TenantTimelineEvent).delete({ tenantId: fixture.tenant.id });
-    await context.observer.getRepository(Subscription).delete({ tenantId: fixture.tenant.id });
-    await context.observer.getRepository(Tenant).delete({ id: fixture.tenant.id });
-    await context.observer.getRepository(Plan).delete([
-      fixture.trialPlan.id,
-      fixture.freePlan.id,
-      fixture.paidPlan.id,
-    ]);
-    cacheSpy.mockRestore();
+    if (fixtureCreated) {
+      await context.observer.getRepository(TenantTimelineEvent).delete({ tenantId: fixture.tenant.id });
+      await context.observer.getRepository(Subscription).delete({ tenantId: fixture.tenant.id });
+      await context.observer.getRepository(Tenant).delete({ id: fixture.tenant.id });
+    }
+    if (createdPlanIds.length) {
+      await context.observer.getRepository(Plan).delete(createdPlanIds);
+    }
+    cacheSpy?.mockRestore();
+    fixtureCreated = false;
+    createdPlanIds = [];
   });
 
   afterAll(async () => {
@@ -210,9 +218,17 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
   async function createFixture(): Promise<Fixture> {
     const suffix = randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase();
     const plans = context.observer.getRepository(Plan);
-    const trialPlan = await plans.save({ code: TenantPlano.BASIC, name: `TEST_TRIAL_${suffix}`, isActive: true });
-    const freePlan = await plans.save({ code: TenantPlano.FREE, name: `FREE_${suffix}`, isActive: true });
-    const paidPlan = await plans.save({ code: TenantPlano.PRO, name: `TEST_PAID_${suffix}`, isActive: true });
+    const ensurePlan = async (code: TenantPlano, name: string): Promise<Plan> => {
+      const existing = await plans.findOneBy({ code });
+      if (existing) return existing;
+
+      const created = await plans.save({ code, name, isActive: true });
+      createdPlanIds.push(created.id);
+      return created;
+    };
+    const trialPlan = await ensurePlan(TenantPlano.BASIC, `TEST_TRIAL_${suffix}`);
+    const freePlan = await ensurePlan(TenantPlano.FREE, `FREE_${suffix}`);
+    const paidPlan = await ensurePlan(TenantPlano.PRO, `TEST_PAID_${suffix}`);
     const tenant = await context.observer.getRepository(Tenant).save({
       nome: `Integration ${suffix}`,
       slug: `integration-${suffix.toLowerCase()}`,
@@ -221,7 +237,7 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
       lifecycleType: LifecycleType.NORMAL,
       trialEndsAt: new Date(Date.now() - 60_000),
     });
-    return { tenant, trialPlan, freePlan, paidPlan };
+    return { tenant, trialPlan, freePlan, paidPlan, createdPlanIds };
   }
 
   async function timelineCount(): Promise<number> {

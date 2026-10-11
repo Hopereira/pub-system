@@ -11,32 +11,40 @@ import { createPostgresIntegrationContext, PostgresIntegrationContext } from '..
 
 describe('TrialLifecycleOrchestratorService (PostgreSQL)', () => {
   let context: PostgresIntegrationContext;
-  let tenant: Tenant;
-  let plans: Plan[];
-  let cache: jest.SpyInstance;
+  let tenant!: Tenant;
+  let tenantCreated = false;
+  let createdPlanIds: string[] = [];
+  let cache: jest.SpyInstance | undefined;
   const original = process.env.TRIAL_LIFECYCLE_AUTOMATION_ENABLED;
 
   beforeAll(async () => { context = await createPostgresIntegrationContext(); });
   beforeEach(async () => {
     process.env.TRIAL_LIFECYCLE_AUTOMATION_ENABLED = 'true';
     cache = jest.spyOn(FeatureGuard, 'invalidateCache').mockImplementation(() => undefined);
+    createdPlanIds = [];
+    tenantCreated = false;
     const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
-    plans = await context.observer.getRepository(Plan).save([
-      { code: TenantPlano.BASIC, name: `Trial ${suffix}`, isActive: true },
-      { code: TenantPlano.FREE, name: `Free ${suffix}`, isActive: true },
-    ]);
+    await ensurePlan(TenantPlano.BASIC, `Trial ${suffix}`);
+    await ensurePlan(TenantPlano.FREE, `Free ${suffix}`);
     tenant = await context.observer.getRepository(Tenant).save({
       nome: `Lifecycle ${suffix}`, slug: `lifecycle-${suffix}`,
       lifecycleType: LifecycleType.NORMAL, status: TenantStatus.TRIAL,
       plano: TenantPlano.BASIC, trialEndsAt: new Date(Date.now() - 60_000),
     });
+    tenantCreated = true;
   });
   afterEach(async () => {
-    await context.observer.getRepository(TenantTimelineEvent).delete({ tenantId: tenant.id });
-    await context.observer.getRepository(Subscription).delete({ tenantId: tenant.id });
-    await context.observer.getRepository(Tenant).delete({ id: tenant.id });
-    await context.observer.getRepository(Plan).delete(plans.map((plan) => plan.id));
-    cache.mockRestore();
+    if (tenantCreated) {
+      await context.observer.getRepository(TenantTimelineEvent).delete({ tenantId: tenant.id });
+      await context.observer.getRepository(Subscription).delete({ tenantId: tenant.id });
+      await context.observer.getRepository(Tenant).delete({ id: tenant.id });
+    }
+    if (createdPlanIds.length) {
+      await context.observer.getRepository(Plan).delete(createdPlanIds);
+    }
+    cache?.mockRestore();
+    tenantCreated = false;
+    createdPlanIds = [];
   });
   afterAll(async () => {
     if (original === undefined) delete process.env.TRIAL_LIFECYCLE_AUTOMATION_ENABLED;
@@ -142,5 +150,15 @@ describe('TrialLifecycleOrchestratorService (PostgreSQL)', () => {
     return new TrialLifecycleOrchestratorService(
       dataSource.getRepository(Tenant), dataSource.getRepository(Subscription), dataSource, expiration,
     );
+  }
+
+  async function ensurePlan(code: TenantPlano, name: string): Promise<Plan> {
+    const plans = context.observer.getRepository(Plan);
+    const existing = await plans.findOneBy({ code });
+    if (existing) return existing;
+
+    const created = await plans.save({ code, name, isActive: true });
+    createdPlanIds.push(created.id);
+    return created;
   }
 });
