@@ -23,6 +23,7 @@ describe('TrialLifecycleOrchestratorService (PostgreSQL)', () => {
   let tenantCreated = false;
   let createdPlanIds: string[] = [];
   let temporarilyActivatedPlanStates = new Map<string, boolean>();
+  let expectedCatalogPlanAfterCleanup: Plan | undefined;
   let cache: jest.SpyInstance | undefined;
   const original = process.env.TRIAL_LIFECYCLE_AUTOMATION_ENABLED;
 
@@ -37,6 +38,7 @@ describe('TrialLifecycleOrchestratorService (PostgreSQL)', () => {
     createdPlanIds = [];
     tenantCreated = false;
     temporarilyActivatedPlanStates = new Map();
+    expectedCatalogPlanAfterCleanup = undefined;
     const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
     await ensurePlan(TenantPlano.BASIC, `Trial ${suffix}`);
     await ensurePlan(TenantPlano.FREE, `Free ${suffix}`);
@@ -64,7 +66,17 @@ describe('TrialLifecycleOrchestratorService (PostgreSQL)', () => {
     } finally {
       try {
         await restoreTemporarilyActivatedPlans();
+        if (expectedCatalogPlanAfterCleanup) {
+          const restored = await context.observer
+            .getRepository(Plan)
+            .findOneByOrFail({ id: expectedCatalogPlanAfterCleanup.id });
+          const { updatedAt: _updatedAt, ...expectedFunctionalConfiguration } =
+            expectedCatalogPlanAfterCleanup;
+          expect(restored).toMatchObject(expectedFunctionalConfiguration);
+          expect(restored.updatedAt).toBeInstanceOf(Date);
+        }
       } finally {
+        expectedCatalogPlanAfterCleanup = undefined;
         if (createdPlanIds.length) {
           await context.observer.getRepository(Plan).delete(createdPlanIds);
         }
@@ -277,23 +289,50 @@ describe('TrialLifecycleOrchestratorService (PostgreSQL)', () => {
   it('temporarily activates and restores a pre-existing disabled FREE plan after fixture setup starts', async () => {
     const plans = context.observer.getRepository(Plan);
     const freePlan = await plans.findOneByOrFail({ code: TenantPlano.FREE });
+    const hadPreviousPlanState = temporarilyActivatedPlanStates.has(
+      freePlan.id,
+    );
+    const previousPlanState = temporarilyActivatedPlanStates.get(freePlan.id);
+    const catalogOriginal = {
+      ...freePlan,
+      isActive: previousPlanState ?? freePlan.isActive,
+    };
     const original = { ...freePlan, isActive: false };
     const { updatedAt: _updatedAt, ...originalFunctionalConfiguration } =
       original;
-    await plans.update(freePlan.id, { isActive: false });
+    expectedCatalogPlanAfterCleanup = catalogOriginal;
 
-    await ensurePlan(TenantPlano.FREE, 'unused');
-    expect(await plans.findOneByOrFail({ id: freePlan.id })).toMatchObject({
-      isActive: true,
-    });
-    await expect(
-      orchestrator(context.dataSourceA).orchestrate(),
-    ).resolves.toMatchObject({ expiredToFreeCount: 1 });
+    try {
+      await plans.update(freePlan.id, { isActive: false });
 
-    await restoreTemporarilyActivatedPlans();
-    const restored = await plans.findOneByOrFail({ id: freePlan.id });
-    expect(restored).toMatchObject(originalFunctionalConfiguration);
-    expect(restored.updatedAt).toBeInstanceOf(Date);
+      await ensurePlan(TenantPlano.FREE, 'unused');
+      expect(await plans.findOneByOrFail({ id: freePlan.id })).toMatchObject({
+        isActive: true,
+      });
+      await expect(
+        orchestrator(context.dataSourceA).orchestrate(),
+      ).resolves.toMatchObject({ expiredToFreeCount: 1 });
+
+      await restoreTemporarilyActivatedPlans();
+      const restored = await plans.findOneByOrFail({ id: freePlan.id });
+      expect(restored).toMatchObject(originalFunctionalConfiguration);
+      expect(restored.updatedAt).toBeInstanceOf(Date);
+    } finally {
+      await plans.update(freePlan.id, { isActive: freePlan.isActive });
+      if (hadPreviousPlanState) {
+        temporarilyActivatedPlanStates.set(freePlan.id, previousPlanState!);
+      } else {
+        temporarilyActivatedPlanStates.delete(freePlan.id);
+      }
+    }
+  });
+
+  it('keeps the FREE plan available to the next fixture after catalog restoration', async () => {
+    expect(
+      await context.observer
+        .getRepository(Plan)
+        .findOneByOrFail({ code: TenantPlano.FREE }),
+    ).toMatchObject({ isActive: true });
   });
 
   function orchestrator(dataSource: any) {

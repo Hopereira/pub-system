@@ -43,6 +43,7 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
   let fixtureCreated = false;
   let createdPlanIds: string[] = [];
   let temporarilyActivatedPlanStates = new Map<string, boolean>();
+  let expectedCatalogPlanAfterCleanup: Plan | undefined;
   let serviceA: TrialExpirationTransitionService;
   let serviceB: TrialExpirationTransitionService;
   let cleanupStatements: string[];
@@ -59,6 +60,7 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
     fixtureCreated = false;
     createdPlanIds = [];
     temporarilyActivatedPlanStates = new Map();
+    expectedCatalogPlanAfterCleanup = undefined;
     fixture = await createFixture();
     fixtureCreated = true;
     serviceA = new TrialExpirationTransitionService(
@@ -90,7 +92,17 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
     } finally {
       try {
         await restoreTemporarilyActivatedPlans();
+        if (expectedCatalogPlanAfterCleanup) {
+          const restored = await context.observer
+            .getRepository(Plan)
+            .findOneByOrFail({ id: expectedCatalogPlanAfterCleanup.id });
+          const { updatedAt: _updatedAt, ...expectedFunctionalConfiguration } =
+            expectedCatalogPlanAfterCleanup;
+          expect(restored).toMatchObject(expectedFunctionalConfiguration);
+          expect(restored.updatedAt).toBeInstanceOf(Date);
+        }
       } finally {
+        expectedCatalogPlanAfterCleanup = undefined;
         if (createdPlanIds.length) {
           await context.observer.getRepository(Plan).delete(createdPlanIds);
         }
@@ -266,29 +278,63 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
 
   it('temporarily activates and restores a pre-existing disabled FREE plan, including partial fixture setup failure', async () => {
     const plans = context.observer.getRepository(Plan);
+    const hadPreviousPlanState = temporarilyActivatedPlanStates.has(
+      fixture.freePlan.id,
+    );
+    const previousPlanState = temporarilyActivatedPlanStates.get(
+      fixture.freePlan.id,
+    );
+    const catalogOriginal = {
+      ...fixture.freePlan,
+      isActive: previousPlanState ?? fixture.freePlan.isActive,
+    };
     const original = { ...fixture.freePlan, isActive: false };
     const { updatedAt: _updatedAt, ...originalFunctionalConfiguration } =
       original;
-    await plans.update(fixture.freePlan.id, { isActive: false });
+    expectedCatalogPlanAfterCleanup = catalogOriginal;
 
-    await expect(createFixture(true)).rejects.toThrow(
-      'forced fixture setup failure',
-    );
+    try {
+      await plans.update(fixture.freePlan.id, { isActive: false });
+
+      await expect(createFixture(true)).rejects.toThrow(
+        'forced fixture setup failure',
+      );
+      expect(
+        await plans.findOneByOrFail({ id: fixture.freePlan.id }),
+      ).toMatchObject({
+        id: fixture.freePlan.id,
+        code: TenantPlano.FREE,
+        isActive: true,
+      });
+      await expect(serviceA.execute(executeDto, {})).resolves.toMatchObject({
+        updatedCount: 1,
+      });
+
+      await restoreTemporarilyActivatedPlans();
+      const restored = await plans.findOneByOrFail({ id: fixture.freePlan.id });
+      expect(restored).toMatchObject(originalFunctionalConfiguration);
+      expect(restored.updatedAt).toBeInstanceOf(Date);
+    } finally {
+      await plans.update(fixture.freePlan.id, {
+        isActive: fixture.freePlan.isActive,
+      });
+      if (hadPreviousPlanState) {
+        temporarilyActivatedPlanStates.set(
+          fixture.freePlan.id,
+          previousPlanState!,
+        );
+      } else {
+        temporarilyActivatedPlanStates.delete(fixture.freePlan.id);
+      }
+    }
+  });
+
+  it('keeps the FREE plan available to the next fixture after catalog restoration', async () => {
     expect(
-      await plans.findOneByOrFail({ id: fixture.freePlan.id }),
-    ).toMatchObject({
-      id: fixture.freePlan.id,
-      code: TenantPlano.FREE,
-      isActive: true,
-    });
-    await expect(serviceA.execute(executeDto, {})).resolves.toMatchObject({
-      updatedCount: 1,
-    });
-
-    await restoreTemporarilyActivatedPlans();
-    const restored = await plans.findOneByOrFail({ id: fixture.freePlan.id });
-    expect(restored).toMatchObject(originalFunctionalConfiguration);
-    expect(restored.updatedAt).toBeInstanceOf(Date);
+      await context.observer
+        .getRepository(Plan)
+        .findOneByOrFail({ code: TenantPlano.FREE }),
+    ).toMatchObject({ isActive: true });
   });
 
   async function createFixture(
