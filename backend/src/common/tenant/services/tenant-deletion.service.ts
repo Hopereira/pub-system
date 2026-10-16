@@ -299,6 +299,26 @@ export class TenantDeletionService {
     // 9. Execução da deleção
     try {
       await this.dataSource.transaction(async (manager) => {
+        const lockedTenant = await manager.query('SELECT id FROM tenants WHERE id = $1 FOR UPDATE', [tenantId]);
+        if (!lockedTenant[0]) {
+          throw new ConflictException('Tenant não encontrado durante hard delete.');
+        }
+
+        // These records are derived from a tenant, but have no tenant FK.
+        // Keep the global incident itself and remove only its tenant relation.
+        // Notifications are tenant-specific when tenant_id is set; global
+        // notifications (tenant_id NULL) and other tenants remain untouched.
+        // These tables are required by the current schema, so cleanup failures
+        // must abort this transaction instead of being treated as optional.
+        await manager.query(
+          'DELETE FROM "super_admin_notifications" WHERE "tenant_id" = $1',
+          [tenantId],
+        );
+        await manager.query(
+          'DELETE FROM "incident_affected_tenants" WHERE "tenant_id" = $1',
+          [tenantId],
+        );
+
         const tables: Array<{ table: string; column: string; indirect?: { via: string; joinColumn: string } }> = [
           { table: 'support_attachments', column: 'tenant_id' },
           { table: 'support_ticket_comments', column: 'ticket_id', indirect: { via: 'support_tickets', joinColumn: 'tenant_id' } },
@@ -380,6 +400,11 @@ export class TenantDeletionService {
             detail: dbError.detail,
           });
         }
+
+        await manager.query(
+          `UPDATE "client_error_reports" SET tenant_id = NULL, funcionario_id = NULL, funcionario_email = NULL, funcionario_nome = NULL, role = NULL, support_ticket_id = NULL, route = NULL, url = NULL, message = '[anonymized after tenant hard delete]', stack = NULL, component = NULL, error_type = NULL, frontend_trace_id = NULL, request_id = NULL, api_url = NULL, user_agent = NULL, browser = NULL, os = NULL, metadata = NULL WHERE tenant_id = $1`,
+          [tenantId],
+        );
 
         await this.hardDeleteAuthorizationService.markAuthorizationUsedForHardDelete(
           tenantId,

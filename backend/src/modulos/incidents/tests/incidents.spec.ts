@@ -10,11 +10,13 @@ import { TenantTimelineService } from '../../tenant-timeline/tenant-timeline.ser
 import { RunbooksService } from '../../runbooks/runbooks.service';
 import { ClientErrorReport } from '../../client-errors/entities/client-error-report.entity';
 import { DataSource } from 'typeorm';
+import { Tenant } from '../../../common/tenant/entities/tenant.entity';
 
 const mockAudit = { log: jest.fn().mockResolvedValue(null) };
 const mockTimeline = { recordEvent: jest.fn().mockResolvedValue(undefined) };
 const mockDataSource = {
   query: jest.fn().mockResolvedValue([{ cnt: '0' }]),
+  transaction: jest.fn(),
 };
 
 const makeIncident = (overrides: Partial<Incident> = {}): Incident =>
@@ -60,6 +62,14 @@ const makeAffected = (
     tenantSlug: 'tenant-a',
     impact: null,
     createdAt: new Date(),
+    ...overrides,
+  });
+
+const makeTenant = (overrides: Partial<Tenant> = {}): Tenant =>
+  Object.assign(new Tenant(), {
+    id: 'tenant-a',
+    nome: 'Tenant A canônico',
+    slug: 'tenant-a-canonico',
     ...overrides,
   });
 
@@ -131,7 +141,20 @@ const makeService = async (
   eventRepo: ReturnType<typeof makeEventRepo>,
   affectedRepo: ReturnType<typeof makeAffectedRepo>,
   clientErrorRepo?: ReturnType<typeof makeClientErrorRepo>,
+  lockedTenant: Tenant | null = makeTenant(),
 ) => {
+  const tenantRepo = { findOne: jest.fn().mockResolvedValue(lockedTenant) };
+  const manager = {
+    getRepository: jest.fn((entity) => {
+      if (entity === Tenant) return tenantRepo;
+      if (entity === Incident) return incidentRepo;
+      if (entity === IncidentAffectedTenant) return affectedRepo;
+      return undefined;
+    }),
+  };
+  mockDataSource.transaction.mockImplementation(async (callback: any) =>
+    callback(manager),
+  );
   const module: TestingModule = await Test.createTestingModule({
     providers: [
       IncidentsService,
@@ -155,6 +178,16 @@ const makeService = async (
 };
 
 const actor = { id: 'sa-1', email: 'super@system.com' };
+
+const deferred = <T = void>() => {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('IncidentsService', () => {
@@ -477,6 +510,8 @@ describe('IncidentsService', () => {
       );
       expect(affectedRepo.save).toHaveBeenCalled();
       expect(affected.tenantId).toBe('tenant-a');
+      expect(affected.tenantName).toBe('Tenant A canônico');
+      expect(affected.tenantSlug).toBe('tenant-a-canonico');
     });
 
     it('returns existing if tenant already affected', async () => {
@@ -494,6 +529,31 @@ describe('IncidentsService', () => {
       );
       expect(affectedRepo.save).not.toHaveBeenCalled();
       expect(result.id).toBe('aff-1');
+    });
+
+    it('rejects a deleted tenant before creating an association or timeline', async () => {
+      const serviceWithMissingTenant = await makeService(
+        incidentRepo,
+        eventRepo,
+        affectedRepo,
+        undefined,
+        null,
+      );
+
+      await expect(
+        serviceWithMissingTenant.addAffectedTenant(
+          'inc-1',
+          'tenant-deleted',
+          'degraded',
+          'untrusted name',
+          'untrusted-slug',
+          actor,
+        ),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(affectedRepo.save).not.toHaveBeenCalled();
+      expect(mockTimeline.recordEvent).not.toHaveBeenCalled();
+      expect(mockAudit.log).not.toHaveBeenCalled();
     });
   });
 
@@ -563,6 +623,33 @@ describe('IncidentsService', () => {
         severity: 'critical',
       });
       expect(incidentRepo.save).toHaveBeenCalled();
+    });
+
+    it('só resolve após addAffectedTenant assentar a timeline indireta', async () => {
+      const incidentRepo = makeRepo();
+      const eventRepo = makeEventRepo();
+      const affectedRepo = makeAffectedRepo();
+      incidentRepo.createQueryBuilder().getOne.mockResolvedValue(null);
+      incidentRepo.save.mockResolvedValue(makeIncident());
+      incidentRepo.findOne.mockResolvedValue(makeIncident());
+      const timelineStarted = deferred();
+      const timelineGate = deferred();
+      mockTimeline.recordEvent.mockImplementation(() => {
+        timelineStarted.resolve();
+        return timelineGate.promise;
+      });
+      const service = await makeService(incidentRepo, eventRepo, affectedRepo);
+      let resolved = false;
+      const derived = service.autoCreateOrUpdate({
+        title: 'Critical error', service: 'frontend', source: 'client_errors',
+        sourceId: 'err-1', severity: 'critical', tenantId: 'tenant-a',
+      }).then(() => { resolved = true; });
+
+      await timelineStarted.promise;
+      expect(resolved).toBe(false);
+      timelineGate.resolve();
+      await derived;
+      expect(resolved).toBe(true);
     });
 
     it('updates existing incident instead of creating duplicate', async () => {
