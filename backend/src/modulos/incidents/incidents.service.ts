@@ -6,7 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, In } from 'typeorm';
+import { Repository, DataSource, EntityManager, In } from 'typeorm';
 import {
   Incident,
   IncidentStatus,
@@ -25,6 +25,7 @@ import { TenantTimelineService } from '../tenant-timeline/tenant-timeline.servic
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
 import { RunbooksService } from '../runbooks/runbooks.service';
 import { ClientErrorReport } from '../client-errors/entities/client-error-report.entity';
+import { Tenant } from '../../common/tenant/entities/tenant.entity';
 
 const AUTO_DEDUP_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
 const ACTIVE_INCIDENT_STATUSES: IncidentStatus[] = [
@@ -542,43 +543,66 @@ export class IncidentsService {
     tenantName?: string,
     tenantSlug?: string,
     actor?: { id?: string; email?: string },
+    manager?: EntityManager,
   ): Promise<IncidentAffectedTenant> {
-    await this.findById(id);
-
-    const existing = await this.affectedRepo.findOne({
-      where: { incidentId: id, tenantId },
-    });
-    if (existing) return existing;
-
-    const affected = this.affectedRepo.create({
-      incidentId: id,
-      tenantId,
-      tenantName: tenantName ?? null,
-      tenantSlug: tenantSlug ?? null,
-      impact: impact?.substring(0, 255) ?? null,
-    });
-    const saved = await this.affectedRepo.save(affected);
-
-    this.notifyTenantTimeline(tenantId, id, saved.incidentId, actor);
-
-    try {
-      await this.auditService.log({
-        action: AuditAction.INCIDENT_AFFECTED_TENANT_ADDED,
-        entityName: 'Incident',
-        entityId: id,
-        funcionarioEmail: actor?.email,
-        actorId: actor?.id,
-        severity: 'info',
-        source: 'incidents',
-        description: `Tenant ${tenantId} adicionado ao incidente`,
+    const add = async (
+      transactionManager: EntityManager,
+    ): Promise<IncidentAffectedTenant> => {
+      const tenant = await transactionManager.getRepository(Tenant).findOne({
+        where: { id: tenantId },
+        select: { id: true, nome: true, slug: true },
+        lock: { mode: 'pessimistic_read' },
       });
-    } catch (e) {
-      this.logger.warn(
-        `Audit log failed for INCIDENT_AFFECTED_TENANT_ADDED: ${e.message}`,
-      );
-    }
+      if (!tenant) throw new NotFoundException(`Tenant ${tenantId} não encontrado`);
 
-    return saved;
+      const incident = await transactionManager.getRepository(Incident).findOne({
+        where: { id },
+      });
+      if (!incident) throw new NotFoundException(`Incidente ${id} não encontrado`);
+
+      const affectedRepo = transactionManager.getRepository(
+        IncidentAffectedTenant,
+      );
+      const existing = await affectedRepo.findOne({
+        where: { incidentId: id, tenantId },
+      });
+      if (existing) return existing;
+
+      const affected = affectedRepo.create({
+        incidentId: id,
+        tenantId,
+        // The database tenant is authoritative, not administrative input.
+        tenantName: tenant.nome,
+        tenantSlug: tenant.slug,
+        impact: impact?.substring(0, 255) ?? null,
+      });
+      const saved = await affectedRepo.save(affected);
+
+      await this.notifyTenantTimeline(tenantId, id, saved.incidentId, actor);
+
+      try {
+        await this.auditService.log({
+          action: AuditAction.INCIDENT_AFFECTED_TENANT_ADDED,
+          entityName: 'Incident',
+          entityId: id,
+          funcionarioEmail: actor?.email,
+          actorId: actor?.id,
+          severity: 'info',
+          source: 'incidents',
+          description: `Tenant ${tenantId} adicionado ao incidente`,
+        });
+      } catch (e) {
+        this.logger.warn(
+          `Audit log failed for INCIDENT_AFFECTED_TENANT_ADDED: ${e.message}`,
+        );
+      }
+
+      return saved;
+    };
+
+    // reportError already owns this tenant's FOR SHARE lock. Reusing its manager
+    // avoids an independent transaction waiting behind a pending hard delete.
+    return manager ? add(manager) : this.dataSource.transaction(add);
   }
 
   async removeAffectedTenant(
@@ -1016,7 +1040,7 @@ export class IncidentsService {
     activeCommit?: string;
     runbookSlug?: string;
     recommendedAction?: string;
-  }): Promise<void> {
+  }, manager?: EntityManager): Promise<void> {
     try {
       const windowStart = new Date(Date.now() - AUTO_DEDUP_WINDOW_MS);
 
@@ -1064,6 +1088,8 @@ export class IncidentsService {
             undefined,
             params.tenantName,
             params.tenantSlug,
+            undefined,
+            manager,
           );
         }
         return;
@@ -1125,6 +1151,8 @@ export class IncidentsService {
           undefined,
           params.tenantName,
           params.tenantSlug,
+          undefined,
+          manager,
         );
       }
     } catch (e) {
@@ -1405,7 +1433,7 @@ export class IncidentsService {
   ): void {
     if (!incident.affectedTenants?.length) return;
     for (const at of incident.affectedTenants) {
-      this.notifyTenantTimeline(
+      void this.notifyTenantTimeline(
         at.tenantId,
         incident.id,
         incident.title,
@@ -1418,7 +1446,7 @@ export class IncidentsService {
     }
   }
 
-  private notifyTenantTimeline(
+  private async notifyTenantTimeline(
     tenantId: string,
     incidentId: string,
     title: string,
@@ -1427,7 +1455,7 @@ export class IncidentsService {
     severity?: string,
     status?: string,
     service?: string,
-  ): void {
+  ): Promise<void> {
     const severityMap: Record<
       string,
       'info' | 'success' | 'warning' | 'error' | 'critical'
@@ -1451,7 +1479,7 @@ export class IncidentsService {
       ? (eventType as ValidType)
       : 'incident_created';
 
-    this.timeline
+    await this.timeline
       .recordEvent({
         tenantId,
         type: safeType,

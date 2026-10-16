@@ -1111,6 +1111,54 @@ describe('TenantDeletionService.executeHardDelete — client error reports', () 
     expect(manager.delete).toHaveBeenCalledWith(Tenant, { id: 'tenant-uuid-123' });
     expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
   });
+
+  it('limpa notificações e associações somente do tenant alvo antes de removê-lo', async () => {
+    const { service, mockManager } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const notificationDelete = mockManager.query.mock.calls.find(
+      ([sql]: [string]) => sql.includes('DELETE FROM "super_admin_notifications"'),
+    );
+    const affectedTenantDelete = mockManager.query.mock.calls.find(
+      ([sql]: [string]) => sql.includes('DELETE FROM "incident_affected_tenants"'),
+    );
+    expect(notificationDelete).toBeDefined();
+    expect(notificationDelete[1]).toEqual(['tenant-uuid-123']);
+    expect(notificationDelete[0]).toContain('WHERE "tenant_id" = $1');
+    expect(affectedTenantDelete).toBeDefined();
+    expect(affectedTenantDelete[1]).toEqual(['tenant-uuid-123']);
+    expect(affectedTenantDelete[0]).toContain('WHERE "tenant_id" = $1');
+
+    const tenantDeleteOrder = mockManager.delete.mock.invocationCallOrder[0];
+    expect(mockManager.query.mock.invocationCallOrder[
+      mockManager.query.mock.calls.indexOf(notificationDelete)
+    ]).toBeLessThan(tenantDeleteOrder);
+    expect(mockManager.query.mock.invocationCallOrder[
+      mockManager.query.mock.calls.indexOf(affectedTenantDelete)
+    ]).toBeLessThan(tenantDeleteOrder);
+  });
+
+  it('aborta o hard delete se uma limpeza derivada falhar', async () => {
+    const { service, mockManager } = makeService();
+    const cleanupFailure = new Error('incident association cleanup failed');
+    mockManager.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('DELETE FROM "incident_affected_tenants"')) {
+        throw cleanupFailure;
+      }
+      return [[], 0];
+    });
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a exclusão do tenant',
+    );
+    expect(mockManager.query).toHaveBeenCalledWith(
+      'DELETE FROM "super_admin_notifications" WHERE "tenant_id" = $1',
+      ['tenant-uuid-123'],
+    );
+    expect(mockManager.delete).not.toHaveBeenCalledWith(Tenant, { id: 'tenant-uuid-123' });
+    expect(mockManager.update).not.toHaveBeenCalled();
+  });
 });
 
 // ============================================================

@@ -8,7 +8,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository, MoreThanOrEqual, IsNull } from 'typeorm';
+import { DataSource, EntityManager, Repository, MoreThanOrEqual, IsNull } from 'typeorm';
 import { ClientErrorReport, ErrorSeverity, ErrorSource } from './entities/client-error-report.entity';
 import { SuperAdminNotification } from '../support/entities/super-admin-notification.entity';
 import { SuperAdminAlertType } from '../support/super-admin-alert.service';
@@ -158,44 +158,61 @@ export class ClientErrorsService {
       return repo.save(report);
     };
 
-    const saved = actor.tenantId
-      ? await this.dataSource.transaction(async (manager) => {
+    const runDerivedEffects = async (
+      saved: ClientErrorReport,
+      reportRepo: Repository<ClientErrorReport> = this.repo,
+      manager?: EntityManager,
+    ): Promise<void> => {
+      const effects: Array<Promise<unknown>> = [
+        this.maybeCreateIncident(saved, actor, manager),
+        this.maybeSpikeAlert(saved, actor, reportRepo),
+        this.maybeUpload413Alert(saved, actor, reportRepo, manager),
+      ];
+
+      if (actor.tenantId) {
+        effects.push(this.timeline.recordEvent({
+          tenantId: actor.tenantId,
+          type: 'client_error_reported',
+          severity: saved.severity === 'critical' ? 'critical' : saved.severity === 'error' ? 'error' : 'warning',
+          title: `Erro frontend: ${saved.message.substring(0, 120)}`,
+          actorType: 'tenant',
+          actorId: actor.funcionarioId ?? undefined,
+          actorEmail: actor.email ?? undefined,
+          source: 'client_errors',
+          sourceId: saved.id,
+          sourceRoute: saved.route ?? undefined,
+          frontendTraceId: saved.frontendTraceId ?? undefined,
+          metadata: {
+            errorId: saved.id,
+            severity: saved.severity,
+            route: saved.route,
+            source: saved.source,
+            occurrenceCount: saved.occurrenceCount,
+          },
+        }));
+      }
+
+      await Promise.allSettled(effects);
+    };
+
+    if (actor.tenantId) {
+      return this.dataSource.transaction(async (manager) => {
         const tenant = await manager.getRepository(Tenant).findOne({
           where: { id: actor.tenantId },
           select: { id: true },
           lock: { mode: 'pessimistic_read' },
         });
         if (!tenant) throw new NotFoundException('Tenant não encontrado');
-        return persist(manager.getRepository(ClientErrorReport));
-      })
-      : await persist(this.repo);
 
-    this.maybeCreateIncident(saved, actor).catch(() => {});
-    this.maybeSpikeAlert(saved, actor).catch(() => {});
-    this.maybeUpload413Alert(saved, actor).catch(() => {});
-
-    if (actor.tenantId) {
-      this.timeline.recordEvent({
-        tenantId: actor.tenantId,
-        type: 'client_error_reported',
-        severity: saved.severity === 'critical' ? 'critical' : saved.severity === 'error' ? 'error' : 'warning',
-        title: `Erro frontend: ${saved.message.substring(0, 120)}`,
-        actorType: 'tenant',
-        actorId: actor.funcionarioId ?? undefined,
-        actorEmail: actor.email ?? undefined,
-        source: 'client_errors',
-        sourceId: saved.id,
-        sourceRoute: saved.route ?? undefined,
-        frontendTraceId: saved.frontendTraceId ?? undefined,
-        metadata: {
-          errorId: saved.id,
-          severity: saved.severity,
-          route: saved.route,
-          source: saved.source,
-          occurrenceCount: saved.occurrenceCount,
-        },
+        const reportRepo = manager.getRepository(ClientErrorReport);
+        const saved = await persist(reportRepo);
+        await runDerivedEffects(saved, reportRepo, manager);
+        return saved;
       });
     }
+
+    const saved = await persist(this.repo);
+    await runDerivedEffects(saved);
     return saved;
   }
 
@@ -289,11 +306,12 @@ export class ClientErrorsService {
   private async maybeSpikeAlert(
     report: ClientErrorReport,
     actor: { tenantId: string | null },
+    reportRepo: Repository<ClientErrorReport> = this.repo,
   ): Promise<void> {
     if (process.env.SUPER_ADMIN_ALERTS_ENABLED === 'false') return;
     try {
       const windowStart = new Date(Date.now() - ERROR_SPIKE_WINDOW_MINUTES * 60 * 1000);
-      const count = await this.repo.count({
+      const count = await reportRepo.count({
         where: {
           tenantId: actor.tenantId ?? undefined,
           lastSeenAt: MoreThanOrEqual(windowStart),
@@ -333,6 +351,8 @@ export class ClientErrorsService {
   private async maybeUpload413Alert(
     report: ClientErrorReport,
     actor: { tenantId: string | null },
+    reportRepo: Repository<ClientErrorReport> = this.repo,
+    manager?: EntityManager,
   ): Promise<void> {
     if (report.apiStatusCode !== 413) return;
     if (process.env.SUPER_ADMIN_ALERTS_ENABLED === 'false') return;
@@ -340,7 +360,7 @@ export class ClientErrorsService {
     try {
       const windowStart = new Date(Date.now() - UPLOAD_413_WINDOW_MS);
 
-      const count413 = await this.repo.count({
+      const count413 = await reportRepo.count({
         where: {
           tenantId: actor.tenantId ?? undefined,
           apiStatusCode: 413,
@@ -361,16 +381,21 @@ export class ClientErrorsService {
           },
         });
         if (!existingIncidentNotif) {
-          await this.incidentsService.autoCreateOrUpdate({
+          const incidentParams = {
             title: `Upload 413 recorrente: ${count413} tentativas em 30min`,
             service: 'api',
             source: 'client_errors',
             sourceId: report.id,
             severity: 'high',
             tenantId: actor.tenantId ?? undefined,
-            description: `Tenant tentou ${count413} vezes enviar payload acima do limite nos últimos 30 minutos. Rota: ${report.route ?? 'N/A'}`,
-            metadata: { count413, route: report.route, apiStatusCode: 413, safeReason: 'payload_too_large' },
-          });
+            description: actor.tenantId != null
+              ? `Tenant tentou ${count413} vezes enviar payload acima do limite nos últimos 30 minutos.`
+              : `Tenant tentou ${count413} vezes enviar payload acima do limite nos últimos 30 minutos. Rota: ${report.route ?? 'N/A'}`,
+            metadata: actor.tenantId != null
+              ? { count413, apiStatusCode: 413, safeReason: 'payload_too_large' }
+              : { count413, route: report.route, apiStatusCode: 413, safeReason: 'payload_too_large' },
+          };
+          await this.autoCreateIncident(incidentParams, manager);
           const notif = this.notificationRepo.create({
             type: SuperAdminAlertType.UPLOAD_413,
             severity: 'warning',
@@ -417,6 +442,7 @@ export class ClientErrorsService {
   private async maybeCreateIncident(
     report: ClientErrorReport,
     actor: { tenantId: string | null },
+    manager?: EntityManager,
   ): Promise<void> {
     const isCritical = report.severity === 'critical';
     const isServerError = report.apiStatusCode != null &&
@@ -425,25 +451,47 @@ export class ClientErrorsService {
     if (!isCritical && !isServerError) return;
 
     const service = isServerError ? 'api' : 'frontend';
-    const title = isCritical
-      ? `Erro crítico: ${report.message.substring(0, 120)}`
-      : `Erros de servidor (${report.apiStatusCode}): ${report.route ?? 'unknown route'}`;
+    const tenantScoped = actor.tenantId != null;
+    const title = tenantScoped
+      ? (isCritical ? 'Client error crítico' : `Erro HTTP ${report.apiStatusCode} detectado`)
+      : (isCritical
+        ? `Erro crítico: ${report.message.substring(0, 120)}`
+        : `Erros de servidor (${report.apiStatusCode}): ${report.route ?? 'unknown route'}`);
 
-    await this.incidentsService.autoCreateOrUpdate({
+    const incidentParams = {
       title,
       service,
       source: 'client_errors',
       sourceId: report.id,
       severity: isCritical ? 'critical' : 'high',
       tenantId: actor.tenantId ?? undefined,
-      description: `${report.message.substring(0, 500)} — rota: ${report.route ?? 'N/A'}`,
-      metadata: {
-        errorId: report.id,
-        route: report.route,
-        apiStatusCode: report.apiStatusCode,
-        apiUrl: report.apiUrl,
-        severity: report.severity,
-      },
-    });
+      description: tenantScoped
+        ? 'Erro técnico crítico detectado pelo cliente.'
+        : `${report.message.substring(0, 500)} — rota: ${report.route ?? 'N/A'}`,
+      metadata: tenantScoped
+        ? {
+          errorId: report.id,
+          apiStatusCode: report.apiStatusCode,
+          severity: report.severity,
+          source: report.source ?? 'client_errors',
+        }
+        : {
+          errorId: report.id,
+          route: report.route,
+          apiStatusCode: report.apiStatusCode,
+          apiUrl: report.apiUrl,
+          severity: report.severity,
+        },
+    };
+    await this.autoCreateIncident(incidentParams, manager);
+  }
+
+  private autoCreateIncident(
+    params: Parameters<IncidentsService['autoCreateOrUpdate']>[0],
+    manager?: EntityManager,
+  ): Promise<void> {
+    return manager
+      ? this.incidentsService.autoCreateOrUpdate(params, manager)
+      : this.incidentsService.autoCreateOrUpdate(params);
   }
 }
