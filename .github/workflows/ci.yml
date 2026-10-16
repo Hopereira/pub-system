@@ -157,6 +157,25 @@ jobs:
       - name: Sync schema (criar estrutura completa)
         run: npm run typeorm -- schema:sync
 
+      - name: Verify test schema
+        run: |
+          set -euo pipefail
+          if ! database="$(PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -Atc 'SELECT current_database();')"; then
+            echo "::error::Unable to connect to the test database"
+            exit 1
+          fi
+          test "$database" = "pub_system_test" || { echo "::error::Unexpected database: $database"; exit 1; }
+          for table in tenants funcionarios pedidos itens_pedido retiradas_itens; do
+            if ! table_exists="$(PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -Atc "SELECT to_regclass('public.' || '$table') IS NOT NULL;")"; then
+              echo "::error::Unable to verify required test table: $table"
+              exit 1
+            fi
+            if [ "$table_exists" != "t" ]; then
+              echo "::error::Required test table was not created: $table"
+              exit 1
+            fi
+          done
+
       - name: PostgreSQL integration tests
         run: npm run test:integration:postgres
 
@@ -241,7 +260,25 @@ jobs:
           PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
           npm run build
           npm run typeorm -- schema:sync
-        continue-on-error: true
+
+      - name: Verify test schema
+        run: |
+          set -euo pipefail
+          if ! database="$(PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -Atc 'SELECT current_database();')"; then
+            echo "::error::Unable to connect to the test database"
+            exit 1
+          fi
+          test "$database" = "pub_system_test" || { echo "::error::Unexpected database: $database"; exit 1; }
+          for table in tenants funcionarios pedidos itens_pedido retiradas_itens; do
+            if ! table_exists="$(PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -Atc "SELECT to_regclass('public.' || '$table') IS NOT NULL;")"; then
+              echo "::error::Unable to verify required test table: $table"
+              exit 1
+            fi
+            if [ "$table_exists" != "t" ]; then
+              echo "::error::Required test table was not created: $table"
+              exit 1
+            fi
+          done
 
       - name: RLS readiness check
         run: npm run rls:readiness
