@@ -112,4 +112,66 @@ describe('AnalyticsService - pontuacao de garcons', () => {
       );
     }
   });
+
+  it('usa intervalo inclusivo até um único agora e não pontua entregas futuras', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-03-10T12:00:00.000Z'));
+
+    itemPedidoRepository.find.mockImplementation(async ({ where }: any) => {
+      const range = where.entregueEm as { _type: string; _value: [Date, Date] };
+      const [inicio, agora] = range._value;
+      const itens = [
+        criarItem({ id: 'antes', entregueEm: new Date(inicio.getTime() - 1) }),
+        criarItem({ id: 'inicio', entregueEm: new Date(inicio) }),
+        criarItem({ id: 'agora', entregueEm: new Date(agora) }),
+        criarItem({ id: 'futuro-1ms', entregueEm: new Date(agora.getTime() + 1) }),
+        criarItem({
+          id: 'futuro-distante',
+          entregueEm: new Date(agora.getTime() + 24 * 60 * 60 * 1000),
+        }),
+      ];
+
+      return itens.filter(
+        (item) => item.entregueEm >= inicio && item.entregueEm <= agora,
+      );
+    });
+
+    try {
+      const estatisticas = await service.getEstatisticasGarcom(garcom.id, {
+        periodo: 'hoje',
+      });
+      const ranking = await service.getRankingGarcons({ periodo: 'hoje' });
+
+      const chamadas = itemPedidoRepository.find.mock.calls.map(
+        ([options]) => options.where.entregueEm as {
+          _type: string;
+          _value: [Date, Date];
+        },
+      );
+
+      expect(chamadas).toHaveLength(2);
+      for (const intervalo of chamadas) {
+        expect(intervalo._type).toBe('between');
+        expect(intervalo._value[1]).toEqual(new Date('2026-03-10T12:00:00.000Z'));
+      }
+
+      expect(estatisticas).toMatchObject({
+        totalEntregas: 2,
+        pontos: 30,
+        breakdownPontuacao: { entregasValidas: 2, total: 30 },
+      });
+      expect(
+        estatisticas.evolucaoDiaria.reduce(
+          (total, dia) => total + dia.totalEntregas,
+          0,
+        ),
+      ).toBe(2);
+      expect(ranking.ranking[0]).toMatchObject({
+        totalEntregas: 2,
+        pontos: 30,
+        breakdownPontuacao: { entregasValidas: 2, total: 30 },
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

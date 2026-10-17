@@ -109,6 +109,32 @@ describe('GET /analytics/garcons/:id/estatisticas (PostgreSQL + HTTP)', () => {
     )).toEqual([{ count: 1 }]);
   });
 
+  it('returns neutral statistics for an unknown waiter ID without revealing its existence', async () => {
+    const response = await stats(
+      tokens.admin,
+      ids.tenantA,
+      '00000000-0000-4000-8000-000000000004',
+      'hoje',
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      periodo: 'hoje',
+      totalEntregas: 0,
+      tempoMedioReacaoMinutos: 0,
+      tempoMedioEntregaFinalMinutos: 0,
+      percentualSLA: 0,
+      entregasRapidas: 0,
+      pontos: 0,
+      breakdownPontuacao: {
+        entregasValidas: 0,
+        total: 0,
+      },
+    });
+    expect(response.body.evolucaoDiaria).toHaveLength(7);
+    expect(response.body.evolucaoDiaria.every((dia: any) => dia.totalEntregas === 0)).toBe(true);
+  });
+
   it('enforces Feature.ANALYTICS in the backend', async () => {
     await dataSource.query("UPDATE tenants SET plano = 'FREE' WHERE id = $1", [ids.tenantA]);
     FeatureGuard.invalidateCache(ids.tenantA);
