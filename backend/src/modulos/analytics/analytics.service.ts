@@ -572,7 +572,7 @@ export class AnalyticsService {
     // Buscar itens entregues no período
     const whereClause: any = {
       status: PedidoStatus.ENTREGUE,
-      entregueEm: MoreThanOrEqual(dataInicio),
+      entregueEm: Between(dataInicio, agora),
     };
 
     const itensEntregues = await this.itemPedidoRepository.find({
@@ -702,7 +702,7 @@ export class AnalyticsService {
       where: {
         status: PedidoStatus.ENTREGUE,
         garcomEntregaId: garcomId,
-        entregueEm: MoreThanOrEqual(dataInicio),
+        entregueEm: Between(dataInicio, agora),
       },
       relations: ['produto', 'produto.ambiente'],
       order: { entregueEm: 'ASC' },
