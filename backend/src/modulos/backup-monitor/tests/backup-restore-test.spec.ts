@@ -267,7 +267,7 @@ describe('BackupRestoreTestService', () => {
       expect(result.status).toBe(BackupRestoreTestStatus.NOT_TESTED);
     });
 
-    it('não retorna safeErrorMessage quando status é passed — mesmo com dado legado no JSONB', async () => {
+    it('rebaixa PASS legado sem estado de cleanup para NOT_TESTED', async () => {
       process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
       process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
       const legacyRecord = {
@@ -292,9 +292,33 @@ describe('BackupRestoreTestService', () => {
 
       const result = await service.getLastResult();
 
-      expect(result.status).toBe(BackupRestoreTestStatus.PASSED);
+      expect(result.status).toBe(BackupRestoreTestStatus.NOT_TESTED);
+      expect(result.restoreStatus).toBe('unknown');
+      expect(result.cleanupStatus).toBe('unknown');
       expect(result.safeErrorMessage).toBeNull(); // erro legado não deve aparecer
       expect(result.sanityCounts).toEqual({ migrations: 38, tenants: 2, plans: 4 });
+    });
+
+    it('mantém PASSED quando as fases foram explicitamente confirmadas', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
+      const verifiedRecord = {
+        id: 'rec-verified-pass',
+        fileName: 'backup_verified.sql',
+        fileSizeBytes: 1024,
+        restoreTestStatus: 'passed',
+        lastRestoreTestAt: new Date('2026-05-30T03:00:00Z'),
+        metadata: { restoreTestRestoreStatus: 'passed', restoreTestCleanupStatus: 'passed' },
+      } as any;
+      const qb: any = {
+        orderBy: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(verifiedRecord),
+      };
+      (recordRepo as any).createQueryBuilder.mockReturnValue(qb);
+
+      const result = await service.getLastResult();
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.PASSED, restoreStatus: 'passed', cleanupStatus: 'passed' });
     });
 
     it('retorna safeErrorMessage quando status é failed', async () => {

@@ -23,8 +23,8 @@ export enum BackupRestoreTestStatus {
 
 export interface RestoreTestResult {
   status: BackupRestoreTestStatus;
-  restoreStatus: 'not_run' | 'passed' | 'failed';
-  cleanupStatus: 'not_run' | 'passed' | 'failed';
+  restoreStatus: 'unknown' | 'not_run' | 'passed' | 'failed';
+  cleanupStatus: 'unknown' | 'not_run' | 'passed' | 'failed';
   backupFileName: string | null;
   backupSizeBytes: number | null;
   startedAt: string | null;
@@ -108,8 +108,17 @@ export class BackupRestoreTestService {
 
     const meta = lastRecord.metadata as Record<string, unknown> | null;
     const currentStatus = lastRecord.restoreTestStatus as BackupRestoreTestStatus;
+    const restoreStatus = this.readPhaseStatus(meta?.restoreTestRestoreStatus);
+    const cleanupStatus = this.readPhaseStatus(meta?.restoreTestCleanupStatus);
+    const resultStatus = currentStatus === BackupRestoreTestStatus.PASSED
+      ? restoreStatus === 'failed' || cleanupStatus === 'failed'
+        ? BackupRestoreTestStatus.FAILED
+        : restoreStatus === 'passed' && cleanupStatus === 'passed'
+          ? BackupRestoreTestStatus.PASSED
+          : BackupRestoreTestStatus.NOT_TESTED
+      : currentStatus;
     return {
-      status: currentStatus,
+      status: resultStatus,
       backupFileName: lastRecord.fileName,
       backupSizeBytes: lastRecord.fileSizeBytes,
       startedAt: (meta?.restoreTestStartedAt as string) ?? null,
@@ -118,12 +127,14 @@ export class BackupRestoreTestService {
       // Nunca retornar erro antigo quando o status atual é passed — dados legados no JSONB
       // podem conter restoreTestSafeError de execução anterior à correção do persistTestResult.
       safeErrorMessage: currentStatus === BackupRestoreTestStatus.PASSED
-        ? null
+        ? resultStatus === BackupRestoreTestStatus.FAILED
+          ? 'A restauração ou a limpeza do banco temporário falhou.'
+          : null
         : (meta?.restoreTestSafeError as string) ?? null,
       // Older records do not prove whether cleanup was verified; keep their
       // phase status unknown instead of inferring successful cleanup.
-      restoreStatus: this.readPhaseStatus(meta?.restoreTestRestoreStatus),
-      cleanupStatus: this.readPhaseStatus(meta?.restoreTestCleanupStatus),
+      restoreStatus,
+      cleanupStatus,
       sanityCounts: (meta?.restoreTestSanityCounts as Record<string, number>) ?? null,
     };
   }
@@ -561,8 +572,8 @@ export class BackupRestoreTestService {
     return restoreError ?? cleanupError;
   }
 
-  private readPhaseStatus(value: unknown): 'not_run' | 'passed' | 'failed' {
-    return value === 'passed' || value === 'failed' ? value : 'not_run';
+  private readPhaseStatus(value: unknown): 'unknown' | 'not_run' | 'passed' | 'failed' {
+    return value === 'passed' || value === 'failed' || value === 'not_run' ? value : 'unknown';
   }
 
   // ─── Helpers utilitários ──────────────────────────────────────────────────
@@ -631,8 +642,8 @@ export class BackupRestoreTestService {
     durationMs: number,
     safeError: string | null,
     sanityCounts: Record<string, number> | null,
-    restoreStatus: 'not_run' | 'passed' | 'failed' = 'not_run',
-    cleanupStatus: 'not_run' | 'passed' | 'failed' = 'not_run',
+    restoreStatus: 'unknown' | 'not_run' | 'passed' | 'failed' = 'not_run',
+    cleanupStatus: 'unknown' | 'not_run' | 'passed' | 'failed' = 'not_run',
   ): Promise<void> {
     const prevMeta = { ...(record.metadata ?? {}) };
 
