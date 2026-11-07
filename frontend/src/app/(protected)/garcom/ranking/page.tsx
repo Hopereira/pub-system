@@ -107,7 +107,7 @@ function RankingPageContent() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [canViewRankingGeral, hasAnalytics, hasMedalhas, isGarcom, loadingFeatures, periodo, selectedGarcomId, user?.id]);
+  }, [canViewRankingGeral, hasAnalytics, hasMedalhas, isGarcom, loadingFeatures, periodo, selectedGarcomId, user]);
 
   useEffect(() => {
     carregarDados();

@@ -3,17 +3,16 @@ import turnoService from '@/services/turnoService';
 import { TurnoFuncionario } from '@/types/turno';
 import { toast } from 'sonner';
 
+function formatarTempo(minutos: number): string {
+  const horas = Math.floor(minutos / 60);
+  const mins = minutos % 60;
+  return `${horas}h ${mins}min`;
+}
+
 export function useTurno(funcionarioId?: string) {
   const [turnoAtivo, setTurnoAtivo] = useState<TurnoFuncionario | null>(null);
   const [loading, setLoading] = useState(false);
   const [verificando, setVerificando] = useState(true);
-
-  // Verifica turno ativo ao carregar
-  useEffect(() => {
-    if (funcionarioId) {
-      verificarTurnoAtivo();
-    }
-  }, [funcionarioId]);
 
   const verificarTurnoAtivo = useCallback(async () => {
     if (!funcionarioId) return;
@@ -29,6 +28,11 @@ export function useTurno(funcionarioId?: string) {
       setVerificando(false);
     }
   }, [funcionarioId]);
+
+  // Verifica turno ativo ao carregar
+  useEffect(() => {
+    verificarTurnoAtivo();
+  }, [verificarTurnoAtivo]);
 
   const checkIn = useCallback(
     async (eventoId?: string) => {
@@ -95,11 +99,6 @@ export function useTurno(funcionarioId?: string) {
     }
   }, [funcionarioId, verificarTurnoAtivo]);
 
-  const formatarTempo = (minutos: number): string => {
-    const horas = Math.floor(minutos / 60);
-    const mins = minutos % 60;
-    return `${horas}h ${mins}min`;
-  };
 
   return {
     turnoAtivo,

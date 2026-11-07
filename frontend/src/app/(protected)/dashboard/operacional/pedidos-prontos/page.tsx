@@ -184,15 +184,15 @@ const PedidosProntosPage = () => {
 
   const itemFoiRetiradoPorUsuario = useCallback((item: ItemPedido) => {
     return Boolean(user?.id && item.retiradoPorGarcomId === user.id);
-  }, [user?.id]);
+  }, [user]);
 
   const itemFoiEntreguePorUsuario = useCallback((item: ItemPedido) => {
     return Boolean(user?.id && item.garcomEntregaId === user.id);
-  }, [user?.id]);
+  }, [user]);
 
   const itemFoiDeixadoPorUsuario = useCallback((item: ItemDeixadoNoAmbiente) => {
     return !user?.id || item.deixadoPorGarcom?.id === user.id;
-  }, [user?.id]);
+  }, [user]);
 
   const loadPedidos = useCallback(async () => {
     try {
@@ -303,6 +303,28 @@ const PedidosProntosPage = () => {
     itemFoiEntreguePorUsuario,
     itemFoiRetiradoPorUsuario,
   ]);
+
+  const loadInitialData = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      const [ambientesData] = await Promise.all([
+        getAmbientes(),
+      ]);
+      // Filtrar apenas ambientes de preparo
+      const ambientesPreparo = ambientesData?.filter((amb) => amb.tipo === 'PREPARO') || [];
+      setAmbientes(ambientesPreparo);
+      await loadPedidos();
+    } catch (error) {
+      logger.error('❌ Erro ao carregar dados', {
+        module: 'PedidosProntosPage',
+        error: error as Error,
+      });
+      toast.error('Erro ao carregar pedidos prontos');
+    } finally {
+      setIsLoading(false);
+      didInitialLoadRef.current = true;
+    }
+  }, [loadPedidos]);
 
   useEffect(() => {
     loadInitialData();
@@ -434,27 +456,7 @@ const PedidosProntosPage = () => {
     }
   }, [itemStatusAtualizado, user?.id]);
 
-  const loadInitialData = async () => {
-    try {
-      setIsLoading(true);
-      const [ambientesData] = await Promise.all([
-        getAmbientes(),
-      ]);
-      // Filtrar apenas ambientes de preparo
-      const ambientesPreparo = ambientesData?.filter((amb) => amb.tipo === 'PREPARO') || [];
-      setAmbientes(ambientesPreparo);
-      await loadPedidos();
-    } catch (error) {
-      logger.error('❌ Erro ao carregar dados', {
-        module: 'PedidosProntosPage',
-        error: error as Error,
-      });
-      toast.error('Erro ao carregar pedidos prontos');
-    } finally {
-      setIsLoading(false);
-      didInitialLoadRef.current = true;
-    }
-  };
+
 
 
   const handleDeixarNoAmbiente = (itemId: string, pedido: PedidoPronto) => {

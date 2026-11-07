@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { getMesas } from '@/services/mesaService';
 import { getPontosEntregaAtivos } from '@/services/pontoEntregaService';
 import { getComandasByPontoEntrega } from '@/services/comandaService';
@@ -37,11 +37,7 @@ export function VisualizadorMapa({ ambienteId, ambienteNome }: VisualizadorMapaP
   const [sheetAberto, setSheetAberto] = useState(false);
   const [sheetPontoAberto, setSheetPontoAberto] = useState(false);
 
-  useEffect(() => {
-    carregarDados();
-  }, [ambienteId]);
-
-  const carregarDados = async () => {
+  const carregarDados = useCallback(async () => {
     try {
       setIsLoading(true);
       
@@ -61,7 +57,13 @@ export function VisualizadorMapa({ ambienteId, ambienteNome }: VisualizadorMapaP
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [ambienteId]);
+
+  useEffect(() => {
+    carregarDados();
+  }, [carregarDados]);
+
+
 
   const handleMesaClick = (mesa: Mesa) => {
     setMesaSelecionada(mesa);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { RefreshCw, Package, Filter, Clock, Flame, CheckCircle, AlertCircle, Ban } from 'lucide-react';
 import { getPedidos } from '@/services/pedidoService';
 import { getAmbientes } from '@/services/ambienteService';
@@ -43,45 +43,7 @@ export default function SupervisaoPedidos() {
   // Hook de WebSocket para atualizações em tempo real
   const { novoPedido, pedidoAtualizado, isConnected } = usePedidosSubscription();
 
-  useEffect(() => {
-    loadInitialData();
-  }, []);
-
-  // Atualiza localmente quando recebe novo pedido
-  useEffect(() => {
-    if (novoPedido) {
-      setPedidos((prev) => {
-        const exists = prev.some((p) => p.id === novoPedido.id);
-        return exists ? prev : [novoPedido, ...prev];
-      });
-    }
-  }, [novoPedido]);
-
-  // Atualiza localmente quando pedido é atualizado
-  useEffect(() => {
-    if (pedidoAtualizado) {
-      setPedidos((prev) => {
-        const exists = prev.some((p) => p.id === pedidoAtualizado.id);
-        if (exists) {
-          return prev.map((p) => (p.id === pedidoAtualizado.id ? pedidoAtualizado : p));
-        }
-        return [pedidoAtualizado, ...prev];
-      });
-    }
-  }, [pedidoAtualizado]);
-
-  // Polling de fallback se WebSocket desconectar
-  useEffect(() => {
-    if (!isConnected && !isLoading) {
-      const intervalId = setInterval(() => {
-        loadPedidos();
-      }, 30000); // 30 segundos
-      
-      return () => clearInterval(intervalId);
-    }
-  }, [isConnected, isLoading]);
-
-  const loadInitialData = async () => {
+  const loadInitialData = useCallback(async () => {
     try {
       setIsLoading(true);
       
@@ -110,9 +72,37 @@ export default function SupervisaoPedidos() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
-  const loadPedidos = async () => {
+  useEffect(() => {
+    loadInitialData();
+  }, [loadInitialData]);
+
+  // Atualiza localmente quando recebe novo pedido
+  useEffect(() => {
+    if (novoPedido) {
+      setPedidos((prev) => {
+        const exists = prev.some((p) => p.id === novoPedido.id);
+        return exists ? prev : [novoPedido, ...prev];
+      });
+    }
+  }, [novoPedido]);
+
+  // Atualiza localmente quando pedido é atualizado
+  useEffect(() => {
+    if (pedidoAtualizado) {
+      setPedidos((prev) => {
+        const exists = prev.some((p) => p.id === pedidoAtualizado.id);
+        if (exists) {
+          return prev.map((p) => (p.id === pedidoAtualizado.id ? pedidoAtualizado : p));
+        }
+        return [pedidoAtualizado, ...prev];
+      });
+    }
+  }, [pedidoAtualizado]);
+
+  // Polling de fallback se WebSocket desconectar
+  const loadPedidos = useCallback(async () => {
     try {
       const data = await getPedidos();
       setPedidos(data);
@@ -128,7 +118,21 @@ export default function SupervisaoPedidos() {
       });
       toast.error('Erro ao carregar pedidos');
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!isConnected && !isLoading) {
+      const intervalId = setInterval(() => {
+        loadPedidos();
+      }, 30000); // 30 segundos
+
+      return () => clearInterval(intervalId);
+    }
+  }, [isConnected, isLoading, loadPedidos]);
+
+
+
+
 
   const handleRefresh = async () => {
     setIsRefreshing(true);

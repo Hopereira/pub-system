@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { getPublicEventos } from "@/services/eventoService";
 import { Evento } from "@/types/evento";
@@ -20,13 +20,7 @@ export default function EventosPubModal({ open, onOpenChange }: EventosPubModalP
     const [eventos, setEventos] = useState<Evento[] | null>(null);
     const [isLoading, setIsLoading] = useState(false);
 
-    useEffect(() => {
-        if (open) {
-            fetchEventosPublicos();
-        }
-    }, [open]);
-
-    const fetchEventosPublicos = async () => {
+    const fetchEventosPublicos = useCallback(async () => {
         setIsLoading(true);
         try {
             const data = await getPublicEventos(); 
@@ -38,7 +32,15 @@ export default function EventosPubModal({ open, onOpenChange }: EventosPubModalP
         } finally {
             setIsLoading(false);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        if (open) {
+            fetchEventosPublicos();
+        }
+    }, [open, fetchEventosPublicos]);
+
+
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>

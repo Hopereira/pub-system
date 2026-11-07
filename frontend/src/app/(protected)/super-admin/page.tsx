@@ -116,7 +116,7 @@ export default function SuperAdminPage() {
     loadData();
   }, []);
 
-  const loadData = async () => {
+  async function loadData() {
     try {
       setLoading(true);
       const [metricsData, tenantsData, backupData] = await Promise.all([
@@ -132,7 +132,7 @@ export default function SuperAdminPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   const handleSuspend = (tenant: TenantSummary) => {
     openQuickModal({

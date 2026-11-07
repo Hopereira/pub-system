@@ -200,7 +200,7 @@ function GarcomPageContent() {
     } catch (error) {
       console.error('Erro ao carregar dados do garçom:', error);
     }
-  }, [user?.id]);
+  }, [user]);
 
   const scheduleFallbackRefresh = useCallback(() => {
     if (fallbackRefreshRef.current) {

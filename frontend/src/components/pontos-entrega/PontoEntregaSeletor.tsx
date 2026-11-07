@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { MapPin, Info } from 'lucide-react';
 import { PontoEntrega } from '@/types/ponto-entrega';
 import { getPontosEntregaAtivos } from '@/services/pontoEntregaService';
@@ -20,11 +20,7 @@ export const PontoEntregaSeletor = ({ onSelect, selectedPontoId }: PontoEntregaS
   const [pontos, setPontos] = useState<PontoEntrega[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    loadPontos();
-  }, []);
-
-  const loadPontos = async () => {
+  const loadPontos = useCallback(async () => {
     try {
       setIsLoading(true);
       const data = await getPontosEntregaAtivos();
@@ -40,7 +36,13 @@ export const PontoEntregaSeletor = ({ onSelect, selectedPontoId }: PontoEntregaS
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadPontos();
+  }, [loadPontos]);
+
+
 
   if (isLoading) {
     return (

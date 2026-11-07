@@ -43,7 +43,7 @@ function GestaoTodosCaixasContent() {
     buscarTodosCaixas();
   }, []);
 
-  const buscarTodosCaixas = async () => {
+  async function buscarTodosCaixas() {
     try {
       setCarregando(true);
       const caixas = await caixaService.getTodosCaixasAbertos();
@@ -67,7 +67,7 @@ function GestaoTodosCaixasContent() {
     } finally {
       setCarregando(false);
     }
-  };
+  }
 
   const calcularTempoAberto = (dataAbertura: string | Date, horaAbertura: string) => {
     const agora = new Date();

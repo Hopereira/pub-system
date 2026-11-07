@@ -33,7 +33,7 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ambienteId]);
 
-  const carregarMapa = async () => {
+  async function carregarMapa() {
     try {
       setLoading(true);
       
@@ -62,7 +62,7 @@ export function ConfiguradorMapa({ ambienteId }: ConfiguradorMapaProps) {
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   const handleMouseDown = (
     e: React.MouseEvent,

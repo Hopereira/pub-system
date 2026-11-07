@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { MapPin, Users, UtensilsCrossed } from 'lucide-react';
 import { Mesa, MesaStatus } from '@/types/mesa';
 import { PontoEntrega } from '@/types/ponto-entrega';
@@ -39,11 +39,7 @@ export const LocalComandaSeletor = ({
   // preenchida via endpoint público — sem precisar de GET /plan/features (requer JWT).
   const hasPontosEntrega = pontos.length > 0;
 
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setIsLoading(true);
       // Usar endpoints públicos para clientes não autenticados
@@ -68,7 +64,13 @@ export const LocalComandaSeletor = ({
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+
 
   const handleTabChange = (value: string) => {
     setActiveTab(value);

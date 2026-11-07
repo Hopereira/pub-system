@@ -122,16 +122,16 @@ export default function PlanUpgradePage() {
     }
   }, [paymentStatusParam]);
 
-  const loadPlansData = async () => {
+  async function loadPlansData() {
     try {
       const data = await planService.getPublicPlans();
       setPlansData(data);
     } catch (error) {
       console.error('Erro ao carregar preços dos planos:', error);
     }
-  };
+  }
 
-  const loadComparison = async () => {
+  async function loadComparison() {
     try {
       setLoading(true);
       setCurrentPlanState({ status: 'loading' });
@@ -178,16 +178,16 @@ export default function PlanUpgradePage() {
     } finally {
       setLoading(false);
     }
-  };
+  }
 
-  const loadGateways = async () => {
+  async function loadGateways() {
     try {
       const data = await paymentService.getAvailableGateways();
       setGateways(data);
     } catch (error) {
       console.error('Erro ao carregar gateways:', error);
     }
-  };
+  }
 
   const handleUpgrade = async (targetPlan: string) => {
     if (currentPlanState.status !== 'ready') return;
@@ -231,7 +231,7 @@ export default function PlanUpgradePage() {
 
       if (result.success && result.checkoutUrl) {
         // Redirecionar para o checkout do gateway
-        window.location.href = result.checkoutUrl;
+        window.location.assign(result.checkoutUrl);
       } else {
         checkoutIntentRef.current = null;
         alert(result.error || 'Erro ao criar checkout');

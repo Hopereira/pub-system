@@ -71,7 +71,7 @@ export function TurnoProvider({ children }: { children: ReactNode }) {
     } finally {
       setVerificando(false);
     }
-  }, [user?.id, user?.cargo]);
+  }, [user]);
 
   /**
    * Revalida o status de turno via GET /turnos/me/status.

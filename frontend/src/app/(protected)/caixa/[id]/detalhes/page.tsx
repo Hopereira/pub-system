@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -32,11 +32,7 @@ export default function DetalhesCaixaPage({ params }: PageProps) {
   const [resumo, setResumo] = useState<ResumoCaixa | null>(null);
   const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
-    buscarResumo();
-  }, [params.id]);
-
-  const buscarResumo = async () => {
+  const buscarResumo = useCallback(async () => {
     try {
       setCarregando(true);
       const data = await caixaService.getResumoCaixa(params.id);
@@ -46,7 +42,13 @@ export default function DetalhesCaixaPage({ params }: PageProps) {
     } finally {
       setCarregando(false);
     }
-  };
+  }, [params.id]);
+
+  useEffect(() => {
+    buscarResumo();
+  }, [buscarResumo]);
+
+
 
   const calcularTempoAberto = (dataAbertura: string | Date, horaAbertura: string) => {
     const agora = new Date();

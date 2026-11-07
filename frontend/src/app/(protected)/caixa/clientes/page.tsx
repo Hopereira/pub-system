@@ -63,7 +63,7 @@ export default function CaixaClientesPage() {
     carregarClientes();
   }, []);
 
-  const carregarClientes = async () => {
+  async function carregarClientes() {
     setLoading(true);
     setErro(null);
     try {
@@ -76,7 +76,7 @@ export default function CaixaClientesPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('pt-BR', {

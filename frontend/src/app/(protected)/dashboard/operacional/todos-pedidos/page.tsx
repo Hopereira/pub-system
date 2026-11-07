@@ -48,7 +48,7 @@ const TodosPedidosPage = () => {
     loadPedidos();
   }, [ambienteSelecionado]);
 
-  const loadInitialData = async () => {
+  async function loadInitialData() {
     try {
       setIsLoading(true);
       const ambientesData = await getAmbientes();
@@ -65,9 +65,9 @@ const TodosPedidosPage = () => {
       setIsLoading(false);
       didInitialLoadRef.current = true;
     }
-  };
+  }
 
-  const loadPedidos = async () => {
+  async function loadPedidos() {
     try {
       setIsRefreshing(true);
       const data = await carregarPedidosPorFiltro(ambienteSelecionado);
@@ -84,7 +84,7 @@ const TodosPedidosPage = () => {
     } finally {
       setIsRefreshing(false);
     }
-  };
+  }
 
   const getStatusBadgeVariant = (status: PedidoStatus) => {
     switch (status) {

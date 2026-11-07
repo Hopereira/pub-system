@@ -218,7 +218,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     loadData();
   }, [tenantId]);
 
-  const loadData = async () => {
+  async function loadData() {
     try {
       setLoading(true);
       setError(null);
@@ -249,7 +249,7 @@ export default function TenantDetailsModal({ tenantId, onClose, onUpdate }: Tena
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   const loadHardDeleteEligibility = async () => {
     try {
