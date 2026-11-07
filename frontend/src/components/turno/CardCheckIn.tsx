@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Clock, LogIn, LogOut, User, AlertTriangle } from 'lucide-react';
@@ -26,19 +26,7 @@ export function CardCheckIn({
   const [loading, setLoading] = useState(false);
 
   // Atualiza tempo trabalhado a cada minuto
-  useEffect(() => {
-    if (!turnoAtivo) return;
-
-    const interval = setInterval(() => {
-      calcularTempoTrabalhado();
-    }, 60000); // Atualiza a cada 1 minuto
-
-    calcularTempoTrabalhado(); // Calcula imediatamente
-
-    return () => clearInterval(interval);
-  }, [turnoAtivo]);
-
-  const calcularTempoTrabalhado = () => {
+  const calcularTempoTrabalhado = useCallback(() => {
     if (!turnoAtivo) return;
 
     const agora = new Date();
@@ -59,7 +47,21 @@ export function CardCheckIn({
     const minutos = diffMins % 60;
 
     setTempoTrabalhado(`${horas}h ${minutos}min`);
-  };
+  }, [turnoAtivo]);
+
+  useEffect(() => {
+    if (!turnoAtivo) return;
+
+    const interval = setInterval(() => {
+      calcularTempoTrabalhado();
+    }, 60000); // Atualiza a cada 1 minuto
+
+    calcularTempoTrabalhado(); // Calcula imediatamente
+
+    return () => clearInterval(interval);
+  }, [calcularTempoTrabalhado]);
+
+
 
   const handleCheckIn = async () => {
     if (!funcionarioId) {

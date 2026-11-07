@@ -58,7 +58,7 @@ export default function GestaoPlanos() {
     loadData();
   }, []);
 
-  const loadData = async () => {
+  async function loadData() {
     try {
       setLoading(true);
       const [plansData, featuresData] = await Promise.all([
@@ -73,7 +73,7 @@ export default function GestaoPlanos() {
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   const handleSave = async (plan: Plan) => {
     try {

@@ -48,7 +48,7 @@ function CaixaRelatoriosContent() {
     } finally {
       setLoading(false);
     }
-  }, [periodo, isAdmin, user?.id]);
+  }, [periodo, isAdmin, user]);
 
   useEffect(() => {
     carregarRelatorio();

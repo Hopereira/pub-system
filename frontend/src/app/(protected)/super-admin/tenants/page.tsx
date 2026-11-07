@@ -58,7 +58,7 @@ export default function TenantsPage() {
     loadTenants();
   }, []);
 
-  const loadTenants = async () => {
+  async function loadTenants() {
     try {
       setLoading(true);
       setError(null);
@@ -69,7 +69,7 @@ export default function TenantsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   // Filtrar tenants usando helper unificado
   const filteredTenants = (() => {

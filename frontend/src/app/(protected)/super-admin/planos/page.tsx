@@ -48,7 +48,7 @@ export default function PlanosPage() {
     loadPlans();
   }, []);
 
-  const loadMetrics = async () => {
+  async function loadMetrics() {
     try {
       setLoading(true);
       setError(null);
@@ -59,16 +59,16 @@ export default function PlanosPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }
 
-  const loadPlans = async () => {
+  async function loadPlans() {
     try {
       const data = await planService.getAll(false);
       setPlans(data);
     } catch (err) {
       console.error('Erro ao carregar planos:', err);
     }
-  };
+  }
 
   if (loading) {
     return (

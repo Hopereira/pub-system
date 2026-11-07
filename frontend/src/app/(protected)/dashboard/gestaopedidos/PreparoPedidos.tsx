@@ -135,7 +135,7 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
     }
   }, [novoPedidoRecebido]);
 
-  const loadInitialData = async () => {
+  async function loadInitialData() {
     try {
       setIsLoading(true);
       const ambientesData = await getAmbientes();
@@ -165,9 +165,9 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
     } finally {
       setIsLoading(false);
     }
-  };
+  }
 
-  const loadPedidos = async () => {
+  async function loadPedidos() {
     if (!ambienteSelecionado) return;
 
     try {
@@ -185,7 +185,7 @@ export default function PreparoPedidos({ ambienteIdInicial }: PreparoPedidosProp
       });
       toast.error('Erro ao carregar pedidos');
     }
-  };
+  }
 
   const handleRefresh = async () => {
     setIsRefreshing(true);

@@ -55,7 +55,7 @@ export function CaixaProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       console.error('Erro ao atualizar resumo:', error);
     }
-  }, [caixaAberto?.id]);
+  }, [caixaAberto]);
 
   const verificarCaixaAberto = useCallback(async () => {
     const funcionarioId = turnoAtivo?.funcionarioId ?? (isAdminOuGerente ? user?.id : null);

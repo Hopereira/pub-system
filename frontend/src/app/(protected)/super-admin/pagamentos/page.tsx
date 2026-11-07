@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import paymentService, { PaymentConfig, PaymentGateway, GatewayHomologationStatus } from '@/services/paymentService';
@@ -71,25 +71,7 @@ export default function PaymentConfigPage() {
     }
   }, [user, router]);
 
-  useEffect(() => {
-    loadConfigs();
-    loadSummary();
-    loadTrialMetrics();
-  }, []);
-
-  const loadSummary = async () => {
-    try {
-      setSummaryLoading(true);
-      const data = await superAdminPaymentService.getPaymentSummary();
-      setSummary(data);
-    } catch {
-      // silencioso — não bloqueia a página
-    } finally {
-      setSummaryLoading(false);
-    }
-  };
-
-  const loadTrialMetrics = async () => {
+  const loadTrialMetrics = useCallback(async () => {
     try {
       setTrialMetricsLoading(true);
       const data = await superAdminService.getTrialMetrics();
@@ -99,9 +81,21 @@ export default function PaymentConfigPage() {
     } finally {
       setTrialMetricsLoading(false);
     }
-  };
+  }, []);
 
-  const loadConfigs = async () => {
+  const loadSummary = useCallback(async () => {
+    try {
+      setSummaryLoading(true);
+      const data = await superAdminPaymentService.getPaymentSummary();
+      setSummary(data);
+    } catch {
+      // silencioso — não bloqueia a página
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, []);
+
+  const loadConfigs = useCallback(async () => {
     try {
       setLoading(true);
       const data = await paymentService.getAllConfigs();
@@ -111,7 +105,19 @@ export default function PaymentConfigPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadConfigs();
+    loadSummary();
+    loadTrialMetrics();
+  }, [loadConfigs, loadSummary, loadTrialMetrics]);
+
+
+
+
+
+
 
   const handleSave = async (gateway: PaymentGateway) => {
     if (!editingConfig) return;

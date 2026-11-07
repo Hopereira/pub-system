@@ -73,9 +73,40 @@ export default function MapaPedidos() {
     }
   }, []);
 
+  const loadInitialData = useCallback(async () => {
+    try {
+      setIsLoading(true);
+
+      // Carrega ambientes
+      const ambientesData = await getAmbientes();
+      const ambientesPreparo = ambientesData?.filter((amb) => amb.tipo === 'PREPARO') || [];
+      setAmbientes(ambientesPreparo);
+
+      // Carrega pedidos iniciais
+      const pedidosData = await getPedidos();
+      setPedidos(pedidosData);
+
+      logger.log('✅ Dados iniciais carregados', {
+        module: 'SupervisaoPedidos',
+        data: {
+          ambientes: ambientesPreparo.length,
+          pedidos: pedidosData.length
+        }
+      });
+    } catch (error) {
+      logger.error('Erro ao carregar dados iniciais', {
+        module: 'SupervisaoPedidos',
+        error: error as Error
+      });
+      toast.error('Erro ao carregar dados');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadInitialData();
-  }, []);
+  }, [loadInitialData]);
 
   // ✅ OTIMIZADO: Atualização incremental ao invés de recarregar tudo
   useEffect(() => {
@@ -151,36 +182,7 @@ export default function MapaPedidos() {
     }
   }, [isConnected, isLoading, loadPedidos]);
 
-  const loadInitialData = async () => {
-    try {
-      setIsLoading(true);
-      
-      // Carrega ambientes
-      const ambientesData = await getAmbientes();
-      const ambientesPreparo = ambientesData?.filter((amb) => amb.tipo === 'PREPARO') || [];
-      setAmbientes(ambientesPreparo);
-      
-      // Carrega pedidos iniciais
-      const pedidosData = await getPedidos();
-      setPedidos(pedidosData);
-      
-      logger.log('✅ Dados iniciais carregados', { 
-        module: 'SupervisaoPedidos',
-        data: { 
-          ambientes: ambientesPreparo.length,
-          pedidos: pedidosData.length 
-        }
-      });
-    } catch (error) {
-      logger.error('Erro ao carregar dados iniciais', { 
-        module: 'SupervisaoPedidos',
-        error: error as Error 
-      });
-      toast.error('Erro ao carregar dados');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+
 
   const handleRefresh = async () => {
     setIsRefreshing(true);

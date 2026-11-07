@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -67,9 +67,23 @@ function NovoPedidoPageContent() {
   const [observacaoPedido, setObservacaoPedido] = useState('');
 
   // Carrega produtos e mesas
+  const carregarDados = useCallback(async () => {
+    try {
+      const [produtosData, mesasData] = await Promise.all([
+        getProdutos(),
+        getMesas(),
+      ]);
+      setProdutos(produtosData);
+      setMesas(mesasData.filter(m => m.status === 'LIVRE' || m.status === 'OCUPADA'));
+    } catch (error) {
+      logger.error('Erro ao carregar dados', { module: 'NovoPedido', error: error as Error });
+      toast.error('Erro ao carregar dados');
+    }
+  }, []);
+
   useEffect(() => {
     carregarDados();
-  }, []);
+  }, [carregarDados]);
 
   // Seleciona mesa automaticamente se vier da URL
   useEffect(() => {
@@ -97,19 +111,7 @@ function NovoPedidoPageContent() {
     }
   }, [searchParams, mesas]);
 
-  const carregarDados = async () => {
-    try {
-      const [produtosData, mesasData] = await Promise.all([
-        getProdutos(),
-        getMesas(),
-      ]);
-      setProdutos(produtosData);
-      setMesas(mesasData.filter(m => m.status === 'LIVRE' || m.status === 'OCUPADA'));
-    } catch (error) {
-      logger.error('Erro ao carregar dados', { module: 'NovoPedido', error: error as Error });
-      toast.error('Erro ao carregar dados');
-    }
-  };
+
 
   // Busca clientes com debounce
   useEffect(() => {
