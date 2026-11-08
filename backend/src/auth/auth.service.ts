@@ -11,6 +11,7 @@ import { FuncionarioStatus } from '../modulos/funcionario/enums/funcionario-stat
 import { FuncionariosGateway } from '../modulos/funcionario/funcionarios.gateway';
 import * as bcrypt from 'bcrypt';
 import { maskEmail } from '../common/onboarding/onboarding-events';
+import { isUUID } from 'class-validator';
 
 /**
  * AuthService - Serviço de autenticação com isolamento multi-tenant forte
@@ -270,12 +271,24 @@ export class AuthService {
     };
   }
 
-  async logout(refreshToken: string, ipAddress: string, user?: any): Promise<void> {
-    await this.refreshTokenService.revokeTokenByString(
-      refreshToken,
-      ipAddress,
-      'Logout',
-    );
+  async logout(refreshToken: string, ipAddress: string, user: any): Promise<void> {
+    const funcionarioId = user?.sub;
+    if (
+      typeof funcionarioId !== 'string' ||
+      !isUUID(funcionarioId, 'all') ||
+      (user.id !== undefined && user.id !== funcionarioId)
+    ) {
+      throw new UnauthorizedException('Identidade do usuário inválida');
+    }
+
+    if (typeof refreshToken === 'string' && refreshToken.trim().length > 0) {
+      await this.refreshTokenService.revokeTokenByString(
+        refreshToken,
+        funcionarioId,
+        ipAddress,
+        'Logout',
+      );
+    }
     
     // Registrar logout
     if (user) {
