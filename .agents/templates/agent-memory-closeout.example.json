@@ -1,0 +1,23 @@
+{
+  "_comment": "Copy to a private/sanitized local path; never include secrets, production data, tokens or PII.",
+  "session_id": "2026-11-21-GOV-493-LOCAL-VALIDATION",
+  "objective": "Validate shared operational memory in an isolated worktree",
+  "summary": "Executed a documentation-only test; no product code or production change.",
+  "environment": "Local synthetic worktree",
+  "result": "PARTIAL",
+  "release_status": "NO_GO",
+  "issues": [493],
+  "agents": ["coordinator", "test-reader-a", "test-reader-b"],
+  "changes": ["Documentation and memory helper only"],
+  "decisions": ["Single-writer coordinator consolidates subagent reports"],
+  "risks": ["Remote worktrees are not synchronized automatically"],
+  "evidence": ["Local test log path and git commit sha, after redaction"],
+  "tests": [
+    {
+      "name": "memory bootstrap and closeout",
+      "status": "NOT_RUN",
+      "evidence": "Replace with executed command and log; NOT_RUN until executed"
+    }
+  ],
+  "next_steps": ["Review memory diff, synchronize GitHub issue and validate PR"]
+}
