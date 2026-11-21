@@ -11,6 +11,8 @@ on:
       - docs/current/STATUS_PROJETO.md
       - scripts/agent_memory.py
       - scripts/tests/test_agent_memory.py
+      - scripts/preserve_local_worktrees.ps1
+      - docs/operations/local-worktree-preservation.md
       - .github/workflows/agent-memory-check.yml
   workflow_dispatch:
 
@@ -32,3 +34,14 @@ jobs:
         run: python3 scripts/agent_memory.py check
       - name: Test closeout, duplicate ID, sanitization and lock
         run: python3 -m unittest discover -s scripts/tests -p 'test_agent_memory.py' -v
+
+      - name: Parse PowerShell backup helper (syntax only)
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("scripts/preserve_local_worktrees.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
