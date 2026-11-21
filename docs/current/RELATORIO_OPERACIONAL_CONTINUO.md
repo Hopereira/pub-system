@@ -54,10 +54,12 @@
 
 ## ÚLTIMO FECHAMENTO AUTOMATIZADO
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** BOOTSTRAP-2026-11-21-ISSUE-493
-- **Resultado:** DOCUMENTADO / PR PENDENTE
-- **Registro:** Memória inicial criada a partir da main remota, issues GitHub e relatos de RC1/RC2. Não há validação local da RC2 neste snapshot.
-- **Próximo passo:** revisar PR da política de memória, testar helper em worktree isolada e só depois integrar.
+- **Sessão:** GOV-493-IMPLEMENTATION-2026-11-21
+- **Resultado:** IMPLEMENTAÇÃO EM PR DRAFT / ADOÇÃO PENDENTE
+- **PR:** https://github.com/Hopereira/pub-system/pull/502 (branch `docs/agent-shared-memory-493`)
+- **Evidência executada:** Agent Shared Memory Policy, workflow 44924565694, commit `b59281bb5e55efeef103daf9b8c9073900e81011`: compile PASS, check PASS e 6/6 testes unitários PASS.
+- **Escopo:** somente bootstrap de agentes, relatório, helper, testes, workflow e referências documentais; nenhuma mudança em código de negócio e nenhuma produção alterada.
+- **Pendente:** revisão e merge controlado; teste com nova sessão Codex e dois subagentes; sincronizar política com RC2 local sem sobrescrevê-la.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## HISTÓRICO DE SESSÕES — não remover registros
@@ -72,5 +74,17 @@
 - **Testes do código operacional:** `NOT_RUN` (este bootstrap não certifica código de negócio).
 - **Produção:** não alterada nesta operação.
 - **Situação:** issue #493 aberta até teste de persistência, adoção e integração do PR.
+
+### GOV-493-IMPLEMENTATION-2026-11-21
+
+- **Objetivo:** implementar diretamente a memória compartilhada persistente e sua validação via PR #502.
+- **Branch:** `docs/agent-shared-memory-493`; base remota `926e83bc07f70c5d4ea10ef999d808cb1dcd9773`; código testado `b59281bb5e55efeef103daf9b8c9073900e81011`.
+- **Arquivos:** `AGENTS.md`, `docs/current/RELATORIO_OPERACIONAL_CONTINUO.md`, `scripts/agent_memory.py`, `scripts/tests/test_agent_memory.py`, `.agents/templates/agent-memory-closeout.example.json`, `.github/workflows/agent-memory-check.yml` e referências em documentação existente.
+- **Resultado:** PR draft publicado; memória materializada no Git; sem merge ou deploy.
+- **PASS:** CI específico no GitHub Actions, run `44924565694`, lint de sintaxe Python, `agent_memory.py check` e 6 testes unitários (fechamento, histórico, duplicidade, sanitização, bloqueio de concorrência, NOT_RUN).
+- **NOT_RUN:** teste de adoção em nova sessão Codex real com dois subagentes e sincronização segura com a worktree RC2 local; não inferir que o mecanismo já está disponível naquela worktree.
+- **Riscos:** GitHub PR/merge pode disparar integrações externas; confirmar proteção antes do merge. O helper não sincroniza automaticamente worktrees nem cria commits/atualiza issues sozinho.
+- **Issue:** #493 permanece ABERTA até revisão e adoção; backlog #494–#501 permanece independente.
+- **Próximo passo:** revisar o PR #502, executar teste com coordenador e dois subagentes, avaliar gates de CI, depois integrar sob aprovação sem deploy.
 
 <!-- APPEND-SESSIONS-BELOW -->
