@@ -54,13 +54,12 @@
 
 ## ÚLTIMO FECHAMENTO AUTOMATIZADO
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** GOV-493-LOCAL-PRESERVATION-PROTOCOL-2026-11-21
-- **Resultado:** SCRIPT DE PRESERVAÇÃO REMOTO PRONTO / BACKUP LOCAL NOT_RUN
-- **PR:** https://github.com/Hopereira/pub-system/pull/502 (branch `docs/agent-shared-memory-493`)
-- **Evidência executada:** workflow Agent Shared Memory Policy run `44925062890` no commit `3fc40f7755d5ea3864b63bfd4fc305d2d9af9295`: PASS memória (6 testes) e parse PowerShell.
-- **Issue:** #501 atualizada com GATE ZERO de preservação. Script `scripts/preserve_local_worktrees.ps1` e runbook em `docs/operations/local-worktree-preservation.md`.
-- **Não comprovado:** os arquivos do PC não foram lidos/copiados por ChatGPT; snapshot, bundle, ramos locais e integração RC1/RC2 não foram executados.
-- **Próximo passo:** executar script no Windows e verificar SNAPSHOT_CREATED + BUNDLE_VERIFIED; inventariar worktrees/SHAs; só então publicar branches revisadas e montar PRs menores sem deploy.
+- **Sessão:** GOV-493-PRESERVATION-SCRIPT-FINAL-VERIFY-2026-11-21
+- **Estado:** utilitário no GitHub testado sintaticamente; **backup do PC ainda NOT_RUN**.
+- **SHA validado:** `eea916af17887d5de4e3e0ee139889b724e30d4f`; CI `44925171615` PASS (6 testes da memória + parse PowerShell).
+- **PR draft:** https://github.com/Hopereira/pub-system/pull/502; issue #501 contém GATE ZERO obrigatório.
+- **Bloqueio:** não executar merge/deploy/rebase destrutivo antes do snapshot local verificado.
+- **Próxima ação:** execução de script no Windows e inventário/preservação dos commits RC1/RC2.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## HISTÓRICO DE SESSÕES — não remover registros
@@ -98,5 +97,14 @@
 - **Decisão:** não iniciar reset, clean, worktree prune, exclusão, rebases destrutivos ou integração até cópia validada; proteção contra divulgação de snapshots com .env, credenciais e PII.
 - **Produção:** não alterada; `main` não recebeu merge.
 - **Próximo passo:** operador ou Codex local executa backup em unidade segura, verifica manifesto e hashes; após isso reconcilia históricos e prepara PRs pequenos.
+
+### GOV-493-PRESERVATION-SCRIPT-FINAL-VERIFY-2026-11-21
+
+- **Objetivo:** concluir a preparação do utilitário de backup local para RC1/RC2 sem acessar o computador do operador.
+- **SHA testado:** `eea916af17887d5de4e3e0ee139889b724e30d4f` (branch `docs/agent-shared-memory-493`).
+- **PASS em CI:** run `44925171615`: Python compile, memory check, 6 testes da memória e parse PowerShell, todos PASS.
+- **NOT_RUN:** execução de `scripts/preserve_local_worktrees.ps1` no Windows, cópia física de `.worktrees`, `git bundle` local, publicação de branches RC1/RC2 e integração de patches em main.
+- **Issues:** #493, #501; PR #502 segue draft, main e produção não alteradas.
+- **Próxima ação:** executar snapshot local em volume externo ou pasta protegida, registrar hash e contagem das worktrees sem divulgar arquivos secretos; integrar patches somente após validação do backup.
 
 <!-- APPEND-SESSIONS-BELOW -->
