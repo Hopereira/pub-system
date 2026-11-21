@@ -6,24 +6,28 @@ O PubSystem está em produção. Antes de qualquer análise, alteração, commit
 
 ## Ordem Obrigatória
 
-1. `docs/current/STATUS_PROJETO.md`
-2. `.agents/README.md`
-3. `.agents/core/Agents.md`
-4. `.agents/core/AGENTE_IDE_ROADMAP.md`
-5. `.agents/core/PROTOCOLO_FERRAMENTAS.md`
-6. `docs/sessions` recentes relevantes para a tarefa
-7. `docs/current` relacionados
-8. `docs/architecture` relacionados
-9. Checklist adequado:
+**READ_MEMORY_FIRST (issue #493):** ao carregar esta worktree, seguir o bootstrap de `AGENTS.md` e consultar o relatório contínuo antes de planejar, delegar ou editar. O mesmo arquivo é atualizado pelo coordenador no encerramento. Se o commit da memória não estiver nesta worktree, registrar que o baseline não foi sincronizado; não inventar leitura.
+
+1. `AGENTS.md` (ponto de entrada da raiz)
+2. `docs/current/RELATORIO_OPERACIONAL_CONTINUO.md` (estado vivo + último fechamento)
+3. `docs/current/STATUS_PROJETO.md`
+4. `.agents/README.md` (este índice)
+5. `.agents/core/Agents.md`
+6. `.agents/core/AGENTE_IDE_ROADMAP.md`
+7. `.agents/core/PROTOCOLO_FERRAMENTAS.md`
+8. `docs/sessions` recentes relevantes para a tarefa
+9. `docs/current` relacionados
+10. `docs/architecture` relacionados
+11. Checklist adequado:
    - Frontend: `.agents/core/CHECKLIST_FRONTEND.md`
    - Backend: `.agents/core/CHECKLIST_BACKEND.md`
    - Deploy: `.agents/core/CHECKLIST_DEPLOY.md`
    - PR: `.agents/core/CHECKLIST_PR.md`
    - UI: `.agents/core/PADROES_UI.md`
-10. Playbook específico, quando existir em `.agents/playbooks/`
-11. Código atual de `origin/main` ou do branch autorizado
-12. Testes e validações compatíveis com o risco
-13. Runtime/produção somente quando explicitamente autorizado
+12. Playbook específico, quando existir em `.agents/playbooks/`
+13. Código atual de `origin/main` ou do branch autorizado
+14. Testes e validações compatíveis com o risco
+15. Runtime/produção somente quando explicitamente autorizado
 
 Antes de qualquer edição, registrar obrigatoriamente:
 
