@@ -36,7 +36,8 @@ RESULTS = {"PASS", "PARTIAL", "FAIL", "BLOCKED", "NO_GO"}
 TEST_STATES = {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}
 SENSITIVE = re.compile(
     r"(?i)(sk-proj-[a-z0-9_-]{12,}|ghp_[a-z0-9]{20,}|"
-    r"authorization\s*:\s*bearer\s+[a-z0-9._-]{16,}|"\n    r"bearer\s+[a-z0-9._-]{24,}|"
+    r"authorization\s*:\s*bearer\s+[a-z0-9._-]{16,}|"
+    r"bearer\s+[a-z0-9._-]{24,}|"
     r"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----)"
 )
 
