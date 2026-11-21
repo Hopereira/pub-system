@@ -69,14 +69,26 @@
 
 **Preservação do PC:** verificar além de RC1/RC2 a worktree 016I mencionada acima e `pub-system-analytics-garcom-001` identificada em trecho de conversa exportado. Diretórios que forem clones Git independentes **não serão cobertos apenas por `git worktree list` do checkout principal**. Nenhuma cópia física local foi confirmada até aqui.
 
+### Posição comprovada do trabalho Multi-Tenant (reconciliação de 2026-11-21)
+
+**Linha do roadmap:** [DR Gate 6 Final Certification](https://github.com/Hopereira/pub-system/blob/main/docs/sessions/2026-08-20/RELATORIO_DR_GATE6_FINAL_CERT.md) documentou **RESTORE/DR Gate 6 = CLOSED — RESULT A** e liberou **Gate 7 Tenant Isolation**, explicitamente **PARCIALMENTE COMPROVADO, NÃO ENCERRADO**. A fase de segurança `016I` pertence ao endurecimento desse isolamento, principalmente hard-delete, retenção de PII, incidentes/notificações 413 e concorrência. `RELEASE-CLOSE-002 RC2_PARTIAL / NO_GO` é uma candidata posterior de autenticação/release, não substitui o status específico do Gate 7.
+
+**Provas adicionais do código remoto:** na `main` está `backend/test/integration/client-error-hard-delete-concurrency.postgres.spec.ts`, com **16 casos `it()`**, incluindo PG-A, PG-B, PG-C, PG-D, PG-E, PG-F, PG-G, PG-H, PG-I, PG-J, PG-K e PG-L. Portanto a pendência "PG-D ampliado" no prompt histórico não comprova ausência desse teste no código atual. O que **não foi executado nesta análise** é a regressão dessa suíte na worktree local RC2, a certificação dos dados de incidente/notificação 413 ou todos os testes 2-tenant em HTTP/WS/jobs/storage.
+
+**Worktrees/clones a localizar e preservar:** `pub-system` (principal, incluindo worktrees AUTH/RC1/RC2 vinculadas), `pub-system-016i-baseline-main`, `pub-system-analytics-garcom-001` e quaisquer outros roots Git nos discos do operador. O nome citado em conversas não certifica que a pasta exista ou seja um worktree/clone no momento.
+
+**Preservação:** [PR draft #502](https://github.com/Hopereira/pub-system/pull/502) inclui `scripts/preserve_local_worktrees.ps1` com descoberta de clones Git irmãos, bundles por raiz e SHA-256 dos arquivos regulares. O [GitHub Actions Windows sintético run 44927615976](https://github.com/Hopereira/pub-system/actions/runs/44927615976) passou usando 2 raízes Git e 1 worktree externa; não prova execução no PC. **GATE ZERO do PC = NOT_RUN/BLOCKED por ausência de acesso local**, até cópia e inventário reais; não compartilhar o `inventory.json` bruto.
+
+**Backlog:** #495 para fechamento do Gate 7 e comprovação 2 tenants em todas as superfícies; #503 para 413 PII/concorrência do hard-delete; #501 para preservar worktrees e integrar patches existentes; #493 para memória; #496 para restore seletivo por tenant; #498/#499 para Auth/fencing; #500 para regressão multi-persona.
+
 ## ÚLTIMO FECHAMENTO AUTOMATIZADO
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** GOV-493-016I-PII-PR487-RECONCILIATION-2026-11-21
-- **Resultado:** inventário 016I ampliado; sem alterações funcionais ou produção.
-- **GitHub comprovado:** PR #485 merged (2026-10-16); PR #487 OPEN / HEAD `721441d9ea68b7a905a8b73a9373f41ad4f64696`, CI e Codex review concluídos; branch atrás da main.
-- **Pendente:** validar se incidente 413/PII e concorrência PG-D foram concluídos; relatos e prompts não substituem resultados executados; questão rastreada na issue #503.
-- **Proteção do PC:** backup local `NOT_RUN`, incluir RC1/RC2, 016I e Analytics; não fazer operações destrutivas ou merge/deploy.
-- **Próxima ação:** preservar todos os diretórios, correlacionar hashes/commits, avaliar impacto de integrações com PRs pequenos.
+- **Sessão:** GOV-493-MULTITENANT-GATE7-LOCAL-PRESERVATION-2026-11-21
+- **Fase funcional:** Gate 7 Tenant Isolation / 016I (CERTIFICAÇÃO PARCIAL, NÃO ENCERRADA). RC2 Auth = RELEASE NO_GO separado.
+- **Prova de código:** `main` tem 16 testes de hard-delete PG-A–PG-L; execução na RC2 NOT_RUN.
+- **Cópia do PC:** NOT_RUN. GitHub Actions Windows **sintético** PASS (2 roots Git, 1 worktree externa, SHA-256 e bundles), run `44927615976`.
+- **Issues:** #493, #495, #501, #503. PR #502 draft; main e produção sem alterações.
+- **Próximo passo:** executar snapshot físico no Windows, confirmar cobertura dos clones 016I/Analytics e das worktrees AUTH/RC1/RC2, validar hashes e inventário sanitizado; prosseguir com fechamento tenant/PII por gates.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## HISTÓRICO DE SESSÕES — não remover registros
@@ -135,5 +147,15 @@
 - **Decisão:** não republicar correção já no HEAD do PR #487; não considerar PII 413 fechado sem as provas solicitadas; preservar artefatos locais e avaliar impacto antes de novo merge.
 - **Produção:** não alterada nesta sessão.
 - **Próxima ação:** preservar worktrees locais, confrontar relatórios/commits e reconciliar #485/#487/#503 com a RC2, executando somente testes necessários em banco sintético.
+
+### GOV-493-MULTITENANT-GATE7-LOCAL-PRESERVATION-2026-11-21
+
+- **Objetivo:** identificar fase real de fechamento multi-tenant e ampliar inventário/cópia do PC sem perder trabalho.
+- **Evidência documental:** Gate 6 DR CLOSED e Gate 7 Tenant Isolation RELEASED, mas parcialmente comprovado, conforme relatório de 2026-08-20.
+- **Evidência de código:** 16 testes PostgreSQL de hard-delete em `main`, incluindo PG-A–PG-L; não confundir existência de teste com PASS na RC2.
+- **GitHub:** issues #495, #501, #503 atualizadas; script de backup ampliado em PR #502. Windows synthetic smoke + memória PASS no run `44927615976`, commit `a404d7bc2e0947df0ccf1d80ccfe99ee15a4721a`.
+- **NOT_RUN:** execução do snapshot no Windows, descoberta de todos os diretórios reais, comparação física de hashes, validação de todos os cenários multi-tenant e PII no HEAD RC2.
+- **Release:** `NO_GO` para integração/produção, sem merge nem deploy.
+- **Próxima ação:** executar backup e inventário sanitizado no PC; só após comprovar GATE ZERO, comparar código local com `main` e fechar os gates 016I/tenant isolation sem repetir patches implementados.
 
 <!-- APPEND-SESSIONS-BELOW -->
