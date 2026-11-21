@@ -30,6 +30,9 @@ $sources = @([pscustomobject]@{ from=$Repo; to="repo-complete" })
 $external = 0
 foreach ($path in $paths) {
   $full = [IO.Path]::GetFullPath($path).TrimEnd('\')
+  if ($BackupRoot -ieq $full -or $BackupRoot.StartsWith(($full + '\'),[StringComparison]::OrdinalIgnoreCase)) {
+    throw "BackupRoot cannot be inside a linked worktree: $full"
+  }
   if (-not (Test-Path -LiteralPath $full -PathType Container)) { throw "Missing worktree: $full" }
   $head = (& git -C $full rev-parse HEAD | Out-String).Trim()
   if ($LASTEXITCODE -ne 0) { throw "Cannot inspect HEAD: $full" }
@@ -55,7 +58,7 @@ foreach ($src in $sources) {
 $bundle = Join-Path $dest "committed-refs.bundle"
 & git -C $Repo bundle create $bundle --all | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "git bundle creation failed; directory snapshot retained: $dest" }
-& git -C $Repo bundle verify $bundle 2>&1 | Out-Null
+& git -C $Repo bundle verify $bundle
 if ($LASTEXITCODE -ne 0) { throw "git bundle verification failed; directory snapshot retained: $dest" }
 $hash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash
 $manifest = [pscustomobject]@{
