@@ -42,3 +42,20 @@ Depois de inspecionar segredos, criar refs nomeadas de preservacao a partir dos 
 5. Atualizar **o mesmo** `docs/current/RELATORIO_OPERACIONAL_CONTINUO.md` no fim da sessao, com SHAs de codigo/PR e evidencias de cada gate.
 
 **Proibido ate GATE 0 comprovado:** `reset --hard`, `git clean`, `worktree prune`, exclusao de branches/worktrees, rebase destrutivo ou qualquer operacao que elimine historico. Produção continua inalterada.
+
+## Atualização de inventário — 2026-11-21 (Gate 7 / 016I)
+
+A investigação confirmou que existem **múltiplos contextos**: Gate 7 Tenant Isolation (parcial), trilha `016I` (PII/concorrência/hard-delete), AUTH e RC1/RC2 (candidatas posteriores). Não confundir o status de uma trilha com o da outra.
+
+O script na branch `docs/agent-shared-memory-493` foi ampliado para localizar **clones Git independentes irmãos do checkout principal**, além das worktrees registradas no Git. Detecta pastas de nome `pub-system*` ou `pubsystem*` diretamente sob `D:\Ficando_rico\Projetos`. Inclui o caso de `pub-system-016i-baseline-main` e `pub-system-analytics-garcom-001` **se existirem no local esperado e forem raízes Git**. Para outros locais, utilizar `-AdditionalRepositories`, por exemplo:
+
+~~~powershell
+& ".\scripts\preserve_local_worktrees.ps1" `
+  -Repo "D:\Ficando_rico\Projetos\pub-system" `
+  -BackupRoot "E:\PubSystem-Backups" `
+  -AdditionalRepositories @("D:\OutroDisco\Projetos\pub-system-copia-extra")
+~~~
+
+O script prepara um `git bundle --all` **por repositório independente**, confere cada bundle e compara SHA-256 de **todos os arquivos regulares** copiados (inclusive ignorados e não rastreados) com a origem. Se um arquivo mudar durante a cópia, o verificador deve falhar: não classificar como `PASS` uma cópia inconsistente. `FILE_HASH_VERIFY: PASS` só vale para os diretórios listados em `copy_sources`/manifesto e não garante cobertura de pastas omitidas, junctions e symlinks de destino externo.
+
+Somente classificar o **Gate 0** como `COMPROVADO` após a execução real no Windows e conferência de `SNAPSHOT_CREATED`, `FILE_HASH_VERIFY: PASS`, `BUNDLE_VERIFIED: PASS`, contagem das worktrees e clones, `skipped_candidates`, cabeças Git históricas e hashes do manifesto. O script precisa ser obtido do commit **aprovado** do PR #502; não executar versões antigas obtidas antes da validação. Nunca enviar manifesto bruto ou backup para GitHub/ChatGPT: podem conter segredos, nomes de clientes ou PII. Compartilhar apenas resumo **sanitizado** com contagens, status e hashes sem caminhos sensíveis.
