@@ -81,14 +81,38 @@
 
 **Backlog:** #495 para fechamento do Gate 7 e comprovação 2 tenants em todas as superfícies; #503 para 413 PII/concorrência do hard-delete; #501 para preservar worktrees e integrar patches existentes; #493 para memória; #496 para restore seletivo por tenant; #498/#499 para Auth/fencing; #500 para regressão multi-persona.
 
+### RC2-UNBLOCK local — avanço informado pelo Codex em 2026-11-21
+
+**Origem:** saída de execução do Codex fornecida pelo operador; relatório físico e logs de teste **não acessados** por esta atualização no GitHub. Portanto os PASS são **resultados relatados do ambiente local**, não revalidados nesta branch.
+
+| Item | Estado relatado |
+| --- | --- |
+| Worktree original RC2 | `.worktrees/release-close-002`, HEAD `377554ee06961f8f3887cae1b3bc76b2554a4db3`, preservada |
+| Nova candidata RC2-UNBLOCK | `.worktrees/release-close-002-unblock`, HEAD **`fde31063baf8b0b1117f0e77223723f18888b86e`** |
+| Resultado | `RC2_PARTIAL / RELEASE NO_GO`; nenhum push, PR de código, merge ou deploy |
+| Correção Host/JWT | Defeito de JWT de um tenant aceito em Host de outro corrigido; E2E com dois tenants válidos **PASS local relatado** |
+| Infra e testes | Nest readiness com PostgreSQL/Redis/BullMQ ativos; builds e regressões focadas backend/frontend PASS em scratch |
+| CLIENTE Chromium | Pedido público **1/1 PASS** em scratch, pedido e itens observados antes do cleanup |
+| Git | Código consolidado localmente; `git diff --check` PASS relatado |
+| Relatório local | `docs/sessions/2026-11-21/RELATORIO_RC2_UNBLOCK.md`; SHA-256 informado **`6892CE50B7BB4A6D731DA7FFE9CC8ED82E4DD7C233DEDFEAD1F22F85AC75C355`** |
+| Estado executivo local | `docs/current/STATUS_PROJETO.md` atualizado na worktree RC2-UNBLOCK, não integrado à main |
+
+**Exclusão intencional:** teste Chromium/fixtures em `C:\tmp\pubsystem-release-close-002-excluded-client-order.spec.ts` não foram integrados porque não comprovam isolamento do banco de destino nem cleanup fail-closed. É evidência em scratch, **não suíte de regressão segura de reexecutar**. Se preservar esse arquivo, manter fora do repositório e em backup privado; não executá-lo sem corrigir e auditar as proteções de teste.
+
+**P0 ainda ativos:** JWT exposto ao JavaScript via `sessionStorage` (issue #498); fencing runtime/rollback para backend pré-`sid` não comprovado (#499); rotação MCP não confirmada; isolamentos de **escrita** e **WebSocket** cross-tenant ainda não certificados (#495); jornadas de cozinha/bar, retirada, entrega e caixa ainda não certificadas (#500). A prova de Host/JWT não autoriza fechar o Gate 7 completo.
+
+**Preservação física:** a RC2 original foi mantida segundo Codex, porém não existe nesta conversa execução comprovada de snapshot externo abrangendo **todas** as worktrees e clones do PC. O Gate Zero da #501 permanece NOT_RUN/BLOCKED. Novo HEAD local **não se confunde com HEAD remoto do PR documental #502**.
+
 ## ÚLTIMO FECHAMENTO AUTOMATIZADO
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** GOV-493-MULTITENANT-GATE7-LOCAL-PRESERVATION-2026-11-21
-- **Fase funcional:** Gate 7 Tenant Isolation / 016I (CERTIFICAÇÃO PARCIAL, NÃO ENCERRADA). RC2 Auth = RELEASE NO_GO separado.
-- **Prova de código:** `main` tem 16 testes de hard-delete PG-A–PG-L; execução na RC2 NOT_RUN.
-- **Cópia do PC:** NOT_RUN. GitHub Actions Windows **sintético** PASS (2 roots Git, 1 worktree externa, SHA-256 e bundles), run `44927615976`.
-- **Issues:** #493, #495, #501, #503. PR #502 draft; main e produção sem alterações.
-- **Próximo passo:** executar snapshot físico no Windows, confirmar cobertura dos clones 016I/Analytics e das worktrees AUTH/RC1/RC2, validar hashes e inventário sanitizado; prosseguir com fechamento tenant/PII por gates.
+- **Sessão:** GOV-493-INDEX-RC2-UNBLOCK-2026-11-21
+- **Última candidata LOCAL informada:** `release-close-002-unblock` @ `fde31063baf8b0b1117f0e77223723f18888b86e`; RC2 original `377554ee...` preservada.
+- **Evidência LOCAL reportada:** JWT/Host 2 tenants E2E PASS, Nest readiness PostgreSQL/Redis/BullMQ, builds e testes focados PASS, Chromium pedido público CLIENTE 1/1 PASS em scratch.
+- **Exclusão de teste:** spec CLIENTE inseguro para DB/cleanup **não integrado**; não reutilizar sem hardening.
+- **Gates ainda bloqueados:** JWT em `sessionStorage`, fencing runtime, rotação MCP, cross-tenant write/WS e jornadas cozinha/bar/caixa.
+- **Backup físico de TODO PC:** NOT_RUN/não comprovado; novo HEAD local não foi enviado ao GitHub.
+- **GitHub:** issues #493, #495, #498, #499, #500 e #501 atualizadas; PR #502 draft; produção intocada.
+- **Release:** RC2_PARTIAL / NO_GO; próximo: preservar e inventariar os arquivos físicos antes da integração.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## HISTÓRICO DE SESSÕES — não remover registros
@@ -157,5 +181,18 @@
 - **NOT_RUN:** execução do snapshot no Windows, descoberta de todos os diretórios reais, comparação física de hashes, validação de todos os cenários multi-tenant e PII no HEAD RC2.
 - **Release:** `NO_GO` para integração/produção, sem merge nem deploy.
 - **Próxima ação:** executar backup e inventário sanitizado no PC; só após comprovar GATE ZERO, comparar código local com `main` e fechar os gates 016I/tenant isolation sem repetir patches implementados.
+
+### GOV-493-INDEX-RC2-UNBLOCK-2026-11-21
+
+- **Fonte:** retorno do Codex local apresentado pelo operador sobre `RELEASE-CLOSE-002-UNBLOCK`, sem acesso direto ao arquivo ou PC.
+- **Nova candidata local:** `.worktrees/release-close-002-unblock` HEAD `fde31063baf8b0b1117f0e77223723f18888b86e`. RC2 original `377554ee...` preservada segundo relato.
+- **PASS local informado:** correção JWT/Host com dois tenants válidos, Nest readiness PostgreSQL/Redis/BullMQ, builds/regressões focadas, pedido público CLIENTE Chromium 1/1 em scratch, `git diff --check`.
+- **Excluído deliberadamente:** teste e fixtures Chromium por risco de banco alvo/cleanup; artefato `C:\tmp\pubsystem-release-close-002-excluded-client-order.spec.ts` não integrado nem autorizado para execução automática.
+- **Ainda P0/BLOCKED:** JWT em `sessionStorage`, fencing runtime, rotação credencial MCP sem confirmação, escrita/WebSocket cross-tenant e fluxos cozinha/bar/entrega/caixa.
+- **Relatório local informado:** `RELATORIO_RC2_UNBLOCK.md` SHA-256 `6892CE50B7BB4A6D731DA7FFE9CC8ED82E4DD7C233DEDFEAD1F22F85AC75C355`, não verificado fisicamente nesta atualização.
+- **GitHub:** issues #493, #495, #498, #499, #500 e #501 atualizadas; PR #502 continua draft, sem incorporar código local.
+- **Validação local posterior:** ainda necessária; snapshot físico geral PC NOT_RUN nesta conversa. Nenhum push de patch local, merge ou deploy.
+- **Release:** `RC2_PARTIAL / NO_GO`.
+- **Próxima ação:** preservar todas as worktrees (incluindo RC2-UNBLOCK) e artefato externo de evidência de forma privada; comparar hash e código; depois planejar patches mínimos, E2E fail-closed e gates tenant/Auth/fencing.
 
 <!-- APPEND-SESSIONS-BELOW -->
