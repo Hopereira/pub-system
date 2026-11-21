@@ -52,14 +52,31 @@
 5. **Conservador com prova**: FAIL, BLOCKED e NOT_RUN são diferentes de PASS. O teste de dois tenants da RC2 **não foi aprovado**.
 6. **Single-writer**: coordenador atualiza este arquivo ao fechamento; subagentes entregam evidência isolada. Use `scripts/agent_memory.py` para consolidar e validar; SHA da sessão deve se referir ao código efetivo examinado.
 
+### Histórico complementar 016I — PII, hard-delete e isolamento de fixtures (reconciliado 2026-11-21)
+
+**Fontes distintas:** trechos históricos fornecidos pelo operador (instruções de execução, não relatórios de conclusão) e leitura atual do GitHub (PRs, commits, revisões e CI). Não deduzir resultado executado quando a fonte é um prompt.
+
+| Frente | Worktree/refs históricos informados | Estado comprovável |
+| --- | --- | --- |
+| `016I-PG-C-PII-FIX` (incidente e notificação 413) | Fase previa à integração, com PG-A/B/C, MVCC, concorrência, sentinelas e proteção de PII; patch hash final a registrar | O trecho recebido é **roteiro de certificação**, não relatório; resultado de incident 413, notification 413 e PostgreSQL x2 não comprovado por essa fonte. Pede `RELEASE STATUS = BLOCKED`, sem stage/commit/push/merge/deploy até PG-D ampliado, repository transacional explícito e testes full |
+| PR [#485](https://github.com/Hopereira/pub-system/pull/485) | `fix/client-error-retention-016i`; hard-delete e anonimização de `client_error_reports` | **MERGED em 2026-10-16**, merge commit `7fffad988b15d1ebde24345971e24a6b5bb91e90`. Não inferir que o incidente 413 inteiro foi certificado por esse merge |
+| PR [#487](https://github.com/Hopereira/pub-system/pull/487) | `D:/Ficando_rico/Projetos/pub-system-016i-baseline-main`, `fix/trial-plan-fixture-isolation`; HEAD intermediário `1ef5e97db413979de4253f7a628fc231789a957e`, patch hash histórico `2e82e0e9fdcd80fe7122315dc4b91fb93ef8c0fd` | **ABERTO e NÃO MERGED**; HEAD remoto **`721441d9ea68b7a905a8b73a9373f41ad4f64696`** (3 commits). Arquivos: dois specs PostgreSQL de trial. **CI do HEAD remoto PASS** (run `38254509974`); última revisão Codex em 2026-10-12 informou sem problemas graves. Portanto **a ação histórica de publicar o segundo P2 e pedir review JÁ ocorreu**: não repetir automaticamente |
+| Divergência PR #487 | Comparado com `main@926e83bc...` em 2026-11-21 | Branch **3 commits à frente e 9 atrás da main**; não fazer merge/rebase cego. Verificar compatibilidade e gates atuais antes de nova integração |
+
+**Detalhe do P2 informado no prompt:** ao simular FREE inativo, o `afterEach` podia deixar o plano canônico `FREE.isActive=false`, contaminando specs futuras; patch preserva e restaura o estado original. O prompt histórico mencionou **12/12 testes focados PASS e full PostgreSQL 63/63 PASS duas vezes**; a descrição remota do PR #487 registra **59 testes duas vezes**. Essa diferença de números/escopo deve ser rastreada por logs/SHA, não interpretada como falha nem como prova idêntica.
+
+**Gate PII 413:** sem rota privada na description/metadata, nenhum campo proibido, threshold mantido, incidente único, notificação sem PII; concorrência PG-A/PG-B/PG-C e ordem report-first/delete-first, PostgreSQL real 2x, 0 deadlocks e 0 post-delete writes. Os itens são **critérios de aprovação**. Reconciliar em [#503](https://github.com/Hopereira/pub-system/issues/503) com o código atual e PR #485 antes de tocar no patch.
+
+**Preservação do PC:** verificar além de RC1/RC2 a worktree 016I mencionada acima e `pub-system-analytics-garcom-001` identificada em trecho de conversa exportado. Diretórios que forem clones Git independentes **não serão cobertos apenas por `git worktree list` do checkout principal**. Nenhuma cópia física local foi confirmada até aqui.
+
 ## ÚLTIMO FECHAMENTO AUTOMATIZADO
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** GOV-493-PRESERVATION-SCRIPT-FINAL-VERIFY-2026-11-21
-- **Estado:** utilitário no GitHub testado sintaticamente; **backup do PC ainda NOT_RUN**.
-- **SHA validado:** `eea916af17887d5de4e3e0ee139889b724e30d4f`; CI `44925171615` PASS (6 testes da memória + parse PowerShell).
-- **PR draft:** https://github.com/Hopereira/pub-system/pull/502; issue #501 contém GATE ZERO obrigatório.
-- **Bloqueio:** não executar merge/deploy/rebase destrutivo antes do snapshot local verificado.
-- **Próxima ação:** execução de script no Windows e inventário/preservação dos commits RC1/RC2.
+- **Sessão:** GOV-493-016I-PII-PR487-RECONCILIATION-2026-11-21
+- **Resultado:** inventário 016I ampliado; sem alterações funcionais ou produção.
+- **GitHub comprovado:** PR #485 merged (2026-10-16); PR #487 OPEN / HEAD `721441d9ea68b7a905a8b73a9373f41ad4f64696`, CI e Codex review concluídos; branch atrás da main.
+- **Pendente:** validar se incidente 413/PII e concorrência PG-D foram concluídos; relatos e prompts não substituem resultados executados; questão rastreada na issue #503.
+- **Proteção do PC:** backup local `NOT_RUN`, incluir RC1/RC2, 016I e Analytics; não fazer operações destrutivas ou merge/deploy.
+- **Próxima ação:** preservar todos os diretórios, correlacionar hashes/commits, avaliar impacto de integrações com PRs pequenos.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## HISTÓRICO DE SESSÕES — não remover registros
@@ -106,5 +123,17 @@
 - **NOT_RUN:** execução de `scripts/preserve_local_worktrees.ps1` no Windows, cópia física de `.worktrees`, `git bundle` local, publicação de branches RC1/RC2 e integração de patches em main.
 - **Issues:** #493, #501; PR #502 segue draft, main e produção não alteradas.
 - **Próxima ação:** executar snapshot local em volume externo ou pasta protegida, registrar hash e contagem das worktrees sem divulgar arquivos secretos; integrar patches somente após validação do backup.
+
+### GOV-493-016I-PII-PR487-RECONCILIATION-2026-11-21
+
+- **Objetivo:** preservar os fatos históricos 016I e corrigir o backlog de integrações com evidência remota.
+- **Novas fontes:** trechos do operador sobre `016I-PG-C-PII-FIX` e P2 do PR #487; PR #485 e #487 e reviews/CI consultados diretamente no GitHub.
+- **Comprovado no GitHub:** PR #485 merged em 2026-10-16; PR #487 aberto em `721441d9ea68b7a905a8b73a9373f41ad4f64696`, CI run `38254509974` success e revisão Codex mais recente sem problema grave, comparativo com main divergente.
+- **Histórico informado, não reexecutado:** 12/12 focal e 63/63 PostgreSQL x2 no P2; relatório de incidente 413 e PG-C apenas proposto. Descrição antiga do PR #487 menciona 59 testes x2.
+- **Issues:** #501 (integração/preservação), #503 (verificação de PII/concorrência 413), #493 (governança).
+- **NOT_RUN:** verificação do patch local 016I, backup do PC, testes 413 PG-A/B/C/PG-D e integração/deploy.
+- **Decisão:** não republicar correção já no HEAD do PR #487; não considerar PII 413 fechado sem as provas solicitadas; preservar artefatos locais e avaliar impacto antes de novo merge.
+- **Produção:** não alterada nesta sessão.
+- **Próxima ação:** preservar worktrees locais, confrontar relatórios/commits e reconciliar #485/#487/#503 com a RC2, executando somente testes necessários em banco sintético.
 
 <!-- APPEND-SESSIONS-BELOW -->
