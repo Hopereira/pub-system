@@ -54,12 +54,13 @@
 
 ## ÚLTIMO FECHAMENTO AUTOMATIZADO
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** GOV-493-IMPLEMENTATION-2026-11-21
-- **Resultado:** IMPLEMENTAÇÃO EM PR DRAFT / ADOÇÃO PENDENTE
+- **Sessão:** GOV-493-LOCAL-PRESERVATION-PROTOCOL-2026-11-21
+- **Resultado:** SCRIPT DE PRESERVAÇÃO REMOTO PRONTO / BACKUP LOCAL NOT_RUN
 - **PR:** https://github.com/Hopereira/pub-system/pull/502 (branch `docs/agent-shared-memory-493`)
-- **Evidência executada:** Agent Shared Memory Policy, workflow 44924565694, commit `b59281bb5e55efeef103daf9b8c9073900e81011`: compile PASS, check PASS e 6/6 testes unitários PASS.
-- **Escopo:** somente bootstrap de agentes, relatório, helper, testes, workflow e referências documentais; nenhuma mudança em código de negócio e nenhuma produção alterada.
-- **Pendente:** revisão e merge controlado; teste com nova sessão Codex e dois subagentes; sincronizar política com RC2 local sem sobrescrevê-la.
+- **Evidência executada:** workflow Agent Shared Memory Policy run `44925062890` no commit `3fc40f7755d5ea3864b63bfd4fc305d2d9af9295`: PASS memória (6 testes) e parse PowerShell.
+- **Issue:** #501 atualizada com GATE ZERO de preservação. Script `scripts/preserve_local_worktrees.ps1` e runbook em `docs/operations/local-worktree-preservation.md`.
+- **Não comprovado:** os arquivos do PC não foram lidos/copiados por ChatGPT; snapshot, bundle, ramos locais e integração RC1/RC2 não foram executados.
+- **Próximo passo:** executar script no Windows e verificar SNAPSHOT_CREATED + BUNDLE_VERIFIED; inventariar worktrees/SHAs; só então publicar branches revisadas e montar PRs menores sem deploy.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## HISTÓRICO DE SESSÕES — não remover registros
@@ -86,5 +87,16 @@
 - **Riscos:** GitHub PR/merge pode disparar integrações externas; confirmar proteção antes do merge. O helper não sincroniza automaticamente worktrees nem cria commits/atualiza issues sozinho.
 - **Issue:** #493 permanece ABERTA até revisão e adoção; backlog #494–#501 permanece independente.
 - **Próximo passo:** revisar o PR #502, executar teste com coordenador e dois subagentes, avaliar gates de CI, depois integrar sob aprovação sem deploy.
+
+### GOV-493-LOCAL-PRESERVATION-PROTOCOL-2026-11-21
+
+- **Objetivo:** prevenir perda de worktrees e código AUTH/RC1/RC2 exclusivo do PC antes de integração incremental.
+- **Código remoto produzido:** `scripts/preserve_local_worktrees.ps1`, `docs/operations/local-worktree-preservation.md`; issue #501 atualizada com gate de preservação.
+- **GitHub:** PR draft #502, commit da versão testada `3fc40f7755d5ea3864b63bfd4fc305d2d9af9295`.
+- **PASS:** GitHub Actions run `44925062890` verificou Python, marcadores da memória, 6 testes e sintaxe PowerShell (parse somente).
+- **NOT_RUN:** execução de cópia no Windows, `git bundle` local, verificação dos arquivos e commits RC1/RC2 na máquina do operador e publicação de branches de preservação.
+- **Decisão:** não iniciar reset, clean, worktree prune, exclusão, rebases destrutivos ou integração até cópia validada; proteção contra divulgação de snapshots com .env, credenciais e PII.
+- **Produção:** não alterada; `main` não recebeu merge.
+- **Próximo passo:** operador ou Codex local executa backup em unidade segura, verifica manifesto e hashes; após isso reconcilia históricos e prepara PRs pequenos.
 
 <!-- APPEND-SESSIONS-BELOW -->
