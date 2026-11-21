@@ -11,7 +11,9 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "Git unavailab
 if (-not (Get-Command robocopy.exe -ErrorAction SilentlyContinue)) { throw "Robocopy unavailable" }
 if (-not (Test-Path -LiteralPath $Repo -PathType Container)) { throw "Repo missing: $Repo" }
 $Repo = (Resolve-Path -LiteralPath $Repo).ProviderPath.TrimEnd('\')
-$root = (& git -C $Repo rev-parse --show-toplevel | Out-String).Trim().TrimEnd('\')
+$rootText = (& git -C $Repo rev-parse --show-toplevel | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw "git rev-parse failed" }
+$root = (Resolve-Path -LiteralPath $rootText).ProviderPath.TrimEnd('\')
 if ($LASTEXITCODE -ne 0 -or $root -ine $Repo) { throw "Run from the main repository checkout, not a linked worktree: $root" }
 $BackupRoot = [IO.Path]::GetFullPath($BackupRoot).TrimEnd('\')
 $prefix = $Repo + '\'
