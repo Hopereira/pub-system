@@ -103,16 +103,33 @@
 
 **Preservação física:** a RC2 original foi mantida segundo Codex, porém não existe nesta conversa execução comprovada de snapshot externo abrangendo **todas** as worktrees e clones do PC. O Gate Zero da #501 permanece NOT_RUN/BLOCKED. Novo HEAD local **não se confunde com HEAD remoto do PR documental #502**.
 
+### GATE ZERO de preservação — relatório local de 2026-11-23 (não certificado)
+
+**Origem:** relatório `PUBSYSTEM-MULTITENANT-GATE7-CLOSE-001` do Codex local fornecido pelo operador; dados dessa execução **não foram recuperados nem inspecionados diretamente no computador** pelo assistente remoto.
+
+- **Branch/HEAD do checkout principal na sessão:** `fix/frontend-high-security-advisories` @ `fb45d042a79e9a0e6e7566c423a299722e0d2786`; working tree principal muito alterado e não modificado na sessão.
+- **origin/main local:** `df12597499cde0a3adec521b2c403fc6544d25f4`, desatualizado em relação à main remota verificada `926e83bc07f70c5d4ea10ef999d808cb1dcd9773`.
+- **Worktrees RC2 e RC2-UNBLOCK:** respectivamente `377554ee06961f8f3887cae1b3bc76b2554a4db3` e `fde31063baf8b0b1117f0e77223723f18888b86e`; presentes, com mudanças locais, mantidas.
+- **Evidência positiva restrita:** Codex conferiu fisicamente o SHA-256 do `RELATORIO_RC2_UNBLOCK.md` com `6892CE50B7BB4A6D731DA7FFE9CC8ED82E4DD7C233DEDFEAD1F22F85AC75C355`. Isso prova integridade daquele relatório, não backup geral.
+- **Memória:** três agentes leram snapshot da branch do PR #502 @ `56a5e05d23ad07da78a84bdadd4d286a92df66ed`; o relatório canônico **não foi atualizado no PC** durante o trabalho do Codex.
+- **Cópias antigas incompletas:** `C:\tmp\pubsystem-gate7-preservation-20261122` e `C:\tmp\pubsystem-gate7-backups`; não comprovam cópia integral.
+- **Cópia em andamento no momento do relato:** `C:\tmp\pubsystem-gate7-backups\pubsystem-20261123-075446-e92595f0`; PID Robocopy `20436` reportado ativo; script temporário usa `/MT:16`. **O estado atual não foi reconsultado**, PID pode ter terminado ou sido reciclado. Manifesto, hashes de todos os arquivos e bundles Git não produzidos/validados no momento do relatório.
+- **Cópia independente:** destino em `C:\tmp` permanece na mesma unidade da origem relatada; preservar cópias parciais, mas não confundir com backup em unidade independente para desastres físicos.
+- **Fronteira externa:** spec excluída `C:\tmp\pubsystem-release-close-002-excluded-client-order.spec.ts` deve ser preservada separadamente se necessária, sem execução insegura de fixtures.
+- **Agentes:** A01 Git forensics inventário concluído, A02 backup review parcial, A03 GitHub reconciliation concluído; Serena expirou, Codebase Memory confirmado disponível mas sem uso substantivo comprovado, Graphify sem execução.
+- **Gates:** `GATE_ZERO = NOT_CERTIFIED`, Gates 1–6 `NOT_RUN`, Gate 7 Multi-Tenant **ainda parcial** pelos históricos anteriores; `RELEASE = NO_GO`.
+- **Nada foi executado:** auditorias funcionais, testes, patches, stage, commits, push, PR de código, merge, deploy ou mudanças de produção no PC nesta sessão.
+- **Próxima ação segura:** inspecionar status atual do processo/cópia sem modificar fontes; deixar operação viva terminar, validar relatório Robocopy, hashes SHA-256, bundles por Git root, coverage de worktrees, clones e arquivos externos; se faltar qualquer critério, manter BLOCKED. Nenhuma nova cópia concorrente ou limpeza das antigas.
+
 ## ÚLTIMO FECHAMENTO AUTOMATIZADO
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** GOV-493-INDEX-RC2-UNBLOCK-2026-11-21
-- **Última candidata LOCAL informada:** `release-close-002-unblock` @ `fde31063baf8b0b1117f0e77223723f18888b86e`; RC2 original `377554ee...` preservada.
-- **Evidência LOCAL reportada:** JWT/Host 2 tenants E2E PASS, Nest readiness PostgreSQL/Redis/BullMQ, builds e testes focados PASS, Chromium pedido público CLIENTE 1/1 PASS em scratch.
-- **Exclusão de teste:** spec CLIENTE inseguro para DB/cleanup **não integrado**; não reutilizar sem hardening.
-- **Gates ainda bloqueados:** JWT em `sessionStorage`, fencing runtime, rotação MCP, cross-tenant write/WS e jornadas cozinha/bar/caixa.
-- **Backup físico de TODO PC:** NOT_RUN/não comprovado; novo HEAD local não foi enviado ao GitHub.
-- **GitHub:** issues #493, #495, #498, #499, #500 e #501 atualizadas; PR #502 draft; produção intocada.
-- **Release:** RC2_PARTIAL / NO_GO; próximo: preservar e inventariar os arquivos físicos antes da integração.
+- **Sessão:** GOV-493-INDEX-GATE-ZERO-PARTIAL-2026-11-23
+- **Estado de preservação:** Gate Zero NOT_CERTIFIED — copy Robocopy `/MT:16` observada em andamento no PC, PID `20436` no relatório; estado atual desse PID não conferido.
+- **Fontes locais:** `fix/frontend-high-security-advisories` @ `fb45d042...`, RC2 original `377554ee...` e RC2-UNBLOCK `fde31063...` preservadas segundo Codex; memória do PR #502 @ `56a5e05d...` lida por 3 agentes.
+- **Positivo restrito:** hash físico do relatório RC2-UNBLOCK conferido; inventário A01 e reconciliação A03 concluídos.
+- **Ausente:** manifesto completo, verificação SHA-256 de arquivos, bundles Git, cobertura integral e cópia de artefato fora do Git.
+- **Gates de implementação:** 1–6 NOT_RUN nesta sessão, Gate 7 ainda PARTIAL historicamente; RELEASE NO_GO.
+- **Próxima ação:** reconsultar processo e logs read-only, concluir e validar cópia existente, sem novo backup concorrente, sem reset/clean/merge/deploy.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## HISTÓRICO DE SESSÕES — não remover registros
@@ -194,5 +211,17 @@
 - **Validação local posterior:** ainda necessária; snapshot físico geral PC NOT_RUN nesta conversa. Nenhum push de patch local, merge ou deploy.
 - **Release:** `RC2_PARTIAL / NO_GO`.
 - **Próxima ação:** preservar todas as worktrees (incluindo RC2-UNBLOCK) e artefato externo de evidência de forma privada; comparar hash e código; depois planejar patches mínimos, E2E fail-closed e gates tenant/Auth/fencing.
+
+### GOV-493-INDEX-GATE-ZERO-PARTIAL-2026-11-23
+
+- **Objetivo:** registrar o progresso de preservação local após execução de três agentes Codex sem mascarar gate incompleto.
+- **Origem:** relatório local fornecido pelo operador, sem acesso remoto ao Windows, process state ou bytes do backup.
+- **Baseline:** `fix/frontend-high-security-advisories` @ `fb45d042a79e9a0e6e7566c423a299722e0d2786`, `origin/main` local `df125974...` (stale), remoto `926e83bc...`.
+- **PASS restrito informado:** inventário inicial concluído (A01), reconciliação GitHub concluída (A03), hash físico do relatório RC2-UNBLOCK igual ao SHA-256 previsto, leitura do snapshot de memória por três agentes.
+- **PARTIAL:** A02 iniciou/revisou backup; cópia `pubsystem-20261123-075446-e92595f0` usando Robocopy `/MT:16` com PID `20436` ativo no momento do relatório. Sem prova do estado atual do PID nesta atualização.
+- **NOT_CERTIFIED:** arquivo manifesto, verificação de cópia por SHA-256, bundles por raiz Git, abrangência de clones/worktrees e segurança do backup de evidência externa.
+- **NOT_RUN:** auditorias Gate 7, Gates 1–6 de execução, testes/patches/deploy; memória canônica não alterada no PC pelo Codex.
+- **GitHub:** issue #501, #493 e #495 atualizadas remotamente com o estado local; PR #502 continua draft, sem merge.
+- **Release:** `NO_GO`. **Próximo passo:** finalizar e conferir a cópia existente, sem iniciar outra nem apagar cópias incompletas; entregar inventário sanitizado com SHA/cobertura/omissões.
 
 <!-- APPEND-SESSIONS-BELOW -->
