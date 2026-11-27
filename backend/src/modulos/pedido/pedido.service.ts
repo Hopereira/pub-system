@@ -787,40 +787,40 @@ export class PedidoService {
     itemPedidoId: string,
     updateDto: UpdateItemPedidoStatusDto,
   ): Promise<ItemPedido> {
-    // Primeiro tenta com filtro de tenant (pode lançar ForbiddenException se tenant não disponível)
-    let itemPedido: ItemPedido | null = null;
-    try {
-      itemPedido = await this.itemPedidoRepository.findOne({
-        where: { id: itemPedidoId },
-        relations: ['pedido', 'produto'],
-      });
-    } catch {
-      // getTenantId() lançou ForbiddenException — usar rawRepository diretamente
-    }
+    // A busca tenant-aware define a visibilidade normal do item.
+    let itemPedido = await this.itemPedidoRepository.findOne({
+      where: { id: itemPedidoId },
+      relations: ['pedido', 'produto'],
+    });
 
-    // Se não encontrou com filtro de tenant, busca sem filtro (pode ter tenantId null)
+    // Legado: permitir reparar tenant_id nulo somente se o pedido pai confirmar
+    // o tenant atual. Um item com tenant preenchido de outro tenant nunca pode
+    // seguir ao save(), pois BaseTenantRepository injeta o tenant do request.
     if (!itemPedido) {
-      this.logger.warn(
-        `⚠️ Item não encontrado com filtro de tenant, tentando rawRepository: ${itemPedidoId}`,
-      );
-      
-      itemPedido = await this.itemPedidoRepository.rawRepository.findOne({
+      const itemGlobal = await this.itemPedidoRepository.rawRepository.findOne({
         where: { id: itemPedidoId },
         relations: ['pedido', 'produto'],
       });
-      
-      // Se encontrou com rawRepository, corrige o tenantId
-      if (itemPedido) {
+      if (itemGlobal) {
         const currentTenantId = this.getTenantId();
-        if (!itemPedido.tenantId && currentTenantId) {
-          this.logger.warn(
-            `🔧 Corrigindo tenantId do item de pedido ${itemPedidoId} para: ${currentTenantId}`,
+        if (itemGlobal.tenantId && itemGlobal.tenantId !== currentTenantId) {
+          throw new NotFoundException(
+            `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
           );
-          itemPedido.tenantId = currentTenantId;
-          // Salva para corrigir o tenantId permanentemente
-          await this.itemPedidoRepository.rawRepository.save(itemPedido);
-          this.logger.log(`✅ TenantId do item de pedido corrigido!`);
         }
+        if (
+          !itemGlobal.tenantId &&
+          currentTenantId &&
+          itemGlobal.pedido?.tenantId === currentTenantId
+        ) {
+          itemGlobal.tenantId = currentTenantId;
+          await this.itemPedidoRepository.rawRepository.save(itemGlobal);
+        } else if (!itemGlobal.tenantId) {
+          throw new NotFoundException(
+            `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
+          );
+        }
+        itemPedido = itemGlobal;
       }
     }
 
