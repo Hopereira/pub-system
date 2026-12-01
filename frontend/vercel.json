@@ -6,7 +6,8 @@
   "outputDirectory": ".next",
   "git": {
     "deploymentEnabled": {
-      "main": false
+      "main": false,
+      "codex/op28-pedido-cross-tenant-main": false
     }
   },
   "regions": ["gru1"],
