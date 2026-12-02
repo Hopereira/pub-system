@@ -7,6 +7,7 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
+      "codex/op28-pedido-cross-tenant-main": false,
       "codex/op31-security-backend": false,
       "codex/op31-security-frontend": false,
       "codex/op31-security-integration": false
