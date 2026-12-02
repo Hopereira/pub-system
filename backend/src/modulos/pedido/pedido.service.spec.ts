@@ -123,6 +123,7 @@ describe('PedidoService', () => {
 
   const mockPedido = {
     id: '123e4567-e89b-12d3-a456-426614174002',
+    tenantId: 'tenant-uuid',
     status: PedidoStatus.FEITO,
     total: 30.0,
     data: new Date(),
@@ -132,6 +133,7 @@ describe('PedidoService', () => {
 
   const mockItemPedido = {
     id: '123e4567-e89b-12d3-a456-426614174003',
+    tenantId: 'tenant-uuid',
     quantidade: 2,
     precoUnitario: 15.0,
     status: PedidoStatus.FEITO,
@@ -530,6 +532,49 @@ describe('PedidoService', () => {
       await expect(
         service.updateItemStatus('invalid-id', { status: PedidoStatus.PRONTO }),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('deve falhar fechado se o item estiver ligado a pedido de outro tenant', async () => {
+      const itemAComPedidoB = {
+        ...mockItemPedido,
+        tenantId: 'tenant-uuid',
+        pedido: { ...mockPedido, tenantId: 'tenant-b' },
+      };
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemAComPedidoB);
+
+      await expect(
+        service.updateItemStatus(mockItemPedido.id, {
+          status: PedidoStatus.EM_PREPARO,
+        }),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(mockItemPedidoRepository.save).not.toHaveBeenCalled();
+      expect(mockPedidoRepository.findOne).not.toHaveBeenCalled();
+      expect(cacheInvalidationService.invalidatePedidos).not.toHaveBeenCalled();
+      expect(mockPedidosGateway.emitStatusAtualizado).not.toHaveBeenCalled();
+    });
+
+    it('deve rejeitar o pedido pai se a leitura tenant-aware não o confirmar', async () => {
+      const itemA = {
+        ...mockItemPedido,
+        tenantId: 'tenant-uuid',
+        pedido: { ...mockPedido, tenantId: 'tenant-uuid' },
+      };
+      mockItemPedidoRepository.findOne.mockResolvedValue(itemA);
+      mockPedidoRepository.findOne.mockResolvedValue({
+        ...mockPedido,
+        tenantId: 'tenant-b',
+      });
+
+      await expect(
+        service.updateItemStatus(mockItemPedido.id, {
+          status: PedidoStatus.EM_PREPARO,
+        }),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(mockItemPedidoRepository.save).not.toHaveBeenCalled();
+      expect(cacheInvalidationService.invalidatePedidos).not.toHaveBeenCalled();
+      expect(mockPedidosGateway.emitStatusAtualizado).not.toHaveBeenCalled();
     });
   });
 

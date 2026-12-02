@@ -833,6 +833,28 @@ export class PedidoService {
       );
     }
 
+    // O vínculo item→pedido também precisa pertencer ao tenant atual. A FK
+    // histórica valida apenas pedidoId, então não podemos confiar só no filtro
+    // tenant-aware do item antes de atualizar o agregado ou emitir eventos.
+    const currentTenantId = this.getTenantId();
+    if (
+      !currentTenantId ||
+      itemPedido.tenantId !== currentTenantId ||
+      itemPedido.pedido?.tenantId !== currentTenantId
+    ) {
+      throw new NotFoundException(
+        `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
+      );
+    }
+    const pedidoVinculado = await this.pedidoRepository.findOne({
+      where: { id: itemPedido.pedido.id },
+    });
+    if (!pedidoVinculado || pedidoVinculado.tenantId !== currentTenantId) {
+      throw new NotFoundException(
+        `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
+      );
+    }
+
     const statusAnterior = itemPedido.status;
 
     // Valida máquina de estados antes de alterar
@@ -895,6 +917,11 @@ export class PedidoService {
     await this.cacheInvalidationService.invalidatePedidos();
 
     const pedidoPaiCompleto = await this.findOne(itemAtualizado.pedido.id);
+    if (pedidoPaiCompleto.tenantId !== currentTenantId) {
+      throw new NotFoundException(
+        `Item de pedido com ID "${itemPedidoId}" não encontrado.`,
+      );
+    }
 
     // Atualiza status agregado do pedido
     if (pedidoPaiCompleto.itens) {
