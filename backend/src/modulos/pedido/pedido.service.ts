@@ -942,6 +942,16 @@ export class PedidoService {
   }
 
   async update(id: string, updatePedidoDto: UpdatePedidoDto): Promise<Pedido> {
+    // TypeORM preload loads by primary key without tenant criteria. Confirmar
+    // ownership com o repositório tenant-aware antes de permitir o preload,
+    // que depois é salvo pelo contexto do tenant atual.
+    const pedidoExistente = await this.pedidoRepository.findOne({
+      where: { id },
+    });
+    if (!pedidoExistente) {
+      throw new NotFoundException(`Pedido com ID "${id}" não encontrado.`);
+    }
+
     const pedido = await this.pedidoRepository.preload({
       id,
       ...updatePedidoDto,

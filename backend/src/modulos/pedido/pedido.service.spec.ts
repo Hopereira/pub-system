@@ -1066,6 +1066,7 @@ describe('PedidoService', () => {
   describe('update', () => {
     it('deve atualizar um pedido', async () => {
       const updateDto = { comandaId: mockComanda.id, itens: [] };
+      mockPedidoRepository.findOne.mockResolvedValue(mockPedido);
       mockPedidoRepository.preload.mockResolvedValue({
         ...mockPedido,
         ...updateDto,
@@ -1077,6 +1078,9 @@ describe('PedidoService', () => {
       const result = await service.update(mockPedido.id, updateDto);
 
       expect(result).toBeDefined();
+      expect(mockPedidoRepository.findOne).toHaveBeenCalledWith({
+        where: { id: mockPedido.id },
+      });
       expect(mockPedidoRepository.preload).toHaveBeenCalledWith({
         id: mockPedido.id,
         ...updateDto,
@@ -1084,11 +1088,14 @@ describe('PedidoService', () => {
     });
 
     it('deve lançar NotFoundException se pedido não existir', async () => {
-      mockPedidoRepository.preload.mockResolvedValue(null);
+      mockPedidoRepository.findOne.mockResolvedValue(null);
 
       await expect(
         service.update('invalid-id', { comandaId: mockComanda.id, itens: [] }),
       ).rejects.toThrow(NotFoundException);
+
+      expect(mockPedidoRepository.preload).not.toHaveBeenCalled();
+      expect(mockPedidoRepository.save).not.toHaveBeenCalled();
     });
   });
 
