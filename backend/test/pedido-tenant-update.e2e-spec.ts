@@ -50,9 +50,13 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
       host: process.env.DB_HOST,
       database: process.env.DB_DATABASE,
       databaseUrl: process.env.DATABASE_URL,
+      allowedHosts: ['localhost', '127.0.0.1'],
     });
     if (process.env.DB_DATABASE !== TEST_DATABASE) {
       throw new Error(`This E2E suite only allows ${TEST_DATABASE}.`);
+    }
+    if (process.env.RLS_ENABLED?.toLowerCase() === 'true') {
+      throw new Error('This synthetic legacy-association E2E requires the CI app-level tenant mode.');
     }
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
