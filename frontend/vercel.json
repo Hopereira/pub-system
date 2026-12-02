@@ -6,7 +6,8 @@
   "outputDirectory": ".next",
   "git": {
     "deploymentEnabled": {
-      "main": false
+      "main": false,
+      "codex/op31-security-frontend": false
     }
   },
   "regions": ["gru1"],
