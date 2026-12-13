@@ -69,10 +69,10 @@ export class MesaService {
   /**
    * Gera chave de cache com namespace do tenant
    */
-  private getCacheKey(params: string): string | null {
+  private async getCacheKey(params: string): Promise<string | null> {
     const tenantId = this.getTenantId();
     if (!tenantId) return null;
-    return `mesas:${tenantId}:${params}`;
+    return this.cacheInvalidationService.generateCacheKey('mesas', params, tenantId);
   }
 
   // --- MÉTODO ATUALIZADO: Aceita posição, tamanho e rotação opcionais ---
@@ -146,7 +146,7 @@ export class MesaService {
   }
 
   async findAll(): Promise<Mesa[]> {
-    const cacheKey = this.getCacheKey('all');
+    const cacheKey = await this.getCacheKey('all');
 
     // Tentar buscar do cache (apenas se tenant disponível)
     if (cacheKey) {

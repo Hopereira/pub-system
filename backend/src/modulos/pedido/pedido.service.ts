@@ -115,10 +115,10 @@ export class PedidoService {
   /**
    * Gera chave de cache com namespace do tenant
    */
-  private getCacheKey(params: string): string | null {
+  private async getCacheKey(params: string): Promise<string | null> {
     const tenantId = this.getTenantId();
     if (!tenantId) return null;
-    return `pedidos:${tenantId}:${params}`;
+    return this.cacheInvalidationService.generateCacheKey('pedidos', params, tenantId);
   }
 
   private async invalidarCachePedidos(tenantId?: string): Promise<void> {
@@ -474,7 +474,7 @@ export class PedidoService {
     const { ambienteId, status, comandaId } = filters || {};
     
     // Cache key baseado nos filtros com namespace do tenant
-    const cacheKey = this.getCacheKey(`amb:${ambienteId || 'all'}:st:${status || 'all'}:cmd:${comandaId || 'all'}`);
+    const cacheKey = await this.getCacheKey(`amb:${ambienteId || 'all'}:st:${status || 'all'}:cmd:${comandaId || 'all'}`);
     
     // Tentar buscar do cache (apenas se tenant disponível)
     if (cacheKey) {
