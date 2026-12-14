@@ -45,13 +45,27 @@ describe('normalizeAnalyticsDateFilters', () => {
     });
   });
 
-  it('uses the business timezone offset on the historical DST transition', () => {
-    expect(normalizeAnalyticsDateFilters({
-      dataInicio: '2019-02-16',
-      dataFim: '2019-02-16',
-    })).toEqual({
-      dataInicio: new Date('2019-02-16T02:00:00.000Z'),
-      dataFim: new Date('2019-02-17T01:59:59.999Z'),
-    });
-  });
+  it.each(['UTC', 'America/Sao_Paulo'])(
+    'resolves whole-day bounds across DST transitions when process TZ is %s', timezone => {
+      process.env.TZ = timezone;
+
+      expect(normalizeAnalyticsDateFilters({
+        dataInicio: '2018-11-04',
+        dataFim: '2018-11-04',
+      })).toEqual({
+        // Midnight was skipped; the start advances to 01:00 local (03:00Z).
+        dataInicio: new Date('2018-11-04T03:00:00.000Z'),
+        dataFim: new Date('2018-11-05T01:59:59.999Z'),
+      });
+
+      expect(normalizeAnalyticsDateFilters({
+        dataInicio: '2019-02-16',
+        dataFim: '2019-02-16',
+      })).toEqual({
+        dataInicio: new Date('2019-02-16T02:00:00.000Z'),
+        // The end chooses the later occurrence of repeated 23:59 local time.
+        dataFim: new Date('2019-02-17T02:59:59.999Z'),
+      });
+    },
+  );
 });
