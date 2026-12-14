@@ -244,7 +244,7 @@ describe('ComandaService', () => {
         },
         {
           provide: CacheInvalidationService,
-          useValue: { invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() },
+          useValue: { generateCacheKey: jest.fn(async (entity: string, params: string, tenantId: string) => `${entity}:${tenantId}:epoch:local:0:${params}`), invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() },
         },
         {
           provide: TenantContextService,
@@ -691,7 +691,7 @@ describe('ComandaService', () => {
           { provide: PedidosGateway, useValue: mockPedidosGateway },
           { provide: CaixaService, useValue: mockCaixaService },
           { provide: CACHE_MANAGER, useValue: { get: jest.fn(), set: jest.fn(), del: jest.fn() } },
-          { provide: CacheInvalidationService, useValue: { invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() } },
+          { provide: CacheInvalidationService, useValue: { generateCacheKey: jest.fn(async (entity: string, params: string, tenantId: string) => `${entity}:${tenantId}:epoch:local:0:${params}`), invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() } },
           { provide: TenantContextService, useValue: { getTenantId: jest.fn().mockImplementation(() => { throw new Error('no tenant'); }), hasTenant: jest.fn().mockReturnValue(false) } },
           { provide: REQUEST, useValue: {} },
         ],
