@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryRunner } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { PedidoStatus } from '../src/modulos/pedido/enums/pedido-status.enum';
 import { FormaPagamento } from '../src/modulos/caixa/dto/create-venda.dto';
@@ -33,12 +33,53 @@ async function assertRlsIsolationAsNonOwner(
   comandaAId: string,
   comandaBId: string,
 ): Promise<void> {
-  const roleName = `op41_rls_${randomUUID().replace(/-/g, '')}`;
-  const runner = source.createQueryRunner();
+  const suffix = randomUUID().replace(/-/g, '');
+  const databaseName = `op41_rls_${suffix}_test`;
+  const roleName = `op41_rls_${suffix}`;
+  const options = source.options;
+  if (options.type !== 'postgres') throw new Error('RLS harness requires PostgreSQL.');
+
+  let isolatedSource: DataSource | undefined;
+  let runner: QueryRunner | undefined;
+  let databaseCreated = false;
   let roleCreated = false;
+  const cleanupErrors: Error[] = [];
+  const attemptCleanup = async (action: () => Promise<unknown>) => {
+    try {
+      await action();
+    } catch (error) {
+      cleanupErrors.push(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
 
   try {
-    const migrationRunner = source.createQueryRunner();
+    await source.query(`CREATE DATABASE "${databaseName}"`);
+    databaseCreated = true;
+
+    isolatedSource = new DataSource({
+      type: 'postgres',
+      host: options.host,
+      port: options.port,
+      username: options.username,
+      password: options.password,
+      database: databaseName,
+      ssl: options.ssl,
+      extra: options.extra,
+      logging: false,
+    });
+    await isolatedSource.initialize();
+    await isolatedSource.query(`
+      CREATE TABLE public.comandas (
+        id uuid PRIMARY KEY,
+        tenant_id uuid NOT NULL
+      )
+    `);
+    await isolatedSource.query(
+      `INSERT INTO public.comandas (id, tenant_id) VALUES ($1, $2), ($3, $4)`,
+      [comandaAId, tenantAId, comandaBId, tenantBId],
+    );
+
+    const migrationRunner = isolatedSource.createQueryRunner();
     await migrationRunner.connect();
     try {
       await new EnableRowLevelSecurity1745520000000().up(migrationRunner);
@@ -48,8 +89,9 @@ async function assertRlsIsolationAsNonOwner(
 
     await source.query(`CREATE ROLE "${roleName}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
     roleCreated = true;
-    await source.query(`GRANT SELECT ON comandas TO "${roleName}"`);
+    await isolatedSource.query(`GRANT SELECT ON comandas TO "${roleName}"`);
 
+    runner = isolatedSource.createQueryRunner();
     await runner.connect();
     await runner.query(`SET ROLE "${roleName}"`);
 
@@ -118,14 +160,23 @@ async function assertRlsIsolationAsNonOwner(
     expect(tenantAPid[0].pid).toBe(tenantBPid[0].pid);
     expect(tenantBPid[0].pid).toBe(noContextPid[0].pid);
   } finally {
-    if (runner.isTransactionActive) await runner.rollbackTransaction();
-    if (runner.isReleased === false) {
-      await runner.query('RESET ROLE').catch(() => undefined);
-      await runner.release();
+    if (runner) {
+      if (runner.isTransactionActive) await attemptCleanup(() => runner!.rollbackTransaction());
+      if (runner.isReleased === false) {
+        await attemptCleanup(() => runner!.query('RESET ROLE'));
+        await attemptCleanup(() => runner!.release());
+      }
     }
-    if (roleCreated) {
-      await source.query(`REVOKE SELECT ON comandas FROM "${roleName}"`);
-      await source.query(`DROP ROLE "${roleName}"`);
+    if (roleCreated && isolatedSource?.isInitialized) {
+      await attemptCleanup(() => isolatedSource!.query(`DROP OWNED BY "${roleName}"`));
+    }
+    if (isolatedSource?.isInitialized) await attemptCleanup(() => isolatedSource!.destroy());
+    if (databaseCreated) {
+      await attemptCleanup(() => source.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`));
+    }
+    if (roleCreated) await attemptCleanup(() => source.query(`DROP ROLE IF EXISTS "${roleName}"`));
+    if (cleanupErrors.length > 0) {
+      throw new Error(`RLS harness cleanup failed: ${cleanupErrors.map((error) => error.message).join('; ')}`);
     }
   }
 }
