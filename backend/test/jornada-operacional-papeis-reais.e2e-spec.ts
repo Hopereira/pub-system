@@ -3,10 +3,13 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { DataSource } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { PedidoStatus } from '../src/modulos/pedido/enums/pedido-status.enum';
 import { FormaPagamento } from '../src/modulos/caixa/dto/create-venda.dto';
 import * as bcrypt from 'bcrypt';
 import { seedSuperAdmin } from './setup/seed-super-admin';
+import { assertSafeTestDatabase } from './helpers/assert-safe-test-database';
+import { EnableRowLevelSecurity1745520000000 } from '../src/database/migrations/1745520000000-EnableRowLevelSecurity';
 
 // Configurar variáveis de ambiente para teste (antes de importar AppModule)
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'substitua-por-um-segredo-forte-e-aleatorio-em-producao';
@@ -22,6 +25,110 @@ const SUPER_ADMIN_PASSWORD = process.env.CI_ADMIN_PASSWORD || 'admin123';
 const TEST_PASSWORD = 'Test@123';
 
 const tenantSlug = 'jornada-operacional-e2e';
+
+async function assertRlsIsolationAsNonOwner(
+  source: DataSource,
+  tenantAId: string,
+  tenantBId: string,
+  comandaAId: string,
+  comandaBId: string,
+): Promise<void> {
+  const roleName = `op41_rls_${randomUUID().replace(/-/g, '')}`;
+  const runner = source.createQueryRunner();
+  let roleCreated = false;
+
+  try {
+    const migrationRunner = source.createQueryRunner();
+    await migrationRunner.connect();
+    try {
+      await new EnableRowLevelSecurity1745520000000().up(migrationRunner);
+    } finally {
+      await migrationRunner.release();
+    }
+
+    await source.query(`CREATE ROLE "${roleName}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
+    roleCreated = true;
+    await source.query(`GRANT SELECT ON comandas TO "${roleName}"`);
+
+    await runner.connect();
+    await runner.query(`SET ROLE "${roleName}"`);
+
+    const roleState = await runner.query(
+      `SELECT current_user AS role_name, r.rolsuper, r.rolbypassrls,
+                c.relrowsecurity, pg_get_userbyid(c.relowner) AS table_owner
+         FROM pg_roles r
+         CROSS JOIN pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE r.rolname = current_user AND n.nspname = 'public' AND c.relname = 'comandas'`,
+    );
+    expect(roleState).toHaveLength(1);
+    expect(roleState[0].role_name).toBe(roleName);
+    expect(roleState[0].rolsuper).toBe(false);
+    expect(roleState[0].rolbypassrls).toBe(false);
+    expect(roleState[0].relrowsecurity).toBe(true);
+    expect(roleState[0].table_owner).not.toBe(roleName);
+
+    const policy = await runner.query(
+      `SELECT policyname FROM pg_policies
+         WHERE schemaname = 'public' AND tablename = 'comandas'
+           AND policyname = 'tenant_isolation_policy'`,
+    );
+    expect(policy).toHaveLength(1);
+
+    await runner.startTransaction();
+    await runner.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantAId]);
+    const tenantARows = await runner.query(
+      `SELECT id FROM comandas WHERE id IN ($1, $2)`,
+      [comandaAId, comandaBId],
+    );
+    const tenantAPid = await runner.query(`SELECT pg_backend_pid() AS pid`);
+    await runner.commitTransaction();
+    expect(tenantARows.map((row: { id: string }) => row.id)).toEqual([comandaAId]);
+
+    await runner.startTransaction();
+    await runner.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantBId]);
+    const tenantBRows = await runner.query(
+      `SELECT id FROM comandas WHERE id = $1`,
+      [comandaAId],
+    );
+    const tenantBVisibleRows = await runner.query(
+      `SELECT id FROM comandas WHERE id = $1`,
+      [comandaBId],
+    );
+    const tenantBPid = await runner.query(`SELECT pg_backend_pid() AS pid`);
+    await runner.commitTransaction();
+    expect(tenantBRows).toHaveLength(0);
+    expect(tenantBVisibleRows.map((row: { id: string }) => row.id)).toEqual([comandaBId]);
+
+    await runner.startTransaction();
+    const context = await runner.query(
+      `SELECT current_setting('app.current_tenant_id', true) AS tenant_id`,
+    );
+    const noContextRows = await runner.query(
+      `SELECT id FROM comandas WHERE id IN ($1, $2)`,
+      [comandaAId, comandaBId],
+    );
+    const noContextPid = await runner.query(`SELECT pg_backend_pid() AS pid`);
+    await runner.commitTransaction();
+
+    expect([null, '']).toContain(context[0].tenant_id);
+    expect(noContextRows.map((row: { id: string }) => row.id).sort()).toEqual(
+      [comandaAId, comandaBId].sort(),
+    );
+    expect(tenantAPid[0].pid).toBe(tenantBPid[0].pid);
+    expect(tenantBPid[0].pid).toBe(noContextPid[0].pid);
+  } finally {
+    if (runner.isTransactionActive) await runner.rollbackTransaction();
+    if (runner.isReleased === false) {
+      await runner.query('RESET ROLE').catch(() => undefined);
+      await runner.release();
+    }
+    if (roleCreated) {
+      await source.query(`REVOKE SELECT ON comandas FROM "${roleName}"`);
+      await source.query(`DROP ROLE "${roleName}"`);
+    }
+  }
+}
 
 /**
  * E2E da Jornada Operacional com papéis reais.
@@ -73,6 +180,13 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
   let itemPedidoId: string;
 
   beforeAll(async () => {
+    assertSafeTestDatabase({
+      nodeEnv: process.env.NODE_ENV,
+      host: process.env.DB_HOST,
+      database: process.env.DB_DATABASE,
+      databaseUrl: process.env.DATABASE_URL,
+    });
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -617,19 +731,20 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         [tenantBId],
       );
       const ambienteBId = ambienteBRes[0].id;
-      const visibleUnderTenantB = await dataSource.transaction(async (manager) => {
-        await manager.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantBId]);
-        return manager.query(`SELECT id FROM comandas WHERE id = $1`, [comandaId]);
-      });
-      expect(visibleUnderTenantB).toHaveLength(0);
-      await dataSource.query(
-        `INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (299, 'LIVRE', $1, $2)`,
+      const mesaBRes = await dataSource.query(
+        `INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (299, 'LIVRE', $1, $2) RETURNING id`,
         [tenantBId, ambienteBId],
       );
       await dataSource.query(
         `INSERT INTO produtos (nome, preco, categoria, ativo, tenant_id, "ambienteId") VALUES ('Produto B', 10.00, 'Bebidas', true, $1, $2)`,
         [tenantBId, ambienteBId],
       );
+      const comandaBRes = await request(app.getHttpServer())
+        .post('/comandas')
+        .set('x-tenant-id', tenantBId)
+        .send({ mesaId: mesaBRes[0]?.id });
+      expect(comandaBRes.status).toBe(201);
+      await assertRlsIsolationAsNonOwner(dataSource, testTenantId, tenantBId, comandaId, comandaBRes.body.id);
 
       // Criar garçom no tenant B
       await createTestUser('garcom-b@e2e.com', 'GARCOM', tenantBId);
