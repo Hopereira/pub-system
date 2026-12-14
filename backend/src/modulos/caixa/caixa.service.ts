@@ -6,7 +6,7 @@ import {
   Logger,
   Scope,
 } from '@nestjs/common';
-import { Between, DataSource, In } from 'typeorm';
+import { Between, DataSource, EntityManager, In } from 'typeorm';
 import { resolveDateRange, resolvePreviousPeriod, DEFAULT_TIMEZONE } from '../../common/utils/date-timezone.helper';
 import { AberturaCaixa, StatusCaixa } from './entities/abertura-caixa.entity';
 import { FechamentoCaixa } from './entities/fechamento-caixa.entity';
@@ -413,11 +413,22 @@ export class CaixaService {
   /**
    * Registra uma venda (fechamento de comanda)
    */
-  async registrarVenda(dto: CreateVendaDto): Promise<MovimentacaoCaixa> {
+  async registrarVenda(
+    dto: CreateVendaDto,
+    transactional?: { manager: EntityManager; tenantId: string },
+  ): Promise<MovimentacaoCaixa> {
     // Busca abertura de caixa
-    const abertura = await this.aberturaRepository.findOne({
-      where: { id: dto.aberturaCaixaId },
-    });
+    const abertura = transactional
+      ? await transactional.manager.findOne(AberturaCaixa, {
+          where: {
+            id: dto.aberturaCaixaId,
+            tenantId: transactional.tenantId,
+          },
+          lock: { mode: 'pessimistic_write' },
+        })
+      : await this.aberturaRepository.findOne({
+          where: { id: dto.aberturaCaixaId },
+        });
 
     if (!abertura) {
       throw new NotFoundException('Abertura de caixa não encontrada');
@@ -444,7 +455,7 @@ export class CaixaService {
     }
 
     // Registra movimentação de venda
-    const movimentacao = await this.registrarMovimentacao({
+    const movementData = {
       aberturaCaixaId: abertura.id,
       tipo: TipoMovimentacao.VENDA,
       formaPagamento: formaPagamento,
@@ -454,14 +465,27 @@ export class CaixaService {
         `Venda - Comanda ${dto.comandaNumero || dto.comandaId}`,
       funcionarioId: abertura.funcionarioId,
       comandaId: dto.comandaId,
-    });
+    };
+    const movimentacao = transactional
+      ? await transactional.manager.save(
+          MovimentacaoCaixa,
+          transactional.manager.create(MovimentacaoCaixa, {
+            ...movementData,
+            tenantId: transactional.tenantId,
+            data: new Date(),
+            hora: new Date().toLocaleTimeString('pt-BR', { hour12: false }),
+          }),
+        )
+      : await this.registrarMovimentacao(movementData);
 
     this.logger.log(
       `💰 Venda registrada | Valor: R$ ${dto.valor.toFixed(2)} | Forma: ${dto.formaPagamento} | Comanda: ${dto.comandaNumero || dto.comandaId}`,
     );
 
     // Emitir evento WebSocket para atualizar caixa em tempo real
-    this.pedidosGateway.emitCaixaAtualizado(abertura.id, abertura.tenantId);
+    if (!transactional) {
+      this.pedidosGateway.emitCaixaAtualizado(abertura.id, abertura.tenantId);
+    }
 
     return movimentacao;
   }
