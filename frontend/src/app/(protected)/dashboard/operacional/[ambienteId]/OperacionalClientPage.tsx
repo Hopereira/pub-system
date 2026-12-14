@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo } from 'react';
 import { PedidoCard } from '@/components/operacional/PedidoCard';
 import { Pedido } from '@/types/pedido';
 import { PedidoStatus } from '@/types/pedido-status.enum';
@@ -20,6 +20,7 @@ import {
   canBypassPedidoOperationalCheckIn,
   shouldBlockPedidoOperationalRead,
 } from '@/utils/operationalPedidoAccess';
+import { filtrarPedidoPorAmbiente } from './pedidoEnvironment';
 
 export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
   const { user } = useAuth();
@@ -43,7 +44,7 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
     novoPedidoRecebido
   } = useAmbienteNotification(ambienteId);
 
-  const fetchDados = async () => {
+  const fetchDados = useCallback(async () => {
     try {
       const [pedidosData, ambienteData, ambientesData] = await Promise.all([
         getPedidosPorAmbiente(ambienteId),
@@ -59,7 +60,7 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [ambienteId]);
 
   // Calcula métricas do ambiente atual
   const metricas = useMemo(() => {
@@ -74,57 +75,54 @@ export function OperacionalClientPage({ ambienteId }: { ambienteId: string }) {
   }, [pedidos]);
 
   useEffect(() => {
-    fetchDados();
+    void fetchDados();
     
     // Polling apenas se WebSocket desconectado (fallback)
     if (!isConnected) {
       const intervalId = setInterval(fetchDados, 30000);
       return () => clearInterval(intervalId);
     }
-  }, [ambienteId, isConnected]);
+  }, [fetchDados, isConnected]);
 
   // Recarrega dados quando recebe atualização via WebSocket
   useEffect(() => {
-    if (novoPedidoRecebido) {
-      // Atualiza estado diretamente (sem depender do cache)
-      setPedidos(prev => {
-        const existe = prev.find(p => p.id === novoPedidoRecebido.id);
-        
-        // Define quais status são visíveis na cozinha
-        const statusVisiveis = [
-          PedidoStatus.FEITO,
-          PedidoStatus.EM_PREPARO,
-          PedidoStatus.QUASE_PRONTO,
-          PedidoStatus.PRONTO,
-          PedidoStatus.DEIXADO_NO_AMBIENTE,
-        ];
-        
-        if (existe) {
-          // Atualiza o pedido existente
-          const pedidoAtualizado = { ...existe, ...novoPedidoRecebido };
-          
-          // Verifica se o pedido atualizado tem itens visíveis
-          const temItensVisiveis = pedidoAtualizado.itens?.some(item => 
-            statusVisiveis.includes(item.status)
-          );
-          
-          if (temItensVisiveis) {
-            // Atualiza o pedido na lista
-            return prev.map(p => p.id === novoPedidoRecebido.id ? pedidoAtualizado : p);
-          } else {
-            // Remove o pedido da lista (todos itens entregues/cancelados)
-            return prev.filter(p => p.id !== novoPedidoRecebido.id);
-          }
-        }
-        
-        // Novo pedido - só adiciona se tiver itens visíveis
-        const temItensVisiveis = novoPedidoRecebido.itens?.some(item => 
-          statusVisiveis.includes(item.status)
-        );
-        return temItensVisiveis ? [novoPedidoRecebido, ...prev] : prev;
-      });
+    if (!novoPedidoRecebido) return;
+
+    // `item_entregue` is tenant-scoped and carries only a pedidoId. Re-read the
+    // current environment so an event from another station cannot remove this
+    // station's remaining items.
+    if (!novoPedidoRecebido.itens?.length) {
+      void fetchDados();
+      return;
     }
-  }, [novoPedidoRecebido]);
+
+    // Atualiza estado diretamente, mantendo somente itens do ambiente da página.
+    setPedidos(prev => {
+      const existe = prev.find(p => p.id === novoPedidoRecebido.id);
+      const statusVisiveis = [
+        PedidoStatus.FEITO,
+        PedidoStatus.EM_PREPARO,
+        PedidoStatus.QUASE_PRONTO,
+        PedidoStatus.PRONTO,
+        PedidoStatus.DEIXADO_NO_AMBIENTE,
+      ];
+      const pedidoMesclado = filtrarPedidoPorAmbiente(
+        existe ? { ...existe, ...novoPedidoRecebido } : novoPedidoRecebido,
+        ambienteId,
+      );
+      const temItensVisiveis = pedidoMesclado.itens.some(item =>
+        statusVisiveis.includes(item.status),
+      );
+
+      if (!temItensVisiveis) {
+        return prev.filter(p => p.id !== novoPedidoRecebido.id);
+      }
+
+      return existe
+        ? prev.map(p => p.id === novoPedidoRecebido.id ? pedidoMesclado : p)
+        : [pedidoMesclado, ...prev];
+    });
+  }, [ambienteId, fetchDados, novoPedidoRecebido]);
 
   const handleUpdateStatus = async (itemPedidoId: string, novoStatus: PedidoStatus) => {
     try {
