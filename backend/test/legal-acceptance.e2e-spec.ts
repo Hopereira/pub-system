@@ -3,7 +3,6 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import * as request from 'supertest';
 import * as bcrypt from 'bcrypt';
-import { AppModule } from '../src/app.module';
 import { assertSafeTestDatabase } from './helpers/assert-safe-test-database';
 import { ActivateLegalVersions111752700000000 } from '../src/database/migrations/1752700000000-ActivateLegalVersions11';
 
@@ -20,6 +19,9 @@ describe('Legal acceptance 1.1 (e2e, synthetic database)', () => {
   beforeAll(async () => {
     process.env.LEGAL_ACCEPTANCE_V2_ENABLED = 'true';
     process.env.LEGAL_FORCE_REACCEPT = 'true';
+    // AppModule's ConfigModule snapshots process.env at import time. Import it
+    // only after enabling these flags for this synthetic E2E process.
+    const { AppModule } = await import('../src/app.module');
     assertSafeTestDatabase({
       nodeEnv: process.env.NODE_ENV,
       host: process.env.DB_HOST,
