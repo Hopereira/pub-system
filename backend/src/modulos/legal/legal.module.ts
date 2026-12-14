@@ -4,14 +4,17 @@ import { LegalVersionsHelper } from './legal-versions.helper';
 import { LegalVersionsController } from './legal-versions.controller';
 import { PrivacyRequestController } from './privacy-request.controller';
 import { AdminPrivacyRequestController } from './admin-privacy-request.controller';
+import { LegalAcceptancesController } from './legal-acceptances.controller';
 
 @Module({
   controllers: [
     PrivacyRequestController,
     AdminPrivacyRequestController,
     LegalVersionsController,
+    LegalAcceptancesController,
   ],
   providers: [LegalService, LegalVersionsHelper],
   exports: [LegalService, LegalVersionsHelper],
 })
 export class LegalModule {}
+

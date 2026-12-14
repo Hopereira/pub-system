@@ -4,7 +4,7 @@ import { useState, Suspense, useCallback, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { toast } from 'sonner';
@@ -88,6 +88,8 @@ function PrimeiroAcessoForm() {
   const [showConfirmarSenhaAdmin, setShowConfirmarSenhaAdmin] = useState(false);
   const [planos, setPlanos] = useState<PlanoPublico[]>([]);
   const [planosLoading, setPlanosLoading] = useState(true);
+  const [legalVersions, setLegalVersions] = useState<{ termsVersion: string; privacyVersion: string } | null>(null);
+  const [legalVersionsLoading, setLegalVersionsLoading] = useState(LEGAL_V2_ENABLED);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -97,6 +99,36 @@ function PrimeiroAcessoForm() {
       .then((data: PlanoPublico[]) => setPlanos(Array.isArray(data) ? data : []))
       .catch(() => setPlanos([]))
       .finally(() => setPlanosLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (!LEGAL_V2_ENABLED) return;
+
+    let active = true;
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+    fetch(`${apiUrl}/legal/current-versions`, { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Não foi possível consultar as versões legais vigentes.');
+        return response.json();
+      })
+      .then((versions) => {
+        if (!active || !versions?.termsVersion || !versions?.privacyVersion) return;
+        setLegalVersions({
+          termsVersion: versions.termsVersion,
+          privacyVersion: versions.privacyVersion,
+        });
+      })
+      .catch(() => {
+        if (active) setErrors((previous) => ({
+          ...previous,
+          legalVersions: 'Não foi possível validar as versões legais. Atualize a página para tentar novamente.',
+        }));
+      })
+      .finally(() => {
+        if (active) setLegalVersionsLoading(false);
+      });
+
+    return () => { active = false; };
   }, []);
   const [formData, setFormData] = useState<FormData>({
     nomeEstabelecimento: '',
@@ -175,6 +207,9 @@ function PrimeiroAcessoForm() {
     }
 
     if (step === STEPS.length - 1 && LEGAL_V2_ENABLED) {
+      if (legalVersionsLoading || !legalVersions) {
+        newErrors.legalVersions = 'Aguarde a validação das versões legais vigentes.';
+      }
       if (!formData.acceptedTerms) newErrors.acceptedTerms = 'Você deve aceitar os Termos de Uso';
       if (!formData.acceptedPrivacy) newErrors.acceptedPrivacy = 'Você deve aceitar a Política de Privacidade';
     }
@@ -199,9 +234,17 @@ function PrimeiroAcessoForm() {
       toast.error('Corrija os erros no formulário');
       return;
     }
+    if (!validateStep(STEPS.length - 1)) {
+      setCurrentStep(STEPS.length - 1);
+      toast.error('Confirme as versões legais vigentes antes de continuar');
+      return;
+    }
 
     setLoading(true);
     try {
+      if (LEGAL_V2_ENABLED && !legalVersions) {
+        throw new Error('Não foi possível validar as versões legais vigentes. Atualize a página e tente novamente.');
+      }
       const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
       const response = await fetch(`${API_URL}/registro`, {
         method: 'POST',
@@ -224,8 +267,8 @@ function PrimeiroAcessoForm() {
           estado: formData.estado || undefined,
           acceptedTerms: formData.acceptedTerms || undefined,
           acceptedPrivacy: formData.acceptedPrivacy || undefined,
-          acceptedTermsVersion: formData.acceptedTerms ? '1.0' : undefined,
-          acceptedPrivacyVersion: formData.acceptedPrivacy ? '1.0' : undefined,
+          acceptedTermsVersion: formData.acceptedTerms ? legalVersions?.termsVersion : undefined,
+          acceptedPrivacyVersion: formData.acceptedPrivacy ? legalVersions?.privacyVersion : undefined,
           acceptedAt: (formData.acceptedTerms || formData.acceptedPrivacy)
             ? new Date().toISOString()
             : undefined,
@@ -544,6 +587,14 @@ function PrimeiroAcessoForm() {
 
         {LEGAL_V2_ENABLED && (
           <div className="space-y-2 mt-2">
+            <p className="text-xs text-gray-600">
+              {legalVersionsLoading
+                ? 'Consultando versões legais vigentes…'
+                : legalVersions
+                  ? `Termos v${legalVersions.termsVersion} · Privacidade v${legalVersions.privacyVersion}`
+                  : 'Versões legais indisponíveis; atualize a página antes de aceitar.'}
+            </p>
+            {errors.legalVersions && <p role="alert" className="text-xs text-red-500">{errors.legalVersions}</p>}
             <div className="flex items-start gap-2">
               <input
                 type="checkbox"
@@ -697,3 +748,4 @@ export default function PrimeiroAcessoPage() {
     </Suspense>
   );
 }
+

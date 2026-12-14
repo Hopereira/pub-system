@@ -71,8 +71,21 @@ describe('LegalVersionsHelper', () => {
   });
 
   describe('getForceReacceptConfig', () => {
+    it('does not force reaccept while acceptance persistence is disabled', async () => {
+      mockConfigService.get.mockImplementation((key: string) => {
+        if (key === 'LEGAL_FORCE_REACCEPT') return 'true';
+        if (key === 'LEGAL_ACCEPTANCE_V2_ENABLED') return 'false';
+        return undefined;
+      });
+
+      const result = await helper.getForceReacceptConfig();
+
+      expect(result.enabled).toBe(false);
+      expect(mockDataSource.query).not.toHaveBeenCalled();
+    });
+
     it('should return enabled=false when LEGAL_FORCE_REACCEPT is false', async () => {
-      mockConfigService.get.mockReturnValue('false');
+      mockConfigService.get.mockImplementation((key: string) => key === 'LEGAL_FORCE_REACCEPT' ? 'false' : 'true');
 
       const result = await helper.getForceReacceptConfig();
 
@@ -83,6 +96,7 @@ describe('LegalVersionsHelper', () => {
     it('should return enabled=true with db versions when flag is true and no override', async () => {
       mockConfigService.get.mockImplementation((key: string, def?: string) => {
         if (key === 'LEGAL_FORCE_REACCEPT') return 'true';
+        if (key === 'LEGAL_ACCEPTANCE_V2_ENABLED') return 'true';
         return def ?? undefined;
       });
       mockDataSource.query.mockResolvedValueOnce([
@@ -101,6 +115,7 @@ describe('LegalVersionsHelper', () => {
     it('should use env override versions when provided', async () => {
       mockConfigService.get.mockImplementation((key: string) => {
         if (key === 'LEGAL_FORCE_REACCEPT') return 'true';
+        if (key === 'LEGAL_ACCEPTANCE_V2_ENABLED') return 'true';
         if (key === 'LEGAL_FORCE_REACCEPT_TERMS_VERSION') return '2.0';
         if (key === 'LEGAL_FORCE_REACCEPT_PRIVACY_VERSION') return '1.5';
         return undefined;
@@ -119,3 +134,4 @@ describe('LegalVersionsHelper', () => {
     });
   });
 });
+
