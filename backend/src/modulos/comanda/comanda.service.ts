@@ -894,7 +894,24 @@ export class ComandaService {
             .leftJoinAndSelect('item.produto', 'produto', 'produto.tenantId = :tenantId', { tenantId })
             .where('comanda.id = :id AND comanda.tenantId = :tenantId', { id, tenantId })
             .getOne();
-          if (fechada) return { comandaFechada: fechada, caixaId: movimentoConcluido.aberturaCaixaId, retry: true };
+          if (fechada) {
+            const totalPersistido = fechada.pedidos.reduce((totalComanda, pedido) => {
+              const totalPedido = pedido.itens.reduce((sum, item) =>
+                sum.plus(new Decimal(item.precoUnitario).times(item.quantidade)), new Decimal(0));
+              return totalComanda.plus(totalPedido);
+            }, new Decimal(0));
+            const descricaoEsperada = dto.observacao || `Venda - Comanda ${fechada.id}`;
+            // valorPago is validation-only in the existing contract and is not stored on the movement.
+            const mesmoValor = new Decimal(movimentoConcluido.valor).equals(totalPersistido);
+            const mesmaDescricao = movimentoConcluido.descricao === descricaoEsperada;
+            if (mesmoValor && mesmaDescricao) {
+              return {
+                comandaFechada: fechada,
+                caixaId: movimentoConcluido.aberturaCaixaId,
+                retry: true,
+              };
+            }
+          }
         }
         if (operador.cargo === 'ADMIN' || operador.cargo === 'GERENTE') {
           throw new BadRequestException('Apenas comandas com status ABERTA podem ser fechadas.');

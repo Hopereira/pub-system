@@ -948,6 +948,8 @@ describe('ComandaService', () => {
       const movement = {
         tenantId: 'tenant-uuid', comandaId: mockComanda.id, tipo: 'VENDA',
         formaPagamento: FormaPagamento.PIX, aberturaCaixaId: mockCaixaAberto.id,
+        funcionarioId: operadorAdmin.id, valor: '50.00',
+        descricao: `Venda - Comanda ${mockComanda.id}`,
       };
       mockTransactionManager.findOne.mockReset()
         .mockResolvedValueOnce(comandaFechada)
@@ -959,6 +961,29 @@ describe('ComandaService', () => {
       expect(result.status).toBe(ComandaStatus.FECHADA);
       expect(mockCaixaService.registrarVenda).not.toHaveBeenCalled();
       expect(mockTransactionManager.createQueryBuilder).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['valor', { valor: '49.99' }],
+      ['descrição', { descricao: 'Outro motivo' }],
+    ])('não confirma retry com mesma forma, mas %s divergente', async (_label, mismatch) => {
+      const comandaFechada = { ...mockComanda, status: ComandaStatus.FECHADA, pedidos: [mockPedido] };
+      const movement = {
+        tenantId: 'tenant-uuid', comandaId: mockComanda.id, tipo: 'VENDA',
+        formaPagamento: FormaPagamento.PIX, aberturaCaixaId: mockCaixaAberto.id,
+        funcionarioId: operadorAdmin.id, valor: '50.00',
+        descricao: `Venda - Comanda ${mockComanda.id}`,
+        ...mismatch,
+      };
+      mockTransactionManager.findOne.mockReset()
+        .mockResolvedValueOnce(comandaFechada)
+        .mockResolvedValueOnce(movement);
+      makeComandaQuery(comandaFechada);
+
+      await expect(service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin))
+        .rejects.toThrow(BadRequestException);
+      expect(mockTransactionManager.createQueryBuilder).toHaveBeenCalled();
+      expect(mockCaixaService.registrarVenda).not.toHaveBeenCalled();
     });
 
     it('não revela comanda fechada a outro operador de caixa', async () => {

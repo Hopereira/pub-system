@@ -383,10 +383,22 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       const res = await request(app.getHttpServer())
         .patch(`/comandas/${comandaId}/fechar`)
         .set('Authorization', `Bearer ${caixaToken}`)
-        .send({ formaPagamento: FormaPagamento.PIX });
+        .send({
+          formaPagamento: FormaPagamento.PIX,
+          observacao: 'Pagamento jornada operacional',
+        });
 
       expect(res.status).toBe(200);
       expect(res.body.status).toBe('FECHADA');
+    });
+
+    it('CAIXA retry com mesma forma e descrição diferente recebe 404 opaco', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/comandas/${comandaId}/fechar`)
+        .set('Authorization', `Bearer ${caixaToken}`)
+        .send({ formaPagamento: FormaPagamento.PIX, observacao: 'Descrição divergente' });
+
+      expect(res.status).toBe(404);
     });
 
     it('outro CAIXA do mesmo tenant recebe resposta opaca no retry', async () => {
