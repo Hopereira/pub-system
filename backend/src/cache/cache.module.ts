@@ -1,9 +1,14 @@
 import { Module, Global, Logger } from '@nestjs/common';
 import { CacheModule } from '@nestjs/cache-manager';
+import { KeyvAdapter } from 'cache-manager';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { CacheInvalidationService } from './cache-invalidation.service';
 import { REDIS_CACHE_RESOURCE, RedisCacheResource } from './redis-cache-resource';
 import { RedisCacheResourceModule } from './redis-cache-resource.module';
+
+export function createRedisCacheOptions(store: NonNullable<ReturnType<RedisCacheResource['getStore']>>) {
+  return { stores: [new KeyvAdapter(store)], ttl: 3600 * 1000 };
+}
 
 @Global()
 @Module({
@@ -19,7 +24,7 @@ import { RedisCacheResourceModule } from './redis-cache-resource.module';
         const store = resource.getStore();
         if (store) {
           logger.log(`🔴 Redis conectado (${redisHost}:${redisPort}) — cache centralizado`);
-          return { store, ttl: 3600 * 1000, max: 500 };
+          return createRedisCacheOptions(store);
         }
 
         if (redisHost) {
