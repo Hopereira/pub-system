@@ -629,9 +629,23 @@
     },
     {
       "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
       "pattern": "manager.query",
+      "line": 142,
+      "source": "const documents = await manager.query(",
       "reason": "PLATFORM_GLOBAL_CATALOG",
-      "justification": "acceptCurrentDocuments usa legal_documents, catálogo global da plataforma, para obter as versões ativas; não lê dados de tenant. Os INSERTs em legal_acceptances recebem tenantId e userId do contexto autenticado, incluem tenant_id e user_id explicitamente, e executam na mesma transação. O controller valida o tenant do contexto contra o JWT.",
+      "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. SELECT lê apenas legal_documents, catálogo global; não lê dados de tenant. O controller valida o tenant do contexto contra o JWT.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 161,
+      "source": "await manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. INSERT usa parâmetros bind e tenant_id/user_id explícitos derivados do contexto autenticado, via o mesmo EntityManager da transação que contém o SELECT e ambos os aceites.",
       "owner": "backend",
       "reviewedAt": "2026-12-14"
     }

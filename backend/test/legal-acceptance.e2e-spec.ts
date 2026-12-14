@@ -182,6 +182,47 @@ describe('Legal acceptance 1.1 (e2e, synthetic database)', () => {
       expect(row.ip_address).toBe('192.0.2.15');
       expect(row.user_agent).toBe('synthetic-legal-acceptance-e2e');
     }
+
+    const migration = new ActivateLegalVersions111752700000000();
+    const queryRunner = dataSource.createQueryRunner();
+    await queryRunner.connect();
+    try {
+      await migration.down(queryRunner);
+    } finally {
+      await queryRunner.release();
+    }
+
+    const rolledBackVersions = await request(app.getHttpServer()).get('/legal/current-versions');
+    expect(rolledBackVersions.status).toBe(200);
+    expect(rolledBackVersions.body.termsVersion).toBe('1.0');
+    expect(rolledBackVersions.body.privacyVersion).toBe('1.0');
+    const auditAfterDown = await dataSource.query(
+      `SELECT document_version FROM legal_acceptances
+       WHERE user_id = $1 AND tenant_id = $2 AND source = 'authenticated_reaccept'
+       ORDER BY document_type`,
+      [userId, tenantId],
+    );
+    expect(auditAfterDown.map((row: any) => row.document_version)).toEqual(['1.1', '1.1']);
+
+    const rollForwardRunner = dataSource.createQueryRunner();
+    await rollForwardRunner.connect();
+    try {
+      await migration.up(rollForwardRunner);
+    } finally {
+      await rollForwardRunner.release();
+    }
+
+    const rolledForwardVersions = await request(app.getHttpServer()).get('/legal/current-versions');
+    expect(rolledForwardVersions.status).toBe(200);
+    expect(rolledForwardVersions.body.termsVersion).toBe('1.1');
+    expect(rolledForwardVersions.body.privacyVersion).toBe('1.1');
+    const auditAfterRollForward = await dataSource.query(
+      `SELECT document_version FROM legal_acceptances
+       WHERE user_id = $1 AND tenant_id = $2 AND source = 'authenticated_reaccept'
+       ORDER BY document_type`,
+      [userId, tenantId],
+    );
+    expect(auditAfterRollForward.map((row: any) => row.document_version)).toEqual(['1.1', '1.1']);
   });
 });
 
