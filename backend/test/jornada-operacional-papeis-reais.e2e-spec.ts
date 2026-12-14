@@ -53,6 +53,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
   let garcomToken: string;
   let cozinheiroToken: string;
   let caixaToken: string;
+  let outroCaixaToken: string;
 
   let testTenantId: string;
   let ambienteId: string;
@@ -127,6 +128,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
     garcomId = await createTestUser('garcom-jornada@e2e.com', 'GARCOM', testTenantId);
     cozinheiroId = await createTestUser('cozinheiro-jornada@e2e.com', 'COZINHEIRO', testTenantId);
     caixaId = await createTestUser('caixa-jornada@e2e.com', 'CAIXA', testTenantId);
+    await createTestUser('caixa-secundario-jornada@e2e.com', 'CAIXA', testTenantId);
 
     // Autenticar cada persona com x-tenant-id
     adminToken = await loginAs('admin-jornada@e2e.com', testTenantId);
@@ -134,6 +136,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
     garcomToken = await loginAs('garcom-jornada@e2e.com', testTenantId);
     cozinheiroToken = await loginAs('cozinheiro-jornada@e2e.com', testTenantId);
     caixaToken = await loginAs('caixa-jornada@e2e.com', testTenantId);
+    outroCaixaToken = await loginAs('caixa-secundario-jornada@e2e.com', testTenantId);
   }, 60000);
 
   afterAll(async () => {
@@ -376,6 +379,25 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       expect(res.body.status).toBe('FECHADA');
     });
 
+    it('CAIXA retry após commit retorna o resultado sem duplicar a venda', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/comandas/${comandaId}/fechar`)
+        .set('Authorization', `Bearer ${caixaToken}`)
+        .send({ formaPagamento: FormaPagamento.PIX });
+
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe('FECHADA');
+    });
+
+    it('outro CAIXA do mesmo tenant recebe resposta opaca no retry', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/comandas/${comandaId}/fechar`)
+        .set('Authorization', `Bearer ${outroCaixaToken}`)
+        .send({ formaPagamento: FormaPagamento.PIX });
+
+      expect(res.status).toBe(404);
+    });
+
     it('CAIXA verifica resumo com venda registrada', async () => {
       const res = await request(app.getHttpServer())
         .get(`/caixa/${aberturaCaixaId}/resumo`)
@@ -385,6 +407,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       expect(res.body.abertura.status).toBe('ABERTO');
       expect(parseFloat(res.body.totalVendas)).toBe(60);
       expect(res.body.movimentacoes.some((m: any) => m.tipo === 'VENDA')).toBe(true);
+      expect(res.body.movimentacoes.filter((m: any) => m.tipo === 'VENDA')).toHaveLength(1);
     });
   });
 
@@ -581,6 +604,11 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         [tenantBId],
       );
       const ambienteBId = ambienteBRes[0].id;
+      const visibleUnderTenantB = await dataSource.transaction(async (manager) => {
+        await manager.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantBId]);
+        return manager.query(`SELECT id FROM comandas WHERE id = $1`, [comandaId]);
+      });
+      expect(visibleUnderTenantB).toHaveLength(0);
       await dataSource.query(
         `INSERT INTO mesas (numero, status, tenant_id, ambiente_id) VALUES (299, 'LIVRE', $1, $2)`,
         [tenantBId, ambienteBId],
@@ -593,6 +621,8 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       // Criar garçom no tenant B
       await createTestUser('garcom-b@e2e.com', 'GARCOM', tenantBId);
       const garcomBToken = await loginAs('garcom-b@e2e.com', tenantBId);
+      await createTestUser('caixa-b@e2e.com', 'CAIXA', tenantBId);
+      const caixaBToken = await loginAs('caixa-b@e2e.com', tenantBId);
 
       // Tentar acessar comanda do tenant A com token do tenant B
       const res = await request(app.getHttpServer())
@@ -600,6 +630,12 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         .set('Authorization', `Bearer ${garcomBToken}`);
 
       expect(res.status).toBe(404);
+
+      const retry = await request(app.getHttpServer())
+        .patch(`/comandas/${comandaId}/fechar`)
+        .set('Authorization', `Bearer ${caixaBToken}`)
+        .send({ formaPagamento: FormaPagamento.PIX });
+      expect(retry.status).toBe(404);
 
       // Limpar tenant B
       await dataSource.query('DELETE FROM comandas WHERE tenant_id = $1', [tenantBId]).catch(() => {});
