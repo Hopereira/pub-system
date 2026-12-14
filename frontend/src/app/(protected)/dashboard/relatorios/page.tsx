@@ -31,6 +31,7 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { getRelatorioGeral } from '@/services/analyticsService';
+import { getAnalyticsPeriodDateRange } from '@/utils/analyticsDateRange';
 import { caixaService } from '@/services/caixaService';
 import { RelatorioGeral } from '@/types/analytics';
 import { 
@@ -77,55 +78,7 @@ const AGRUPAMENTO_OPTIONS: Record<Agrupamento, string> = {
 };
 
 function getPeriodoDates(periodo: PeriodoRelatorio): { dataInicio: string; dataFim: string } {
-  const hoje = new Date();
-  const fim = new Date();
-  const inicio = new Date();
-
-  switch (periodo) {
-    case 'hoje':
-      inicio.setHours(0, 0, 0, 0);
-      break;
-    case 'ontem':
-      inicio.setDate(inicio.getDate() - 1);
-      inicio.setHours(0, 0, 0, 0);
-      fim.setDate(fim.getDate() - 1);
-      fim.setHours(23, 59, 59, 999);
-      break;
-    case '7d':
-      inicio.setDate(inicio.getDate() - 7);
-      break;
-    case '15d':
-      inicio.setDate(inicio.getDate() - 15);
-      break;
-    case '30d':
-      inicio.setDate(inicio.getDate() - 30);
-      break;
-    case '90d':
-      inicio.setDate(inicio.getDate() - 90);
-      break;
-    case 'mes_atual':
-      inicio.setDate(1);
-      inicio.setHours(0, 0, 0, 0);
-      break;
-    case 'mes_anterior':
-      inicio.setMonth(inicio.getMonth() - 1);
-      inicio.setDate(1);
-      inicio.setHours(0, 0, 0, 0);
-      fim.setDate(0);
-      fim.setHours(23, 59, 59, 999);
-      break;
-    case 'ano_atual':
-      inicio.setMonth(0, 1);
-      inicio.setHours(0, 0, 0, 0);
-      break;
-    case 'personalizado':
-      break;
-  }
-
-  return {
-    dataInicio: inicio.toISOString().split('T')[0],
-    dataFim: fim.toISOString().split('T')[0],
-  };
+  return getAnalyticsPeriodDateRange(periodo);
 }
 
 function formatCurrency(value: number): string {
@@ -201,8 +154,8 @@ function RelatoriosPageContent() {
             })
           : Promise.resolve(null),
         getRelatorioGeral({
-          dataInicio: new Date(dataInicioFinal),
-          dataFim: new Date(dataFimFinal),
+          dataInicio: dataInicioFinal,
+          dataFim: dataFimFinal,
           limite: 100,
         }).catch((err) => {
           setErroOperacional('Erro ao carregar dados operacionais');

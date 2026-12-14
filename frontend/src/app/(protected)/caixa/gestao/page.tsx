@@ -24,6 +24,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import caixaService from '@/services/caixaService';
+import { formatCaixaDate, formatCaixaOpenDuration, parseCaixaDateTime } from '@/utils/caixaDateTime';
 import { AberturaCaixa, ResumoCaixa } from '@/types/caixa';
 import { formatCurrency } from '@/lib/format';
 import { FeatureGate, Feature } from '@/hooks/usePlanFeatures';
@@ -70,16 +71,7 @@ function GestaoTodosCaixasContent() {
   };
 
   const calcularTempoAberto = (dataAbertura: string | Date, horaAbertura: string) => {
-    const agora = new Date();
-    const abertura = new Date(dataAbertura);
-    const [horas, minutos] = horaAbertura.split(':');
-    abertura.setHours(parseInt(horas), parseInt(minutos));
-    
-    const diff = agora.getTime() - abertura.getTime();
-    const horas_decorridas = Math.floor(diff / (1000 * 60 * 60));
-    const minutos_decorridos = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-    
-    return `${horas_decorridas}h ${minutos_decorridos}min`;
+    return formatCaixaOpenDuration(dataAbertura, horaAbertura);
   };
 
   const abrirModal = (caixaComResumo: CaixaComResumo) => {
@@ -188,9 +180,7 @@ function GestaoTodosCaixasContent() {
                   {caixasComResumo.length > 0
                     ? Math.round(
                         caixasComResumo.reduce((sum, c) => {
-                          const abertura = new Date(c.abertura.dataAbertura);
-                          const [h, m] = c.abertura.horaAbertura.split(':');
-                          abertura.setHours(parseInt(h), parseInt(m));
+                          const abertura = parseCaixaDateTime(c.abertura.dataAbertura, c.abertura.horaAbertura);
                           const diff = Date.now() - abertura.getTime();
                           return sum + diff / (1000 * 60 * 60);
                         }, 0) / caixasComResumo.length
@@ -260,7 +250,7 @@ function GestaoTodosCaixasContent() {
                   <div>
                     <p className="text-xs text-muted-foreground">Abertura</p>
                     <p className="text-sm">
-                      {new Date(caixa.dataAbertura).toLocaleDateString('pt-BR')} às{' '}
+                      {formatCaixaDate(caixa.dataAbertura)} às{' '}
                       {caixa.horaAbertura}
                     </p>
                   </div>
@@ -374,7 +364,7 @@ function GestaoTodosCaixasContent() {
                   <div>
                     <p className="text-sm text-muted-foreground">Data de Abertura</p>
                     <p className="font-semibold">
-                      {new Date(caixaSelecionado.abertura.dataAbertura).toLocaleDateString('pt-BR')}
+                      {formatCaixaDate(caixaSelecionado.abertura.dataAbertura)}
                     </p>
                   </div>
                   <div>
