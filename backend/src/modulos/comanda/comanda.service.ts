@@ -908,7 +908,6 @@ export class ComandaService {
               return {
                 comandaFechada: fechada,
                 caixaId: movimentoConcluido.aberturaCaixaId,
-                retry: true,
               };
             }
           }
@@ -1029,14 +1028,12 @@ export class ComandaService {
     });
 
     // Eventos e caches são efeitos pós-commit: falha externa não regrava a venda.
-    if (!resultado.retry) {
-      try {
-        this.pedidosGateway.emitCaixaAtualizado(resultado.caixaId, tenantId);
-      } catch (error) {
-        this.logger.error(`Falha pós-commit ao emitir atualização do caixa ${resultado.caixaId}: ${error?.message ?? error}`);
-      }
+    try {
+      this.pedidosGateway.emitCaixaAtualizado(resultado.caixaId, tenantId);
+    } catch (error) {
+      this.logger.error(`Falha pós-commit ao emitir atualização do caixa ${resultado.caixaId}: ${error?.message ?? error}`);
     }
-    this.logger.log(`🪑 Comanda ${id} fechada e mesa liberada após commit`);
+    this.logger.log(`🪑 Comanda ${id} fechada ou retry confirmado após commit`);
     const comandaFechada = resultado.comandaFechada;
     // Invalidar cache após fechar comanda (afeta comandas e mesas)
     try {

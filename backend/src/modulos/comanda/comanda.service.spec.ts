@@ -986,6 +986,34 @@ describe('ComandaService', () => {
       expect(mockCaixaService.registrarVenda).not.toHaveBeenCalled();
     });
 
+    it('reaplica efeitos pós-commit no retry sem registrar uma segunda venda', async () => {
+      const comandaAberta = { ...mockComanda, status: ComandaStatus.ABERTA, pedidos: [mockPedido] };
+      prepareClose(comandaAberta);
+      mockPedidosGateway.emitCaixaAtualizado.mockImplementationOnce(() => { throw new Error('socket transient'); });
+      mockPedidosGateway.emitComandaAtualizada.mockImplementationOnce(() => { throw new Error('socket transient'); });
+      mockCacheInvalidationService.invalidateComandas.mockRejectedValueOnce(new Error('cache transient'));
+
+      await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
+
+      const comandaFechada = { ...comandaAberta, status: ComandaStatus.FECHADA };
+      mockTransactionManager.findOne.mockReset()
+        .mockResolvedValueOnce(comandaFechada)
+        .mockResolvedValueOnce({
+          tenantId: 'tenant-uuid', comandaId: mockComanda.id, tipo: 'VENDA',
+          formaPagamento: FormaPagamento.PIX, aberturaCaixaId: mockCaixaAberto.id,
+          funcionarioId: operadorAdmin.id, valor: '50.00',
+          descricao: `Venda - Comanda ${mockComanda.id}`,
+        });
+      makeComandaQuery(comandaFechada);
+
+      await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
+
+      expect(mockCaixaService.registrarVenda).toHaveBeenCalledTimes(1);
+      expect(mockPedidosGateway.emitCaixaAtualizado).toHaveBeenCalledTimes(2);
+      expect(mockPedidosGateway.emitComandaAtualizada).toHaveBeenCalledTimes(2);
+      expect(mockCacheInvalidationService.invalidateComandas).toHaveBeenCalledTimes(2);
+    });
+
     it('não revela comanda fechada a outro operador de caixa', async () => {
       const comandaFechada = { ...mockComanda, status: ComandaStatus.FECHADA };
       mockTransactionManager.findOne.mockReset()
