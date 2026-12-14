@@ -11,16 +11,19 @@ describe('POST /caixa/fechamento cash contract (synthetic PostgreSQL)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
   let tokenA: string;
+  let tokenCashierA: string;
   let tenantA: string;
   let tenantB: string;
   let operatorA: string;
   let operatorB: string;
+  let cashierA: string;
   let openingA: string;
   let openingB: string;
 
   const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
   const emailA = `cash-close-a-${suffix}@op41.local.test`;
   const emailB = `cash-close-b-${suffix}@op41.local.test`;
+  const emailCashierA = `cash-close-cashier-a-${suffix}@op41.local.test`;
   const password = `Op41Synthetic-${suffix}!`;
 
   beforeAll(async () => {
@@ -58,12 +61,14 @@ describe('POST /caixa/fechamento cash contract (synthetic PostgreSQL)', () => {
     const employees = await dataSource.query(
       `INSERT INTO funcionarios (id, nome, email, senha, cargo, status, tenant_id)
        VALUES ($1, 'Cash Close Operator A', $2, $3, 'ADMIN', 'ATIVO', $4),
-              ($5, 'Cash Close Operator B', $6, $3, 'ADMIN', 'ATIVO', $7)
+              ($5, 'Cash Close Operator B', $6, $3, 'ADMIN', 'ATIVO', $7),
+              ($8, 'Cash Close Cashier A', $9, $3, 'CAIXA', 'ATIVO', $4)
        RETURNING id, email`,
-      [randomUUID(), emailA, hash, tenantA, randomUUID(), emailB, tenantB],
+      [randomUUID(), emailA, hash, tenantA, randomUUID(), emailB, tenantB, randomUUID(), emailCashierA],
     );
     operatorA = employees.find((row: { email: string }) => row.email === emailA).id;
     operatorB = employees.find((row: { email: string }) => row.email === emailB).id;
+    cashierA = employees.find((row: { email: string }) => row.email === emailCashierA).id;
 
     const login = await request(app.getHttpServer())
       .post('/auth/login')
@@ -71,6 +76,12 @@ describe('POST /caixa/fechamento cash contract (synthetic PostgreSQL)', () => {
       .send({ email: emailA, senha: password })
       .expect(201);
     tokenA = login.body.access_token;
+    const cashierLogin = await request(app.getHttpServer())
+      .post('/auth/login')
+      .set('x-tenant-id', tenantA)
+      .send({ email: emailCashierA, senha: password })
+      .expect(201);
+    tokenCashierA = cashierLogin.body.access_token;
 
     openingA = await createOpening(tenantA, operatorA, 100);
     openingB = await createOpening(tenantB, operatorB, 70);
@@ -137,6 +148,26 @@ describe('POST /caixa/fechamento cash contract (synthetic PostgreSQL)', () => {
   }
 
   it('persists net cash expectation, tender deltas, gross sales, tenant and opening operator', async () => {
+    await request(app.getHttpServer())
+      .post('/caixa/fechamento')
+      .set('x-tenant-id', tenantA)
+      .set('Authorization', `Bearer ${tokenCashierA}`)
+      .send({
+        aberturaCaixaId: openingA,
+        valorInformadoDinheiro: 360,
+        valorInformadoPix: 80,
+        valorInformadoDebito: 60,
+        valorInformadoCredito: 0,
+        valorInformadoValeRefeicao: 0,
+        valorInformadoValeAlimentacao: 0,
+      })
+      .expect(403);
+    const stillOpen = await dataSource.query(
+      `SELECT status FROM aberturas_caixa WHERE id = $1`,
+      [openingA],
+    );
+    expect(stillOpen[0].status).toBe('ABERTO');
+
     const response = await request(app.getHttpServer())
       .post('/caixa/fechamento')
       .set('x-tenant-id', tenantA)
@@ -210,5 +241,24 @@ describe('POST /caixa/fechamento cash contract (synthetic PostgreSQL)', () => {
     expect(openingRows).toEqual([{ status: 'ABERTO' }]);
     expect(closureRows[0].count).toBe(0);
     expect(closeMovementRows[0].count).toBe(0);
+  });
+
+  it('uses only the authenticated cashier identity for an owned opening', async () => {
+    const cashierOpening = await createOpening(tenantA, cashierA, 0);
+    await request(app.getHttpServer())
+      .post('/caixa/fechamento')
+      .set('x-tenant-id', tenantA)
+      .set('Authorization', `Bearer ${tokenCashierA}`)
+      .send({
+        aberturaCaixaId: cashierOpening,
+        valorInformadoDinheiro: 0,
+        valorInformadoPix: 0,
+        valorInformadoDebito: 0,
+        valorInformadoCredito: 0,
+        valorInformadoValeRefeicao: 0,
+        valorInformadoValeAlimentacao: 0,
+        forcarFechamento: true,
+      })
+      .expect(201);
   });
 });

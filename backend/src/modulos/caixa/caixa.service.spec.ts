@@ -16,6 +16,7 @@ describe('CaixaService', () => {
   let fechamentoCaixaRepository: any;
   let sangriaRepository: any;
   let movimentacaoCaixaRepository: any;
+  const adminUser = { id: 'func-admin', cargo: 'ADMIN' };
 
   const mockAberturaCaixaRepository = {
     create: jest.fn(),
@@ -233,7 +234,7 @@ describe('CaixaService', () => {
         status: 'FECHADO',
       });
 
-      const result = await service.fecharCaixa(dto);
+      const result = await service.fecharCaixa(dto, adminUser);
 
       expect(result).toBeDefined();
       expect(result).toMatchObject({
@@ -301,7 +302,7 @@ describe('CaixaService', () => {
       mockFechamentoCaixaRepository.save.mockImplementation(async (e: any) => ({ id: 'fechamento-id', ...e }));
       mockAberturaCaixaRepository.save.mockResolvedValue({ ...mockAbertura, status: 'FECHADO' });
 
-      const result = await service.fecharCaixa(dto);
+      const result = await service.fecharCaixa(dto, adminUser);
 
       expect(result).toBeDefined();
       expect(mockFechamentoCaixaRepository.create).toHaveBeenCalledWith(
@@ -325,7 +326,7 @@ describe('CaixaService', () => {
 
       mockAberturaCaixaRepository.findOne.mockResolvedValue(null);
 
-      await expect(service.fecharCaixa(dto)).rejects.toThrow(
+      await expect(service.fecharCaixa(dto, adminUser)).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -346,9 +347,32 @@ describe('CaixaService', () => {
         status: 'FECHADO',
       });
 
-      await expect(service.fecharCaixa(dto)).rejects.toThrow(
+      await expect(service.fecharCaixa(dto, adminUser)).rejects.toThrow(
         BadRequestException,
       );
+    });
+
+    it('impede que CAIXA feche abertura pertencente a outro operador do mesmo tenant', async () => {
+      const dto = {
+        aberturaCaixaId: '123e4567-e89b-12d3-a456-426614174000',
+        valorInformadoDinheiro: 0,
+        valorInformadoPix: 0,
+        valorInformadoDebito: 0,
+        valorInformadoCredito: 0,
+        valorInformadoValeRefeicao: 0,
+        valorInformadoValeAlimentacao: 0,
+      };
+      mockAberturaCaixaRepository.findOne.mockResolvedValue({
+        id: dto.aberturaCaixaId,
+        funcionarioId: 'caixa-owner',
+        status: 'ABERTO',
+      });
+
+      await expect(
+        service.fecharCaixa(dto, { id: 'different-cashier', cargo: 'CAIXA' }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockFechamentoCaixaRepository.save).not.toHaveBeenCalled();
+      expect(mockAberturaCaixaRepository.save).not.toHaveBeenCalled();
     });
   });
 

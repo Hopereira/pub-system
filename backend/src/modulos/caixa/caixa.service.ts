@@ -146,7 +146,14 @@ export class CaixaService {
   /**
    * Fecha o caixa com conferência de valores
    */
-  async fecharCaixa(dto: CreateFechamentoCaixaDto): Promise<FechamentoCaixa> {
+  async fecharCaixa(
+    dto: CreateFechamentoCaixaDto,
+    currentUser: { id: string; cargo: string },
+  ): Promise<FechamentoCaixa> {
+    if (!currentUser?.id || !currentUser.cargo) {
+      throw new ForbiddenException('Usuário autenticado inválido para fechar o caixa');
+    }
+
     // Busca abertura de caixa
     const abertura = await this.aberturaRepository.findOne({
       where: { id: dto.aberturaCaixaId },
@@ -154,6 +161,10 @@ export class CaixaService {
 
     if (!abertura) {
       throw new NotFoundException('Abertura de caixa não encontrada');
+    }
+
+    if (currentUser.cargo === 'CAIXA' && abertura.funcionarioId !== currentUser.id) {
+      throw new ForbiddenException('CAIXA só pode fechar o próprio caixa');
     }
 
     if (abertura.status !== StatusCaixa.ABERTO) {
