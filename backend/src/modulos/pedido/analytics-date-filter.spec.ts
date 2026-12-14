@@ -22,18 +22,21 @@ describe('normalizeAnalyticsDateFilters', () => {
     });
   });
 
-  it('normalizes date-only values already transformed to Date by ValidationPipe', () => {
+  it('preserves Date objects as exact instants, including UTC midnight', () => {
+    const start = new Date('2026-12-13T00:00:00.000Z');
+    const end = new Date('2026-12-13T00:00:00.000Z');
+
     expect(normalizeAnalyticsDateFilters({
-      dataInicio: new Date('2026-12-13'),
-      dataFim: new Date('2026-12-13'),
+      dataInicio: start,
+      dataFim: end,
     })).toEqual({
-      dataInicio: new Date('2026-12-13T03:00:00.000Z'),
-      dataFim: new Date('2026-12-14T02:59:59.999Z'),
+      dataInicio: start,
+      dataFim: end,
     });
   });
 
-  it('preserves timestamps that include an explicit time', () => {
-    const start = '2026-12-13T12:34:56.000Z';
+  it('preserves ISO timestamps with explicit times and UTC midnight', () => {
+    const start = '2026-12-13T00:00:00.000Z';
     const end = '2026-12-13T18:45:00.000Z';
 
     expect(normalizeAnalyticsDateFilters({ dataInicio: start, dataFim: end })).toEqual({

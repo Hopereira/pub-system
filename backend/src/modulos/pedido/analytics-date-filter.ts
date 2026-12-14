@@ -5,10 +5,12 @@ type DateValue = Date | string | undefined;
 function normalizeDateBound(value: DateValue, bound: 'start' | 'end'): Date | undefined {
   if (!value) return undefined;
 
-  const serialized = value instanceof Date ? value.toISOString() : value;
-  const dateOnly = /^(\d{4}-\d{2}-\d{2})(?:$|T00:00:00(?:\.0+)?Z$)/.exec(serialized);
+  // Date objects and timestamp strings are instants, including UTC midnight.
+  if (value instanceof Date) return value;
 
-  if (!dateOnly) return new Date(serialized);
+  const dateOnly = /^(\d{4}-\d{2}-\d{2})$/.exec(value);
+
+  if (!dateOnly) return new Date(value);
 
   const resolved = resolveDateRange({
     periodo: 'personalizado',
