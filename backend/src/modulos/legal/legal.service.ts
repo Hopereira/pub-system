@@ -2,8 +2,9 @@ import {
   Injectable,
   Logger,
   ForbiddenException,
+  ConflictException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 
 export interface SaveLegalAcceptanceDto {
@@ -33,6 +34,14 @@ export interface PrivacyRequestResult {
   protocol: string;
   status: string;
   createdAt: Date;
+}
+
+export interface AuthenticatedLegalAcceptanceInput {
+  tenantId: string;
+  userId: string;
+  userEmail: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
 }
 
 @Injectable()
@@ -99,6 +108,81 @@ export class LegalService {
         error.stack,
       );
     }
+  }
+
+  async getLatestAcceptances(userId: string, tenantId: string) {
+    const rows = await this.dataSource.query(
+      `SELECT DISTINCT ON (document_type)
+         document_type, document_version, accepted_at
+       FROM legal_acceptances
+       WHERE user_id = $1 AND tenant_id = $2
+       ORDER BY document_type, accepted_at DESC, id DESC`,
+      [userId, tenantId],
+    );
+
+    return Object.fromEntries(
+      rows.map((row: { document_type: string; document_version: string; accepted_at: Date }) => [
+        row.document_type,
+        { version: row.document_version, acceptedAt: row.accepted_at },
+      ]),
+    );
+  }
+
+  /**
+   * Persists the authenticated user's acceptance of the current Terms and
+   * Privacy versions atomically. Versions and document IDs come from the
+   * active database records; clients cannot submit or spoof them.
+   */
+  async acceptCurrentDocuments(input: AuthenticatedLegalAcceptanceInput) {
+    if (this.configService.get<string>('LEGAL_ACCEPTANCE_V2_ENABLED') !== 'true') {
+      throw new ForbiddenException('O registro de aceite legal está desabilitado.');
+    }
+
+    return this.dataSource.transaction(async (manager: EntityManager) => {
+      const documents = await manager.query(
+        `SELECT DISTINCT ON (type) id, type, version
+         FROM legal_documents
+         WHERE is_active = true AND type = ANY($1::varchar[])
+         ORDER BY type, effective_date DESC, created_at DESC, id DESC`,
+        [['TERMS_OF_USE', 'PRIVACY_POLICY']],
+      );
+      const byType = new Map<string, { id: string; type: string; version: string }>();
+      for (const document of documents as { id: string; type: string; version: string }[]) {
+        byType.set(document.type, document);
+      }
+      const requiredTypes = ['TERMS_OF_USE', 'PRIVACY_POLICY'];
+      if (requiredTypes.some((type) => !byType.has(type))) {
+        throw new ConflictException('As versões legais vigentes não estão disponíveis.');
+      }
+
+      const acceptedAt = new Date();
+      for (const documentType of requiredTypes) {
+        const document = byType.get(documentType)!;
+        await manager.query(
+          `INSERT INTO legal_acceptances
+            (tenant_id, user_id, user_email, document_id, document_type, document_version,
+             accepted_at, ip_address, user_agent, source)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'authenticated_reaccept')`,
+          [
+            input.tenantId,
+            input.userId,
+            input.userEmail,
+            document.id,
+            documentType,
+            document.version,
+            acceptedAt,
+            input.ipAddress,
+            input.userAgent,
+          ],
+        );
+      }
+
+      return {
+        acceptedAt,
+        termsVersion: byType.get('TERMS_OF_USE')!.version,
+        privacyVersion: byType.get('PRIVACY_POLICY')!.version,
+      };
+    });
   }
 
   async createPrivacyRequest(
@@ -209,3 +293,4 @@ export class LegalService {
     return `LGPD-${ts}-${rand}`;
   }
 }
+
