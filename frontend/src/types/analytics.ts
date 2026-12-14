@@ -65,8 +65,8 @@ export interface RelatorioGeral {
 }
 
 export interface FiltroRelatorio {
-  dataInicio?: Date;
-  dataFim?: Date;
+  dataInicio?: Date | string;
+  dataFim?: Date | string;
   ambienteId?: string;
   funcionarioId?: string;
   produtoId?: string;

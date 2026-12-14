@@ -1,0 +1,54 @@
+import { normalizeAnalyticsDateFilters } from './analytics-date-filter';
+
+describe('normalizeAnalyticsDateFilters', () => {
+  const previousTz = process.env.TZ;
+
+  beforeAll(() => {
+    process.env.TZ = 'America/Sao_Paulo';
+  });
+
+  afterAll(() => {
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+  });
+
+  it('expands date-only filters to the full Sao Paulo business day', () => {
+    expect(normalizeAnalyticsDateFilters({
+      dataInicio: '2026-12-13',
+      dataFim: '2026-12-13',
+    })).toEqual({
+      dataInicio: new Date('2026-12-13T03:00:00.000Z'),
+      dataFim: new Date('2026-12-14T02:59:59.999Z'),
+    });
+  });
+
+  it('normalizes date-only values already transformed to Date by ValidationPipe', () => {
+    expect(normalizeAnalyticsDateFilters({
+      dataInicio: new Date('2026-12-13'),
+      dataFim: new Date('2026-12-13'),
+    })).toEqual({
+      dataInicio: new Date('2026-12-13T03:00:00.000Z'),
+      dataFim: new Date('2026-12-14T02:59:59.999Z'),
+    });
+  });
+
+  it('preserves timestamps that include an explicit time', () => {
+    const start = '2026-12-13T12:34:56.000Z';
+    const end = '2026-12-13T18:45:00.000Z';
+
+    expect(normalizeAnalyticsDateFilters({ dataInicio: start, dataFim: end })).toEqual({
+      dataInicio: new Date(start),
+      dataFim: new Date(end),
+    });
+  });
+
+  it('uses the business timezone offset on the historical DST transition', () => {
+    expect(normalizeAnalyticsDateFilters({
+      dataInicio: '2019-02-16',
+      dataFim: '2019-02-16',
+    })).toEqual({
+      dataInicio: new Date('2019-02-16T02:00:00.000Z'),
+      dataFim: new Date('2019-02-17T01:59:59.999Z'),
+    });
+  });
+});

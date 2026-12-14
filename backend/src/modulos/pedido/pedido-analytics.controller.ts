@@ -6,6 +6,7 @@ import { PedidoAnalyticsService } from './pedido-analytics.service';
 import { FiltroRelatorioDto } from './dto/analytics.dto';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { RequireFeature, Feature, FeatureGuard } from '../../common/tenant';
+import { normalizeAnalyticsDateFilters } from './analytics-date-filter';
 
 /**
  * PedidoAnalyticsController — Controller canônico para /analytics/pedidos/*
@@ -26,15 +27,10 @@ export class PedidoAnalyticsController {
   @Get('relatorio-geral')
   @Roles(Cargo.ADMIN)
   async getRelatorioGeral(@Query() filtro: FiltroRelatorioDto) {
-    // Converte strings de data para Date objects
-    if (filtro.dataInicio) {
-      filtro.dataInicio = new Date(filtro.dataInicio);
-    }
-    if (filtro.dataFim) {
-      filtro.dataFim = new Date(filtro.dataFim);
-    }
-
-    return this.analyticsService.gerarRelatorioGeral(filtro);
+    return this.analyticsService.gerarRelatorioGeral({
+      ...filtro,
+      ...normalizeAnalyticsDateFilters(filtro),
+    });
   }
 
   /**
@@ -45,13 +41,9 @@ export class PedidoAnalyticsController {
   @Get('tempos')
   @Roles(Cargo.ADMIN, Cargo.GARCOM)
   async getTemposPedidos(@Query() filtro: FiltroRelatorioDto) {
-    if (filtro.dataInicio) {
-      filtro.dataInicio = new Date(filtro.dataInicio);
-    }
-    if (filtro.dataFim) {
-      filtro.dataFim = new Date(filtro.dataFim);
-    }
-
-    return this.analyticsService.getTemposPedidos(filtro);
+    return this.analyticsService.getTemposPedidos({
+      ...filtro,
+      ...normalizeAnalyticsDateFilters(filtro),
+    });
   }
 }

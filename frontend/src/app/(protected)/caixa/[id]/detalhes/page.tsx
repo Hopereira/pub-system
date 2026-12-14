@@ -18,6 +18,7 @@ import {
   CreditCard
 } from 'lucide-react';
 import caixaService from '@/services/caixaService';
+import { formatCaixaDate, formatCaixaDateTime, formatCaixaOpenDuration } from '@/utils/caixaDateTime';
 import { ResumoCaixa } from '@/types/caixa';
 import { formatCurrency } from '@/lib/format';
 
@@ -49,16 +50,7 @@ export default function DetalhesCaixaPage({ params }: PageProps) {
   };
 
   const calcularTempoAberto = (dataAbertura: string | Date, horaAbertura: string) => {
-    const agora = new Date();
-    const abertura = new Date(dataAbertura);
-    const [horas, minutos] = horaAbertura.split(':');
-    abertura.setHours(parseInt(horas), parseInt(minutos));
-    
-    const diff = agora.getTime() - abertura.getTime();
-    const horas_decorridas = Math.floor(diff / (1000 * 60 * 60));
-    const minutos_decorridos = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-    
-    return `${horas_decorridas}h ${minutos_decorridos}min`;
+    return formatCaixaOpenDuration(dataAbertura, horaAbertura);
   };
 
   if (carregando) {
@@ -143,7 +135,7 @@ export default function DetalhesCaixaPage({ params }: PageProps) {
               <div>
                 <p className="text-sm text-muted-foreground">Data de Abertura</p>
                 <p className="font-semibold">
-                  {new Date(abertura.dataAbertura).toLocaleDateString('pt-BR')}
+                  {formatCaixaDate(abertura.dataAbertura)}
                 </p>
               </div>
             </div>
@@ -291,7 +283,7 @@ export default function DetalhesCaixaPage({ params }: PageProps) {
                       {mov.tipo === 'VENDA' ? '+' : '-'} {formatCurrency(Number(mov.valor))}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {new Date(mov.criadoEm || mov.data).toLocaleString('pt-BR')}
+                      {formatCaixaDateTime(mov.criadoEm || mov.data, mov.criadoEm ? undefined : mov.hora)}
                     </p>
                   </div>
                 </div>
@@ -333,7 +325,7 @@ export default function DetalhesCaixaPage({ params }: PageProps) {
                       - {formatCurrency(Number(sangria.valor))}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {new Date(sangria.criadoEm || sangria.dataSangria).toLocaleString('pt-BR')}
+                      {formatCaixaDateTime(sangria.criadoEm || sangria.dataSangria, sangria.criadoEm ? undefined : sangria.horaSangria)}
                     </p>
                   </div>
                 </div>
