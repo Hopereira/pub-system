@@ -433,7 +433,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         .set('Authorization', `Bearer ${caixaToken}`)
         .send({
           aberturaCaixaId,
-          valorInformadoDinheiro: 0,
+          valorInformadoDinheiro: 100,
           valorInformadoPix: 60,
           valorInformadoDebito: 0,
           valorInformadoCredito: 0,
@@ -444,6 +444,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.id).toBeDefined();
+      expect(Number(res.body.valorEsperadoDinheiro)).toBe(100);
       expect(Math.abs(res.body.diferencaTotal)).toBeLessThan(0.01);
     });
 
