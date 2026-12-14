@@ -106,10 +106,10 @@ export class ComandaService {
   /**
    * Gera chave de cache com namespace do tenant
    */
-  private getCacheKey(params: string): string | null {
+  private async getCacheKey(params: string): Promise<string | null> {
     const tenantId = this.getTenantId();
     if (!tenantId) return null;
-    return `comandas:${tenantId}:${params}`;
+    return this.cacheInvalidationService.generateCacheKey('comandas', params, tenantId);
   }
 
   private async resolveTrustedPublicCreateTenantId(
@@ -483,7 +483,7 @@ export class ComandaService {
 
   async findAll(paginationDto?: PaginationDto): Promise<PaginatedResponse<Comanda>> {
     const { page = 1, limit = 20, sortBy = 'dataAbertura', sortOrder = 'DESC' } = paginationDto || {};
-    const cacheKey = this.getCacheKey(`page:${page}:limit:${limit}:sort:${sortBy}:${sortOrder}`);
+    const cacheKey = await this.getCacheKey(`page:${page}:limit:${limit}:sort:${sortBy}:${sortOrder}`);
 
     // Tentar buscar do cache (apenas se tenant disponível)
     if (cacheKey) {

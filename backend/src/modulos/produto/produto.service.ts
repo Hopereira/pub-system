@@ -51,10 +51,10 @@ export class ProdutoService {
   /**
    * Gera chave de cache com namespace do tenant
    */
-  private getCacheKey(params: string): string | null {
+  private async getCacheKey(params: string): Promise<string | null> {
     const tenantId = this.getTenantId();
     if (!tenantId) return null;
-    return `produtos:${tenantId}:${params}`;
+    return this.cacheInvalidationService.generateCacheKey('produtos', params, tenantId);
   }
 
   // --- 3. MÉTODO 'CREATE' ATUALIZADO ---
@@ -229,7 +229,7 @@ export class ProdutoService {
     const { page = 1, limit = 20, sortBy = 'nome', sortOrder = 'ASC' } = paginationDto || {};
 
     // Criar chave de cache única baseada nos parâmetros com namespace do tenant
-    const cacheKey = this.getCacheKey(`page:${page}:limit:${limit}:sort:${sortBy}:${sortOrder}`);
+    const cacheKey = await this.getCacheKey(`page:${page}:limit:${limit}:sort:${sortBy}:${sortOrder}`);
     
     // Tentar buscar do cache (apenas se tenant disponível)
     if (cacheKey) {
@@ -264,7 +264,7 @@ export class ProdutoService {
 
   // Método para buscar todos sem paginação (uso interno) com cache
   async findAllNoPagination(): Promise<Produto[]> {
-    const cacheKey = this.getCacheKey('all:ativos');
+    const cacheKey = await this.getCacheKey('all:ativos');
     
     // Tentar buscar do cache (apenas se tenant disponível)
     if (cacheKey) {

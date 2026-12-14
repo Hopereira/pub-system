@@ -97,7 +97,7 @@ describe('MesaService', () => {
         },
         {
           provide: CacheInvalidationService,
-          useValue: { invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() },
+          useValue: { generateCacheKey: jest.fn(async (entity: string, params: string, tenantId: string) => `${entity}:${tenantId}:epoch:local:0:${params}`), invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() },
         },
         {
           provide: TenantContextService,
