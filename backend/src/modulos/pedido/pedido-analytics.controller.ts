@@ -22,10 +22,10 @@ export class PedidoAnalyticsController {
   /**
    * GET /analytics/pedidos/relatorio-geral
    * Retorna relatório completo com todas as métricas
-   * Apenas ADMIN
+   * ADMIN e GERENTE podem consultar apenas os dados do próprio tenant.
    */
   @Get('relatorio-geral')
-  @Roles(Cargo.ADMIN)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE)
   async getRelatorioGeral(@Query() filtro: FiltroRelatorioDto) {
     return this.analyticsService.gerarRelatorioGeral({
       ...filtro,
@@ -47,3 +47,4 @@ export class PedidoAnalyticsController {
     });
   }
 }
+

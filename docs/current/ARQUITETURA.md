@@ -342,7 +342,7 @@ Next.js 16.2.6 (App Router; Turbopack ativo no `build`, não no `dev`), React 19
 | `/dashboard/operacional/[ambienteId]` | COZINHEIRO/BARTENDER | Painel Kanban preparo |
 | `/dashboard/comandas` | ADMIN/CAIXA | Gestão comandas |
 | `/dashboard/cardapio` | ADMIN | Gestão produtos |
-| `/dashboard/relatorios` | ADMIN | Analytics |
+| `/dashboard/relatorios` | ADMIN, GERENTE (somente leitura no tenant próprio) | Analytics |
 | `/super-admin` | SUPER_ADMIN | Gestão plataforma |
 
 ### Middleware (`frontend/src/middleware.ts`)
@@ -363,3 +363,4 @@ casarao-pub.pubsystem.com.br/ → /t/casarao-pub
 
 ### Services
 Cada módulo backend tem um service correspondente em `frontend/src/services/` usando Axios com interceptor JWT automático.
+

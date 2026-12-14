@@ -16,13 +16,11 @@ import {
   Package, 
   TrendingUp,
   Users,
-  ChefHat,
   RefreshCw,
   Calendar,
   Download,
   BarChart2,
   AlertTriangle,
-  CheckCircle,
   Info,
   CreditCard,
   Receipt,
@@ -878,10 +876,11 @@ function RelatoriosPageContent() {
 
 export default function RelatoriosPage() {
   return (
-    <RoleGuard allowedRoles={['ADMIN']}>
+    <RoleGuard allowedRoles={['ADMIN', 'GERENTE']}>
       <FeatureGate feature={Feature.ANALYTICS}>
         <RelatoriosPageContent />
       </FeatureGate>
     </RoleGuard>
   );
 }
+

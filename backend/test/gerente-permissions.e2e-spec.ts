@@ -5,6 +5,7 @@ import { AppModule } from '../src/app.module';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { FeatureGuard } from '../src/common/tenant';
+import { assertSafeTestDatabase } from './helpers/assert-safe-test-database';
 
 /**
  * Testes E2E para validar permissões do role GERENTE
@@ -22,15 +23,28 @@ describe('GERENTE Permissions (e2e)', () => {
   let adminToken: string;
   let gerenteToken: string;
   let adminId: string;
-  let gerenteId: string;
   let tenantId: string;
+  let secondTenantId: string;
+  let gerenteSegundoTenantToken: string;
+  let analyticsFixtureStart: string;
+  let analyticsFixtureEnd: string;
+  let garcomToken: string;
+  let caixaAnalyticsToken: string;
   let ambienteId: string;
   let produtoId: string;
   let mesaId: string;
   let originalFreeFeatures: string[] | null = null;
+  let originalProFeatures: string[] | null = null;
   let gerenteSemProdutosToken: string | null = null;
 
   beforeAll(async () => {
+    assertSafeTestDatabase({
+      nodeEnv: process.env.NODE_ENV,
+      host: process.env.DB_HOST,
+      database: process.env.DB_DATABASE,
+      databaseUrl: process.env.DATABASE_URL,
+    });
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -45,7 +59,16 @@ describe('GERENTE Permissions (e2e)', () => {
     await cleanupTestData();
 
     // Criar tenant de teste
-    tenantId = await createTestTenant();
+    tenantId = await createTestTenant('Test Tenant E2E', 'test-tenant-e2e');
+    secondTenantId = await createTestTenant('Test Tenant Analytics B', 'test-tenant-analytics-b');
+
+    const proFeatures = await dataSource.query(`SELECT features FROM plans WHERE code = 'PRO'`);
+    if (!proFeatures[0]) throw new Error('PRO plan fixture is missing from the test database.');
+    originalProFeatures = proFeatures[0].features ?? [];
+    const proAnalyticsFeatures = [...new Set([...originalProFeatures, 'analytics'])];
+    await dataSource.query(`UPDATE plans SET features = $1::jsonb WHERE code = 'PRO'`, [JSON.stringify(proAnalyticsFeatures)]);
+    FeatureGuard.invalidateCache();
+
     ambienteId = await createTestAmbiente(tenantId);
     produtoId = await createTestProduto(tenantId, ambienteId);
     mesaId = await createTestMesa(tenantId, ambienteId);
@@ -61,6 +84,43 @@ describe('GERENTE Permissions (e2e)', () => {
       .send({ email: 'admin-test@test.com', senha: 'Test@123' });
     
     adminToken = adminLoginRes.body.access_token;
+
+    await createTestUser('garcom-analytics-test@test.com', 'GARCOM', tenantId);
+    const garcomLoginRes = await request(app.getHttpServer())
+      .post('/auth/login')
+      .set('x-tenant-id', tenantId)
+      .send({ email: 'garcom-analytics-test@test.com', senha: 'Test@123' });
+    garcomToken = garcomLoginRes.body.access_token;
+
+    await createTestUser('caixa-analytics-test@test.com', 'CAIXA', tenantId);
+    const caixaLoginRes = await request(app.getHttpServer())
+      .post('/auth/login')
+      .set('x-tenant-id', tenantId)
+      .send({ email: 'caixa-analytics-test@test.com', senha: 'Test@123' });
+    caixaAnalyticsToken = caixaLoginRes.body.access_token;
+
+    const gerenteData = await createTestUser('gerente-analytics-b-test@test.com', 'GERENTE', secondTenantId);
+    const gerenteSecondLogin = await request(app.getHttpServer())
+      .post('/auth/login')
+      .set('x-tenant-id', secondTenantId)
+      .send({ email: 'gerente-analytics-b-test@test.com', senha: 'Test@123' });
+    expect(gerenteSecondLogin.status).toBe(201);
+    gerenteSegundoTenantToken = gerenteSecondLogin.body.access_token;
+    expect(gerenteData.id).toBeDefined();
+
+    const gerenteSecondClaims = JSON.parse(
+      Buffer.from(gerenteSegundoTenantToken.split('.')[1], 'base64url').toString('utf8'),
+    );
+    expect(gerenteSecondClaims.tenantId).toBe(secondTenantId);
+
+    const [analyticsFixture] = await dataSource.query(
+      `INSERT INTO pedidos (tenant_id, total, data) VALUES ($1, 937.41, NOW()) RETURNING data, tenant_id`,
+      [secondTenantId],
+    );
+    expect(analyticsFixture.tenant_id).toBe(secondTenantId);
+    const fixtureInstant = new Date(analyticsFixture.data).getTime();
+    analyticsFixtureStart = new Date(fixtureInstant - 60_000).toISOString();
+    analyticsFixtureEnd = new Date(fixtureInstant + 60_000).toISOString();
   });
 
   afterAll(async () => {
@@ -76,6 +136,13 @@ describe('GERENTE Permissions (e2e)', () => {
         ]);
         FeatureGuard.invalidateCache();
       }
+      if (originalProFeatures) {
+        await dataSource.query(`UPDATE plans SET features = $1::jsonb WHERE code = 'PRO'`, [
+          JSON.stringify(originalProFeatures),
+        ]);
+        FeatureGuard.invalidateCache();
+      }
+      await dataSource.query(`DELETE FROM pedidos WHERE tenant_id IN (SELECT id FROM tenants WHERE nome LIKE 'Test Tenant%')`);
       await dataSource.query(`DELETE FROM produtos WHERE tenant_id IN (SELECT id FROM tenants WHERE nome LIKE 'Test Tenant%')`);
       await dataSource.query(`DELETE FROM mesas WHERE tenant_id IN (SELECT id FROM tenants WHERE nome LIKE 'Test Tenant%')`);
       await dataSource.query(`DELETE FROM ambientes WHERE tenant_id IN (SELECT id FROM tenants WHERE nome LIKE 'Test Tenant%')`);
@@ -86,12 +153,12 @@ describe('GERENTE Permissions (e2e)', () => {
     }
   }
 
-  async function createTestTenant(): Promise<string> {
+  async function createTestTenant(nome = 'Test Tenant E2E', slug = 'test-tenant-e2e', plano = 'PRO'): Promise<string> {
     const result = await dataSource.query(`
       INSERT INTO tenants (nome, slug, plano, status)
-      VALUES ('Test Tenant E2E', 'test-tenant-e2e', 'PRO', 'ATIVO')
+      VALUES ($1, $2, $3, 'ATIVO')
       RETURNING id
-    `);
+    `, [nome, slug, plano]);
     return result[0].id;
   }
 
@@ -158,6 +225,30 @@ describe('GERENTE Permissions (e2e)', () => {
     return gerenteSemProdutosToken;
   }
 
+  async function createGerenteTokenWithoutAnalytics(): Promise<string> {
+    const featuresRes = await dataSource.query(`SELECT features FROM plans WHERE code = 'FREE'`);
+    originalFreeFeatures ??= featuresRes[0]?.features ?? [];
+    const featuresWithoutAnalytics = originalFreeFeatures.filter((feature) => feature !== 'analytics');
+    await dataSource.query(`UPDATE plans SET features = $1::jsonb WHERE code = 'FREE'`, [
+      JSON.stringify(featuresWithoutAnalytics),
+    ]);
+    FeatureGuard.invalidateCache();
+
+    const tenantResult = await dataSource.query(`
+      INSERT INTO tenants (nome, slug, plano, status)
+      VALUES ('Test Tenant No Analytics E2E', 'test-tenant-no-analytics-e2e', 'FREE', 'ATIVO')
+      RETURNING id
+    `);
+    const noAnalyticsTenantId = tenantResult[0].id;
+    await createTestUser('gerente-no-analytics-test@test.com', 'GERENTE', noAnalyticsTenantId);
+
+    const loginRes = await request(app.getHttpServer())
+      .post('/auth/login')
+      .set('x-tenant-id', noAnalyticsTenantId)
+      .send({ email: 'gerente-no-analytics-test@test.com', senha: 'Test@123' });
+    return loginRes.body.access_token;
+  }
+
   // ============================================
   // TESTE 1: ADMIN cria usuário GERENTE (201)
   // ============================================
@@ -175,8 +266,6 @@ describe('GERENTE Permissions (e2e)', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.cargo).toBe('GERENTE');
-      gerenteId = res.body.id;
-
       // Login como GERENTE (passar x-tenant-id)
       const gerenteLoginRes = await request(app.getHttpServer())
         .post('/auth/login')
@@ -225,13 +314,83 @@ describe('GERENTE Permissions (e2e)', () => {
       expect(res.status).toBe(200);
     });
 
-    it('deve acessar GET /analytics/pedidos/relatorio-geral (200 ou 403 por feature)', async () => {
+    it('deve acessar Analytics consolidado do próprio tenant (200)', async () => {
       const res = await request(app.getHttpServer())
         .get('/analytics/pedidos/relatorio-geral')
         .set('Authorization', `Bearer ${gerenteToken}`);
 
-      // 200 se feature habilitada, 403 se não
-      expect([200, 403]).toContain(res.status);
+      expect(res.status).toBe(200);
+      expect(res.body.resumo).toBeDefined();
+    });
+
+    it('mantém ADMIN autorizado no relatório consolidado (200)', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/analytics/pedidos/relatorio-geral')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.resumo).toBeDefined();
+    });
+
+    it('mantém Analytics limitado ao tenant do JWT mesmo com header de outro tenant', async () => {
+      const ownTenant = await request(app.getHttpServer())
+        .get('/analytics/pedidos/relatorio-geral')
+        .query({ dataInicio: analyticsFixtureStart, dataFim: analyticsFixtureEnd })
+        .set('Authorization', `Bearer ${gerenteSegundoTenantToken}`);
+      expect(ownTenant.status).toBe(200);
+      expect(ownTenant.body.resumo.totalPedidos).toBe(1);
+
+      const crossTenantAttempt = await request(app.getHttpServer())
+        .get('/analytics/pedidos/relatorio-geral')
+        .query({ dataInicio: analyticsFixtureStart, dataFim: analyticsFixtureEnd })
+        .set('Authorization', `Bearer ${gerenteToken}`)
+        .set('x-tenant-id', secondTenantId);
+
+      expect([200, 403]).toContain(crossTenantAttempt.status);
+      if (crossTenantAttempt.status === 200) {
+        expect(crossTenantAttempt.body.resumo.totalPedidos).toBe(0);
+      }
+    });
+
+    it('nega Analytics quando a feature está ausente no plano do tenant', async () => {
+      const noAnalyticsToken = await createGerenteTokenWithoutAnalytics();
+      const res = await request(app.getHttpServer())
+        .get('/analytics/pedidos/relatorio-geral')
+        .set('Authorization', `Bearer ${noAnalyticsToken}`);
+
+      expect(res.status).toBe(403);
+    });
+
+    it('nega Analytics consolidado a GARCOM', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/analytics/pedidos/relatorio-geral')
+        .set('Authorization', `Bearer ${garcomToken}`);
+
+      expect(res.status).toBe(403);
+    });
+
+    it('nega Analytics consolidado a CAIXA', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/analytics/pedidos/relatorio-geral')
+        .set('Authorization', `Bearer ${caixaAnalyticsToken}`);
+
+      expect(res.status).toBe(403);
+    });
+
+    it('preserva o contrato temporal #519 ADMIN/GARCOM e não amplia para GERENTE', async () => {
+      const gerenteRes = await request(app.getHttpServer())
+        .get('/analytics/pedidos/tempos')
+        .set('Authorization', `Bearer ${gerenteToken}`);
+      const garcomRes = await request(app.getHttpServer())
+        .get('/analytics/pedidos/tempos')
+        .set('Authorization', `Bearer ${garcomToken}`);
+      const adminRes = await request(app.getHttpServer())
+        .get('/analytics/pedidos/tempos')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(gerenteRes.status).toBe(403);
+      expect(garcomRes.status).toBe(200);
+      expect(adminRes.status).toBe(200);
     });
   });
 
@@ -431,3 +590,4 @@ describe('GERENTE Permissions (e2e)', () => {
     });
   });
 });
+

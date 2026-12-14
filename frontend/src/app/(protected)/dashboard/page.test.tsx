@@ -95,14 +95,15 @@ describe('Dashboard relatórios completos', () => {
     expect(screen.getByRole('link', { name: /ver relatórios completos/i })).toHaveAttribute('href', '/dashboard/relatorios');
   });
 
-  it('GERENTE nao ve o atalho de relatórios completos nem consulta relatório ADMIN-only', async () => {
+  it('GERENTE ve o atalho e consulta Analytics quando a feature esta ativa', async () => {
     mockCargo = 'GERENTE';
 
     render(<DashboardPage />);
 
-    expect(screen.queryByRole('link', { name: /ver relatórios completos/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /ver relatórios completos/i })).toHaveAttribute('href', '/dashboard/relatorios');
     expect(screen.getByText('Vendas e Faturamento')).toBeInTheDocument();
     await waitFor(() => expect(caixaService.getRelatorioFinanceiro).toHaveBeenCalled());
-    expect(getRelatorioGeral).not.toHaveBeenCalled();
+    expect(getRelatorioGeral).toHaveBeenCalled();
   });
 });
+
