@@ -161,14 +161,20 @@ export class CaixaService {
     }
 
     // Calcula valores esperados por forma de pagamento
-    const movimentacoes = await this.movimentacaoRepository.find({
-      where: { aberturaCaixaId: abertura.id, tipo: TipoMovimentacao.VENDA },
-    });
-
-    // Busca sangrias
-    const sangrias = await this.sangriaRepository.find({
-      where: { aberturaCaixaId: abertura.id },
-    });
+    const [movimentacoes, suprimentos, sangrias] = await Promise.all([
+      this.movimentacaoRepository.find({
+        where: { aberturaCaixaId: abertura.id, tipo: TipoMovimentacao.VENDA },
+      }),
+      this.movimentacaoRepository.find({
+        where: {
+          aberturaCaixaId: abertura.id,
+          tipo: TipoMovimentacao.SUPRIMENTO,
+        },
+      }),
+      this.sangriaRepository.find({
+        where: { aberturaCaixaId: abertura.id },
+      }),
+    ]);
 
     // Validação: Não permite fechar caixa sem nenhuma movimentação
     // (exceto se forçar fechamento via flag)
@@ -182,6 +188,16 @@ export class CaixaService {
     const valoresEsperados = this.calcularValoresEsperados(movimentacoes);
 
     const totalSangrias = sangrias.reduce((acc, s) => acc + Number(s.valor), 0);
+    const totalSuprimentos = suprimentos.reduce(
+      (acc, suprimento) => acc + Number(suprimento.valor),
+      0,
+    );
+    const totalVendasDinheiro = valoresEsperados.dinheiro;
+    valoresEsperados.dinheiro =
+      Number(abertura.valorInicial ?? 0) +
+      totalVendasDinheiro +
+      totalSuprimentos -
+      totalSangrias;
 
     // Calcula valores informados
     const valorInformadoTotal =
@@ -205,7 +221,13 @@ export class CaixaService {
     const diferencaValeAlimentacao =
       Number(dto.valorInformadoValeAlimentacao) -
       valoresEsperados.valeAlimentacao;
-    const diferencaTotal = valorInformadoTotal - valoresEsperados.total;
+    const diferencaTotal =
+      diferencaDinheiro +
+      diferencaPix +
+      diferencaDebito +
+      diferencaCredito +
+      diferencaValeRefeicao +
+      diferencaValeAlimentacao;
 
     // Calcula estatísticas
     const vendas = movimentacoes.length;
@@ -226,6 +248,8 @@ export class CaixaService {
       valorEsperadoCredito: valoresEsperados.credito,
       valorEsperadoValeRefeicao: valoresEsperados.valeRefeicao,
       valorEsperadoValeAlimentacao: valoresEsperados.valeAlimentacao,
+      // Keep this field as gross sales for existing history/report consumers.
+      // Cash flow adjustments are reflected in the tender expectations/deltas.
       valorEsperadoTotal: valoresEsperados.total,
       // Valores informados
       valorInformadoDinheiro: dto.valorInformadoDinheiro,

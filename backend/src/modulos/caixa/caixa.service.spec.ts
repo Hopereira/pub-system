@@ -190,52 +190,44 @@ describe('CaixaService', () => {
   });
 
   describe('fecharCaixa', () => {
-    it('deve calcular diferenças corretamente', async () => {
+    it('inclui fundo, suprimentos e sangrias no dinheiro sem misturar meios eletrônicos', async () => {
       const dto = {
         aberturaCaixaId: '123e4567-e89b-12d3-a456-426614174000',
-        valorInformadoDinheiro: 835,
-        valorInformadoPix: 450,
-        valorInformadoDebito: 200,
-        valorInformadoCredito: 300,
-        valorInformadoValeRefeicao: 150,
-        valorInformadoValeAlimentacao: 100,
+        valorInformadoDinheiro: 365,
+        valorInformadoPix: 85,
+        valorInformadoDebito: 50,
+        valorInformadoCredito: 10,
+        valorInformadoValeRefeicao: 0,
+        valorInformadoValeAlimentacao: 0,
       };
 
       const mockAbertura = {
         id: dto.aberturaCaixaId,
+        tenantId: 'tenant-a',
+        funcionarioId: 'operador-a',
+        turnoFuncionarioId: null,
         valorInicial: 100,
         status: 'ABERTO',
       };
 
-      const mockMovimentacoes = [
-        { formaPagamento: 'DINHEIRO', valor: 850 },
-        { formaPagamento: 'PIX', valor: 450 },
-        { formaPagamento: 'DEBITO', valor: 200 },
-        { formaPagamento: 'CREDITO', valor: 300 },
-        { formaPagamento: 'VALE_REFEICAO', valor: 150 },
-        { formaPagamento: 'VALE_ALIMENTACAO', valor: 100 },
+      const mockVendas = [
+        { tipo: 'VENDA', formaPagamento: 'DINHEIRO', valor: 250 },
+        { tipo: 'VENDA', formaPagamento: 'PIX', valor: 80 },
+        { tipo: 'VENDA', formaPagamento: 'DEBITO', valor: 60 },
       ];
-
-      const mockSangrias = [];
+      const mockSuprimentos = [
+        { tipo: 'SUPRIMENTO', formaPagamento: 'DINHEIRO', valor: 25 },
+        { tipo: 'SUPRIMENTO', formaPagamento: 'DINHEIRO', valor: 15 },
+      ];
+      const mockSangrias = [{ valor: 20 }, { valor: 10 }];
 
       mockAberturaCaixaRepository.findOne.mockResolvedValue(mockAbertura);
-      mockMovimentacaoCaixaRepository.find.mockResolvedValue(mockMovimentacoes);
+      mockMovimentacaoCaixaRepository.find
+        .mockResolvedValueOnce(mockVendas)
+        .mockResolvedValueOnce(mockSuprimentos);
       mockSangriaRepository.find.mockResolvedValue(mockSangrias);
-
-      const mockFechamento = {
-        id: 'fechamento-id',
-        ...dto,
-        diferencaDinheiro: -15, // 835 - 850
-        diferencaPix: 0,
-        diferencaDebito: 0,
-        diferencaCredito: 0,
-        diferencaValeRefeicao: 0,
-        diferencaValeAlimentacao: 0,
-        diferencaTotal: -15,
-      };
-
-      mockFechamentoCaixaRepository.create.mockReturnValue(mockFechamento);
-      mockFechamentoCaixaRepository.save.mockResolvedValue(mockFechamento);
+      mockFechamentoCaixaRepository.create.mockImplementation((data: any) => data);
+      mockFechamentoCaixaRepository.save.mockImplementation(async (data: any) => data);
       mockAberturaCaixaRepository.save.mockResolvedValue({
         ...mockAbertura,
         status: 'FECHADO',
@@ -244,9 +236,36 @@ describe('CaixaService', () => {
       const result = await service.fecharCaixa(dto);
 
       expect(result).toBeDefined();
-      expect(result.diferencaDinheiro).toBe(-15);
-      expect(result.diferencaPix).toBe(0);
-      expect(result.diferencaTotal).toBe(-15);
+      expect(result).toMatchObject({
+        funcionarioId: 'operador-a',
+        valorEsperadoDinheiro: 360,
+        valorEsperadoPix: 80,
+        valorEsperadoDebito: 60,
+        valorEsperadoCredito: 0,
+        valorEsperadoTotal: 390,
+        valorInformadoTotal: 510,
+        diferencaDinheiro: 5,
+        diferencaPix: 5,
+        diferencaDebito: -10,
+        diferencaCredito: 10,
+        diferencaTotal: 10,
+        totalSangrias: 30,
+        quantidadeSangrias: 2,
+        quantidadeVendas: 3,
+        ticketMedio: 130,
+      });
+      expect(mockMovimentacaoCaixaRepository.find).toHaveBeenNthCalledWith(1, {
+        where: {
+          aberturaCaixaId: dto.aberturaCaixaId,
+          tipo: 'VENDA',
+        },
+      });
+      expect(mockMovimentacaoCaixaRepository.find).toHaveBeenNthCalledWith(2, {
+        where: {
+          aberturaCaixaId: dto.aberturaCaixaId,
+          tipo: 'SUPRIMENTO',
+        },
+      });
       expect(mockAberturaCaixaRepository.save).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'FECHADO' }),
       );
@@ -272,9 +291,9 @@ describe('CaixaService', () => {
       };
 
       mockAberturaCaixaRepository.findOne.mockResolvedValue(mockAbertura);
-      mockMovimentacaoCaixaRepository.find.mockResolvedValue([
-        { formaPagamento: 'DINHEIRO', valor: 266 },
-      ]);
+      mockMovimentacaoCaixaRepository.find
+        .mockResolvedValueOnce([{ formaPagamento: 'DINHEIRO', valor: 266 }])
+        .mockResolvedValueOnce([]);
       mockSangriaRepository.find.mockResolvedValue([]);
 
       // O fechamento deve ser criado com turnoFuncionarioId null sem erro
@@ -356,6 +375,8 @@ describe('CaixaService', () => {
       mockAberturaCaixaRepository.findOne.mockResolvedValue(mockAbertura);
       mockSangriaRepository.create.mockReturnValue(mockSangria);
       mockSangriaRepository.save.mockResolvedValue(mockSangria);
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([]);
+      mockSangriaRepository.find.mockResolvedValue([]);
 
       const result = await service.registrarSangria(dto);
 
