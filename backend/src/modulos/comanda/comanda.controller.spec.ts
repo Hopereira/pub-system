@@ -289,7 +289,7 @@ describe('ComandaController', () => {
 
     it('fecharComanda → delega para comandaService.fecharComanda', async () => {
       await controller.fecharComanda('cmd-1', {} as any, { id: 'u1', cargo: 'CAIXA' });
-      expect(mockComandaService.fecharComanda).toHaveBeenCalledWith('cmd-1', {}, 'u1');
+      expect(mockComandaService.fecharComanda).toHaveBeenCalledWith('cmd-1', {}, { id: 'u1', cargo: 'CAIXA' });
     });
   });
 

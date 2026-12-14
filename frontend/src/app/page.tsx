@@ -399,30 +399,6 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Stats */}
-      <section className={`py-12 border-y ${themeClasses.border}`}>
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-            <div>
-              <p className="text-3xl md:text-4xl font-bold text-amber-500">500+</p>
-              <p className="text-gray-400 mt-1">Bares ativos</p>
-            </div>
-            <div>
-              <p className="text-3xl md:text-4xl font-bold text-amber-500">50k+</p>
-              <p className="text-gray-400 mt-1">Pedidos/dia</p>
-            </div>
-            <div>
-              <p className="text-3xl md:text-4xl font-bold text-amber-500">99.9%</p>
-              <p className="text-gray-400 mt-1">Uptime</p>
-            </div>
-            <div>
-              <p className="text-3xl md:text-4xl font-bold text-amber-500">4.9</p>
-              <p className="text-gray-400 mt-1">Avaliação</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* Features */}
       <section id="features" className="py-20 px-4">
         <div className="max-w-7xl mx-auto">

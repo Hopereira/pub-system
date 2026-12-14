@@ -9,7 +9,7 @@ import {
   Optional,
   Scope,
 } from '@nestjs/common';
-import { Brackets } from 'typeorm';
+import { Brackets, IsNull } from 'typeorm';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { REQUEST } from '@nestjs/core';
@@ -42,6 +42,9 @@ import { CreateComandaDto } from './dto/create-comanda.dto';
 import { UpdatePontoEntregaComandaDto } from './dto/update-ponto-entrega.dto';
 import { FecharComandaDto } from './dto/fechar-comanda.dto';
 import { Comanda, ComandaStatus } from './entities/comanda.entity';
+import { AberturaCaixa, StatusCaixa } from '../caixa/entities/abertura-caixa.entity';
+import { MovimentacaoCaixa, TipoMovimentacao } from '../caixa/entities/movimentacao-caixa.entity';
+import { TurnoFuncionario } from '../turno/entities/turno-funcionario.entity';
 import { PedidoStatus } from '../pedido/enums/pedido-status.enum';
 import { PaginationDto, PaginatedResponse } from '../../common/dto/pagination.dto';
 
@@ -842,116 +845,208 @@ export class ComandaService {
     );
   }
 
-  async fecharComanda(id: string, dto: FecharComandaDto, funcionarioId?: string): Promise<Comanda> {
+  async fecharComanda(
+    id: string,
+    dto: FecharComandaDto,
+    operador: { id: string; cargo: string },
+  ): Promise<Comanda> {
     this.logger.log(
       `🔒 Iniciando fechamento da comanda ${id} - Forma: ${dto.formaPagamento}`,
     );
 
-    // Buscar comanda com todas as relações necessárias
-    const comanda = await this.comandaRepository.findOne({
-      where: { id },
-      relations: [
-        'mesa',
-        'cliente',
-        'pedidos',
-        'pedidos.itens',
-        'pedidos.itens.produto',
-      ],
-    });
-
-    if (!comanda) {
-      throw new NotFoundException(`Comanda com ID "${id}" não encontrada.`);
+    const tenantId = this.getTenantId();
+    if (!tenantId) {
+      throw new ForbiddenException('Tenant não identificado para fechar a comanda.');
+    }
+    if (!operador?.id || !['ADMIN', 'GERENTE', 'CAIXA'].includes(operador.cargo)) {
+      throw new ForbiddenException('Operador não autorizado a fechar comandas.');
     }
 
-    if (comanda.status !== ComandaStatus.ABERTA) {
-      throw new BadRequestException(
-        'Apenas comandas com status ABERTA podem ser fechadas.',
-      );
-    }
-
-    // Calcular total da comanda
-    const total = comanda.pedidos.reduce((totalComanda, pedido) => {
-      const totalPedido = pedido.itens.reduce((sum, item) => {
-        const valorItem = new Decimal(item.precoUnitario).times(
-          item.quantidade,
-        );
-        return sum.plus(valorItem);
-      }, new Decimal(0));
-      return totalComanda.plus(totalPedido);
-    }, new Decimal(0));
-
-    const totalNumber = total.toNumber();
-
-    this.logger.log(`💰 Total da comanda: R$ ${totalNumber.toFixed(2)}`);
-
-    // ✅ CRITICAL FIX: Validar caixa ANTES de modificar comanda
-    // Buscar caixa aberto primeiro — se não existir, abortar sem modificar comanda
-    const caixaAberto = await this.caixaService.getCaixaAbertoAtual(funcionarioId);
-
-    if (!caixaAberto) {
-      throw new BadRequestException(
-        'Não há caixa aberto no momento. Por favor, abra o caixa antes de fechar comandas.',
-      );
-    }
-
-    // Validar valor pago se for DINHEIRO
-    if (dto.formaPagamento === 'DINHEIRO') {
-      if (!dto.valorPago) {
-        throw new BadRequestException(
-          'Valor pago é obrigatório quando a forma de pagamento é DINHEIRO.',
-        );
-      }
-      if (dto.valorPago < totalNumber) {
-        throw new BadRequestException(
-          `Valor pago (R$ ${dto.valorPago.toFixed(2)}) é menor que o total da comanda (R$ ${totalNumber.toFixed(2)}).`,
-        );
-      }
-    }
-
-    // ✅ CRITICAL FIX: Só fecha comanda se conseguir registrar no caixa
-    // Se falhar, comanda permanece ABERTA e pode ser tentada novamente
-    try {
-      await this.caixaService.registrarVenda({
-        aberturaCaixaId: caixaAberto.id,
-        comandaId: comanda.id,
-        comandaNumero: comanda.id,
-        valor: totalNumber,
-        formaPagamento: dto.formaPagamento,
-        descricao: dto.observacao,
+    const transactionManager = this.comandaRepository.publicManager ??
+      this.comandaRepository.rawRepository.manager;
+    const resultado = await transactionManager.transaction(async (manager) => {
+      // O lock da linha serializa retries/fechamentos concorrentes da mesma comanda.
+      const comandaBloqueada = await manager.findOne(Comanda, {
+        where: { id, tenantId },
+        lock: { mode: 'pessimistic_write' },
       });
 
-      this.logger.log(
-        `✅ Venda registrada no caixa ${caixaAberto.id} - Valor: R$ ${totalNumber.toFixed(2)}`,
-      );
+      if (!comandaBloqueada) {
+        throw new NotFoundException(`Comanda com ID "${id}" não encontrada.`);
+      }
+      if (comandaBloqueada.status === ComandaStatus.FECHADA) {
+        const movimentoConcluido = await manager.findOne(MovimentacaoCaixa, {
+          where: {
+            tenantId,
+            comandaId: id,
+            tipo: TipoMovimentacao.VENDA,
+            ...(operador.cargo === 'CAIXA' ? { funcionarioId: operador.id } : {}),
+          },
+        });
+        // Retries after a lost response are successful only when this actor can
+        // see the committed sale. A foreign tenant/operator receives no details.
+        if (movimentoConcluido && movimentoConcluido.formaPagamento === dto.formaPagamento) {
+          const fechada = await manager.createQueryBuilder(Comanda, 'comanda')
+            .leftJoinAndSelect('comanda.mesa', 'mesa', 'mesa.tenantId = :tenantId', { tenantId })
+            .leftJoinAndSelect('comanda.cliente', 'cliente', '(cliente.tenantId = :tenantId OR cliente.tenantId IS NULL)', { tenantId })
+            .leftJoinAndSelect('comanda.pedidos', 'pedido', 'pedido.tenantId = :tenantId', { tenantId })
+            .leftJoinAndSelect('pedido.itens', 'item', 'item.tenantId = :tenantId', { tenantId })
+            .leftJoinAndSelect('item.produto', 'produto', 'produto.tenantId = :tenantId', { tenantId })
+            .where('comanda.id = :id AND comanda.tenantId = :tenantId', { id, tenantId })
+            .getOne();
+          if (fechada) {
+            const totalPersistido = fechada.pedidos.reduce((totalComanda, pedido) => {
+              const totalPedido = pedido.itens.reduce((sum, item) =>
+                sum.plus(new Decimal(item.precoUnitario).times(item.quantidade)), new Decimal(0));
+              return totalComanda.plus(totalPedido);
+            }, new Decimal(0));
+            const descricaoEsperada = dto.observacao || `Venda - Comanda ${fechada.id}`;
+            // valorPago is validation-only in the existing contract and is not stored on the movement.
+            const mesmoValor = new Decimal(movimentoConcluido.valor).equals(totalPersistido);
+            const mesmaDescricao = movimentoConcluido.descricao === descricaoEsperada;
+            if (mesmoValor && mesmaDescricao) {
+              return {
+                comandaFechada: fechada,
+                caixaId: movimentoConcluido.aberturaCaixaId,
+              };
+            }
+          }
+        }
+        if (operador.cargo === 'ADMIN' || operador.cargo === 'GERENTE') {
+          throw new BadRequestException('Apenas comandas com status ABERTA podem ser fechadas.');
+        }
+        throw new NotFoundException('Comanda não encontrada.');
+      }
+      if (comandaBloqueada.status !== ComandaStatus.ABERTA) {
+        if (operador.cargo === 'CAIXA') {
+          throw new NotFoundException('Comanda não encontrada.');
+        }
+        throw new BadRequestException(
+          'Apenas comandas com status ABERTA podem ser fechadas.',
+        );
+      }
+
+      // Carregar relações após adquirir o lock da linha raiz evita FOR UPDATE em joins nullable.
+      const comanda = await manager.createQueryBuilder(Comanda, 'comanda')
+        .leftJoinAndSelect('comanda.mesa', 'mesa', 'mesa.tenantId = :tenantId', { tenantId })
+        .leftJoinAndSelect('comanda.cliente', 'cliente', '(cliente.tenantId = :tenantId OR cliente.tenantId IS NULL)', { tenantId })
+        .leftJoinAndSelect('comanda.pedidos', 'pedido', 'pedido.tenantId = :tenantId', { tenantId })
+        .leftJoinAndSelect('pedido.itens', 'item', 'item.tenantId = :tenantId', { tenantId })
+        .leftJoinAndSelect('item.produto', 'produto', 'produto.tenantId = :tenantId', { tenantId })
+        .where('comanda.id = :id AND comanda.tenantId = :tenantId', { id, tenantId })
+        .getOne();
+      if (!comanda) {
+        throw new NotFoundException(`Comanda com ID "${id}" não encontrada.`);
+      }
+
+      const total = comanda.pedidos.reduce((totalComanda, pedido) => {
+        const totalPedido = pedido.itens.reduce((sum, item) => {
+          const valorItem = new Decimal(item.precoUnitario).times(item.quantidade);
+          return sum.plus(valorItem);
+        }, new Decimal(0));
+        return totalComanda.plus(totalPedido);
+      }, new Decimal(0));
+      const totalNumber = total.toNumber();
+
+      this.logger.log(`💰 Total da comanda: R$ ${totalNumber.toFixed(2)}`);
+      if (dto.formaPagamento === 'DINHEIRO') {
+        if (!dto.valorPago) {
+          throw new BadRequestException(
+            'Valor pago é obrigatório quando a forma de pagamento é DINHEIRO.',
+          );
+        }
+        if (dto.valorPago < totalNumber) {
+          throw new BadRequestException(
+            `Valor pago (R$ ${dto.valorPago.toFixed(2)}) é menor que o total da comanda (R$ ${totalNumber.toFixed(2)}).`,
+          );
+        }
+      }
+
+      // Busca tenant-aware existente e depois bloqueia/revalida a mesma linha dentro da transação.
+      const caixaAberto = await manager.findOne(AberturaCaixa, {
+        where: {
+          tenantId,
+          funcionarioId: operador.id,
+          status: StatusCaixa.ABERTO,
+        },
+        order: { criadoEm: 'DESC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!caixaAberto) {
+        throw new BadRequestException(
+          'Não há caixa aberto para este operador neste tenant. Abra o caixa antes de fechar comandas.',
+        );
+      }
+      if (operador.cargo === 'CAIXA') {
+        if (!caixaAberto.turnoFuncionarioId) {
+          throw new BadRequestException('É necessário um turno ativo para fechar comandas.');
+        }
+        const turnoAtivo = await manager.findOne(TurnoFuncionario, {
+          where: {
+            id: caixaAberto.turnoFuncionarioId,
+            tenantId,
+            funcionarioId: operador.id,
+            ativo: true,
+            checkOut: IsNull(),
+          },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!turnoAtivo) {
+          throw new BadRequestException('É necessário um turno ativo para fechar comandas.');
+        }
+      }
+
+      try {
+        await this.caixaService.registrarVenda(
+          {
+            aberturaCaixaId: caixaAberto.id,
+            comandaId: comanda.id,
+            comandaNumero: comanda.id,
+            valor: totalNumber,
+            formaPagamento: dto.formaPagamento,
+            descricao: dto.observacao,
+          },
+          { manager, tenantId },
+        );
+      } catch (error) {
+        this.logger.error(
+          `❌ Falha ao registrar venda no caixa para comanda ${comanda.id}: ${error.message}`,
+        );
+        throw new BadRequestException(
+          `Não foi possível registrar a venda no caixa: ${error.message}. ` +
+          'A comanda permanece aberta. Verifique se o caixa está aberto e tente novamente.',
+        );
+      }
+
+      if (comanda.mesa) {
+        comanda.mesa.status = MesaStatus.LIVRE;
+        await manager.save(Mesa, comanda.mesa);
+      }
+      comanda.status = ComandaStatus.FECHADA;
+      const comandaFechada = await manager.save(Comanda, comanda);
+      return { comandaFechada, caixaId: caixaAberto.id };
+    });
+
+    // Eventos e caches são efeitos pós-commit: falha externa não regrava a venda.
+    try {
+      this.pedidosGateway.emitCaixaAtualizado(resultado.caixaId, tenantId);
     } catch (error) {
-      this.logger.error(
-        `❌ Falha ao registrar venda no caixa para comanda ${comanda.id}: ${error.message}`,
-      );
-
-      // Qualquer erro no caixa = comanda NÃO é fechada
-      // Operador pode tentar novamente ou investigar
-      throw new BadRequestException(
-        `Não foi possível registrar a venda no caixa: ${error.message}. ` +
-        `A comanda permanece aberta. Verifique se o caixa está aberto e tente novamente.`,
-      );
+      this.logger.error(`Falha pós-commit ao emitir atualização do caixa ${resultado.caixaId}: ${error?.message ?? error}`);
     }
-
-    // ✅ Só fecha comanda após sucesso no caixa
-    comanda.status = ComandaStatus.FECHADA;
-
-    // Liberar mesa se houver
-    if (comanda.mesa) {
-      comanda.mesa.status = MesaStatus.LIVRE;
-      await this.mesaRepository.save(comanda.mesa);
-      this.logger.log(`🪑 Mesa ${comanda.mesa.numero} liberada`);
-    }
-
-    const comandaFechada = await this.comandaRepository.save(comanda);
-    
+    this.logger.log(`🪑 Comanda ${id} fechada ou retry confirmado após commit`);
+    const comandaFechada = resultado.comandaFechada;
     // Invalidar cache após fechar comanda (afeta comandas e mesas)
-    await this.cacheInvalidationService.invalidateComandas();
+    try {
+      await this.cacheInvalidationService.invalidateComandas();
+    } catch (error) {
+      this.logger.error(`Falha pós-commit ao invalidar cache da comanda ${id}: ${error?.message ?? error}`);
+    }
     
-    this.pedidosGateway.emitComandaAtualizada(comandaFechada);
+    try {
+      this.pedidosGateway.emitComandaAtualizada(comandaFechada);
+    } catch (error) {
+      this.logger.error(`Falha pós-commit ao emitir atualização da comanda ${id}: ${error?.message ?? error}`);
+    }
 
     this.logger.log(`✅ Comanda ${id} fechada com sucesso`);
 
