@@ -626,6 +626,14 @@
       "justification": "Uses parameterized transaction-local lock_timeout configuration and pg_advisory_xact_lock on the normalized source tenant key; it does not query or mutate tenant domain rows.",
       "owner": "backend",
       "reviewedAt": "2026-08-02"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "pattern": "manager.query",
+      "reason": "PLATFORM_GLOBAL_CATALOG",
+      "justification": "acceptCurrentDocuments usa legal_documents, catálogo global da plataforma, para obter as versões ativas; não lê dados de tenant. Os INSERTs em legal_acceptances recebem tenantId e userId do contexto autenticado, incluem tenant_id e user_id explicitamente, e executam na mesma transação. O controller valida o tenant do contexto contra o JWT.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-14"
     }
   ]
 }
