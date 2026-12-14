@@ -1,5 +1,6 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { TenantSettingsService } from './tenant-settings.service';
+import { GcsStorageService } from '../../shared/storage/gcs-storage.service';
 import {
   TenantExportType,
   TENANT_EXPORT_EXCLUDED_CAPABILITIES,
@@ -20,11 +21,14 @@ describe('TenantSettingsService', () => {
     ambiente: ambienteId ? { id: ambienteId } : null,
   });
 
-  const createService = (overrides: Partial<Record<string, jest.Mock>> = {}) =>
+  const createService = (
+    overrides: Partial<Record<string, jest.Mock>> = {},
+    gcsStorage: GcsStorageService = {} as GcsStorageService,
+  ) =>
     new TenantSettingsService(
-      {} as any,
+      gcsStorage,
       { log: jest.fn().mockResolvedValue(undefined) } as any,
-      {} as any,
+      { get: jest.fn((key: string) => key === 'GCS_BUCKET_NAME' ? 'synthetic-bucket' : undefined) } as any,
       { find: overrides.produtoFind ?? jest.fn() } as any,
       { find: overrides.eventoFind ?? jest.fn() } as any,
       { find: overrides.paginaEventoFind ?? jest.fn() } as any,
@@ -33,6 +37,53 @@ describe('TenantSettingsService', () => {
       { find: overrides.ambienteFind ?? jest.fn() } as any,
       { find: overrides.empresaFind ?? jest.fn() } as any,
     );
+
+  it('lista e remove somente mídia órfã do tenant autenticado', async () => {
+    const objects = new Map([
+      ['tenants/tenant-a/orphan-a.png', 'a'],
+      ['tenants/tenant-b/orphan-b.png', 'b'],
+    ]);
+    const getFiles = jest.fn(async ({ prefix }: { prefix: string }) => [
+      [...objects.keys()]
+        .filter(name => name.startsWith(prefix))
+        .map(name => ({ name })),
+    ] as any);
+    const deleteObject = jest.fn(async (name: string) => {
+      objects.delete(name);
+    });
+    const storage = Object.create(GcsStorageService.prototype) as GcsStorageService;
+    (storage as any).bucket = 'synthetic-bucket';
+    (storage as any).logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    (storage as any).storage = {
+      bucket: jest.fn(() => ({
+        getFiles,
+        file: (name: string) => ({ delete: () => deleteObject(name) }),
+      })),
+    };
+
+    const emptyFind = jest.fn().mockResolvedValue([]);
+    const service = createService({
+      produtoFind: emptyFind,
+      eventoFind: emptyFind,
+      paginaEventoFind: emptyFind,
+      funcionarioFind: emptyFind,
+    }, storage);
+    const listedForA = await service.listMedia('tenant-a');
+    const mediaAId = Buffer.from('tenants/tenant-a/orphan-a.png').toString('base64url');
+    const mediaBId = Buffer.from('tenants/tenant-b/orphan-b.png').toString('base64url');
+
+    expect(listedForA.map(item => item.id)).toEqual([mediaAId]);
+    expect(getFiles).toHaveBeenCalledWith({ prefix: 'tenants/tenant-a/' });
+
+    await service.deleteMedia(mediaAId, 'tenant-a');
+    expect(deleteObject).toHaveBeenCalledWith('tenants/tenant-a/orphan-a.png');
+    expect(objects.has('tenants/tenant-a/orphan-a.png')).toBe(false);
+    expect(objects.has('tenants/tenant-b/orphan-b.png')).toBe(true);
+
+    await expect(service.deleteMedia(mediaBId, 'tenant-a')).rejects.toThrow(ForbiddenException);
+    expect(deleteObject).not.toHaveBeenCalledWith('tenants/tenant-b/orphan-b.png');
+    expect(objects.get('tenants/tenant-b/orphan-b.png')).toBe('b');
+  });
 
   const checksum = (service: TenantSettingsService, payload: Record<string, unknown>) =>
     (service as any).buildChecksum(payload);
