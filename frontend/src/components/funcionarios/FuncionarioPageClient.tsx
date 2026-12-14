@@ -242,14 +242,14 @@ export default function FuncionarioPageClient() {
 
   return (
     <div className="container mx-auto p-4">
-      <div className="flex items-center justify-between mb-6">
+      <div className="mb-6 flex flex-col items-start gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Gestão de Funcionários</h1>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Gestão de Funcionários</h1>
           <p className="text-muted-foreground">
             Adicione, edite e remova os funcionários do seu estabelecimento.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <HowToUseButton />
           <Button
             data-help-id="admin-funcionarios-new"
