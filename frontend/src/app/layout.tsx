@@ -29,13 +29,13 @@ export default function RootLayout({
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
           <CookieConsentProvider>
             <AuthProvider>
-              <TurnoProvider>
-                <CaixaProvider>
-                  <SocketProvider>
+              <SocketProvider>
+                <TurnoProvider>
+                  <CaixaProvider>
                     {children}
-                  </SocketProvider>
-                </CaixaProvider>
-              </TurnoProvider>
+                  </CaixaProvider>
+                </TurnoProvider>
+              </SocketProvider>
             </AuthProvider>
             <CookieBanner />
             <Toaster richColors />
