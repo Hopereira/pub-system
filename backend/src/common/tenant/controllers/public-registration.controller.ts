@@ -32,6 +32,7 @@ import { SkipTenantGuard } from '../guards/tenant.guard';
 import { Tenant, TenantPlano } from '../entities/tenant.entity';
 import { ConfigService } from '@nestjs/config';
 import { LegalService } from '../../../modulos/legal/legal.service';
+import { LegalVersionsHelper } from '../../../modulos/legal/legal-versions.helper';
 
 /**
  * DTO para registro público de novo pub
@@ -161,6 +162,7 @@ export class PublicRegistrationController {
   constructor(
     private readonly provisioningService: TenantProvisioningService,
     private readonly legalService: LegalService,
+    private readonly legalVersionsHelper: LegalVersionsHelper,
     private readonly configService: ConfigService,
     private readonly leadService: CommercialLeadService,
     @InjectRepository(Tenant)
@@ -225,6 +227,17 @@ export class PublicRegistrationController {
       if (!dto.acceptedTerms || !dto.acceptedPrivacy) {
         throw new BadRequestException(
           'É necessário aceitar os Termos de Uso e a Política de Privacidade para continuar.',
+        );
+      }
+
+      const currentVersions = await this.legalVersionsHelper.getCurrentLegalVersions();
+      if (
+        currentVersions.source !== 'database'
+        || dto.acceptedTermsVersion !== currentVersions.termsVersion
+        || dto.acceptedPrivacyVersion !== currentVersions.privacyVersion
+      ) {
+        throw new BadRequestException(
+          'As versões dos documentos legais mudaram. Atualize a página e aceite novamente as versões vigentes.',
         );
       }
     }
@@ -370,3 +383,4 @@ export class PublicRegistrationController {
     };
   }
 }
+

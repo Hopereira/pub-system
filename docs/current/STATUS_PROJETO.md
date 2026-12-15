@@ -176,9 +176,10 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 ## LGPD
 
 - [x] Páginas legais e tabelas base existem.
-- [-] Aceite V2 está sob feature flag/rollout.
-- [-] Reaceite, persistência de cookies e auditoria completa de aceites são planejados.
-- [ ] Ativar fluxo completo sem quebrar usuários existentes.
+- [-] Aceite V2 permanece sob feature flag; cadastro usa versões servidas pela API e valida a correspondência antes de provisionar.
+- [-] Reaceite autenticado de Termos/Privacidade v1.1 registra versão ativa, identidade/tenant, data, IP e user-agent em transação; cobertura sintética desta unidade não equivale a rollout produtivo.
+- [-] Persistência de preferências de cookies e auditoria ampla LGPD continuam pendentes.
+- [ ] Ativar as flags e aplicar migration somente após revisão e release autorizada.
 
 ## ESCALABILIDADE
 
@@ -210,7 +211,7 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 | Suporte | 🟢 Estável | Tickets, anexos, notificações e Super Admin support documentados. | Definir SLA comercial do piloto. |
 | Planos/FeatureGate | 🟢 Estável | Fonte oficial em `tenant-plan-feature-access.md`. | Testes manuais por plano devem ser executados em alterações. |
 | Billing | 🟡 Parcial | Planos e payment existem; cobrança real não está pronta como comercial. | Homologar gateway e confiabilidade financeira. |
-| LGPD/Legal | 🟡 Parcial | Páginas, tabelas e central base existem. | Rollout de aceite/reaceite/cookies/auditoria. |
+| LGPD/Legal | 🟡 Parcial | Jornada de reaceite v1.1 implementada e testada em laboratório sintético nesta candidata; flags seguem desativadas por padrão. | Revisão/merge, migration em release autorizada, rollout das flags e persistência de cookies. |
 | Observabilidade | 🟡 Parcial | Base mínima implementada. | Centralização futura e lacunas documentadas. |
 
 ---
@@ -226,7 +227,7 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 ## Média
 
 - Separação de FeatureGate entre `analytics` e `medalhas`. Justificativa: plano com uma feature sem a outra pode quebrar experiência.
-- LGPD rollout incompleto. Justificativa: base existe, mas aceite/reaceite/cookies persistidos ainda não estão fechados.
+- LGPD rollout parcial. Justificativa: aceite/reaceite versionados estão cobertos nesta candidata, mas flags, cookies e validação no runtime produtivo continuam pendentes.
 - Cobertura de testes por capability ainda fraca em muitos pontos. Justificativa: risco de regressão em produção.
 - Observabilidade sem centralização. Justificativa: aceitável hoje, mas limita escala.
 
@@ -423,3 +424,4 @@ Ao finalizar qualquer tarefa, a IA deverá:
 8. Somente evoluir o documento.
 
 Se houver divergência entre documentação e código, registrar em "Conflitos de Documentação" e não resolver automaticamente sem análise específica.
+

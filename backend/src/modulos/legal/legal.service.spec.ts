@@ -6,6 +6,7 @@ import { ForbiddenException } from '@nestjs/common';
 
 const mockDataSource = {
   query: jest.fn(),
+  transaction: jest.fn(),
 };
 
 const mockConfigService = {
@@ -91,6 +92,77 @@ describe('LegalService', () => {
           source: 'public_registration',
         }),
       ).resolves.not.toThrow();
+    });
+  });
+
+  describe('authenticated legal acceptance', () => {
+    const manager = { query: jest.fn() };
+
+    beforeEach(() => {
+      manager.query.mockReset();
+      mockDataSource.transaction.mockReset();
+      mockDataSource.transaction.mockImplementation((callback: (manager: any) => unknown) => callback(manager));
+    });
+
+    it('records current versions atomically with tenant and audit evidence', async () => {
+      mockConfigService.get.mockReturnValue('true');
+      manager.query
+        .mockResolvedValueOnce([
+          { id: 'terms-11', type: 'TERMS_OF_USE', version: '1.1' },
+          { id: 'privacy-11', type: 'PRIVACY_POLICY', version: '1.1' },
+        ])
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined);
+
+      const result = await service.acceptCurrentDocuments({
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+        userEmail: 'user@example.test',
+        ipAddress: '192.0.2.15',
+        userAgent: 'synthetic-test',
+      });
+
+      expect(result.termsVersion).toBe('1.1');
+      expect(result.privacyVersion).toBe('1.1');
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(manager.query).toHaveBeenCalledTimes(3);
+      expect(manager.query.mock.calls[1][1]).toEqual(expect.arrayContaining([
+        'tenant-1', 'user-1', 'user@example.test', 'terms-11', 'TERMS_OF_USE', '1.1',
+        '192.0.2.15', 'synthetic-test',
+      ]));
+      expect(manager.query.mock.calls[2][1]).toEqual(expect.arrayContaining([
+        'tenant-1', 'user-1', 'user@example.test', 'privacy-11', 'PRIVACY_POLICY', '1.1',
+      ]));
+      expect(manager.query.mock.calls[1][0]).toContain("'authenticated_reaccept'");
+    });
+
+    it('does not write if an active document version is missing', async () => {
+      mockConfigService.get.mockReturnValue('true');
+      manager.query.mockResolvedValueOnce([{ id: 'terms-11', type: 'TERMS_OF_USE', version: '1.1' }]);
+
+      await expect(service.acceptCurrentDocuments({
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+        userEmail: null,
+        ipAddress: null,
+        userAgent: null,
+      })).rejects.toThrow('As versões legais vigentes não estão disponíveis.');
+
+      expect(manager.query).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects authenticated acceptance when persistence is disabled', async () => {
+      mockConfigService.get.mockReturnValue('false');
+
+      await expect(service.acceptCurrentDocuments({
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+        userEmail: null,
+        ipAddress: null,
+        userAgent: null,
+      })).rejects.toThrow(ForbiddenException);
+
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
   });
 
@@ -204,3 +276,4 @@ describe('LegalService', () => {
     });
   });
 });
+

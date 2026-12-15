@@ -99,8 +99,10 @@ migrations: [
 | 38 | `1751200000000-AlterIncidentSourceIdToVarchar.ts` | 1751200000000 | incidents (source_id varchar(255)) | ✅ Oficial | Baixo |
 | 39 | `1751200000000-AddFinancialAnalyticsIndexes.ts` | 1751200000000 | índices para analytics financeiro | ✅ Oficial — exceção histórica congelada | Baixo |
 | 40 | `1751300000000-EnhanceBackupLifecycleAndAudit.ts` | 1751300000000 | backup_records e audit_logs enum | ✅ Oficial — pendente de deploy | Baixo |
+| Candidato OP41 | `1752700000000-ActivateLegalVersions11.ts` | 1752700000000 | ativa versões 1.1 de Termos e Privacidade | 🟡 Branch candidata; não aplicada nem confirmada em runtime | Médio |
 
 **Total:** 40 migrations oficiais ativas no repositório (verificado em 2026-06-14).
+O candidato OP41 acima não integra essa contagem e não constitui evidência de aplicação em produção.
 
 ### Exceção histórica congelada — timestamp `1751200000000`
 
@@ -329,3 +331,4 @@ Hashes calculados para verificação de integridade:
 | 2026-06-05 | Atualização pós-ZD4: +8 migrations novas (31-38). Total oficial: 38 (PaymentConfigs, PlansTable, FuncionarioStatusTracking, OperationalEventsAudit, RunbookFieldsIncidents, ImpactFieldsIncidents, ExternalWebhooksAudit, IncidentSourceIdVarchar) | IA |
 | 2026-06-14 | Registrada a migration de índices financeiros como nº 39 e congelada a exceção histórica do timestamp `1751200000000`; novas duplicatas passam a ser bloqueadas pelo check local | Codex |
 | 2026-06-14 | Consulta somente leitura em produção confirmou 39 registros e apenas a duplicata histórica esperada: `AddFinancialAnalyticsIndexes1751200000000` + `AlterIncidentSourceIdToVarchar1751200000000` | Codex |
+
