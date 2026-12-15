@@ -160,10 +160,12 @@ export default function LandingPage() {
       list.push('Relatórios básicos');
     }
     
-    if (plan.features.includes('suporte_prioritario')) {
-      list.push('Suporte 24/7');
-    } else if (plan.features.includes('eventos')) {
-      list.push('Suporte prioritário');
+    if (plan.code === 'ENTERPRISE') {
+      list.push('Suporte dedicado (09h às 18h)');
+    } else if (plan.code === 'PRO') {
+      list.push('Suporte por e-mail, chat e WhatsApp (09h às 18h)');
+    } else if (plan.code === 'BASIC') {
+      list.push('Suporte por e-mail e chat (09h às 18h)');
     } else {
       list.push('Suporte por email');
     }
