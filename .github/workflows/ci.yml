@@ -59,6 +59,15 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      audit_redis:
+        image: redis:7.4.8-alpine
+        ports:
+          - 127.0.0.1:6387:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     env:
       NODE_ENV: test
@@ -187,6 +196,10 @@ jobs:
 
       - name: E2E tests
         run: npm run test:e2e -- --passWithNoTests
+        env:
+          OP41_TEST_REDIS_ISOLATED: '1'
+          OP41_TEST_REDIS_HOST: 127.0.0.1
+          OP41_TEST_REDIS_PORT: '6387'
 
   # ============================================
   # JOB 1.5: Multi-Tenant Isolation Tests
