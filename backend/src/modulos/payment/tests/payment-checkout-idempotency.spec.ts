@@ -847,6 +847,68 @@ describe('Payment checkout idempotency', () => {
     }
   });
 
+  it('PaymentService classifica sucesso HTTP sem dados de checkout como UNCERTAIN e bloqueia retry', async () => {
+    const gateway = new MercadoPagoGateway();
+    const { service, transactionRepo } = await buildService({ gateway });
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: jest.fn().mockResolvedValue({}),
+    } as any);
+
+    try {
+      const createCheckout = () => service.createPlanCheckout(
+        request.tenantId,
+        request.targetPlan,
+        request.billingCycle,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'client-key-1',
+      );
+
+      await expect(createCheckout()).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+      });
+      expect(transactionRepo.rows[0].checkoutCreationState).toBe(CheckoutCreationState.UNCERTAIN);
+
+      await expect(createCheckout()).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('PaymentService keeps an explicit HTTP 4xx with a null body FAILED', async () => {
+    const gateway = new MercadoPagoGateway();
+    const { service, transactionRepo } = await buildService({ gateway });
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: jest.fn().mockResolvedValue(null),
+    } as any);
+
+    try {
+      const result = await service.createPlanCheckout(
+        request.tenantId,
+        request.targetPlan,
+        request.billingCycle,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'client-key-1',
+      );
+
+      expect(result).toMatchObject({ success: false, status: 'rejected' });
+      expect(transactionRepo.rows[0].checkoutCreationState).toBe(CheckoutCreationState.FAILED);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('unique violation não relacionada é relançada', async () => {
     const transactionRepo = makeTransactionRepo();
     transactionRepo.save.mockRejectedValueOnce({ code: '23505', constraint: 'unrelated' });

@@ -89,12 +89,18 @@ export class PicPayGateway implements IPaymentGateway {
         return {
           success: false,
           status: 'error',
-          error: result.message || 'Erro ao criar pagamento',
+          error: result?.message || 'Erro ao criar pagamento',
           rawResponse: result,
         };
       }
 
       const result = await response.json();
+      if (
+        !result || typeof result !== 'object' || Array.isArray(result) ||
+        typeof result.paymentUrl !== 'string' || !result.paymentUrl.trim()
+      ) {
+        throw new Error('Resposta de checkout do PicPay incompleta.');
+      }
       this.logger.log(`✅ Pagamento PicPay criado: ${referenceId}`);
 
       return {

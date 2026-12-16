@@ -94,11 +94,38 @@ describe.each(gatewayCases)('$name HTTP response classification', ({ create }) =
     });
   });
 
+  it('preserves explicit HTTP 400 as failed when the valid JSON body is null', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: jest.fn().mockResolvedValue(null),
+    } as unknown as Response);
+
+    await expect(create().createPayment(paymentData)).resolves.toMatchObject({
+      success: false,
+      status: 'error',
+      error: 'Erro ao criar pagamento',
+      rawResponse: null,
+    });
+  });
+
   it('keeps a malformed successful response indeterminate', async () => {
     jest.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
       json: jest.fn().mockRejectedValue(new SyntaxError('Synthetic invalid JSON')),
+    } as unknown as Response);
+
+    await expect(create().createPayment(paymentData)).rejects.toThrow(
+      'Resultado da criação do pagamento indeterminado.',
+    );
+  });
+
+  it('keeps a successful HTTP response without expected checkout fields indeterminate', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: jest.fn().mockResolvedValue({}),
     } as unknown as Response);
 
     await expect(create().createPayment(paymentData)).rejects.toThrow(

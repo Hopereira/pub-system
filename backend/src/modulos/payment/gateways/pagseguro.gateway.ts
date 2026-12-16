@@ -102,22 +102,29 @@ export class PagSeguroGateway implements IPaymentGateway {
         return {
           success: false,
           status: 'error',
-          error: result.error_messages?.[0]?.description || 'Erro ao criar pagamento',
+          error: result?.error_messages?.[0]?.description || 'Erro ao criar pagamento',
           rawResponse: result,
         };
       }
 
       const result = await response.json();
+      const checkoutLink = Array.isArray(result?.links)
+        ? result.links.find((link: any) => link.rel === 'PAY')
+        : undefined;
+      if (
+        !result || typeof result !== 'object' || Array.isArray(result) ||
+        typeof result.id !== 'string' || !result.id.trim() ||
+        typeof checkoutLink?.href !== 'string' || !checkoutLink.href.trim()
+      ) {
+        throw new Error('Resposta de checkout do PagSeguro incompleta.');
+      }
       this.logger.log(`✅ Pedido PagSeguro criado: ${result.id}`);
-
-      // Encontrar link de checkout
-      const checkoutLink = result.links?.find((l: any) => l.rel === 'PAY');
 
       return {
         success: true,
         paymentId: result.id,
         status: result.status || 'pending',
-        checkoutUrl: checkoutLink?.href,
+        checkoutUrl: checkoutLink.href,
         rawResponse: result,
       };
     } catch {

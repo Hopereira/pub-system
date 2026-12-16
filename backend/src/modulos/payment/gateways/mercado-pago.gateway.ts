@@ -132,19 +132,27 @@ export class MercadoPagoGateway implements IPaymentGateway {
         return {
           success: false,
           status: 'error',
-          error: result.message || 'Erro ao criar pagamento',
+          error: result?.message || 'Erro ao criar pagamento',
           rawResponse: result,
         };
       }
 
       const result = await response.json();
+      const checkoutUrl = this.sandbox ? result?.sandbox_init_point : result?.init_point;
+      if (
+        !result || typeof result !== 'object' || Array.isArray(result) ||
+        typeof result.id !== 'string' || !result.id.trim() ||
+        typeof checkoutUrl !== 'string' || !checkoutUrl.trim()
+      ) {
+        throw new Error('Resposta de checkout do Mercado Pago incompleta.');
+      }
       this.logger.log(`✅ Preferência MP criada: ${result.id}`);
 
       return {
         success: true,
         paymentId: result.id,
         status: 'pending',
-        checkoutUrl: this.sandbox ? result.sandbox_init_point : result.init_point,
+        checkoutUrl,
         rawResponse: result,
       };
     } catch {
