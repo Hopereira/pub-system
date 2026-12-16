@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'crypto';
 import { In } from 'typeorm';
 import { Ambiente, TipoAmbiente } from '../../src/modulos/ambiente/entities/ambiente.entity';
 import { Cliente } from '../../src/modulos/cliente/entities/cliente.entity';
+import { Comanda, ComandaStatus } from '../../src/modulos/comanda/entities/comanda.entity';
 import { Evento } from '../../src/modulos/evento/entities/evento.entity';
 import { PaginaEvento } from '../../src/modulos/pagina-evento/entities/pagina-evento.entity';
 import { PaymentTransaction, TransactionStatus, TransactionType } from '../../src/modulos/payment/entities/payment-transaction.entity';
@@ -56,6 +57,7 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
       await context.observer.getRepository(PaginaEvento).delete({ tenantId: In(createdTenants) });
       await context.observer.getRepository(Ambiente).delete({ tenantId: In(createdTenants) });
       await context.observer.getRepository(Cliente).delete({ tenantId: In(createdTenants) });
+      await context.observer.getRepository(Comanda).delete({ tenantId: In(createdTenants) });
       await context.observer.getRepository(Tenant).delete(createdTenants);
     }
     await context.cleanup();
@@ -65,6 +67,9 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
     const [tenantA, tenantB] = await Promise.all([tenant('a'), tenant('b')]);
     const customerA = await context.observer.getRepository(Cliente).save({ tenantId: tenantA.id, cpf: `A${randomUUID().replaceAll('-', '').slice(0, 10)}`, nome: 'Cliente A' } as any);
     const customerB = await context.observer.getRepository(Cliente).save({ tenantId: tenantB.id, cpf: `B${randomUUID().replaceAll('-', '').slice(0, 10)}`, nome: 'Cliente B' } as any);
+    const closeTimestamp = new Date('2026-12-15T14:30:00.000Z');
+    const comandaA = await context.observer.getRepository(Comanda).save({ tenantId: tenantA.id, status: ComandaStatus.FECHADA, dataFechamento: closeTimestamp } as any);
+    const comandaB = await context.observer.getRepository(Comanda).save({ tenantId: tenantB.id, status: ComandaStatus.FECHADA, dataFechamento: new Date('2026-12-15T15:30:00.000Z') } as any);
     const ambienteA = await context.observer.getRepository(Ambiente).save({ tenantId: tenantA.id, nome: `Preparo A ${randomUUID().slice(0, 8)}`, descricao: 'ambiente relation marker A', tipo: TipoAmbiente.PREPARO, isPontoDeRetirada: false } as any);
     const ambienteB = await context.observer.getRepository(Ambiente).save({ tenantId: tenantB.id, nome: `Preparo B ${randomUUID().slice(0, 8)}`, descricao: 'ambiente relation marker B', tipo: TipoAmbiente.PREPARO, isPontoDeRetirada: false } as any);
     const produtoA = await context.observer.getRepository(Produto).save({ tenantId: tenantA.id, nome: 'Produto A', descricao: 'produto tenant A', preco: 12.34, categoria: 'cozinha', urlImagem: null, ativo: true, ambiente: ambienteA } as any);
@@ -86,14 +91,18 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
       const text = (await Promise.all((await result.handle.list()).filter((path) => path.startsWith('database/')).map(async (path) => gunzipSync(await result.handle.read(path)).toString('utf8')))).join('');
       const produtos = gunzipSync(await result.handle.read('database/produtos.jsonl.gz')).toString('utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
       const eventos = gunzipSync(await result.handle.read('database/eventos.jsonl.gz')).toString('utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      const comandas = gunzipSync(await result.handle.read('database/comandas.jsonl.gz')).toString('utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
       const produtoRow = produtos.find((row) => row.id === produtoA.id);
       const eventoRow = eventos.find((row) => row.id === eventoA.id);
+      const comandaRow = comandas.find((row) => row.id === comandaA.id);
       expect(text).toContain(customerA.id); expect(text).toContain(subscription.id); expect(text).toContain(transaction.id);
       expect(text).not.toContain(tenantB.id); expect(text).not.toContain(customerB.id); expect(text).not.toContain(produtoB.id); expect(text).not.toContain(eventoB.id); expect(text).not.toContain(paginaEventoB.id);
       expect(produtoRow).toMatchObject({ id: produtoA.id, tenantId: tenantA.id, ambienteId: ambienteA.id });
       expect(produtoRow).not.toHaveProperty('ambiente'); expect(JSON.stringify(produtoRow)).not.toContain('ambiente relation marker');
       expect(eventoRow).toMatchObject({ id: eventoA.id, tenantId: tenantA.id, paginaEventoId: paginaEventoA.id });
       expect(eventoRow).not.toHaveProperty('paginaEvento'); expect(JSON.stringify(eventoRow)).not.toContain('Pagina Evento A');
+      expect(comandaRow).toMatchObject({ id: comandaA.id, tenantId: tenantA.id, dataFechamento: closeTimestamp.toISOString() });
+      expect(comandas.map((row) => row.id)).not.toContain(comandaB.id);
       expect(text).not.toContain('gateway-secret-marker'); expect(text).not.toContain('payment-secret-marker'); expect(text).not.toContain('subscription-secret-marker'); expect(text).not.toContain('idempotency-secret-marker'); expect(text).not.toContain('203.0.113.42');
       expect(await context.observer.query('SELECT count(*)::int AS count FROM tenant_recovery_packages')).toEqual(beforePackages);
     } finally { await result.handle.dispose(); }
