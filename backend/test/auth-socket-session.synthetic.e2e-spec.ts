@@ -502,5 +502,44 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     expect(revokedRow.rows[0]?.revoked).toBe(true);
     expect(await reconnectRejected(rotatedAccessToken)).toBe(true);
     expect(socketB.connected).toBe(true);
+
+    const raceRefreshSession = await login(tenantA);
+    const raceLogoutControlSession = await login(tenantA);
+    const [raceRefresh, raceLogoutAll] = await Promise.all([
+      request(app!.getHttpServer())
+        .post('/auth/refresh')
+        .set('x-tenant-id', tenantA.id)
+        .set('Cookie', raceRefreshSession.refreshCookie)
+        .send({}),
+      request(app!.getHttpServer())
+        .post('/auth/logout-all')
+        .set('Authorization', 'Bearer ' + raceLogoutControlSession.accessToken)
+        .send({}),
+    ]);
+
+    expect(successful(raceLogoutAll.status)).toBe(true);
+    expect(successful(raceRefresh.status) || raceRefresh.status === 401).toBe(true);
+    const raceProbeAccessToken =
+      successful(raceRefresh.status) && typeof raceRefresh.body.access_token === 'string'
+        ? raceRefresh.body.access_token as string
+        : raceRefreshSession.accessToken;
+    const raceProbeSessionId = readSid(raceProbeAccessToken);
+    const revokedHttpRequest = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + raceProbeAccessToken);
+    expect(revokedHttpRequest.status).toBe(401);
+
+    const logoutRaceSessionIds = [...new Set([
+      raceRefreshSession.sid,
+      raceProbeSessionId,
+      raceLogoutControlSession.sid,
+    ])];
+    const logoutRaceRows = await ownerClient!.query(
+      'SELECT id, revoked FROM refresh_tokens WHERE id = ANY($1::uuid[])',
+      [logoutRaceSessionIds],
+    );
+    expect(logoutRaceRows.rows).toHaveLength(logoutRaceSessionIds.length);
+    expect(logoutRaceRows.rows.every((row) => row.revoked)).toBe(true);
+    expect(await reconnectRejected(raceProbeAccessToken)).toBe(true);
   });
 });
