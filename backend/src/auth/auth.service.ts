@@ -266,16 +266,15 @@ export class AuthService {
     };
   }
 
-  async logout(refreshToken: string, ipAddress: string, user: any): Promise<void> {
-    if (!user?.sub || user.tenantId === undefined) {
+  async logout(ipAddress: string, user: any): Promise<void> {
+    if (!user?.sub || typeof user.sid !== 'string' || !user.sid || user.tenantId === undefined) {
       throw new UnauthorizedException('Sessão inválida');
     }
-    await this.refreshTokenService.revokeTokenByString(
-      refreshToken,
-      ipAddress,
+    await this.refreshTokenService.revokeSessionById(
+      user.sid,
       user.sub,
       user.tenantId,
-      'Logout',
+      ipAddress,
     );
     
     // Registrar logout

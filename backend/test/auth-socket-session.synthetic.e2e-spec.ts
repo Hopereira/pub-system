@@ -450,7 +450,6 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
 
     const rotatedAccessToken = refreshA.body.access_token as string;
     const rotatedSid = readSid(rotatedAccessToken);
-    const rotatedCookie = extractCookiePair(refreshA.headers['set-cookie'], 'refresh_token');
     expect(rotatedSid).not.toBe(loginA.sid);
 
     const rotatedRows = await ownerClient!.query(
@@ -550,7 +549,6 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     const logout = await request(app!.getHttpServer())
       .post('/auth/logout')
       .set('Authorization', 'Bearer ' + rotatedAccessToken)
-      .set('Cookie', rotatedCookie)
       .send({});
     expect(successful(logout.status)).toBe(true);
     await logoutDisconnect;

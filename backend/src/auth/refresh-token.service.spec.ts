@@ -550,6 +550,35 @@ describe('RefreshTokenService access-session correlation', () => {
     expect(userLockRequestCount).toBe(1);
   });
 
+  it('revokes exactly the validated sid and leaves a sibling employee session active', async () => {
+    const siblingSession = Object.assign(new RefreshToken(), {
+      id: 'session-sibling',
+      token: 'sibling-refresh-secret',
+      funcionario: { id: funcionarioId, email: 'synthetic@example.test', cargo: 'GARCOM' },
+      tenantId,
+      revoked: false,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    storedSessionRows.push(siblingSession);
+
+    await service.revokeSessionById(oldSessionId, funcionarioId, tenantId, '127.0.0.1');
+
+    expect(transactionRepositories[0].findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: oldSessionId, funcionario: { id: funcionarioId }, tenantId },
+    }));
+    expect(storedSessionRows.find((row) => row.id === oldSessionId)?.revoked).toBe(true);
+    expect(storedSessionRows.find((row) => row.id === siblingSession.id)?.revoked).toBe(false);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledTimes(1);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(oldSessionId);
+  });
+
+  it('rejects an empty refresh-token selector before querying', async () => {
+    await expect(service.revokeTokenByString('', '127.0.0.1', funcionarioId, tenantId))
+      .rejects.toThrow('Escopo de sessão inválido');
+
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
   it('revokes a rotated successor when logout races with refresh using the old cookie', async () => {
     const staleLogoutSession = Object.assign(new RefreshToken(), oldSession);
     const refreshSnapshot = Object.assign(new RefreshToken(), oldSession);
