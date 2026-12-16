@@ -1,3 +1,9 @@
+## Current candidate — 2026-12-16
+- Candidate commit `e75642905d439d548b88ababaea73b264e67d4ba`; branch `codex/prod15-socket-efc2` (PR #526 head); tree `1e835e183ef684dfded3cdd4a6a27aa0bc9fa7ae`; exact main `e6f7e49bbc183b9ccbb3c8ceca9bca3e92447029` is an ancestor. The PR-head synchronization is a fast-forwardable merge; no force push is required.
+- Auth port source tree is byte-identical to tested commit `1edfe209cfbc5bc745661dcaa9551e7edf3deab9`. Focused evidence: 7 suites/65 tests PASS, TypeScript build check PASS, diff check on port PASS. Independent Gate 7 source review found no direct bypass in reviewed flows; updated workflow/freeze hash review is pending.
+- Runtime remains closed: review manifest is `PENDING`, `runtimeApproved=false`, `approvalScope=NONE`. No R6 run has started on this candidate.
+- Owner authorized included Actions credit only: snapshot $7.30 remaining; maximum one 75-minute standard Linux run (up to $0.45 included compute), $0 additional budget, paid runners forbidden, overage blocked. Recheck budget and active runs immediately before dispatch.
+- The previous f0cd51f build and blocked preflight records below are historical and preserved; they do not certify this candidate.
 # OP41 Auth r6 isolated-container harness handoff
 
 State: successful build is preserved; the single runtime attempt failed closed at resource preflight. The runtime review scope was consumed, no R6 runtime network/container/database/migration/Jest activity was created, and the active review is reset to pending with `runtimeApproved=false`. Coordinator requires both `runtimeApproved=true` and `approvalScope=RUNTIME_R6` before any future runtime; build approval cannot authorize `-Mode run`.
@@ -41,3 +47,12 @@ Gate 7 reviews the refreshed hashes, successful image/build manifest identity, r
 - The preserved legacy R6 artifacts are included in the repository at their existing paths so the clean-checkout hash selftest can verify all four original hashes.
 - The container runner now uses the installed container egress-guard path and forwards the exact `migration` and `jest` internal roles into child environments.
 - This change is static harness correction only. Runtime approval remains false; no dispatch or R6 runtime has been run.
+- Hash audit found the inherited f0cd freeze values did not match several current e6f7 main Git blobs (Dockerfile, Redis relay(s), coordinator, egress guard). The workflow would fail its pre-pull hash validation. Freeze/review maps are being refreshed from Git index blob bytes for the exact candidate; no harness code changed in this hash correction.
+- Candidate update `e75642905d439d548b88ababaea73b264e67d4ba` adds two exact-callsite allowlist entries for the transaction advisory lock and transaction-local tenant context. Local gate check passes with 83 rules. PR CI #49894077749 exposed these findings after prior backend checks passed; this correction preserves the CI gate rather than suppressing it.- Candidate `e7564290` package-lock SHA-256 from Git blob bytes is `5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC`; Windows working-copy SHA `56B3...` was line-ending dependent and is not used by the runner. Workflow/coordinator/freeze/review now pin the blob hash.
+## Registry mirror mitigation (2026-12-16)
+
+- Integrated CI run 49899653551 failed before tests: GitHub hosted Ubuntu 26.04 received HTTP 429 from Docker Hub anonymous token service while pulling postgres:17-alpine.
+- Verified anonymous Amazon ECR Public Registry HEAD 200 for the exact prior Node, PostgreSQL, and Redis R6 manifest digests. CI service refs now use official Docker image mirrors pinned to ECR manifest digests.
+- Runtime approval was reset to PENDING for independent re-review; no R6 runtime dispatch occurred.
+
+- The workflow pre-pull step now also uses direct pinned linux/amd64 child digests from ECR Public; the coordinator validates the exact RepoDigest and platform before using Docker's config image ID for container creation.
