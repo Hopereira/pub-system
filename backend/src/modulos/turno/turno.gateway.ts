@@ -9,6 +9,7 @@ import {
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { BaseTenantGateway } from '../../common/tenant/gateways/base-tenant.gateway';
+import { RefreshTokenService } from '../../auth/refresh-token.service';
 
 @WebSocketGateway({
   cors: {
@@ -32,21 +33,88 @@ export class TurnoGateway
 
   protected readonly logger = new Logger(TurnoGateway.name);
 
-  constructor(jwtService: JwtService) {
+  constructor(
+    jwtService: JwtService,
+    private readonly refreshTokenService: RefreshTokenService,
+  ) {
     super();
     this.jwtService = jwtService;
   }
 
   afterInit(server: Server) {
+    this.server = server;
+    server.use((client, next) => {
+      this.authorizeSocketSession(client)
+        .then((session) => {
+          if (session.authenticated) {
+            client.data.sessionAuthorized = true;
+            client.data.authenticatedTenantId = session.tenantId;
+          }
+          next();
+        })
+        .catch(() => {
+          this.logger.warn('Handshake Socket.IO recusado: sessão inválida ou revogada');
+          next(new Error('Unauthorized'));
+        });
+    });
     this.logger.log('🔌 Gateway de Turnos inicializado com isolamento por tenant!');
   }
 
   handleConnection(client: Socket, ...args: any[]) {
+    const token = this.getHandshakeToken(client);
+    if (token !== undefined && client.data.sessionAuthorized !== true) {
+      client.disconnect(true);
+      return;
+    }
     const tenantId = this.joinTenantRoom(client);
+    if (token !== undefined && tenantId !== client.data.authenticatedTenantId) {
+      client.disconnect(true);
+      return;
+    }
     if (tenantId) {
       this.logger.log(`✅ Cliente ${client.id} conectado ao TurnoGateway | Tenant: ${tenantId}`);
     }
     // Sem tenantId → BaseTenantGateway já desconectou o cliente
+  }
+
+  private getHandshakeToken(client: Socket): string | undefined {
+    const authToken = client.handshake.auth?.token;
+    const authorization = client.handshake.headers?.authorization;
+    const rawToken = typeof authToken === 'string' && authToken.length > 0
+      ? authToken
+      : typeof authorization === 'string'
+        ? authorization
+        : undefined;
+
+    return rawToken?.replace(/^Bearer\s+/i, '');
+  }
+
+  private async authorizeSocketSession(
+    client: Socket,
+  ): Promise<{ authenticated: boolean; tenantId: string | null }> {
+    const token = this.getHandshakeToken(client);
+    if (token === undefined) return { authenticated: false, tenantId: null };
+
+    const payload = this.jwtService.verify(token) as {
+      sid?: unknown;
+      sub?: unknown;
+      tenantId?: unknown;
+    };
+
+    if (
+      typeof payload?.sid !== 'string' ||
+      typeof payload?.sub !== 'string' ||
+      (typeof payload?.tenantId !== 'string' && payload?.tenantId !== null) ||
+      !(await this.refreshTokenService.isActiveAccessSession(
+        payload.sid,
+        payload.sub,
+        payload.tenantId as string | null,
+      ))
+    ) {
+      throw new Error('Socket session is not active');
+    }
+
+    return { authenticated: true, tenantId: payload.tenantId as string | null };
   }
 
   handleDisconnect(client: Socket) {

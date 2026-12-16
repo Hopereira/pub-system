@@ -9,11 +9,13 @@ import { TurnoFuncionario } from './entities/turno-funcionario.entity';
 import { Funcionario } from '../funcionario/entities/funcionario.entity';
 import { TurnoRepository } from './turno.repository';
 import { FuncionarioModule } from '../funcionario/funcionario.module';
+import { AuthModule } from '../../auth/auth.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([TurnoFuncionario, Funcionario]),
     FuncionarioModule,
+    AuthModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: async (configService: ConfigService) => ({

@@ -27,7 +27,10 @@ describe('AuthService', () => {
   };
 
   const mockRefreshTokenService = {
-    generateRefreshToken: jest.fn().mockResolvedValue('refresh-token-mock'),
+    generateRefreshToken: jest.fn().mockResolvedValue({
+      id: 'refresh-session-id',
+      token: 'refresh-token-mock',
+    }),
   };
 
   const mockAuditService = {
@@ -174,6 +177,7 @@ describe('AuthService', () => {
         {
           id: mockUser.id,
           sub: mockUser.id,
+          sid: 'refresh-session-id',
           email: mockUser.email,
           nome: mockUser.nome,
           cargo: mockUser.cargo,
