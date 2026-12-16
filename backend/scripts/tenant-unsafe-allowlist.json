@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-15",
+  "updatedAt": "2026-12-16",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -656,6 +656,28 @@
       "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. INSERT usa parâmetros bind e tenant_id/user_id explícitos derivados do contexto autenticado, via o mesmo EntityManager da transação que contém o SELECT e ambos os aceites.",
       "owner": "backend",
       "reviewedAt": "2026-12-14"
+    },
+    {
+      "file": "src/auth/refresh-token.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 549,
+      "source": "await manager.query(",
+      "reason": "AUTH_SESSION_SERIALIZATION",
+      "justification": "Parâmetro vinculado compõe uma chave pg_advisory_xact_lock por funcionário dentro da mesma transação; serializa criação, rotação e revogação de sessões entre processos. A chamada não lê/escreve linhas de domínio; mutations posteriores permanecem tenant/user filtradas no mesmo manager.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-16"
+    },
+    {
+      "file": "src/auth/refresh-token.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 559,
+      "source": "await manager.query(",
+      "reason": "TRANSACTION_LOCAL_TENANT_CONTEXT",
+      "justification": "set_config usa parâmetro vinculado e terceiro argumento true para contexto local à transação no EntityManager efetivo; todos os callers chamam a função dentro de DataSource.transaction. Falha SQL propaga e impede acesso sem contexto.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-16"
     }
   ]
 }
