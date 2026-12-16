@@ -68,9 +68,9 @@ describe('MedalhaController', () => {
     expect(medalhaService.getProgressoMedalhas).toHaveBeenCalledWith('garcom-123');
 
     await controller.verificarNovasMedalhas('garcom-123', {
-      user: { id: 'garcom-123', cargo: Cargo.GARCOM },
+      user: { id: 'garcom-123', cargo: Cargo.GARCOM, tenantId: 'tenant-1' },
     });
-    expect(medalhaService.verificarNovasMedalhas).toHaveBeenCalledWith('garcom-123');
+    expect(medalhaService.verificarNovasMedalhas).toHaveBeenCalledWith('garcom-123', 'tenant-1');
 
     await expect(
       controller.getProgressoMedalhas('garcom-456', {
