@@ -17,6 +17,12 @@ type AccessPayload = {
   exp: number;
 };
 
+const createDeferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
+};
+
 describe('Socket session revocation across tenant gateways', () => {
   let httpServer: HttpServer;
   let socketServer: SocketIoServer;
@@ -27,6 +33,14 @@ describe('Socket session revocation across tenant gateways', () => {
   let refreshTokenService: jest.Mocked<Pick<RefreshTokenService, 'isActiveAccessSession'>>;
   let activeSessions: Set<string>;
   let clients: ClientSocket[];
+  let raceLookupCount: number;
+  let raceFirstLookupStarted: ReturnType<typeof createDeferred<void>>;
+  let raceSecondLookupStarted: ReturnType<typeof createDeferred<void>>;
+  let raceFirstLookup: ReturnType<typeof createDeferred<boolean>>;
+  let raceSecondLookup: ReturnType<typeof createDeferred<boolean>>;
+  let raceTenantJoinAttempts: number;
+  let raceActionProcessed: number;
+  let raceConnectionCount: number;
 
   const payloadByToken = new Map<string, AccessPayload>();
   const jwtService = {
@@ -54,14 +68,40 @@ describe('Socket session revocation across tenant gateways', () => {
     return new Promise((resolve) => client.once('disconnect', resolve));
   };
 
+  const waitForTenantRoom = async (
+    client: ClientSocket,
+    tenantId: string,
+    namespace = '/',
+  ): Promise<void> => {
+    const socketNamespace = socketServer.of(namespace);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const serverSocket = socketNamespace.sockets.get(client.id);
+      if (serverSocket?.rooms.has(`tenant_${tenantId}`)) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error('Socket did not pass post-connect session authorization');
+  };
+
   beforeAll(async () => {
-    activeSessions = new Set(['sid-a', 'sid-b']);
+    activeSessions = new Set(['sid-a', 'sid-b', 'sid-race']);
+    raceLookupCount = 0;
+    raceFirstLookupStarted = createDeferred<void>();
+    raceSecondLookupStarted = createDeferred<void>();
+    raceFirstLookup = createDeferred<boolean>();
+    raceSecondLookup = createDeferred<boolean>();
+    raceTenantJoinAttempts = 0;
+    raceActionProcessed = 0;
+    raceConnectionCount = 0;
     payloadByToken.set('token-a', {
       sid: 'sid-a', sub: 'user-a', tenantId: 'tenant-a', cargo: 'ATENDENTE',
       exp: Math.floor(Date.now() / 1000) + 300,
     });
     payloadByToken.set('token-b', {
       sid: 'sid-b', sub: 'user-b', tenantId: 'tenant-b', cargo: 'ATENDENTE',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    payloadByToken.set('token-race', {
+      sid: 'sid-race', sub: 'user-race', tenantId: 'tenant-race', cargo: 'ATENDENTE',
       exp: Math.floor(Date.now() / 1000) + 300,
     });
 
@@ -71,7 +111,20 @@ describe('Socket session revocation across tenant gateways', () => {
         sid: string,
         funcionarioId: string,
         tenantId: string | null,
-      ) => activeSessions.has(sid)),
+      ) => {
+        if (sid === 'sid-race') {
+          raceLookupCount += 1;
+          if (raceLookupCount === 1) {
+            raceFirstLookupStarted.resolve();
+            return raceFirstLookup.promise;
+          }
+          if (raceLookupCount === 2) {
+            raceSecondLookupStarted.resolve();
+            return raceSecondLookup.promise;
+          }
+        }
+        return activeSessions.has(sid);
+      }),
     } as jest.Mocked<Pick<RefreshTokenService, 'isActiveAccessSession'>>;
     httpServer = createHttpServer();
     socketServer = new SocketIoServer(httpServer, {
@@ -86,6 +139,15 @@ describe('Socket session revocation across tenant gateways', () => {
     );
     pedidosGateway.afterInit(socketServer);
     socketServer.on('connection', (client) => {
+      if (client.handshake.auth?.token === 'token-race') {
+        raceConnectionCount += 1;
+        const originalJoin = client.join.bind(client);
+        (client as any).join = (room: string | string[]) => {
+          if (room === 'tenant_tenant-race') raceTenantJoinAttempts += 1;
+          return originalJoin(room);
+        };
+        client.on('sensitive-action', () => { raceActionProcessed += 1; });
+      }
       pedidosGateway.handleConnection(client);
       client.on('disconnect', () => pedidosGateway.handleDisconnect(client));
     });
@@ -132,6 +194,49 @@ describe('Socket session revocation across tenant gateways', () => {
     await new Promise<void>((resolve) => socketServer.close(() => resolve()));
   });
 
+  it('closes the pre-connect revoke race and holds events until the post-connect lookup', async () => {
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const client = io(baseUrl, {
+      auth: { token: 'token-race' },
+      forceNew: true,
+      reconnection: false,
+      transports: ['websocket'],
+    });
+    clients.push(client);
+    const connected = new Promise<void>((resolve, reject) => {
+      client.once('connect', () => resolve());
+      client.once('connect_error', reject);
+    });
+
+    await raceFirstLookupStarted.promise;
+    activeSessions.delete('sid-race');
+    registry.disconnectSession('sid-race');
+    raceFirstLookup.resolve(true); // The pre-connect lookup returns stale data.
+
+    await connected;
+    await raceSecondLookupStarted.promise;
+    const disconnected = waitForDisconnect(client);
+    client.emit('sensitive-action', { value: 'must-not-run' });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    const serverSocket = socketServer.sockets.sockets.get(client.id);
+    expect(raceConnectionCount).toBe(1);
+    expect(raceTenantJoinAttempts).toBe(0);
+    expect(serverSocket?.rooms.has('tenant_tenant-race')).toBe(false);
+    expect(raceActionProcessed).toBe(0);
+
+    raceSecondLookup.resolve(false);
+    await disconnected;
+    expect(client.connected).toBe(false);
+    expect(raceTenantJoinAttempts).toBe(0);
+    expect(raceActionProcessed).toBe(0);
+    expect(socketServer.sockets.sockets.has(client.id)).toBe(false);
+
+    const reconnect = connect(baseUrl, 'token-race');
+    await expect(reconnect).rejects.toThrow();
+    expect(raceConnectionCount).toBe(1);
+  }, 15_000);
+
   it('disconnects both gateways for a revoked sid, denies reconnect, and keeps tenant B isolated', async () => {
     const baseUrl = `http://127.0.0.1:${port}`;
     const ordersA = await connect(baseUrl, 'token-a');
@@ -139,6 +244,12 @@ describe('Socket session revocation across tenant gateways', () => {
     const anonymousOrders = await connect(baseUrl, '');
     const funcionariosA = await connect(`${baseUrl}/funcionarios`, 'token-a');
     const funcionariosB = await connect(`${baseUrl}/funcionarios`, 'token-b');
+    await Promise.all([
+      waitForTenantRoom(ordersA, 'tenant-a'),
+      waitForTenantRoom(ordersB, 'tenant-b'),
+      waitForTenantRoom(funcionariosA, 'tenant-a', '/funcionarios'),
+      waitForTenantRoom(funcionariosB, 'tenant-b', '/funcionarios'),
+    ]);
 
     expect(refreshTokenService.isActiveAccessSession).toHaveBeenCalledWith(
       'sid-a', 'user-a', 'tenant-a',

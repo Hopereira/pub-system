@@ -85,8 +85,8 @@ export class FuncionariosGateway
     this.logger.log('🔌 Gateway de Funcionários inicializado com isolamento por tenant!');
   }
 
-  handleConnection(client: Socket, ...args: any[]) {
-    const tenantId = this.joinAuthenticatedTenantRoom(client);
+  async handleConnection(client: Socket, ...args: any[]) {
+    const tenantId = await this.joinAuthenticatedTenantRoom(client, this.refreshTokenService);
     if (tenantId) {
       this.logger.log(`✅ Cliente ${client.id} conectado ao FuncionariosGateway | Tenant: ${tenantId}`);
     }
