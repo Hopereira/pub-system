@@ -21,6 +21,9 @@ import { socketSessionRoom } from '../../../auth/socket-session-registry';
  * 4. Eventos são emitidos apenas para o room do tenant
  */
 export abstract class BaseTenantGateway {
+  private static readonly postConnectAuthorizationBySocket =
+    new WeakMap<Socket, Promise<string | null>>();
+
   protected abstract readonly logger: Logger;
   protected abstract server: Server;
   protected jwtService: JwtService;
@@ -107,6 +110,18 @@ export abstract class BaseTenantGateway {
    * confirmed that the access token's persisted sid is still active.
    */
   protected async joinAuthenticatedTenantRoom(
+    client: Socket,
+    refreshTokenService: Pick<RefreshTokenService, 'isActiveAccessSession'>,
+  ): Promise<string | null> {
+    const existingAuthorization = BaseTenantGateway.postConnectAuthorizationBySocket.get(client);
+    if (existingAuthorization) return existingAuthorization;
+
+    const authorization = this.joinAuthenticatedTenantRoomOnce(client, refreshTokenService);
+    BaseTenantGateway.postConnectAuthorizationBySocket.set(client, authorization);
+    return authorization;
+  }
+
+  private async joinAuthenticatedTenantRoomOnce(
     client: Socket,
     refreshTokenService: Pick<RefreshTokenService, 'isActiveAccessSession'>,
   ): Promise<string | null> {

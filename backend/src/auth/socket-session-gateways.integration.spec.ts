@@ -5,6 +5,8 @@ import { Server as SocketIoServer } from 'socket.io';
 import { Socket as ClientSocket, io } from 'socket.io-client';
 import { FuncionariosGateway } from '../modulos/funcionario/funcionarios.gateway';
 import { PedidosGateway } from '../modulos/pedido/pedidos.gateway';
+import { TurnoGateway } from '../modulos/turno/turno.gateway';
+import { BaseTenantGateway } from '../common/tenant/gateways/base-tenant.gateway';
 import { PublicComandaTokenService } from '../common/public-comanda/public-comanda-token.service';
 import { RefreshTokenService } from './refresh-token.service';
 import { SocketSessionRegistry } from './socket-session-registry';
@@ -29,6 +31,7 @@ describe('Socket session revocation across tenant gateways', () => {
   let port: number;
   let registry: SocketSessionRegistry;
   let pedidosGateway: PedidosGateway;
+  let turnoGateway: TurnoGateway;
   let funcionariosGateway: FuncionariosGateway;
   let refreshTokenService: jest.Mocked<Pick<RefreshTokenService, 'isActiveAccessSession'>>;
   let activeSessions: Set<string>;
@@ -41,6 +44,9 @@ describe('Socket session revocation across tenant gateways', () => {
   let raceTenantJoinAttempts: number;
   let raceActionProcessed: number;
   let raceConnectionCount: number;
+  let defaultGatewayConnectionBySocketId: Map<string, Promise<void>[]>;
+  let sharedSessionRoomJoinAttempts: number;
+  let sharedTenantRoomJoinAttempts: number;
 
   const payloadByToken = new Map<string, AccessPayload>();
   const jwtService = {
@@ -83,7 +89,7 @@ describe('Socket session revocation across tenant gateways', () => {
   };
 
   beforeAll(async () => {
-    activeSessions = new Set(['sid-a', 'sid-b', 'sid-race']);
+    activeSessions = new Set(['sid-a', 'sid-b', 'sid-race', 'sid-shared']);
     raceLookupCount = 0;
     raceFirstLookupStarted = createDeferred<void>();
     raceSecondLookupStarted = createDeferred<void>();
@@ -92,6 +98,9 @@ describe('Socket session revocation across tenant gateways', () => {
     raceTenantJoinAttempts = 0;
     raceActionProcessed = 0;
     raceConnectionCount = 0;
+    defaultGatewayConnectionBySocketId = new Map();
+    sharedSessionRoomJoinAttempts = 0;
+    sharedTenantRoomJoinAttempts = 0;
     payloadByToken.set('token-a', {
       sid: 'sid-a', sub: 'user-a', tenantId: 'tenant-a', cargo: 'ATENDENTE',
       exp: Math.floor(Date.now() / 1000) + 300,
@@ -102,6 +111,10 @@ describe('Socket session revocation across tenant gateways', () => {
     });
     payloadByToken.set('token-race', {
       sid: 'sid-race', sub: 'user-race', tenantId: 'tenant-race', cargo: 'ATENDENTE',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    payloadByToken.set('token-shared', {
+      sid: 'sid-shared', sub: 'user-shared', tenantId: 'tenant-shared', cargo: 'ATENDENTE',
       exp: Math.floor(Date.now() / 1000) + 300,
     });
 
@@ -138,7 +151,22 @@ describe('Socket session revocation across tenant gateways', () => {
       registry,
     );
     pedidosGateway.afterInit(socketServer);
+    turnoGateway = new TurnoGateway(
+      jwtService,
+      refreshTokenService as unknown as RefreshTokenService,
+      registry,
+    );
+    turnoGateway.afterInit(socketServer);
     socketServer.on('connection', (client) => {
+      if (client.handshake.auth?.token === 'token-shared') {
+        const originalJoin = client.join.bind(client);
+        (client as any).join = (rooms: string | string[]) => {
+          const roomNames = Array.isArray(rooms) ? rooms : [rooms];
+          if (roomNames.includes('auth_session_sid-shared')) sharedSessionRoomJoinAttempts++;
+          if (roomNames.includes('tenant_tenant-shared')) sharedTenantRoomJoinAttempts++;
+          return originalJoin(rooms);
+        };
+      }
       if (client.handshake.auth?.token === 'token-race') {
         raceConnectionCount += 1;
         const originalJoin = client.join.bind(client);
@@ -148,8 +176,16 @@ describe('Socket session revocation across tenant gateways', () => {
         };
         client.on('sensitive-action', () => { raceActionProcessed += 1; });
       }
-      pedidosGateway.handleConnection(client);
+      const callbacks = defaultGatewayConnectionBySocketId.get(client.id) ?? [];
+      callbacks.push(pedidosGateway.handleConnection(client));
+      defaultGatewayConnectionBySocketId.set(client.id, callbacks);
       client.on('disconnect', () => pedidosGateway.handleDisconnect(client));
+    });
+    socketServer.on('connection', (client) => {
+      const callbacks = defaultGatewayConnectionBySocketId.get(client.id) ?? [];
+      callbacks.push(turnoGateway.handleConnection(client));
+      defaultGatewayConnectionBySocketId.set(client.id, callbacks);
+      client.on('disconnect', () => turnoGateway.handleDisconnect(client));
     });
 
     const funcionariosNamespace = socketServer.of('/funcionarios');
@@ -190,9 +226,54 @@ describe('Socket session revocation across tenant gateways', () => {
 
   afterAll(async () => {
     pedidosGateway.onModuleDestroy();
+    turnoGateway.onModuleDestroy();
     funcionariosGateway.onModuleDestroy();
     await new Promise<void>((resolve) => socketServer.close(() => resolve()));
   });
+
+  it('single-flights default namespace gateways and counts one active socket', async () => {
+    const scheduleExpirySpy = jest.spyOn(
+      BaseTenantGateway.prototype as any,
+      'scheduleSessionExpiry',
+    );
+    try {
+      const metricsBefore = BaseTenantGateway.getMetrics();
+      expect(metricsBefore.activeConnections).toBe(0);
+
+      const client = await connect(`http://127.0.0.1:${port}`, 'token-shared');
+      await waitForTenantRoom(client, 'tenant-shared');
+      const gatewayCallbacks = defaultGatewayConnectionBySocketId.get(client.id) ?? [];
+      expect(gatewayCallbacks).toHaveLength(2);
+      await Promise.all(gatewayCallbacks);
+
+      const serverSocket = socketServer.sockets.sockets.get(client.id);
+      expect(serverSocket).toBeDefined();
+      expect(serverSocket?.rooms.has('auth_session_sid-shared')).toBe(true);
+      expect(serverSocket?.rooms.has('tenant_tenant-shared')).toBe(true);
+      expect(sharedSessionRoomJoinAttempts).toBe(1);
+      expect(sharedTenantRoomJoinAttempts).toBe(1);
+      expect(
+        refreshTokenService.isActiveAccessSession.mock.calls.filter(([sid]) => sid === 'sid-shared'),
+      ).toHaveLength(2); // One handshake lookup plus one post-connect lookup.
+      expect(scheduleExpirySpy).toHaveBeenCalledTimes(1);
+
+      const connectedMetrics = BaseTenantGateway.getMetrics();
+      expect(connectedMetrics.totalConnections).toBe(metricsBefore.totalConnections + 1);
+      expect(connectedMetrics.activeConnections).toBe(1);
+
+      const serverDisconnected = new Promise<void>((resolve) => {
+        serverSocket!.once('disconnect', () => resolve());
+      });
+      client.disconnect();
+      await serverDisconnected;
+
+      const disconnectedMetrics = BaseTenantGateway.getMetrics();
+      expect(disconnectedMetrics.totalConnections).toBe(metricsBefore.totalConnections + 1);
+      expect(disconnectedMetrics.activeConnections).toBe(0);
+    } finally {
+      scheduleExpirySpy.mockRestore();
+    }
+  }, 15_000);
 
   it('closes the pre-connect revoke race and holds events until the post-connect lookup', async () => {
     const baseUrl = `http://127.0.0.1:${port}`;
