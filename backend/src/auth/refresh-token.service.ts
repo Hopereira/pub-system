@@ -6,7 +6,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan } from 'typeorm';
+import { Repository, LessThan, MoreThan, IsNull } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { RefreshToken } from './entities/refresh-token.entity';
@@ -114,8 +114,6 @@ export class RefreshTokenService {
   ): Promise<{ access_token: string; refresh_token?: string; tenant_id?: string }> {
     const refreshToken = await this.validateRefreshToken(token, tenantId);
 
-    const cargo = normalizeCargo(refreshToken.funcionario.cargo);
-
     const payload = {
       sub: refreshToken.funcionario.id,
       email: refreshToken.funcionario.email,
@@ -123,19 +121,18 @@ export class RefreshTokenService {
       tenantId: refreshToken.tenantId, // Incluir tenantId no JWT
     };
 
-    const accessToken = this.jwtService.sign(payload, {
-      expiresIn: '1h',
-    });
-
     const rotateRefreshToken = this.configService.get(
       'ROTATE_REFRESH_TOKEN',
       'true',
     );
 
+    let activeSessionId = refreshToken.id;
+    let newRefreshToken: RefreshToken | undefined;
+
     if (rotateRefreshToken === 'true') {
       await this.revokeToken(refreshToken, ipAddress, 'Rotacionado');
 
-      const newRefreshToken = await this.generateRefreshToken(
+      newRefreshToken = await this.generateRefreshToken(
         refreshToken.funcionario,
         ipAddress,
         refreshToken.userAgent,
@@ -144,12 +141,21 @@ export class RefreshTokenService {
 
       refreshToken.replacedByToken = newRefreshToken.id;
       await this.refreshTokenRepository.save(refreshToken);
+      activeSessionId = newRefreshToken.id;
 
       this.logger.log(
         `🔄 Access token renovado e refresh token rotacionado para ${refreshToken.funcionario.email}` +
         `${refreshToken.tenantId ? ` [tenant: ${refreshToken.tenantId}]` : ''}`,
       );
 
+    }
+
+    const accessToken = this.jwtService.sign(
+      { ...payload, sid: activeSessionId },
+      { expiresIn: '1h' },
+    );
+
+    if (newRefreshToken) {
       return {
         access_token: accessToken,
         refresh_token: newRefreshToken.token,
@@ -163,6 +169,31 @@ export class RefreshTokenService {
     );
 
     return { access_token: accessToken, tenant_id: refreshToken.tenantId };
+  }
+
+  /**
+   * Checks that a signed access token still belongs to an active refresh session.
+   * The access-token sid is the primary key of the persisted refresh-token row.
+   */
+  async isActiveAccessSession(
+    sessionId: string,
+    funcionarioId: string,
+    tenantId: string | null,
+  ): Promise<boolean> {
+    if (!sessionId || !funcionarioId || tenantId === undefined) return false;
+
+    const activeSession = await this.refreshTokenRepository.findOne({
+      where: {
+        id: sessionId,
+        funcionario: { id: funcionarioId },
+        tenantId: tenantId === null ? IsNull() : tenantId,
+        revoked: false,
+        expiresAt: MoreThan(new Date()),
+      },
+      select: { id: true },
+    });
+
+    return Boolean(activeSession);
   }
 
   /**
