@@ -266,10 +266,15 @@ export class AuthService {
     };
   }
 
-  async logout(refreshToken: string, ipAddress: string, user?: any): Promise<void> {
+  async logout(refreshToken: string, ipAddress: string, user: any): Promise<void> {
+    if (!user?.sub || user.tenantId === undefined) {
+      throw new UnauthorizedException('Sessão inválida');
+    }
     await this.refreshTokenService.revokeTokenByString(
       refreshToken,
       ipAddress,
+      user.sub,
+      user.tenantId,
       'Logout',
     );
     
@@ -288,8 +293,12 @@ export class AuthService {
     this.logger.log(`🚪 Logout realizado`);
   }
 
-  async logoutAll(funcionarioId: string, ipAddress: string): Promise<void> {
-    await this.refreshTokenService.revokeAllUserTokens(funcionarioId, ipAddress);
+  async logoutAll(
+    funcionarioId: string,
+    tenantId: string | null,
+    ipAddress: string,
+  ): Promise<void> {
+    await this.refreshTokenService.revokeAllUserTokens(funcionarioId, tenantId, ipAddress);
     this.logger.log(`🚪 Logout de todas as sessões realizado`);
   }
 }

@@ -43,7 +43,9 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
   let expiringSocket: Socket | undefined;
   let socketAdapter: RedisIoAdapter | undefined;
   let appJwtService: JwtService | undefined;
+  let runtimeDataSource: DataSource | undefined;
   let tenantA: TenantFixture;
+  let tenantAOtherEmployee: TenantFixture;
   let tenantB: TenantFixture;
   let syntheticPassword: string;
   let appPort: number;
@@ -290,6 +292,7 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     const tenantAId = tenantAResult.rows[0].id as string;
     const tenantBId = tenantBResult.rows[0].id as string;
     const emailA = 'op41-auth-a-' + suffix + '@example.invalid';
+    const emailAOtherEmployee = 'op41-auth-a-peer-' + suffix + '@example.invalid';
     const emailB = 'op41-auth-b-' + suffix + '@example.invalid';
     const passwordHash = await bcrypt.hash(syntheticPassword, 10);
 
@@ -297,11 +300,20 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
       'INSERT INTO funcionarios (nome, email, senha, cargo, status, tenant_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
       ['Synthetic GARCOM A', emailA, passwordHash, 'GARCOM', 'ATIVO', tenantAId],
     );
+    const employeeAOtherResult = await ownerClient.query(
+      'INSERT INTO funcionarios (nome, email, senha, cargo, status, tenant_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+      ['Synthetic GARCOM A peer', emailAOtherEmployee, passwordHash, 'GARCOM', 'ATIVO', tenantAId],
+    );
     const employeeBResult = await ownerClient.query(
       'INSERT INTO funcionarios (nome, email, senha, cargo, status, tenant_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
       ['Synthetic GARCOM B', emailB, passwordHash, 'GARCOM', 'ATIVO', tenantBId],
     );
     tenantA = { id: tenantAId, employeeId: employeeAResult.rows[0].id, email: emailA };
+    tenantAOtherEmployee = {
+      id: tenantAId,
+      employeeId: employeeAOtherResult.rows[0].id,
+      email: emailAOtherEmployee,
+    };
     tenantB = { id: tenantBId, employeeId: employeeBResult.rows[0].id, email: emailB };
 
     process.env.DB_USER = runtimeUser;
@@ -320,8 +332,8 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
     await app.init();
 
-    const dataSource = moduleFixture.get<DataSource>(DataSource);
-    const runtimeIdentity = await dataSource.query(
+    runtimeDataSource = moduleFixture.get<DataSource>(DataSource);
+    const runtimeIdentity = await runtimeDataSource.query(
       'SELECT current_user AS name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user',
     );
     if (
@@ -352,7 +364,53 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
 
   it('correlates login/rotation/revocation to tenant-isolated Socket.IO sessions', async () => {
     const loginA = await login(tenantA);
+    const loginAOtherEmployee = await login(tenantAOtherEmployee);
     const loginB = await login(tenantB);
+
+    const employeeASessions = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + loginA.accessToken)
+      .set('x-tenant-id', tenantA.id);
+    expect(employeeASessions.status).toBe(200);
+    expect(employeeASessions.body.map((session: { id: string }) => session.id)).toContain(loginA.sid);
+    expect(employeeASessions.body.map((session: { id: string }) => session.id)).not.toContain(
+      loginAOtherEmployee.sid,
+    );
+    const tenantBSessions = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + loginB.accessToken)
+      .set('x-tenant-id', tenantB.id);
+    expect(tenantBSessions.status).toBe(200);
+    expect(tenantBSessions.body.map((session: { id: string }) => session.id)).toEqual([loginB.sid]);
+
+    const concurrentSessionRequests = await Promise.all(
+      Array.from({ length: 12 }, (_, index) => {
+        const usesTenantA = index % 2 === 0;
+        const session = usesTenantA ? loginA : loginB;
+        const tenant = usesTenantA ? tenantA : tenantB;
+        return request(app!.getHttpServer())
+          .get('/auth/sessions')
+          .set('Authorization', 'Bearer ' + session.accessToken)
+          .set('x-tenant-id', tenant.id)
+          .then((response) => ({ response, usesTenantA }));
+      }),
+    );
+    for (const { response, usesTenantA } of concurrentSessionRequests) {
+      expect(response.status).toBe(200);
+      const sessionIds = response.body.map((session: { id: string }) => session.id);
+      if (usesTenantA) {
+        expect(sessionIds).toContain(loginA.sid);
+        expect(sessionIds).not.toContain(loginAOtherEmployee.sid);
+        expect(sessionIds).not.toContain(loginB.sid);
+      } else {
+        expect(sessionIds).toEqual([loginB.sid]);
+        expect(sessionIds).not.toContain(loginA.sid);
+      }
+    }
+    const runtimePool = await runtimeDataSource!.query(
+      'SELECT count(*)::int AS connection_count FROM pg_stat_activity WHERE datname = current_database() AND usename = current_user',
+    );
+    expect(Number(runtimePool[0]?.connection_count)).toBeGreaterThan(1);
 
     const initialRows = await ownerClient!.query(
       'SELECT id, revoked, tenant_id, "expiresAt" FROM refresh_tokens WHERE id = ANY($1::uuid[])',
@@ -508,6 +566,7 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
 
     const raceRefreshSession = await login(tenantA);
     const raceLogoutControlSession = await login(tenantA);
+    const raceOtherEmployeeSession = await login(tenantAOtherEmployee);
 
     const refreshTokenService = app!.get(RefreshTokenService);
     const originalActiveSessionLookup = refreshTokenService.isActiveAccessSession.bind(
@@ -598,5 +657,33 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     expect(logoutRaceRows.rows).toHaveLength(logoutRaceSessionIds.length);
     expect(logoutRaceRows.rows.every((row) => row.revoked)).toBe(true);
     expect(await reconnectRejected(raceProbeAccessToken)).toBe(true);
+
+    const otherEmployeeSessions = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + raceOtherEmployeeSession.accessToken)
+      .set('x-tenant-id', tenantA.id);
+    expect(otherEmployeeSessions.status).toBe(200);
+    expect(otherEmployeeSessions.body.map((session: { id: string }) => session.id).sort()).toEqual(
+      [loginAOtherEmployee.sid, raceOtherEmployeeSession.sid].sort(),
+    );
+    const otherEmployeeRows = await ownerClient!.query(
+      'SELECT id, revoked FROM refresh_tokens WHERE id = ANY($1::uuid[])',
+      [[loginAOtherEmployee.sid, raceOtherEmployeeSession.sid]],
+    );
+    expect(otherEmployeeRows.rows).toHaveLength(2);
+    expect(otherEmployeeRows.rows.every((row) => !row.revoked)).toBe(true);
+    const tenantBSessionsAfterLogoutAll = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + loginB.accessToken)
+      .set('x-tenant-id', tenantB.id);
+    expect(tenantBSessionsAfterLogoutAll.status).toBe(200);
+    expect(tenantBSessionsAfterLogoutAll.body.map((session: { id: string }) => session.id)).toEqual([
+      loginB.sid,
+    ]);
+    const tenantBRow = await ownerClient!.query(
+      'SELECT revoked FROM refresh_tokens WHERE id = $1',
+      [loginB.sid],
+    );
+    expect(tenantBRow.rows[0]?.revoked).toBe(false);
   });
 });

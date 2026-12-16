@@ -37,6 +37,13 @@ describe('RefreshTokenService access-session correlation', () => {
     started: () => void;
     wait: Promise<void>;
   } | undefined;
+  let tenantContextValues: string[];
+  let nextTransactionFindOneOverride:
+    | ((options: any) => Promise<RefreshToken | null>)
+    | undefined;
+  let tokenValidationHook:
+    | ((options: any) => Promise<RefreshToken | null>)
+    | undefined;
 
   beforeEach(() => {
     oldSession = Object.assign(new RefreshToken(), {
@@ -64,6 +71,9 @@ describe('RefreshTokenService access-session correlation', () => {
     userLockRequestHook = undefined;
     nextTransactionUpdateGate = undefined;
     nextTransactionSaveGate = undefined;
+    tenantContextValues = [];
+    nextTransactionFindOneOverride = undefined;
+    tokenValidationHook = undefined;
     jwtService = { sign: jest.fn().mockReturnValue('new-access-token') } as any;
     configService = { get: jest.fn().mockReturnValue('true') } as any;
     let userLockTail = Promise.resolve();
@@ -104,8 +114,17 @@ describe('RefreshTokenService access-session correlation', () => {
             }
             return entity;
           }),
-          findOne: jest.fn(async (options: any) =>
-            [...storedSessionRows, ...pendingRows].find((row) => matches(row, options.where)) ?? null),
+          findOne: jest.fn(async (options: any) => {
+            if (options.where?.token && tokenValidationHook) {
+              return tokenValidationHook(options);
+            }
+            if (nextTransactionFindOneOverride) {
+              const override = nextTransactionFindOneOverride;
+              nextTransactionFindOneOverride = undefined;
+              return override(options);
+            }
+            return [...storedSessionRows, ...pendingRows].find((row) => matches(row, options.where)) ?? null;
+          }),
           find: jest.fn(async (options: any) =>
             [...storedSessionRows, ...pendingRows].filter((row) => matches(row, options.where))),
           update: jest.fn(async (criteria: any, values: Partial<RefreshToken>) => {
@@ -129,6 +148,10 @@ describe('RefreshTokenService access-session correlation', () => {
         const manager = {
           getRepository: jest.fn().mockReturnValue(currentRepository),
           query: jest.fn(async (sql: string, parameters: unknown[]) => {
+            if (sql === "SELECT set_config('app.current_tenant_id', $1, true)") {
+              tenantContextValues.push(parameters[0] as string);
+              return [];
+            }
             expect(sql).toContain('pg_advisory_xact_lock(hashtextextended($1, 0))');
             expect(parameters).toEqual([`pubsystem:auth-refresh-session:${funcionarioId}`]);
             userLockRequestCount += 1;
@@ -167,8 +190,6 @@ describe('RefreshTokenService access-session correlation', () => {
   });
 
   it('uses the persisted session id on refresh-token rotation', async () => {
-    repository.findOne.mockResolvedValueOnce(oldSession);
-
     const result = await service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId);
 
     expect(result).toEqual({
@@ -180,9 +201,10 @@ describe('RefreshTokenService access-session correlation', () => {
       expect.objectContaining({ sub: funcionarioId, tenantId, sid: newSessionId }),
       { expiresIn: '1h' },
     );
-    expect(oldSession.revoked).toBe(true);
-    expect(oldSession.replacedByToken).toBe(newSessionId);
-    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(storedSessionRows.find((row) => row.id === oldSessionId)?.revoked).toBe(true);
+    expect(storedSessionRows.find((row) => row.id === oldSessionId)?.replacedByToken).toBe(newSessionId);
+    expect(dataSource.transaction).toHaveBeenCalledTimes(2);
+    expect(tenantContextValues).toEqual([tenantId, tenantId]);
     expect(transactionRepository.update).toHaveBeenCalledWith(
       expect.objectContaining({
         id: oldSessionId,
@@ -228,7 +250,7 @@ describe('RefreshTokenService access-session correlation', () => {
     userLockRequestHook = (count) => {
       if (count === 2) secondLockRequestedResolve();
     };
-    const logoutAll = service.revokeAllUserTokens(funcionarioId, '127.0.0.1');
+    const logoutAll = service.revokeAllUserTokens(funcionarioId, tenantId, '127.0.0.1');
     await secondLockRequested;
     releaseSave();
 
@@ -264,7 +286,6 @@ describe('RefreshTokenService access-session correlation', () => {
   });
 
   it('keeps the old refresh session active when signing the replacement fails', async () => {
-    repository.findOne.mockResolvedValueOnce(oldSession);
     jwtService.sign.mockImplementationOnce(() => {
       throw new Error('synthetic JWT signing failure');
     });
@@ -281,7 +302,6 @@ describe('RefreshTokenService access-session correlation', () => {
   });
 
   it('does not return a replacement when the old session cannot be atomically revoked', async () => {
-    repository.findOne.mockResolvedValueOnce(oldSession);
     forcedUpdateResults.push(0);
 
     await expect(
@@ -300,13 +320,13 @@ describe('RefreshTokenService access-session correlation', () => {
     const bothValidationsStarted = new Promise<void>((resolve) => {
       releaseBothValidations = resolve;
     });
-    repository.findOne.mockImplementation(async () => {
+    tokenValidationHook = async () => {
       const snapshot = Object.assign(new RefreshToken(), oldSession, { revoked: false });
       validationCount += 1;
       if (validationCount === 2) releaseBothValidations();
       await bothValidationsStarted;
       return snapshot;
-    });
+    };
 
     const results = await Promise.allSettled([
       service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId),
@@ -315,7 +335,7 @@ describe('RefreshTokenService access-session correlation', () => {
 
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
-    expect(transactionRepositories).toHaveLength(2);
+    expect(transactionRepositories).toHaveLength(4);
     expect(transactionRepositories.reduce((count, repo) => count + repo.update.mock.calls.length, 0)).toBe(2);
     expect(transactionRepositories.reduce((count, repo) => count + repo.save.mock.calls.length, 0)).toBe(2);
     expect(committedReplacementRows).toHaveLength(1);
@@ -325,30 +345,25 @@ describe('RefreshTokenService access-session correlation', () => {
   });
 
   it('rejects a tenant-bound refresh when the request tenant is absent', async () => {
-    repository.findOne.mockResolvedValueOnce(oldSession);
-
     await expect(
       service.refreshAccessToken('refresh-secret', '127.0.0.1'),
-    ).rejects.toThrow('Refresh token não pertence a este estabelecimento');
+    ).rejects.toThrow('Refresh token inválido');
 
-    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(tenantContextValues).toEqual(['']);
   });
 
   it('rejects a platform session when the request resolves to a tenant', async () => {
-    const platformSession = Object.assign(new RefreshToken(), oldSession, { tenantId: null });
-    repository.findOne.mockResolvedValueOnce(platformSession);
-
+    storedSessionRows[0].tenantId = null;
     await expect(
       service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId),
-    ).rejects.toThrow('Refresh token não pertence a este estabelecimento');
+    ).rejects.toThrow('Refresh token inválido');
 
-    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
   });
 
   it('rotates a platform session with exact NULL tenant and unexpired-row predicates', async () => {
-    const platformSession = Object.assign(new RefreshToken(), oldSession, { tenantId: null });
     storedSessionRows[0].tenantId = null;
-    repository.findOne.mockResolvedValueOnce(platformSession);
 
     const result = await service.refreshAccessToken('refresh-secret', '127.0.0.1');
 
@@ -358,11 +373,11 @@ describe('RefreshTokenService access-session correlation', () => {
     expect(criteria.tenantId.type).toBe('isNull');
     expect(criteria.expiresAt.type).toBe('moreThan');
     expect(criteria.expiresAt.value).toBeInstanceOf(Date);
+    expect(tenantContextValues).toEqual(['', '']);
   });
 
   it('revalidates and signs the current session under lock when rotation is disabled', async () => {
     configService.get.mockReturnValue('false' as any);
-    repository.findOne.mockResolvedValueOnce(oldSession);
 
     await service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId);
 
@@ -379,7 +394,7 @@ describe('RefreshTokenService access-session correlation', () => {
         revoked: false,
       }),
     }));
-    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(dataSource.transaction).toHaveBeenCalledTimes(2);
     expect(userLockRequestCount).toBe(1);
     expect(socketSessionRegistry.disconnectSession).not.toHaveBeenCalled();
   });
@@ -395,10 +410,8 @@ describe('RefreshTokenService access-session correlation', () => {
       wait: holdLogoutUpdate,
     };
 
-    const logoutAll = service.revokeAllUserTokens(funcionarioId, '127.0.0.1');
+    const logoutAll = service.revokeAllUserTokens(funcionarioId, tenantId, '127.0.0.1');
     await logoutUpdateStarted;
-    repository.findOne.mockResolvedValueOnce(Object.assign(new RefreshToken(), oldSession));
-
     let secondLockRequestedResolve!: () => void;
     const secondLockRequested = new Promise<void>((resolve) => { secondLockRequestedResolve = resolve; });
     userLockRequestHook = (count) => {
@@ -417,13 +430,11 @@ describe('RefreshTokenService access-session correlation', () => {
   });
 
   it('queries the exact active session, user, tenant and unexpired row', async () => {
-    repository.findOne.mockResolvedValueOnce({ id: oldSessionId } as RefreshToken);
-
     await expect(
       service.isActiveAccessSession(oldSessionId, funcionarioId, tenantId),
     ).resolves.toBe(true);
 
-    const where = repository.findOne.mock.calls[0][0]?.where as any;
+    const where = transactionRepository.findOne.mock.calls[0][0]?.where as any;
     expect(where).toEqual(
       expect.objectContaining({
         id: oldSessionId,
@@ -438,15 +449,30 @@ describe('RefreshTokenService access-session correlation', () => {
   });
 
   it('matches a persisted super-admin session without tenant scope', async () => {
-    repository.findOne.mockResolvedValueOnce({ id: oldSessionId } as RefreshToken);
+    storedSessionRows[0].tenantId = null;
 
     await expect(
       service.isActiveAccessSession(oldSessionId, funcionarioId, null),
     ).resolves.toBe(true);
 
-    const where = repository.findOne.mock.calls[0][0]?.where as any;
+    const where = transactionRepository.findOne.mock.calls[0][0]?.where as any;
     expect(where.tenantId).toBeInstanceOf(IsNull().constructor);
     expect(where.tenantId.type).toBe('isNull');
+    expect(tenantContextValues).toEqual(['']);
+  });
+
+  it('sets a transaction-local tenant scope for every active-session lookup', async () => {
+    await service.isActiveAccessSession(oldSessionId, funcionarioId, tenantId);
+    await service.isActiveAccessSession(oldSessionId, funcionarioId, 'tenant-b');
+
+    expect(tenantContextValues).toEqual([tenantId, 'tenant-b']);
+    expect(transactionRepositories).toHaveLength(2);
+    expect(transactionRepositories[0].findOne.mock.calls[0][0]?.where).toEqual(
+      expect.objectContaining({ tenantId }),
+    );
+    expect(transactionRepositories[1].findOne.mock.calls[0][0]?.where).toEqual(
+      expect.objectContaining({ tenantId: 'tenant-b' }),
+    );
   });
 
   it('disconnects connected sockets after a persisted session is revoked', async () => {
@@ -470,15 +496,20 @@ describe('RefreshTokenService access-session correlation', () => {
     const holdLogoutLookup = new Promise<void>((resolve) => { releaseLogoutLookup = resolve; });
     let logoutLookupStartedResolve!: () => void;
     const logoutLookupStarted = new Promise<void>((resolve) => { logoutLookupStartedResolve = resolve; });
-    repository.findOne
-      .mockImplementationOnce(async () => {
+    let lookupCount = 0;
+    tokenValidationHook = async () => {
+      lookupCount += 1;
+      if (lookupCount === 1) {
         logoutLookupStartedResolve();
         await holdLogoutLookup;
         return staleLogoutSession;
-      })
-      .mockResolvedValueOnce(refreshSnapshot);
+      }
+      return refreshSnapshot;
+    };
 
-    const logout = service.revokeTokenByString('refresh-secret', '127.0.0.1', 'synthetic logout');
+    const logout = service.revokeTokenByString(
+      'refresh-secret', '127.0.0.1', funcionarioId, tenantId, 'synthetic logout',
+    );
     await logoutLookupStarted;
 
     await service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId);
@@ -490,14 +521,10 @@ describe('RefreshTokenService access-session correlation', () => {
 
     expect(replacement.revoked).toBe(true);
     expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(newSessionId);
-    expect(transactionRepositories[1].findOne).toHaveBeenCalledTimes(2);
+    expect(transactionRepositories[3].findOne).toHaveBeenCalledTimes(2);
   });
 
   it('rolls back refresh when logout wins the session lock', async () => {
-    repository.findOne
-      .mockResolvedValueOnce(Object.assign(new RefreshToken(), oldSession))
-      .mockResolvedValueOnce(Object.assign(new RefreshToken(), oldSession));
-
     let releaseLogoutUpdate!: () => void;
     const holdLogoutUpdate = new Promise<void>((resolve) => { releaseLogoutUpdate = resolve; });
     let logoutUpdateStartedResolve!: () => void;
@@ -507,7 +534,9 @@ describe('RefreshTokenService access-session correlation', () => {
       wait: holdLogoutUpdate,
     };
 
-    const logout = service.revokeTokenByString('refresh-secret', '127.0.0.1', 'synthetic logout');
+    const logout = service.revokeTokenByString(
+      'refresh-secret', '127.0.0.1', funcionarioId, tenantId, 'synthetic logout',
+    );
     await logoutUpdateStarted;
 
     let secondLockRequestedResolve!: () => void;
@@ -529,8 +558,6 @@ describe('RefreshTokenService access-session correlation', () => {
   });
 
   it('serializes logout-all behind a concurrent refresh and revokes its committed successor', async () => {
-    repository.findOne.mockResolvedValueOnce(Object.assign(new RefreshToken(), oldSession));
-
     let releaseRefreshUpdate!: () => void;
     const holdRefreshUpdate = new Promise<void>((resolve) => { releaseRefreshUpdate = resolve; });
     let refreshUpdateStartedResolve!: () => void;
@@ -547,7 +574,7 @@ describe('RefreshTokenService access-session correlation', () => {
     userLockRequestHook = (count) => {
       if (count === 2) secondLockRequestedResolve();
     };
-    const logoutAll = service.revokeAllUserTokens(funcionarioId, '127.0.0.1');
+    const logoutAll = service.revokeAllUserTokens(funcionarioId, tenantId, '127.0.0.1');
     await secondLockRequested;
     releaseRefreshUpdate();
 
@@ -561,10 +588,77 @@ describe('RefreshTokenService access-session correlation', () => {
     expect(userLockRequestCount).toBe(2);
   });
 
+  it('logout-all revokes only refresh sessions for the requested employee', async () => {
+    const otherEmployeeSession = Object.assign(new RefreshToken(), {
+      id: 'session-other-employee',
+      token: 'other-refresh-secret',
+      funcionario: { id: 'employee-b', email: 'other@example.test', cargo: 'GARCOM' },
+      tenantId,
+      revoked: false,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const otherTenantSession = Object.assign(new RefreshToken(), {
+      id: 'session-other-tenant',
+      token: 'other-tenant-refresh-secret',
+      funcionario: { id: funcionarioId, email: 'synthetic@example.test', cargo: 'GARCOM' },
+      tenantId: 'tenant-b',
+      revoked: false,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    storedSessionRows.push(otherEmployeeSession, otherTenantSession);
+
+    await service.revokeAllUserTokens(funcionarioId, tenantId, '127.0.0.1');
+
+    expect(transactionRepository.find).toHaveBeenCalledWith({
+      where: { funcionario: { id: funcionarioId }, tenantId, revoked: false },
+      select: { id: true },
+    });
+    expect(storedSessionRows.find((row) => row.id === oldSessionId)?.revoked).toBe(true);
+    expect(storedSessionRows.find((row) => row.id === otherEmployeeSession.id)?.revoked).toBe(false);
+    expect(storedSessionRows.find((row) => row.id === otherTenantSession.id)?.revoked).toBe(false);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledTimes(1);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(oldSessionId);
+    expect(tenantContextValues).toEqual([tenantId]);
+  });
+
+  it('lists active sessions only for the requested employee and tenant', async () => {
+    const otherEmployeeSession = Object.assign(new RefreshToken(), {
+      id: 'session-other-employee',
+      token: 'other-refresh-secret',
+      funcionario: { id: 'employee-b', email: 'other@example.test', cargo: 'GARCOM' },
+      tenantId,
+      revoked: false,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const otherTenantSession = Object.assign(new RefreshToken(), {
+      id: 'session-other-tenant',
+      token: 'other-tenant-refresh-secret',
+      funcionario: { id: funcionarioId, email: 'synthetic@example.test', cargo: 'GARCOM' },
+      tenantId: 'tenant-b',
+      revoked: false,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    storedSessionRows.push(otherEmployeeSession, otherTenantSession);
+
+    const sessions = await service.getUserActiveSessions(funcionarioId, tenantId);
+
+    expect(sessions.map((session) => session.id)).toEqual([oldSessionId]);
+    expect(transactionRepository.find).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        funcionario: { id: funcionarioId },
+        tenantId,
+        revoked: false,
+      }),
+    }));
+    expect(tenantContextValues).toEqual([tenantId]);
+  });
+
   it.each(['revoked', 'expired', 'missing'])(
     'returns inactive when the %s session has no matching active row',
-    async () => {
-      repository.findOne.mockResolvedValueOnce(null);
+    async (state) => {
+      if (state === 'revoked') storedSessionRows[0].revoked = true;
+      if (state === 'expired') storedSessionRows[0].expiresAt = new Date(Date.now() - 1_000);
+      if (state === 'missing') nextTransactionFindOneOverride = async () => null;
 
       await expect(
         service.isActiveAccessSession(oldSessionId, funcionarioId, tenantId),
