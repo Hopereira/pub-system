@@ -4,7 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository, LessThan, MoreThan, IsNull } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
@@ -25,8 +25,6 @@ export class RefreshTokenService {
   private readonly logger = new Logger(RefreshTokenService.name);
 
   constructor(
-    @InjectRepository(RefreshToken)
-    private readonly refreshTokenRepository: Repository<RefreshToken>,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -174,6 +172,7 @@ export class RefreshTokenService {
           {
             id: refreshToken.id,
             token,
+            funcionario: { id: refreshToken.funcionario.id },
             revoked: false,
             expiresAt: MoreThan(revokedAt),
             tenantId: refreshToken.tenantId ?? IsNull(),
@@ -430,12 +429,13 @@ export class RefreshTokenService {
   async cleanupExpiredTokens(): Promise<number> {
     const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const [expiredResult, revokedResult] = await Promise.all([
-      this.refreshTokenRepository.delete({ expiresAt: LessThan(new Date()) }),
-      this.refreshTokenRepository.delete({ revoked: true, revokedAt: LessThan(cutoff24h) }),
-    ]);
-
-    const count = (expiredResult.affected || 0) + (revokedResult.affected || 0);
+    const count = await this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, null);
+      const repository = manager.getRepository(RefreshToken);
+      const expiredResult = await repository.delete({ expiresAt: LessThan(new Date()) });
+      const revokedResult = await repository.delete({ revoked: true, revokedAt: LessThan(cutoff24h) });
+      return (expiredResult.affected || 0) + (revokedResult.affected || 0);
+    });
 
     if (count > 0) {
       this.logger.log(`🧹 ${count} refresh tokens removidos (expirados ou revogados >24h)`);
