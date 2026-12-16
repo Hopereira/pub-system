@@ -427,7 +427,7 @@ export default function SupervisaoPedidos() {
                     <CardDescription className="text-xs mt-1">
                       {pedido.comanda?.mesa
                         ? `Mesa ${pedido.comanda.mesa.numero}`
-                        : 'Balcão'}
+                        : pedido.comanda?.pontoEntrega?.nome || 'Balcão'}
                     </CardDescription>
                   </div>
                   <Badge variant="outline" className="text-xs">

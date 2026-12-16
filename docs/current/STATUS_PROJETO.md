@@ -21,8 +21,8 @@
 >
 > Para novas tarefas de IA, seguir `.agents/README.md` e `.agents/core/PROTOCOLO_FERRAMENTAS.md` antes de concluir qualquer estado como pronto.
 
-**Data da atualização:** 2026-08-20
-**Última revisão:** 2026-08-20
+**Data da atualização:** 2026-12-16 (delta local OP41 PROD-04)
+**Última revisão:** 2026-12-16 (escopo PROD-04 candidato; demais itens preservam a origem histórica abaixo)
 **Origem das informações:** consolidação da documentação existente em `docs/current`, `docs/architecture`, `docs/sessions`, `docs/deploy`, `docs/security`, `docs/business`, `docs/plans`, `docs/legal`, `docs/observability` e `.agents`.
 
 ## CERTIFICAÇÃO DR — ROADMAP GATE 6
@@ -380,6 +380,14 @@ Nenhum item acima é DR causal ativo ou reabre o Gate 6.
 - Multi-unidade, white-label e automações futuras.
 
 ---
+
+# OP41 — PROD-04 timestamp de fechamento (2026-12-16)
+
+- Candidata local sobre main `217e7fded81edfd6ba9bd985a479eff6a8b2f0dd`: novo `Comanda.dataFechamento` nullable, preenchido dentro da transação existente de fechamento; migration aditiva forward-only `1797379200000-AddComandaDataFechamento`.
+- Evidência local: quatro testes focais passaram e `tsc --noEmit` passou. A migration não foi executada em PostgreSQL; runtime e produção continuam não verificados. PROD-04 não está certificado.
+- Não há backfill: horários de registros históricos permanecem desconhecidos (`NULL`), sem inferência a partir de movimentações de caixa.
+- Rollback: `down()` falha intencionalmente para impedir descarte de timestamps coletados. A coluna nullable aditiva é ignorada por versões anteriores; não houve deploy nem rollback de aplicação.
+- Relatório e limites: [PROD04-CLOSE-TIMESTAMP-CANDIDATE.md](../sessions/2026-12-16/operacao-41/PROD04-CLOSE-TIMESTAMP-CANDIDATE.md).
 
 # CONFLITOS DE DOCUMENTAÇÃO
 

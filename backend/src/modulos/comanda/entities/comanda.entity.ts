@@ -42,6 +42,11 @@ export class Comanda extends TenantAwareEntity {
   @CreateDateColumn()
   dataAbertura: Date;
 
+  // Null for records closed before this field was introduced; historical
+  // close times must not be inferred from cash movements.
+  @Column({ type: 'timestamp', nullable: true })
+  dataFechamento: Date | null;
+
   @ManyToOne(() => Mesa, (mesa) => mesa.comandas, {
     nullable: true,
   })

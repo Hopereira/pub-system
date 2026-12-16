@@ -857,6 +857,37 @@ describe('CaixaService', () => {
       expect(result.periodo).toHaveProperty('timezone');
     });
 
+    it('reconhece dataFechamento persistida na auditoria sem inferir data histórica', async () => {
+      const dataFechamento = new Date('2026-12-15T14:30:00.000Z');
+      mockMovimentacaoCaixaRepository.find.mockResolvedValue([{
+        id: 'movement-close-time',
+        comandaId: 'comanda-close-time',
+        valor: '50.00',
+        formaPagamento: 'PIX',
+        data: new Date(),
+        hora: '14:30:00',
+      }]);
+      mockComandaRepository.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{
+          id: 'comanda-close-time',
+          status: 'FECHADA',
+          dataAbertura: new Date('2026-12-15T14:00:00.000Z'),
+          dataFechamento,
+          pedidos: [],
+        }]);
+
+      const result = await service.auditoriaVendasDashboard({
+        periodo: 'hoje',
+        tenantId: mockTenantId,
+      });
+
+      expect(result.divergencias.comandasSemDataFechamentoPersistida).toEqual([]);
+      expect(result.diagnostico).not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ codigo: 'COMANDA_SEM_DATA_FECHAMENTO_PERSISTIDA' }),
+      ]));
+    });
+
     it('deve lançar erro se tenantId não for fornecido', async () => {
       await expect(service.auditoriaVendasDashboard({})).rejects.toThrow('TenantId é obrigatório');
     });

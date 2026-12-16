@@ -1,0 +1,106 @@
+{
+  "schema": "op41-r6-container-freeze-v1",
+  "state": "HARNESS_STATIC_APPROVED_REBUILD_REQUIRED_RUNTIME_GATE_CLOSED",
+  "candidate": {
+    "branch": "codex/op41/auth-logout-race-2c0f",
+    "commit": "f0cd51f683c037d06f4c710c5e14b855376bce06",
+    "worktreeClean": true,
+    "dirtyFiles": [],
+    "lockSha256": "84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E"
+  },
+  "files": {
+    "r6-container.Dockerfile": "8F4B43F67E10BC53D91B9EEE1E587A24DE8D7982404BC1CDD43F787A53649219",
+    "r6-container-runner.mjs": "F7890C3A5E75319326BD99EA1CCB50FC7097F0DF226E3BA4D92CB4C06E06C2AB",
+    "r6-container-redis-relay.mjs": "463C02D2E94053497D62FE3C1C55974F0A8890F16C0156DF6818F40EEC775119",
+    "r6-redis-relay.mjs": "D5F770B9D5D33D761A5109B8C01097A3D30E9463FF79D4882ADB9A893333F32F",
+    "r6-container-coordinator.ps1": "89B5159F48784ED18736F4DA3D7473184360F61A3D310694E843C0A85E599E08",
+    "r6-container-selftest.mjs": "CA5BB817008B364984F276254F22D4BB74FA5B593526C51FBAFED39FA9A5F327",
+    "r6-container-egress-guard.cjs": "7E61DF522596D5578868AF89CF1EECA1884B6B59EF441D2D0852CE9D52A29746",
+    "op41-auth-r6-isolated.yml": "A358FE46273F81820AA1E111FB8D0111CC36BA08DDB376C0886775214981D8D7",
+    "r6-container-HANDOFF.md": "823FB4B1DEB6524FB85C348971347A19EC079D0BDC8FDDC41BDE13D37967EB5C"
+  },
+  "pinnedImages": {
+    "node": "node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293",
+    "postgres": "postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545",
+    "redis": "redis@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99"
+  },
+  "preservedLegacyArtifacts": {
+    "r6-runner.mjs": {
+      "expected": "133282266B37D29AB78FC140592DA0B83295B5A454AF3B83DA6267BA13FC7F4F",
+      "actual": "133282266B37D29AB78FC140592DA0B83295B5A454AF3B83DA6267BA13FC7F4F"
+    },
+    "r6-egress-guard.cjs": {
+      "expected": "729D6E516E3D3D0230E5613356CDBC2CE71A8E21E6119790BB57FFDE9A0200C0",
+      "actual": "729D6E516E3D3D0230E5613356CDBC2CE71A8E21E6119790BB57FFDE9A0200C0"
+    },
+    "r6-egress-guard-selftest.cjs": {
+      "expected": "F9E97F85838DD6AA46A979689870BC0B28AEFFDC032799C19FF06CD93772AC20",
+      "actual": "F9E97F85838DD6AA46A979689870BC0B28AEFFDC032799C19FF06CD93772AC20"
+    },
+    "r6-launch.ps1": {
+      "expected": "E723FE988C57B666DE8134466BDEF8086B6093541F048DCB5747D677BD6096E7",
+      "actual": "E723FE988C57B666DE8134466BDEF8086B6093541F048DCB5747D677BD6096E7"
+    }
+  },
+  "checks": {
+    "nodeSyntax": "PASS: container runner and private Redis relay",
+    "powershellParser": "PASS: coordinator via PowerShell 7.6.11",
+    "localPolicySelftest": "PASS: migration PG-only plus empty loopback; Jest PG+Redis plus exact relay ports; rejected mismatches without opening sockets; legacy egress guard hash preserved",
+    "candidate": "f0cd51f6 clean in isolated PR worktree",
+    "lock": "matches expected SHA256",
+    "postgresAuth": "static: SCRAM, NOINHERIT role flags, exact table and column ACL matrix with extra grants denied, role memberships denied, and postgres invalid-password control; not runtime executed",
+    "actionsWorkflow": "manual allowlisted workflow; checks runtime scope and all frozen hashes before image work; policy selftest precedes pulls; separate pinned candidate checkout with non-persisted github.token; Docker key fingerprint/package pins; not dispatched",
+    "coordinatorSelftest": "PASS: policy, category, and explicit runtime approval negative/positive guard checks; no Docker operations",
+    "buildManifestBuilder": "records exact Buildx version from reviewed local/hosted allowlist",
+    "diagnosticDelta": "allowlisted stage/category and output SHA only; GUID filename; no RunId, exception/process text; Git safe.directory scoped and exit code captured immediately; --pull=false Boolean required; Gate7 static review approved; runtime scope remains closed",
+    "networkBoundary": "build pulls/npm install occur before run; migration container is pinned to PostgreSQL only with no loopback; Jest to PostgreSQL plus Redis and exact loopback relays on internal isolated runtime network",
+    "runtimeApprovalGuard": "PASS static negative/positive scope checks; current static review approved, runtimeApproved=false, approvalScope=NONE"
+  },
+  "buildContext": {
+    "testFiles": [
+      "test/jest-e2e.json",
+      "test/auth-socket-session.synthetic.e2e-spec.ts",
+      "test/helpers/assert-safe-test-database.ts"
+    ],
+    "excluded": "remaining test files/specs",
+    "source": "backend/src plus package/tsconfig files"
+  },
+  "resourceGate": {
+    "build": "PASS once: RunId c84a9f214e; Buildx v0.38.1; linux/amd64",
+    "integration": "NOT RUN: prior image predates role-specific egress guard correction; requires reviewed rebuild and separate runtime approval",
+    "lastHostFreeMemoryReportedByCoordinator": "12.1 GiB available RAM; Docker daemon memory 15.54 GiB (reported current host preflight)",
+    "requiredFreeMemoryGiB": {
+      "build": 4,
+      "run": 6
+    },
+    "decision": "single runtime approval consumed; host RAM below floor; no R6 network/container created; no retry authorized",
+    "lastHostFreeMemoryGiB": "4.88 GiB at runtime attempt; below 6 GiB required"
+  },
+  "approvals": {
+    "gate7ReviewManifest": "PENDING; prior one-run runtime approval consumed by failed resource preflight",
+    "build": "PASS once; approval consumed",
+    "execute": "one run attempted and blocked before creating Docker resources; fresh Gate7 approval required",
+    "publish": "not requested"
+  },
+  "hostToolPins": {
+    "dockerEngine": "5:29.9.3-1~ubuntu.24.04~noble",
+    "dockerCli": "5:29.9.3-1~ubuntu.24.04~noble",
+    "containerd": "2.4.3-1~ubuntu.24.04~noble",
+    "buildx": "0.39.1-1~ubuntu.24.04~noble",
+    "dockerSigningKeyFingerprint": "060A61C51B558A7F742B77AAC52FEB6B621E9F35",
+    "dockerSigningKeySource": "https://docs.docker.com/engine/install/centos/"
+  },
+  "scope": "Synthetic Auth only. No payment checkout, 8-tab browser proof, shared Redis, Billing DB, production, SSH, push, deploy, Docker build, or R6 runtime is part of this static artifact.",
+  "buildEvidence": {
+    "manifest": "r6-container-build-c84a9f214e.json",
+    "manifestSha256": "50C760F194ECABC32BCA693000BA96276CC654E0ACC6666D623C2269A6DD44FF",
+    "runId": "c84a9f214e",
+    "buildx": "v0.38.1",
+    "candidateSha": "f0cd51f683c037d06f4c710c5e14b855376bce06",
+    "lockSha256": "84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E",
+    "imageId": "sha256:df202c71a424b2ad4e86d960b82dbed06b9ae241436af01195ef340fe92a424d",
+    "platform": "linux/amd64",
+    "log": "r6-build-log-c84a9f214e.txt",
+    "logSha256": "A9F58776A09B5DAC438049683F24BF85764E0FF8E7455952456165C68C158627"
+  }
+}

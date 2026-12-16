@@ -82,37 +82,54 @@ export class PagSeguroGateway implements IPaymentGateway {
         body: JSON.stringify(order),
       });
 
-      const result = await response.json();
+      // These responses do not prove that the provider did not create the checkout.
+      if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
+        throw new Error('Resultado da criação do pagamento indeterminado.');
+      }
 
       if (!response.ok) {
+        let result: any;
+        try {
+          result = await response.json();
+        } catch (error) {
+          if (response.status < 400 || response.status > 499) {
+            throw error;
+          }
+          result = {};
+        }
+
         this.logger.error('Erro ao criar pedido PagSeguro:', result);
         return {
           success: false,
           status: 'error',
-          error: result.error_messages?.[0]?.description || 'Erro ao criar pagamento',
+          error: result?.error_messages?.[0]?.description || 'Erro ao criar pagamento',
           rawResponse: result,
         };
       }
 
+      const result = await response.json();
+      const checkoutLink = Array.isArray(result?.links)
+        ? result.links.find((link: any) => link.rel === 'PAY')
+        : undefined;
+      if (
+        !result || typeof result !== 'object' || Array.isArray(result) ||
+        typeof result.id !== 'string' || !result.id.trim() ||
+        typeof checkoutLink?.href !== 'string' || !checkoutLink.href.trim()
+      ) {
+        throw new Error('Resposta de checkout do PagSeguro incompleta.');
+      }
       this.logger.log(`✅ Pedido PagSeguro criado: ${result.id}`);
-
-      // Encontrar link de checkout
-      const checkoutLink = result.links?.find((l: any) => l.rel === 'PAY');
 
       return {
         success: true,
         paymentId: result.id,
         status: result.status || 'pending',
-        checkoutUrl: checkoutLink?.href,
+        checkoutUrl: checkoutLink.href,
         rawResponse: result,
       };
-    } catch (error) {
-      this.logger.error('Erro ao criar pagamento PagSeguro:', error);
-      return {
-        success: false,
-        status: 'error',
-        error: error.message,
-      };
+    } catch {
+      this.logger.error('Resultado da criação do pagamento PagSeguro indeterminado após exceção.');
+      throw new Error('Resultado da criação do pagamento indeterminado.');
     }
   }
 

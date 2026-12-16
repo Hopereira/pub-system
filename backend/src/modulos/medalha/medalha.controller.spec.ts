@@ -31,14 +31,14 @@ describe('MedalhaController', () => {
     medalhaService.getMedalhasGarcom.mockResolvedValue([]);
 
     await controller.getMedalhasGarcom('garcom-123', {
-      user: { id: 'admin-1', cargo: Cargo.ADMIN },
+      user: { id: 'admin-1', cargo: Cargo.ADMIN, tenantId: 'tenant-a' },
     });
-    expect(medalhaService.getMedalhasGarcom).toHaveBeenCalledWith('garcom-123');
+    expect(medalhaService.getMedalhasGarcom).toHaveBeenCalledWith('garcom-123', 'tenant-a');
 
     await controller.getMedalhasGarcom('garcom-456', {
-      user: { id: 'gerente-1', cargo: Cargo.GERENTE },
+      user: { id: 'gerente-1', cargo: Cargo.GERENTE, tenantId: 'tenant-b' },
     });
-    expect(medalhaService.getMedalhasGarcom).toHaveBeenCalledWith('garcom-456');
+    expect(medalhaService.getMedalhasGarcom).toHaveBeenCalledWith('garcom-456', 'tenant-b');
 
     await expect(
       controller.getMedalhasGarcom('garcom-999', {
@@ -63,24 +63,24 @@ describe('MedalhaController', () => {
     medalhaService.verificarNovasMedalhas.mockResolvedValue([]);
 
     await controller.getProgressoMedalhas('garcom-123', {
-      user: { id: 'garcom-123', cargo: Cargo.GARCOM },
+      user: { id: 'garcom-123', cargo: Cargo.GARCOM, tenantId: 'tenant-a' },
     });
-    expect(medalhaService.getProgressoMedalhas).toHaveBeenCalledWith('garcom-123');
+    expect(medalhaService.getProgressoMedalhas).toHaveBeenCalledWith('garcom-123', 'tenant-a');
 
     await controller.verificarNovasMedalhas('garcom-123', {
-      user: { id: 'garcom-123', cargo: Cargo.GARCOM },
+      user: { id: 'garcom-123', cargo: Cargo.GARCOM, tenantId: 'tenant-1' },
     });
-    expect(medalhaService.verificarNovasMedalhas).toHaveBeenCalledWith('garcom-123');
+    expect(medalhaService.verificarNovasMedalhas).toHaveBeenCalledWith('garcom-123', 'tenant-1');
 
     await expect(
       controller.getProgressoMedalhas('garcom-456', {
-        user: { id: 'garcom-123', cargo: Cargo.GARCOM },
+        user: { id: 'garcom-123', cargo: Cargo.GARCOM, tenantId: 'tenant-a' },
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
 
     await expect(
       controller.verificarNovasMedalhas('garcom-456', {
-        user: { id: 'garcom-123', cargo: Cargo.GARCOM },
+        user: { id: 'garcom-123', cargo: Cargo.GARCOM, tenantId: 'tenant-a' },
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
