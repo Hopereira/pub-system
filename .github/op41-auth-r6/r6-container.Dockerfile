@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM --platform=linux/amd64 node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS dependencies
+FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb AS dependencies
 
 WORKDIR /workspace/backend
 RUN apk add --no-cache python3 make g++ libc6-compat
@@ -8,14 +8,14 @@ COPY backend/package.json backend/package-lock.json ./
 # platform packages are omitted; the focused Auth harness does not import them.
 RUN npm ci --include=dev --omit=optional --no-audit --no-fund
 
-FROM --platform=linux/amd64 node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS runtime
+FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb AS runtime
 ARG OP41_SOURCE_SHA
 ARG OP41_LOCK_SHA256
 LABEL org.opencontainers.image.title="OP41 Auth r6 isolated runner" \
       org.opencontainers.image.revision="${OP41_SOURCE_SHA}" \
       org.opencontainers.image.vendor="PubSystem synthetic laboratory" \
       io.pubsystem.op41.lock-sha256="${OP41_LOCK_SHA256}" \
-      io.pubsystem.op41.node-base="node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293"
+      io.pubsystem.op41.node-base="public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb"
 
 WORKDIR /workspace/backend
 RUN apk add --no-cache libstdc++ libc6-compat

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(join(root, name), 'utf8');
-const sha256 = (name) => createHash('sha256').update(readFileSync(join(root, name))).digest('hex').toUpperCase();
+const sha256 = (name) => createHash('sha256').update(readFileSync(join(root, name), 'utf8').replace(/\r\n/g, '\n')).digest('hex').toUpperCase();
 
 const dockerfile = read('r6-container.Dockerfile');
 const runner = read('r6-container-runner.mjs');
@@ -17,7 +17,7 @@ const egressGuard = read('r6-container-egress-guard.cjs');
 const coordinator = read('r6-container-coordinator.ps1');
 const workflow = readFileSync(join(root, '../workflows/op41-auth-r6-isolated.yml'), 'utf8');
 
-assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'f0cd51f683c037d06f4c710c5e14b855376bce06'/);
+assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'e75642905d439d548b88ababaea73b264e67d4ba'/);
 assert.match(coordinator, /\$DockerContext = 'default'/);
 assert.match(coordinator, /\$AllowedDockerEndpoints = @\('unix:\/\/\/var\/run\/docker\.sock', 'npipe:\/\/\/\/\.\/pipe\/docker_engine'\)/);
 assert.match(coordinator, /\$name -ne 'default' -or \$endpoint -notin \$AllowedDockerEndpoints/);
@@ -56,8 +56,14 @@ assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not 
 assert.match(diagnosticWriter, /stage = \$FailureStage; exitCode = 1/);
 assert.match(coordinator, /\/proc\/meminfo/);
 assert.match(coordinator, /-json', '-4', 'route', 'show'/);
-assert.match(dockerfile, /FROM --platform=linux\/amd64 node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS dependencies/);
-assert.match(dockerfile, /FROM --platform=linux\/amd64 node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS runtime/);
+assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb AS dependencies"));
+assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb AS runtime"));
+assert.ok(coordinator.includes("RepoDigests"));
+assert.ok(coordinator.includes("$PostgresImageId = Assert-LocalImage"));
+assert.ok(coordinator.includes("$RedisImageId = Assert-LocalImage"));
+assert.ok(workflow.includes("public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb"));
+assert.ok(workflow.includes("public.ecr.aws/docker/library/postgres@sha256:66b6a97eac1771fc78bd201b918b4253859f436c6913aeede97bd5366cce89ae"));
+assert.ok(workflow.includes("public.ecr.aws/docker/library/redis@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7"));
 assert.match(dockerfile, /npm ci --include=dev --omit=optional --no-audit --no-fund/);
 assert.doesNotMatch(dockerfile, /COPY\s+backend\/node_modules/i, 'host node_modules must never enter the Linux image');
 assert.match(dockerfile, /org\.opencontainers\.image\.revision/);
@@ -163,8 +169,8 @@ assert.match(coordinator, /rolinherit \|\| '\|' \|\| rolcanlogin/);
 
 assert.match(workflow, /workflow_dispatch:/);
 assert.match(workflow, /permissions:\n  contents: read/);
-assert.match(workflow, /f0cd51f683c037d06f4c710c5e14b855376bce06/);
-assert.match(workflow, /refs\/heads\/op41\/r6-candidate-f0cd51f/);
+assert.match(workflow, /e75642905d439d548b88ababaea73b264e67d4ba/);
+assert.match(workflow, /refs\/heads\/codex\/prod15-socket-efc2/);
 assert.match(workflow, /r6-container-gate7-review\.json/);
 assert.match(workflow, /runtimeApproved[\s\S]*?RUNTIME_R6[\s\S]*?no images will be pulled/);
 assert.match(workflow, /hashlib\.sha256\(path\.read_bytes\(\)\)[\s\S]*?R6 frozen file hash mismatch/);
@@ -179,7 +185,7 @@ assert.match(workflow, /containerd\.io=\$containerd_version/);
 assert.match(workflow, /engine_version='5:29\.9\.3-1~ubuntu\.24\.04~noble'/);
 assert.match(workflow, /containerd_version='2\.4\.3-1~ubuntu\.24\.04~noble'/);
 assert.match(workflow, /buildx_version='0\.39\.1-1~ubuntu\.24\.04~noble'/);
-assert.match(workflow, /060A61C51B558A7F742B77AAC52FEB6B621E9F35/);
+assert.match(workflow, /9DC858229FC7DD38854AE2D88D81803C0EBFCD88/);
 assert.match(workflow, /systemctl enable --now docker/);
 assert.match(workflow, /docker info --format/);
 assert.doesNotMatch(workflow, /refs\/pull\/526\/head/);

@@ -8,13 +8,13 @@ on:
         required: true
         type: choice
         options:
-          - f0cd51f683c037d06f4c710c5e14b855376bce06
+          - e75642905d439d548b88ababaea73b264e67d4ba
       candidate_ref:
-        description: Fixed temporary ref; #526 remains unchanged until R6 certification
+        description: Exact PR #526 head ref; changes require a reviewed workflow update
         required: true
         type: choice
         options:
-          - refs/heads/op41/r6-candidate-f0cd51f
+          - refs/heads/codex/prod15-socket-efc2
       gate7_reviewed:
         description: Gate 7 review manifest is merged on main and matches all frozen hashes
         required: true
@@ -56,8 +56,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
-          test "$INPUT_CANDIDATE_SHA" = f0cd51f683c037d06f4c710c5e14b855376bce06
-          test "$INPUT_CANDIDATE_REF" = refs/heads/op41/r6-candidate-f0cd51f
+          test "$INPUT_CANDIDATE_SHA" = e75642905d439d548b88ababaea73b264e67d4ba
+          test "$INPUT_CANDIDATE_REF" = refs/heads/codex/prod15-socket-efc2
           test "$INPUT_GATE7_REVIEWED" = true
           test "$INPUT_EXECUTE" = true
           if [[ ! -f .github/op41-auth-r6/r6-container-gate7-review.json ]]; then
@@ -72,9 +72,9 @@ jobs:
           root = Path('.github/op41-auth-r6')
           review = json.loads((root / 'r6-container-gate7-review.json').read_text(encoding='utf-8'))
           freeze = json.loads((root / 'r6-container-freeze-manifest.json').read_text(encoding='utf-8'))
-          if review.get('status') != 'APPROVED' or review.get('candidateSha') != 'f0cd51f683c037d06f4c710c5e14b855376bce06':
+          if review.get('status') != 'APPROVED' or review.get('candidateSha') != 'e75642905d439d548b88ababaea73b264e67d4ba':
               raise SystemExit('R6 static review does not approve the fixed candidate.')
-          if review.get('lockSha256') != '84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E':
+          if review.get('lockSha256') != '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC':
               raise SystemExit('R6 static review lockfile identity does not match the fixed lock.')
           if review.get('runtimeApproved') is not True or review.get('approvalScope') != 'RUNTIME_R6':
               raise SystemExit('R6 runtime review scope is not explicitly approved; no images will be pulled.')
@@ -132,7 +132,7 @@ jobs:
           sudo install -m 0755 -d /etc/apt/keyrings
           sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
           key_fingerprint="$(gpg --batch --show-keys --with-colons /etc/apt/keyrings/docker.asc | awk -F: '$1 == "fpr" {print $10; exit}')"
-          test "$key_fingerprint" = 060A61C51B558A7F742B77AAC52FEB6B621E9F35
+          test "$key_fingerprint" = 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
           sudo chmod a+r /etc/apt/keyrings/docker.asc
           printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: noble\nComponents: stable\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
             | sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null
@@ -162,7 +162,7 @@ jobs:
           test "$context" = default
           test "$endpoint" = unix:///var/run/docker.sock
           docker info --format '{{.MemTotal}}' | awk '{exit ($1 >= 6442450944 ? 0 : 1)}'
-          printf 'docker_engine=29.9.3\ncontainerd=2.4.3\nbuildx=0.39.1\ndocker_key_fingerprint=060A61C51B558A7F742B77AAC52FEB6B621E9F35\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'docker_engine=29.9.3\ncontainerd=2.4.3\nbuildx=0.39.1\ndocker_key_fingerprint=9DC858229FC7DD38854AE2D88D81803C0EBFCD88\n' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate checked-out candidate ref, commit, and lock
         shell: bash
@@ -172,10 +172,10 @@ jobs:
         run: |
           set -euo pipefail
           candidate="$GITHUB_WORKSPACE/op41-auth-r6-candidate"
-          test "$CANDIDATE_REF" = refs/heads/op41/r6-candidate-f0cd51f
+          test "$CANDIDATE_REF" = refs/heads/codex/prod15-socket-efc2
           test "$(git -C "$candidate" rev-parse HEAD)" = "$CANDIDATE_SHA"
           test -z "$(git -C "$candidate" status --porcelain)"
-          test "$(sha256sum "$candidate/backend/package-lock.json" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')" = 84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E
+          test "$(sha256sum "$candidate/backend/package-lock.json" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')" = 5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC
           printf 'OP41_R6_CANDIDATE_ROOT=%s\n' "$candidate" >> "$GITHUB_ENV"
           printf 'Network boundary: Docker image pulls and locked npm dependency installation occur in the build phase before runtime isolation. The PG, Redis, migration, and AppModule containers execute only after creation of a Docker internal network with isolated IPv4 gateway mode; no runtime egress is permitted.\n' >> "$GITHUB_STEP_SUMMARY"
 
@@ -191,9 +191,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($image in @(
-            'node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293',
-            'postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545',
-            'redis@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99'
+            'public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb',
+            'public.ecr.aws/docker/library/postgres@sha256:66b6a97eac1771fc78bd201b918b4253859f436c6913aeede97bd5366cce89ae',
+            'public.ecr.aws/docker/library/redis@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7'
           )) {
             docker pull $image | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Pinned image pull failed.' }
