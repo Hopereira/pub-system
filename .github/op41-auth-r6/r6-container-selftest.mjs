@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const read = (name) => readFileSync(join(root, name), 'utf8');
+const sha256 = (name) => createHash('sha256').update(readFileSync(join(root, name))).digest('hex').toUpperCase();
+
+const dockerfile = read('r6-container.Dockerfile');
+const runner = read('r6-container-runner.mjs');
+const relay = read('r6-container-redis-relay.mjs');
+const respRelay = read('r6-redis-relay.mjs');
+const egressGuard = read('r6-container-egress-guard.cjs');
+const coordinator = read('r6-container-coordinator.ps1');
+const workflow = readFileSync(join(root, '../workflows/op41-auth-r6-isolated.yml'), 'utf8');
+
+assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'f0cd51f683c037d06f4c710c5e14b855376bce06'/);
+assert.match(coordinator, /\$DockerContext = 'default'/);
+assert.match(coordinator, /\$AllowedDockerEndpoints = @\('unix:\/\/\/var\/run\/docker\.sock', 'npipe:\/\/\/\/\.\/pipe\/docker_engine'\)/);
+assert.match(coordinator, /\$name -ne 'default' -or \$endpoint -notin \$AllowedDockerEndpoints/);
+assert.match(coordinator, /\{\{\.Server\.Version\}\}\|\{\{\.Server\.Os\}\}\|\{\{\.Server\.Arch\}\}/);
+assert.match(coordinator, /\$daemonParts\[1\] -ne 'linux'/);
+assert.match(coordinator, /\{\{\.Client\.Os\}\}\|\{\{\.Client\.Arch\}\}/);
+assert.match(coordinator, /\$clientParts\[0\] -ne \$expectedClientOs/);
+assert.match(coordinator, /\$AllowedBuildxVersions = @\('v0\.38\.1', 'v0\.39\.1'\)/);
+assert.match(coordinator, /Invoke-Docker @\('buildx', 'version'\) 'Buildx version check'/);
+assert.match(coordinator, /\$script:BuildxVersion = \$Matches\['version'\]/);
+assert.match(coordinator, /\$script:BuildxVersion -notin \$AllowedBuildxVersions/);
+assert.match(coordinator, /git -c "safe\.directory=\$safeDirectory" -C \$Backend rev-parse HEAD/);
+assert.match(coordinator, /git -c "safe\.directory=\$safeDirectory" -C \$Backend status --porcelain/);
+assert.match(coordinator, /\$headOutput = @\(& git -c "safe\.directory=\$safeDirectory" -C \$Backend rev-parse HEAD 2>\$null\)\s+\$headExitCode = \$LASTEXITCODE\s+\$head = \(\$headOutput \| Select-Object -First 1\)\.Trim\(\)/);
+assert.match(coordinator, /\$status = @\(& git -c "safe\.directory=\$safeDirectory" -C \$Backend status --porcelain 2>\$null\)\s+\$statusExitCode = \$LASTEXITCODE/);
+assert.match(coordinator, /\$safeDirectory = \[IO\.Path\]::GetFullPath\(\$CandidateRoot\)\.Replace\('\\', '\/'\)/);
+assert.doesNotMatch(coordinator, /git config --global/i, 'candidate safety must not mutate global Git configuration');
+assert.match(coordinator, /function Get-SafeBuildFailureCategory\(\[string\]\$RawOutput\)/);
+for (const category of ['network', 'registry_auth', 'disk', 'memory', 'npm_install', 'apk_install', 'dockerfile_or_context', 'unclassified']) {
+  assert.match(coordinator, new RegExp(`return '${category}'`), `missing fixed build failure category: ${category}`);
+}
+assert.match(coordinator, /\$script:BuildFailureOutputSha256 = \$sha/);
+assert.match(coordinator, /\$diagnostic\.buildFailureCategory = \$BuildFailureCategory/);
+assert.match(coordinator, /\$diagnostic\.buildOutputSha256 = \$BuildFailureOutputSha256/);
+assert.match(coordinator, /if \(\$Label -eq 'isolated runner image build'/);
+assert.match(coordinator, /\$script:FailureStage = 'docker_build'/);
+assert.match(coordinator, /buildxVersion = \$BuildxVersion/);
+assert.match(coordinator, /\$script:FailureStage = 'docker_context'/);
+assert.match(coordinator, /\$buildFailureStages = @\('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'context_creation', 'docker_build', 'identity'\)/);
+assert.match(coordinator, /stage=\$FailureStage exit_code=1/);
+assert.match(coordinator, /\[Guid\]::NewGuid\(\)\.ToString\('N'\)/);
+const failureHandler = coordinator.slice(coordinator.lastIndexOf('$buildFailureStages ='), coordinator.lastIndexOf('} finally {'));
+assert.doesNotMatch(failureHandler, /Exception\.Message|StdOut|StdErr|rawOutput/i, 'failure diagnostics must not emit exception or process text');
+const diagnosticWriter = failureHandler.slice(0, failureHandler.indexOf('[Console]::Error.WriteLine'));
+assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not enter diagnostic fields or paths');
+assert.match(diagnosticWriter, /stage = \$FailureStage; exitCode = 1/);
+assert.match(coordinator, /\/proc\/meminfo/);
+assert.match(coordinator, /-json', '-4', 'route', 'show'/);
+assert.match(dockerfile, /FROM --platform=linux\/amd64 node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS dependencies/);
+assert.match(dockerfile, /FROM --platform=linux\/amd64 node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS runtime/);
+assert.match(dockerfile, /npm ci --include=dev --omit=optional --no-audit --no-fund/);
+assert.doesNotMatch(dockerfile, /COPY\s+backend\/node_modules/i, 'host node_modules must never enter the Linux image');
+assert.match(dockerfile, /org\.opencontainers\.image\.revision/);
+assert.match(dockerfile, /io\.pubsystem\.op41\.lock-sha256/);
+assert.match(dockerfile, /ENTRYPOINT \["node", "/);
+assert.doesNotMatch(dockerfile, /^\s*(?:EXPOSE|VOLUME)\b/im);
+assert.match(dockerfile, /COPY --chown=node:node r6-redis-relay\.mjs \/opt\/op41\/r6-redis-relay\.mjs/);
+assert.match(dockerfile, /COPY --chown=node:node r6-container-egress-guard\.cjs \/opt\/op41\/r6-container-egress-guard\.cjs/);
+assert.doesNotMatch(dockerfile, /COPY .*r6-egress-guard\.cjs \/opt\/op41\/r6-egress-guard\.cjs/);
+assert.match(dockerfile, /COPY --chown=node:node backend\/test\/jest-e2e\.json/);
+assert.match(dockerfile, /COPY --chown=node:node backend\/test\/auth-socket-session\.synthetic\.e2e-spec\.ts/);
+assert.match(dockerfile, /COPY --chown=node:node backend\/test\/helpers\/assert-safe-test-database\.ts/);
+assert.doesNotMatch(dockerfile, /COPY --chown=node:node backend\/test \.\/test/);
+
+assert.match(coordinator, /ValidateSet\('selftest', 'build', 'run'\)/);
+assert.match(coordinator, /Mode = 'selftest'/);
+assert.match(coordinator, /if \(-not \$Gate7Reviewed -or -not \$BuildAuthorized\)/);
+assert.match(coordinator, /if \(-not \$Gate7Reviewed -or -not \$Execute\)/);
+assert.match(coordinator, /--pull=false/);
+const buildInvocation = coordinator.slice(coordinator.indexOf('$buildOutput = Invoke-Docker'), coordinator.lastIndexOf("'isolated runner image build'"));
+assert.match(buildInvocation, /'build', '--pull=false', '--platform=linux\/amd64', '--resource=memory=3g', '--resource=cpu-quota=200000', '--resource=cpu-period=100000', '--network=default', '--no-cache'/);
+assert.doesNotMatch(buildInvocation, /--pull=never/, 'Buildx build pull flag must use a Boolean value; pinned images are preflighted locally');
+assert.doesNotMatch(buildInvocation, /--memory=3g|--cpus=2/, 'BuildKit build resources must use supported --resource flags');
+assert.match(coordinator, /--internal/);
+assert.match(coordinator, /--ipv6=false/);
+assert.match(coordinator, /com\.docker\.network\.bridge\.gateway_mode_ipv4=isolated/);
+assert.match(coordinator, /29\.9\.3/);
+assert.match(coordinator, /Get-NetRoute/);
+assert.match(coordinator, /Assert-NetworkMembership/);
+assert.match(coordinator, /Invoke-Docker\s+@\('exec'/, 'database provisioning must use docker exec');
+assert.match(coordinator, /POSTGRES_HOST_AUTH_METHOD=scram-sha-256/);
+assert.match(coordinator, /POSTGRES_INITDB_ARGS=--auth-local=peer --auth-host=scram-sha-256/);
+assert.match(coordinator, /'--env=POSTGRES_PASSWORD'/);
+assert.match(coordinator, /-ProcessEnvironment @\{ POSTGRES_PASSWORD = \$postgresAdminPassword \}/);
+assert.doesNotMatch(coordinator, /POSTGRES_HOST_AUTH_METHOD=trust/);
+assert.match(coordinator, /function Assert-NoPostgresAdminCredential/);
+assert.match(coordinator, /Assert-NoPostgresAdminCredential \$migrationId/);
+assert.match(coordinator, /Assert-NoPostgresAdminCredential \$appId/);
+assert.match(coordinator, /'helpers\/assert-safe-test-database\.ts'/);
+for (const forbidden of [
+  /'--publish'/i, /'-p'/i, /'--volume'/i, /'--mount'/i,
+  /'--add-host'/i, /'--network=host'/i, /host-gateway/i,
+]) assert.doesNotMatch(coordinator, forbidden, `forbidden Docker option appears: ${forbidden}`);
+assert.match(coordinator, /foreach \(\$mount in @\(\$container\.Mounts\)\)/);
+assert.match(coordinator, /Destination -eq '\/var\/run\/docker\.sock'/, 'a Docker socket mount must fail closed');
+assert.match(coordinator, /--tmpfs/);
+assert.match(coordinator, /--memory=/);
+assert.match(coordinator, /--cpus=/);
+assert.match(coordinator, /Assert-ReviewManifest/);
+assert.match(coordinator, /if \(\$Mode -eq 'run'\) \{ Assert-RuntimeReviewScope \$review \}/);
+assert.match(coordinator, /\$Review\.runtimeApproved -ne \$true -or \$Review\.approvalScope -ne 'RUNTIME_R6'/);
+assert.match(coordinator, /r6-container-freeze-manifest\.json/);
+assert.match(coordinator, /op41-auth-r6-isolated\.yml/);
+assert.match(coordinator, /'r6-redis-relay\.mjs' =/);
+assert.match(coordinator, /'r6-container-egress-guard\.cjs' =/);
+assert.match(coordinator, /Assert-LocalImage \$PostgresImage/);
+assert.match(coordinator, /Assert-LocalImage \$RedisImage/);
+assert.match(coordinator, /Assert-Candidate/);
+assert.match(coordinator, /Assert-Resources 'run'/);
+assert.match(coordinator, /R6_FIXTURE_MANIFEST_B64:/);
+assert.match(coordinator, /'--env=OP41_R6_INTERNAL_ROLE=migration'/);
+assert.match(coordinator, /'--env=OP41_R6_INTERNAL_ROLE=jest'/);
+assert.match(coordinator, /'--env=OP41_R6_LOOPBACK_PORTS='/);
+assert.match(coordinator, /'--env=OP41_R6_LOOPBACK_PORTS=16379,39001'/);
+assert.match(egressGuard, /migration: \[5432\]/);
+assert.match(egressGuard, /jest: \[5432, 6379\]/);
+assert.match(egressGuard, /OP41_R6_INTERNAL_ROLE/);
+assert.doesNotMatch(egressGuard, /exactly the pinned PostgreSQL and Redis endpoints/);
+const guardPath = join(root, 'r6-container-egress-guard.cjs');
+const guardBootstrap = {
+  NODE_OPTIONS: `--require=${guardPath}`,
+  OP41_R6_INTERNAL_NETWORK: '1',
+};
+const probeGuardConfiguration = (role, targets, loopbackPorts) => spawnSync(process.execPath, ['-e', ''], {
+  encoding: 'utf8',
+  env: {
+    PATH: process.env.PATH,
+    SYSTEMROOT: process.env.SYSTEMROOT,
+    ...guardBootstrap,
+    OP41_R6_INTERNAL_ROLE: role,
+    OP41_R6_INTERNAL_TARGETS: JSON.stringify(targets),
+    OP41_R6_LOOPBACK_PORTS: loopbackPorts,
+  },
+});
+const pgTarget = { host: '172.29.240.2', port: 5432 };
+const redisTarget = { host: '172.29.240.3', port: 6379 };
+assert.equal(probeGuardConfiguration('migration', [pgTarget], '').status, 0, 'migration guard must accept PostgreSQL with no loopback ports');
+assert.equal(probeGuardConfiguration('jest', [pgTarget, redisTarget], '16379,39001').status, 0, 'Jest guard must accept PostgreSQL, Redis, and the two fixed loopback relays');
+assert.notEqual(probeGuardConfiguration('migration', [pgTarget, redisTarget], '').status, 0, 'migration guard must reject Redis access');
+assert.notEqual(probeGuardConfiguration('jest', [pgTarget], '16379,39001').status, 0, 'Jest guard must reject missing Redis endpoint');
+assert.notEqual(probeGuardConfiguration('migration', [pgTarget], '16379').status, 0, 'migration guard must reject loopback ports');
+assert.notEqual(probeGuardConfiguration('jest', [pgTarget, redisTarget], '16379').status, 0, 'Jest guard must reject an incomplete loopback allowlist');
+assert.doesNotMatch(coordinator, /GRANT\s+SELECT\s*,\s*INSERT\s*,\s*UPDATE\s*,\s*DELETE\s+ON\s+ALL\s+TABLES/i);
+assert.doesNotMatch(coordinator, /GRANT\s+USAGE\s*,\s*SELECT\s*,\s*UPDATE\s+ON\s+ALL\s+SEQUENCES/i);
+assert.match(coordinator, /GRANT UPDATE \(status, terminal_online, ultimo_login_at, ultimo_terminal\)/);
+assert.match(coordinator, /GRANT UPDATE \(revoked, "revokedAt", "revokedByIp", "replacedByToken"\)/);
+assert.match(coordinator, /has_table_privilege\('\$runtimeUser', c\.oid, p\.privilege_type\)/);
+assert.match(coordinator, /has_column_privilege\('\$runtimeUser', c\.oid, a\.attnum, 'UPDATE'\)/);
+assert.match(coordinator, /pg_auth_members WHERE member = \(SELECT oid FROM pg_roles WHERE rolname = '\$runtimeUser'\)/);
+assert.match(coordinator, /REVOKE TEMP ON DATABASE `\"\$dbName`\" FROM PUBLIC/);
+assert.match(coordinator, /NOBYPASSRLS NOINHERIT/);
+assert.match(coordinator, /rolinherit \|\| '\|' \|\| rolcanlogin/);
+
+assert.match(workflow, /workflow_dispatch:/);
+assert.match(workflow, /permissions:\n  contents: read/);
+assert.match(workflow, /f0cd51f683c037d06f4c710c5e14b855376bce06/);
+assert.match(workflow, /refs\/heads\/op41\/r6-candidate-f0cd51f/);
+assert.match(workflow, /r6-container-gate7-review\.json/);
+assert.match(workflow, /runtimeApproved[\s\S]*?RUNTIME_R6[\s\S]*?no images will be pulled/);
+assert.match(workflow, /hashlib\.sha256\(path\.read_bytes\(\)\)[\s\S]*?R6 frozen file hash mismatch/);
+assert.match(workflow, /persist-credentials: false/);
+assert.match(workflow, /actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/);
+assert.match(workflow, /ref: \$\{\{ inputs\.candidate_ref \}\}[\s\S]*?token: \$\{\{ github\.token \}\}[\s\S]*?persist-credentials: false[\s\S]*?path: op41-auth-r6-candidate/);
+assert.match(workflow, /test "\$\(git -C "\$candidate" rev-parse HEAD\)" = "\$CANDIDATE_SHA"/);
+assert.match(workflow, /Run frozen R6 policy selftest before image work[\s\S]*?node \.github\/op41-auth-r6\/r6-container-selftest\.mjs[\s\S]*?Pull pinned images/);
+assert.match(workflow, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
+assert.match(workflow, /docker-ce=\$engine_version/);
+assert.match(workflow, /containerd\.io=\$containerd_version/);
+assert.match(workflow, /engine_version='5:29\.9\.3-1~ubuntu\.24\.04~noble'/);
+assert.match(workflow, /containerd_version='2\.4\.3-1~ubuntu\.24\.04~noble'/);
+assert.match(workflow, /buildx_version='0\.39\.1-1~ubuntu\.24\.04~noble'/);
+assert.match(workflow, /060A61C51B558A7F742B77AAC52FEB6B621E9F35/);
+assert.match(workflow, /systemctl enable --now docker/);
+assert.match(workflow, /docker info --format/);
+assert.doesNotMatch(workflow, /refs\/pull\/526\/head/);
+assert.doesNotMatch(workflow, /pull_request_target|secrets\./i);
+assert.match(workflow, /6291456/);
+assert.match(workflow, /12582912/);
+
+assert.match(runner, /mode === 'migrate-seed'/);
+assert.match(runner, /mode === 'jest'/);
+assert.match(runner, /exactKeys\(config, \[/);
+assert.match(runner, /migration\/owner\/admin fields reached the Jest container/);
+assert.match(runner, /OP41_AUTH_FIXTURE_JSON/);
+assert.match(runner, /runtimePassword/);
+assert.match(runner, /async function verifyRuntimeDatabaseIdentity/);
+assert.match(runner, /user: 'postgres', password: config\.runtimePassword/);
+assert.match(runner, /authError\?\.code !== '28P01'/);
+assert.match(runner, /R6_RUNTIME_ROLE_PREFLIGHT:PASS/);
+assert.doesNotMatch(runner, /postgresAdminPassword|POSTGRES_PASSWORD/i);
+assert.match(runner, /syntheticPassword/);
+assert.match(runner, /DB_BOOTSTRAP_CONFIRM/);
+assert.match(runner, /sanitizedOutputSha256/);
+assert.doesNotMatch(runner, /process\.env\.DATABASE_URL\s*=/);
+assert.match(relay, /127\.0\.0\.1/);
+assert.match(relay, /approvedUpstream/);
+assert.match(relay, /port === 6379/);
+assert.doesNotMatch(relay, /localhost|dns\.|lookup\(/i);
+assert.match(respRelay, /function encodeRespCommand/);
+assert.match(respRelay, /function parseRespReply/);
+assert.match(coordinator, /r6-redis-relay\.mjs/);
+
+const oldArtifactHashes = {
+  'r6-runner.mjs': '133282266B37D29AB78FC140592DA0B83295B5A454AF3B83DA6267BA13FC7F4F',
+  'r6-egress-guard.cjs': '729D6E516E3D3D0230E5613356CDBC2CE71A8E21E6119790BB57FFDE9A0200C0',
+  'r6-egress-guard-selftest.cjs': 'F9E97F85838DD6AA46A979689870BC0B28AEFFDC032799C19FF06CD93772AC20',
+  'r6-launch.ps1': 'E723FE988C57B666DE8134466BDEF8086B6093541F048DCB5747D677BD6096E7',
+};
+for (const [name, expected] of Object.entries(oldArtifactHashes)) {
+  assert.equal(sha256(name), expected, `${name} was changed; preserving the prior r6 artifacts is required`);
+}
+
+function ipv4Number(ip) {
+  const parts = ip.split('.').map(Number);
+  assert.equal(parts.length, 4);
+  assert.ok(parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255));
+  return parts.reduce((value, part) => value * 256 + part, 0);
+}
+
+function range(cidr) {
+  const [ip, prefixText] = cidr.split('/');
+  const prefix = Number(prefixText);
+  assert.ok(Number.isInteger(prefix) && prefix > 0 && prefix <= 32);
+  const size = 2 ** (32 - prefix);
+  const start = Math.floor(ipv4Number(ip) / size) * size;
+  return [start, start + size - 1];
+}
+
+function overlaps(left, right) {
+  const [leftStart, leftEnd] = range(left);
+  const [rightStart, rightEnd] = range(right);
+  return leftStart <= rightEnd && rightStart <= leftEnd;
+}
+
+const candidates = [
+  '172.29.240.0/28', '172.29.240.16/28', '172.29.240.32/28',
+  '172.29.240.48/28', '172.29.240.64/28', '172.29.240.80/28',
+];
+for (let i = 0; i < candidates.length; i += 1) {
+  for (let j = i + 1; j < candidates.length; j += 1) assert.equal(overlaps(candidates[i], candidates[j]), false);
+}
+assert.equal(overlaps(candidates[0], '172.29.240.8/29'), true);
+assert.equal(ipv4Number('172.29.240.0') + 2, ipv4Number('172.29.240.2'));
+assert.equal(ipv4Number('172.29.240.0') + 5, ipv4Number('172.29.240.5'));
+
+process.stdout.write('PASS r6 container local policy selftest: pinned images, source/lock labels, role separation, internal-network isolation controls, no host mounts/ports/socket, preserved legacy hashes, and CIDR overlap logic\n');
+
