@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 14193)
-Total output lines: 1256
-
 name: CI/CD Pipeline
 
 on:
@@ -518,7 +515,435 @@ jobs:
           # Opções SSH comuns (keepalive para evitar Broken pipe)
           SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
 
-    …5193 tokens truncated…
+          # =============================================================================
+          # 1. PREPARAR DIRETÓRIO SEGURO NA VM
+          # =============================================================================
+          echo "📂 Preparando diretório de deploy na VM..."
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+            mkdir -p ~/pub-system/deploy
+            rm -f ~/pub-system/deploy/repo.bundle.tmp
+            echo "✅ Diretório de deploy pronto"
+          '
+
+          # =============================================================================
+          # 2. ENVIAR BUNDLE (ATÔMICO: .tmp primeiro, depois rename)
+          # =============================================================================
+          echo "📦 Enviando bundle para VM..."
+          scp $SSH_OPTS /tmp/repo.bundle $SSH_USER@$SSH_HOST:~/pub-system/deploy/repo.bundle.tmp
+
+          # =============================================================================
+          # 2b. VALIDAR BUNDLE NA VM (list-heads funciona fora de repo, verify não)
+          # =============================================================================
+          echo "🔎 Validando bundle na VM..."
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+            DEPLOY_DIR="$HOME/pub-system/deploy"
+            BUNDLE_TMP="$DEPLOY_DIR/repo.bundle.tmp"
+            BUNDLE="$DEPLOY_DIR/repo.bundle"
+            VERIFY_DIR="$DEPLOY_DIR/verify-clone"
+
+            test -s "$BUNDLE_TMP" || { echo "❌ Bundle vazio na VM!"; exit 1; }
+
+            echo "📌 Heads do bundle:"
+            git bundle list-heads "$BUNDLE_TMP"
+
+            echo "🧪 Testando clone temporário do bundle..."
+            rm -rf "$VERIFY_DIR"
+            git clone "$BUNDLE_TMP" "$VERIFY_DIR"
+
+            cd "$VERIFY_DIR"
+            echo "📍 Commit no bundle: $(git rev-parse --short HEAD)"
+            test -d backend || { echo "❌ Diretório backend não encontrado no bundle!"; exit 1; }
+            test -d frontend || { echo "❌ Diretório frontend não encontrado no bundle!"; exit 1; }
+
+            cd "$HOME"
+            rm -rf "$VERIFY_DIR"
+
+            mv "$BUNDLE_TMP" "$BUNDLE"
+            echo "✅ Bundle validado na VM: $(ls -lh "$BUNDLE" | awk "{print \$5}")"
+          '
+
+          # =============================================================================
+          # 3. ATUALIZAR CÓDIGO NA VM COM BUNDLE VALIDADO
+          # =============================================================================
+          echo "📥 Atualizando código na VM..."
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+            BUNDLE="$HOME/pub-system/deploy/repo.bundle"
+
+            echo "📂 Usando bundle: $BUNDLE"
+            test -s "$BUNDLE" || { echo "❌ Bundle não encontrado!"; exit 1; }
+            git bundle list-heads "$BUNDLE" >/dev/null
+
+            cd ~/pub-system
+            git fetch "$BUNDLE" main:refs/remotes/bundle/main
+            git reset --hard refs/remotes/bundle/main
+            echo "✅ Código atualizado para: $(git rev-parse --short HEAD)"
+          '
+
+          # Injetar variáveis de email no .env da VM (adiciona ou atualiza sem apagar outras vars)
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST "
+            set_env() {
+              local key=\$1 val=\$2 file=~/pub-system/.env
+              if grep -q \"^\${key}=\" \"\$file\" 2>/dev/null; then
+                sed -i \"s|^\${key}=.*|\${key}=\${val}|\" \"\$file\"
+              else
+                echo \"\${key}=\${val}\" >> \"\$file\"
+              fi
+            }
+            [ -n '$EMAIL_ENABLED' ] && set_env EMAIL_ENABLED '$EMAIL_ENABLED'
+            [ -n '$SMTP_HOST' ]     && set_env SMTP_HOST     '$SMTP_HOST'
+            [ -n '$SMTP_PORT' ]     && set_env SMTP_PORT     '$SMTP_PORT'
+            [ -n '$SMTP_USER' ]     && set_env SMTP_USER     '$SMTP_USER'
+            [ -n '$SMTP_PASS' ]     && set_env SMTP_PASS     '$SMTP_PASS'
+            [ -n '$SMTP_FROM' ]     && set_env SMTP_FROM     '$SMTP_FROM'
+            [ -n '$FRONTEND_URL' ]        && set_env FRONTEND_URL        '$FRONTEND_URL'
+            [ -n '$CLOUDFLARE_API_TOKEN' ] && set_env CLOUDFLARE_API_TOKEN '$CLOUDFLARE_API_TOKEN'
+            [ -n '$CLOUDFLARE_ZONE_ID' ]   && set_env CLOUDFLARE_ZONE_ID   '$CLOUDFLARE_ZONE_ID'
+            [ -n '$SENTRY_DSN' ]     && set_env SENTRY_DSN     '$SENTRY_DSN'
+            [ -n '$SENTRY_ENABLED' ] && set_env SENTRY_ENABLED '$SENTRY_ENABLED'
+            set_env SENTRY_ENVIRONMENT '$SENTRY_ENVIRONMENT'
+            set_env SENTRY_TRACES_SAMPLE_RATE '$SENTRY_TRACES_SAMPLE_RATE'
+            [ -n '$SENTRY_TEST_ENDPOINT_ENABLED' ] && set_env SENTRY_TEST_ENDPOINT_ENABLED '$SENTRY_TEST_ENDPOINT_ENABLED'
+            set_env BACKUP_DIR /backups
+            [ -n '$PUBLIC_COMANDA_TOKEN_SECRET' ] && set_env PUBLIC_COMANDA_TOKEN_SECRET '$PUBLIC_COMANDA_TOKEN_SECRET'
+            set_env PAYMENT_WEBHOOK_REQUIRE_SIGNATURE 'true'
+            set_env SUPER_ADMIN_HARD_DELETE_ENABLED 'false'
+            set_env BACKUP_RESTORE_TEST_ENABLED 'false'
+            set_env SUPPORT_ATTACHMENTS_ENABLED 'false'
+            echo '✅ Variáveis de email, Cloudflare, Sentry, Backup e Fase 13 atualizadas no .env'
+            mkdir -p ~/pub-system/backups
+            chmod 750 ~/pub-system/backups
+            echo '✅ Diretório ~/pub-system/backups criado'
+          "
+
+          # =============================================================================
+          # PRESERVAR IMAGEM ANTERIOR (ZD-GLOBAL)
+          # =============================================================================
+          echo "📦 Preservando imagem anterior antes de carregar nova..."
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+            # Tag current como previous se existir
+            if docker image inspect pub-backend:current >/dev/null 2>&1; then
+              docker tag pub-backend:current pub-backend:previous 2>/dev/null || true
+              echo "✅ pub-backend:current → pub-backend:previous"
+            fi
+            # Tag latest como current (backup antes de sobrescrever)
+            if docker image inspect pub-backend:latest >/dev/null 2>&1; then
+              docker tag pub-backend:latest pub-backend:current 2>/dev/null || true
+              echo "✅ pub-backend:latest → pub-backend:current"
+            fi
+          '
+
+          # Enviar imagem via scp (mais robusto que pipe SSH para arquivos grandes)
+          echo "📦 Enviando imagem Docker via scp..."
+          scp $SSH_OPTS /tmp/pub-backend.tar.gz $SSH_USER@$SSH_HOST:/tmp/pub-backend.tar.gz
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
+            "gunzip -c /tmp/pub-backend.tar.gz | docker load && rm -f /tmp/pub-backend.tar.gz && docker tag pub-backend:latest pub-backend:candidate && echo '✅ Imagem carregada como pub-backend:candidate'"
+
+          # =============================================================================
+          # ZD-GLOBAL: CONTAINER CANDIDATE PATTERN
+          # 1. Subir candidato na porta 3099 (validação interna - legacy)
+          # 2. Health check + smoke no candidato
+          # 3. Se OK: parar antigo, renomear candidato para produção
+          # 4. Se FAIL: remover candidato, manter antigo rodando
+          # =============================================================================
+          echo "🚀 Iniciando deploy com pattern de container candidato..."
+
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+            echo "📋 Status inicial dos containers..."
+            docker ps -a | grep pub-backend || echo "Nenhum container pub-backend encontrado"
+
+            # Garantir rede
+            docker network inspect pub-network &>/dev/null || docker network create pub-network
+            docker network connect --alias postgres pub-network pub-postgres 2>/dev/null || true
+
+            # Preservar container atual como current (backup de execução)
+            if docker ps --format "{{.Names}}" | grep -q "^pub-backend$"; then
+              echo "📦 Container atual detectado, preservando..."
+              docker rename pub-backend pub-backend-current 2>/dev/null || true
+            fi
+
+            # Subir CANDIDATO na porta 3099 (LEGACY — NUNCA 3001/3002 = blue/green)
+            echo "🧪 Subindo container CANDIDATO na porta 3099 (legacy)..."
+            docker run -d --name pub-backend-candidate \
+              --network pub-network \
+              -p 3099:3000 \
+              --env-file ~/pub-system/.env \
+              -e NODE_ENV=production \
+              -e "NODE_OPTIONS=--max-old-space-size=384" \
+              -e DB_HOST=postgres \
+              -e DB_PORT=5432 \
+              -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
+              -v ~/pub-system/backups:/backups \
+              -e BACKUP_DIR=/backups \
+              --restart unless-stopped \
+              pub-backend:candidate
+
+            echo "✅ Candidato iniciado, aguardando health check..."
+          '
+
+          rm -f ~/.ssh/deploy_key
+          echo "✅ Candidato deployed, health check pendente"
+        continue-on-error: false
+
+      - name: Verify candidate health (ZD-GLOBAL)
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          bash scripts/prepare-pinned-ssh.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
+
+          echo "🔍 Validando candidato na porta 3099 (aguardando até 180s)..."
+          CANDIDATE_HEALTHY=false
+
+          for i in $(seq 1 18); do
+            sleep 10
+            echo "Tentativa $i/18..."
+
+            # Health check no candidato (porta 3099 - legacy)
+            if ssh $SSH_OPTS $SSH_USER@$SSH_HOST "curl -sf http://localhost:3099/health" 2>/dev/null; then
+              echo "✅ Candidato health check OK (localhost:3099)"
+              CANDIDATE_HEALTHY=true
+              break
+            fi
+
+            # Mostra logs a cada 6 tentativas para diagnóstico
+            if [ $((i % 6)) -eq 0 ]; then
+              echo "--- Diagnóstico candidato (tentativa $i) ---"
+              ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
+                "docker logs pub-backend-candidate --tail 30 2>&1 || true" || true
+            fi
+          done
+
+          if [ "$CANDIDATE_HEALTHY" != "true" ]; then
+            echo "❌ Candidato FALHOU — removendo candidato e mantendo atual..."
+            ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+              docker logs pub-backend-candidate --tail 50 2>&1 || true
+              docker rm -f pub-backend-candidate 2>/dev/null || true
+              # Restaurar nome do container atual se existir
+              if docker ps -a --format "{{.Names}}" | grep -q "^pub-backend-current$"; then
+                docker rename pub-backend-current pub-backend 2>/dev/null || true
+              fi
+              echo "⚠️ Candidato removido, sistema anterior preservado"
+            '
+            rm -f ~/.ssh/deploy_key
+            exit 1
+          fi
+
+          echo "✅ Candidato validado com sucesso!"
+          rm -f ~/.ssh/deploy_key
+
+      - name: Promote candidate to production
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          bash scripts/prepare-pinned-ssh.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
+
+          echo "🔄 Promovendo candidato para produção..."
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+
+            # 1. Parar e remover container antigo (se existir)
+            echo "🛑 Parando container antigo..."
+            docker stop pub-backend 2>/dev/null || true
+            docker rm -f pub-backend 2>/dev/null || true
+            docker stop pub-backend-current 2>/dev/null || true
+            docker rm -f pub-backend-current 2>/dev/null || true
+
+            # 2. Renomear candidato para produção
+            echo "📦 Promovendo candidato..."
+            docker rename pub-backend-candidate pub-backend
+
+            # 3. Atualizar tag da imagem
+            docker tag pub-backend:candidate pub-backend:latest
+            docker tag pub-backend:candidate pub-backend:current
+
+            # 4. Recriar container na porta 3000 (produção)
+            docker commit pub-backend pub-backend:temp-promote 2>/dev/null || true
+            docker rm -f pub-backend 2>/dev/null || true
+
+            # 5. Subir produção na porta 3000
+            docker run -d --name pub-backend \
+              --network pub-network \
+              -p 3000:3000 \
+              --env-file ~/pub-system/.env \
+              -e NODE_ENV=production \
+              -e "NODE_OPTIONS=--max-old-space-size=384" \
+              -e DB_HOST=postgres \
+              -e DB_PORT=5432 \
+              -v ~/pub-system/gcs-credentials.json:/app/gcs-credentials.json:ro \
+              -v ~/pub-system/backups:/backups \
+              -e BACKUP_DIR=/backups \
+              --restart unless-stopped \
+              pub-backend:current
+
+            echo "✅ Produção iniciada na porta 3000"
+          '
+
+          # 6. Health check final na porta 3000
+          echo "🔍 Health check final na porta 3000..."
+          for i in $(seq 1 10); do
+            sleep 5
+            if ssh $SSH_OPTS $SSH_USER@$SSH_HOST "curl -sf http://localhost:3000/health" 2>/dev/null; then
+              echo "✅ Produção saudável na porta 3000!"
+              rm -f ~/.ssh/deploy_key
+              exit 0
+            fi
+            echo "Aguardando produção... ($i/10)"
+          done
+
+          echo "⚠️ Produção não respondeu, verificar manualmente"
+          rm -f ~/.ssh/deploy_key
+          exit 1
+        continue-on-error: false
+
+      - name: Verify deployment health
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          bash scripts/prepare-pinned-ssh.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
+
+          echo "🔍 Checking deployment health (aguardando até 150s)..."
+          for i in $(seq 1 15); do
+            sleep 10
+            echo "Tentativa $i/15..."
+            # Verifica via SSH direto (localhost) — sem depender de Cloudflare
+            if ssh $SSH_OPTS $SSH_USER@$SSH_HOST "curl -sf http://localhost:3000/health" 2>/dev/null; then
+              echo "✅ Health check OK (localhost)"
+              rm -f ~/.ssh/deploy_key
+              exit 0
+            fi
+            # Mostra logs a cada 5 tentativas para diagnóstico
+            if [ $((i % 5)) -eq 0 ]; then
+              echo "--- Diagnóstico (tentativa $i) ---"
+              ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
+                "docker ps -a | grep pub-backend || true; docker logs pub-backend --tail 30 2>&1 || true" || true
+            fi
+          done
+          echo "--- Logs finais do container ---"
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST \
+            "docker ps -a | grep pub-backend || true; docker logs pub-backend --tail 50 2>&1 || true" || true
+          rm -f ~/.ssh/deploy_key
+          echo "❌ Health check falhou após 150s"
+          exit 1
+        continue-on-error: false
+
+      - name: Post-deploy cleanup
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          echo "🧹 Executando cleanup pós-deploy..."
+          bash scripts/prepare-pinned-ssh.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
+
+          # =============================================================================
+          # ZD-GLOBAL: Cleanup SEGURO — preservar imagens necessárias para rollback
+          # =============================================================================
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -Eeuo pipefail
+
+            echo "🐳 Limpando imagens Docker antigas (preservando previous/current)..."
+            # NUNCA apagar: pub-backend:previous, pub-backend:current, pub-backend:latest
+            # NUNCA usar --volumes (manter dados do postgres)
+
+            # Remover apenas imagens dangling e não taggeadas, exceto as preservadas
+            docker image prune -f 2>/dev/null || true
+
+            # Remover imagens com mais de 168h (7 dias), exceto as preservadas
+            docker image prune -af --filter "until=168h" 2>/dev/null || true
+
+            # Limpar builder cache (sem afetar imagens em uso)
+            docker builder prune -af --filter "until=168h" 2>/dev/null || true
+
+            # Preservar tags explicitamente (re-tag se necessário)
+            echo "📦 Imagens preservadas:"
+            docker images pub-backend --format "table {{.Tag}}\t{{.Size}}\t{{.CreatedAt}}" 2>/dev/null || echo "Nenhuma imagem pub-backend encontrada"
+
+            # Verificar se previous, current, latest existem
+            for tag in previous current latest candidate; do
+              if docker image inspect pub-backend:$tag >/dev/null 2>&1; then
+                echo "  ✅ pub-backend:$tag preservada"
+              fi
+            done
+
+            echo "📝 Limpando logs de containers..."
+            find /var/lib/docker/containers -name "*.log" -exec truncate -s 0 {} \; 2>/dev/null || true
+
+            echo "📦 Removendo bundle temporário..."
+            rm -f ~/pub-system/deploy/repo.bundle.tmp 2>/dev/null || true
+
+            echo "📊 Status do disco:"
+            df -h /
+          '
+
+          rm -f ~/.ssh/deploy_key
+          echo "✅ Cleanup concluído"
+        continue-on-error: true
+
+      - name: Post-deploy smoke test
+        run: |
+          echo "🔥 Running smoke tests against staging..."
+          cd backend
+          npm ci
+          API_URL=https://api.pubsystem.com.br npm run smoke:test || echo "⚠️ Smoke test issues detected"
+        continue-on-error: true
+
+      - name: Rollback on failure
+        if: failure()
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          echo "🔄 Rolling back to previous version (CODE-ONLY — banco NÃO será restaurado)..."
+          bash scripts/prepare-pinned-ssh.sh
+
+          # =============================================================================
+          # ZD-GLOBAL: Rollback code-only com suporte ao candidate pattern
+          # Banco NUNCA é restaurado automaticamente
+          # =============================================================================
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
+
+          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+            set -euo pipefail
+            echo "🔄 Rollback code-only (candidate pattern aware)..."
+
+            # 1. Remover candidato (se existir)
+            docker rm -f pub-backend-candidate 2>/dev/null && echo "  Candidato removido" || true
+
+            # 2. Se pub-backend-current existe, é o container bom (renomeado antes do deploy)
+            if docker ps -a --format "{{.Names}}" | grep -q "^pub-backend-current$"; then
+              echo "  Container anterior (pub-backend-current) encontrado"
+
+              # Remover pub-backend quebrado (se existir)
+              docker rm -f pub-backend 2>/dev/null || true
+
+              # Restaurar nome original
+              docker rename pub-backend-current pub-backend
+              echo "  Renomeado pub-backend-current -> pub-backend"
+
+              # Verificar se está rodando
+              if docker ps --format "{{.Names}}" | grep -q "^pub-backend$"; then
+                echo "✅ Container anterior restaurado e rodando"
               else
                 echo "  Container parado, reiniciando..."
                 docker start pub-backend
