@@ -185,7 +185,7 @@ assert.match(workflow, /containerd\.io=\$containerd_version/);
 assert.match(workflow, /engine_version='5:29\.9\.3-1~ubuntu\.24\.04~noble'/);
 assert.match(workflow, /containerd_version='2\.4\.3-1~ubuntu\.24\.04~noble'/);
 assert.match(workflow, /buildx_version='0\.39\.1-1~ubuntu\.24\.04~noble'/);
-assert.match(workflow, /060A61C51B558A7F742B77AAC52FEB6B621E9F35/);
+assert.match(workflow, /9DC858229FC7DD38854AE2D88D81803C0EBFCD88/);
 assert.match(workflow, /systemctl enable --now docker/);
 assert.match(workflow, /docker info --format/);
 assert.doesNotMatch(workflow, /refs\/pull\/526\/head/);
