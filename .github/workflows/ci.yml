@@ -1000,9 +1000,29 @@ jobs:
 
       - name: Build Docker image (no runner)
         run: |
-          echo "🔨 Building backend image..."
-          docker build -f backend/Dockerfile.micro -t pub-backend:latest ./backend
-          docker save pub-backend:latest | gzip > /tmp/pub-backend.tar.gz
+          set -euo pipefail
+          echo "🔨 Building backend image for ${GITHUB_SHA}..."
+          IMAGE_TAG="$GITHUB_SHA"
+          docker build --platform linux/amd64 -f backend/Dockerfile.micro \
+            --build-arg OCI_SOURCE="https://github.com/${GITHUB_REPOSITORY}" \
+            --build-arg OCI_REVISION="$GITHUB_SHA" \
+            --build-arg OCI_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t "pub-backend:${IMAGE_TAG}" ./backend
+          IMAGE_ID=$(docker image inspect --format '{{.Id}}' "pub-backend:${IMAGE_TAG}")
+          IMAGE_PLATFORM=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:${IMAGE_TAG}")
+          IMAGE_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pub-backend:${IMAGE_TAG}")
+          test "$IMAGE_ID" != ""
+          test "$IMAGE_PLATFORM" = "linux/amd64"
+          test "$IMAGE_REVISION" = "$GITHUB_SHA"
+          docker save "pub-backend:${IMAGE_TAG}" | gzip > /tmp/pub-backend.tar.gz
+          IMAGE_ARCHIVE_SHA256=$(sha256sum /tmp/pub-backend.tar.gz | cut -d ' ' -f1)
+          printf '%s  %s\n' "$IMAGE_ARCHIVE_SHA256" /tmp/pub-backend.tar.gz > /tmp/pub-backend.tar.gz.sha256
+          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+          echo "IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
+          echo "IMAGE_PLATFORM=$IMAGE_PLATFORM" >> "$GITHUB_ENV"
+          echo "IMAGE_ARCHIVE_SHA256=$IMAGE_ARCHIVE_SHA256" >> "$GITHUB_ENV"
+          echo "BUILD_RUN_ID=$GITHUB_RUN_ID" >> "$GITHUB_ENV"
+          echo "BUILD_RUN_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_ENV"
           echo "✅ Image: $(du -sh /tmp/pub-backend.tar.gz)"
 
       - name: Create Git bundle
@@ -1016,14 +1036,21 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
+          umask 077
           mkdir -p ~/.ssh
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
+          if [[ -z "$ORACLE_KNOWN_HOSTS" ]]; then echo "ORACLE_KNOWN_HOSTS is required for pinned SSH" >&2; exit 1; fi
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          if ! ssh-keygen -F "$SSH_HOST" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then echo "ORACLE_KNOWN_HOSTS has no pin for ORACLE_HOST" >&2; exit 1; fi
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
             set -euo pipefail
+          umask 077
             echo "=== Nginx ===" && sudo nginx -t 2>&1
             DISK=$(df / --output=pcent | tail -1 | tr -d " %")
             echo "=== Disco: ${DISK}% ===" && [ "$DISK" -lt 85 ] || { echo "❌ Disco cheio"; exit 1; }
@@ -1044,19 +1071,25 @@ jobs:
           mkdir -p ~/.ssh
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
           scp $SSH_OPTS /tmp/pub-backend.tar.gz $SSH_USER@$SSH_HOST:/tmp/pub-backend.tar.gz
+          scp $SSH_OPTS /tmp/pub-backend.tar.gz.sha256 $SSH_USER@$SSH_HOST:/tmp/pub-backend.tar.gz.sha256
           scp $SSH_OPTS /tmp/repo.bundle $SSH_USER@$SSH_HOST:~/pub-system/deploy/repo.bundle.tmp
-          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" \
+            "IMAGE_TAG='$IMAGE_TAG' EXPECTED_IMAGE_ID='$IMAGE_ID' EXPECTED_IMAGE_REVISION='$GITHUB_SHA' EXPECTED_PLATFORM='$IMAGE_PLATFORM' EXPECTED_ARCHIVE_SHA256='$IMAGE_ARCHIVE_SHA256' bash -s" <<'REMOTE_IMAGE'
             set -euo pipefail
-            if docker image inspect pub-backend:current >/dev/null 2>&1; then
-              docker tag pub-backend:current pub-backend:previous || true
+            cd /tmp
+            sha256sum -c pub-backend.tar.gz.sha256
+            if ! docker image inspect "pub-backend:${IMAGE_TAG}" >/dev/null 2>&1; then
+              gunzip -c /tmp/pub-backend.tar.gz | docker load
             fi
-            if docker image inspect pub-backend:latest >/dev/null 2>&1; then
-              docker tag pub-backend:latest pub-backend:current || true
-            fi
-            gunzip -c /tmp/pub-backend.tar.gz | docker load && rm -f /tmp/pub-backend.tar.gz
+            ACTUAL_IMAGE_ID=$(docker image inspect --format '{{.Id}}' "pub-backend:${IMAGE_TAG}")
+            ACTUAL_IMAGE_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pub-backend:${IMAGE_TAG}")
+            ACTUAL_IMAGE_PLATFORM=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:${IMAGE_TAG}")
+            test "$ACTUAL_IMAGE_ID" = "$EXPECTED_IMAGE_ID"
+            test "$ACTUAL_IMAGE_REVISION" = "$EXPECTED_IMAGE_REVISION"
+            test "$ACTUAL_IMAGE_PLATFORM" = "$EXPECTED_PLATFORM"
+            rm -f /tmp/pub-backend.tar.gz /tmp/pub-backend.tar.gz.sha256
             BUNDLE="$HOME/pub-system/deploy/repo.bundle.tmp"
             cd ~/pub-system
             git bundle list-heads "$BUNDLE" >/dev/null
@@ -1064,7 +1097,7 @@ jobs:
             git reset --hard refs/remotes/bundle/main
             mv "$BUNDLE" "$HOME/pub-system/deploy/repo.bundle"
             echo "✅ Código: $(git rev-parse --short HEAD)"
-          '
+          REMOTE_IMAGE
           rm -f ~/.ssh/deploy_key
 
       - name: Update .env on VM
@@ -1093,13 +1126,12 @@ jobs:
           REMOTE_PATCH="pub-system/deploy/.env-patch.json"
           REMOTE_PATCH_TMP="pub-system/deploy/.env-patch.json.tmp"
           cleanup_env_patch() {
-            ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "$SSH_USER@$SSH_HOST" \
+            ssh -i "$HOME/.ssh/deploy_key" -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" \
               "rm -f \"\$HOME/$REMOTE_PATCH\" \"\$HOME/$REMOTE_PATCH_TMP\"" >/dev/null 2>&1 || true
             rm -f "$PATCH_FILE" ~/.ssh/deploy_key
           }
           trap cleanup_env_patch EXIT
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
 
           export SENTRY_ENABLED=true
           export SENTRY_ENVIRONMENT=production
@@ -1135,17 +1167,17 @@ jobs:
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           trap 'rm -f ~/.ssh/deploy_key' EXIT
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=30"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=30"
           BEFORE=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/active-color 2>/dev/null || echo NOT_SET")
           echo "active_before=$BEFORE" >> $GITHUB_OUTPUT
           echo "🚀 Cor antes: $BEFORE"
           set +e
-          ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
+          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" \
+            "EXPECTED_IMAGE_REVISION='$GITHUB_SHA' EXPECTED_IMAGE_ID='$IMAGE_ID' EXPECTED_ARCHIVE_SHA256='$IMAGE_ARCHIVE_SHA256' EXPECTED_PLATFORM='$IMAGE_PLATFORM' BUILD_RUN_ID='$BUILD_RUN_ID' BUILD_RUN_URL='$BUILD_RUN_URL' DEPLOY_PROVENANCE_REQUIRED=true bash -s" <<'REMOTE_DEPLOY'
             set -euo pipefail
             cd ~/pub-system
-            bash scripts/deploy-blue-green.sh latest
-          '
+            bash scripts/deploy-blue-green.sh "$EXPECTED_IMAGE_REVISION"
+          REMOTE_DEPLOY
           DEPLOY_STATUS=$?
           set -e
           AFTER=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/active-color 2>/dev/null || echo UNKNOWN" || echo UNKNOWN)
@@ -1164,8 +1196,7 @@ jobs:
           mkdir -p ~/.ssh
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
           HEALTH_OK=false
           for i in $(seq 1 12); do
             if ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" \
@@ -1191,8 +1222,7 @@ jobs:
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           trap 'rm -f ~/.ssh/deploy_key' EXIT
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
           EXPECTED_ROLLBACK_COLOR="${{ steps.bg.outputs.active_before }}"
           case "$EXPECTED_ROLLBACK_COLOR" in blue|green) ;; *) echo "❌ active_before ausente/inválido"; exit 1 ;; esac
           ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "EXPECTED_ROLLBACK_COLOR='$EXPECTED_ROLLBACK_COLOR' bash -s" <<'REMOTE_ROLLBACK'
@@ -1222,8 +1252,7 @@ jobs:
           mkdir -p ~/.ssh
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
           echo "===== ZD2 DEPLOY REPORT ====="
           echo "Cor antes: ${{ steps.bg.outputs.active_before || 'N/A' }}"
           echo "Cor depois: ${{ steps.bg.outputs.active_after || 'N/A' }}"

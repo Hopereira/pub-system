@@ -35,6 +35,12 @@ GREEN_NAME="pub-backend-green"
 IMAGE_TAG="${1:-latest}"
 ENV_FILE="${2:-${HOME}/pub-system/.env}"
 DOCKER_ENV_FILE=""
+EXPECTED_REVISION="${EXPECTED_IMAGE_REVISION:-}"
+EXPECTED_IMAGE_ID="${EXPECTED_IMAGE_ID:-}"
+EXPECTED_ARCHIVE_SHA256="${EXPECTED_ARCHIVE_SHA256:-}"
+EXPECTED_PLATFORM="${EXPECTED_PLATFORM:-}"
+BUILD_RUN_ID="${BUILD_RUN_ID:-}"
+BUILD_RUN_URL="${BUILD_RUN_URL:-}"
 
 # Caminho do arquivo de credenciais GCS
 # Deve coincidir com GCS_CREDENTIALS_HOST_PATH no docker-compose.micro.yml
@@ -97,6 +103,31 @@ cleanup_docker_env_projection() {
 }
 
 trap cleanup_docker_env_projection EXIT
+
+verify_release_provenance() {
+    [[ "${DEPLOY_PROVENANCE_REQUIRED:-false}" == "true" ]] || return 0
+
+    [[ "${EXPECTED_REVISION}" =~ ^[0-9a-f]{40}$ ]] || { error "Expected image revision must be a full commit SHA"; return 1; }
+    [[ "${IMAGE_TAG}" == "${EXPECTED_REVISION}" ]] || { error "Image tag must equal the full commit SHA"; return 1; }
+    [[ "${EXPECTED_IMAGE_ID}" =~ ^sha256:[0-9a-f]{64}$ ]] || { error "Expected image ID must be a SHA-256 digest"; return 1; }
+    [[ "${EXPECTED_ARCHIVE_SHA256}" =~ ^[0-9a-f]{64}$ ]] || { error "Expected image archive checksum must be SHA-256"; return 1; }
+    [[ "${EXPECTED_PLATFORM}" == "linux/amd64" ]] || { error "Release platform must be linux/amd64"; return 1; }
+    [[ "${BUILD_RUN_ID}" =~ ^[0-9]+$ ]] || { error "Build run ID must be numeric"; return 1; }
+    [[ "${BUILD_RUN_URL}" == "https://github.com/Hopereira/pub-system/actions/runs/${BUILD_RUN_ID}" ]] || { error "Build run URL does not match the release run ID"; return 1; }
+
+    local actual_image_id actual_revision actual_platform checkout_revision
+    actual_image_id=$(docker image inspect --format '{{.Id}}' "pub-backend:${IMAGE_TAG}") || { error "Immutable release image is missing"; return 1; }
+    actual_revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pub-backend:${IMAGE_TAG}") || { error "Could not read image revision label"; return 1; }
+    actual_platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:${IMAGE_TAG}") || { error "Could not read image platform"; return 1; }
+    checkout_revision=$(git -C "${HOME}/pub-system" rev-parse HEAD) || { error "Could not identify the deployment checkout"; return 1; }
+
+    [[ "${actual_image_id}" == "${EXPECTED_IMAGE_ID}" ]] || { error "Loaded image ID differs from the build artifact"; return 1; }
+    [[ "${actual_revision}" == "${EXPECTED_REVISION}" ]] || { error "OCI revision label differs from the build commit"; return 1; }
+    [[ "${actual_platform}" == "${EXPECTED_PLATFORM}" ]] || { error "Loaded image platform differs from the build platform"; return 1; }
+    [[ "${checkout_revision}" == "${EXPECTED_REVISION}" ]] || { error "Deployment checkout differs from the image revision"; return 1; }
+}
+
+verify_release_provenance || exit 1
 
 # Descobrir cor ativa
 get_active_color() {
@@ -231,6 +262,11 @@ register_release() {
     local image="$3"
     local image_id="$4"
     local container_name="$5"
+    local image_revision="${EXPECTED_REVISION}"
+    local image_platform="${EXPECTED_PLATFORM}"
+    local archive_sha256="${EXPECTED_ARCHIVE_SHA256}"
+    local build_run_id="${BUILD_RUN_ID}"
+    local build_run_url="${BUILD_RUN_URL}"
     local timestamp
     local temp_file
 
@@ -256,6 +292,11 @@ register_release() {
            --arg image_id "${image_id}" \
            --arg container_name "${container_name}" \
            --arg timestamp "${timestamp}" \
+           --arg image_revision "${image_revision}" \
+           --arg image_platform "${image_platform}" \
+           --arg archive_sha256 "${archive_sha256}" \
+           --arg build_run_id "${build_run_id}" \
+           --arg build_run_url "${build_run_url}" \
            '. as $root |
             {
               active: {
@@ -263,6 +304,11 @@ register_release() {
                 commit: $commit,
                 image: $image,
                 imageId: $image_id,
+                imageRevision: $image_revision,
+                platform: $image_platform,
+                archiveSha256: $archive_sha256,
+                buildRunId: $build_run_id,
+                buildRunUrl: $build_run_url,
                 containerName: $container_name,
                 deployedAt: $timestamp
               },
@@ -282,12 +328,22 @@ register_release() {
               --arg image_id "${image_id}" \
               --arg container_name "${container_name}" \
               --arg timestamp "${timestamp}" \
+              --arg image_revision "${image_revision}" \
+              --arg image_platform "${image_platform}" \
+              --arg archive_sha256 "${archive_sha256}" \
+              --arg build_run_id "${build_run_id}" \
+              --arg build_run_url "${build_run_url}" \
               '{
                 active: {
                   color: $color,
                   commit: $commit,
                   image: $image,
                   imageId: $image_id,
+                  imageRevision: $image_revision,
+                  platform: $image_platform,
+                  archiveSha256: $archive_sha256,
+                  buildRunId: $build_run_id,
+                  buildRunUrl: $build_run_url,
                   containerName: $container_name,
                   deployedAt: $timestamp
                 },

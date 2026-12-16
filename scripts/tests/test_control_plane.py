@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-import re
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 DEPLOY = ROOT / "scripts" / "deploy-blue-green.sh"
 ROLLBACK = ROOT / "scripts" / "rollback-global.sh"
+IMAGE_ID_MATCH = "sha256:" + "a" * 64
+IMAGE_ID_OTHER = "sha256:" + "b" * 64
+IMAGE_ID_ACTIVE = "sha256:" + "c" * 64
 
 
 def bash_executable() -> str | None:
@@ -126,7 +130,7 @@ case "$cmd" in
     name="$1"; shift
     status="$(awk -F= -v n="$name" '$1 == n {print $2}' "$FAKE_DOCKER_STATE")"
     [[ -n "$status" ]]
-    if [[ "$*" == *"{{.Image}}"* ]]; then echo "sha256:rollback-image"; else echo "$status"; fi
+    if [[ "$*" == *"{{.Image}}"* ]]; then printf '%s\n' "$FAKE_DOCKER_IMAGE_ID"; else echo "$status"; fi
     ;;
   start)
     name="$1"; echo "start $name" >> "$FAKE_DOCKER_LOG"
@@ -160,6 +164,7 @@ esac
                     "PATH": f"{bash_path(bin_path)}:/usr/bin:/bin",
                     "FAKE_DOCKER_STATE": bash_path(state_file),
                     "FAKE_DOCKER_LOG": bash_path(docker_log),
+                    "FAKE_DOCKER_IMAGE_ID": IMAGE_ID_MATCH,
                 }
             )
             command = command.replace(str(ROLLBACK), bash_path(ROLLBACK))
@@ -170,6 +175,128 @@ esac
                 "pub-backend-blue=exited\npub-backend-green=running\n",
             )
             self.assertNotIn("rm ", docker_log.read_text(encoding="utf-8"))
+
+    def run_rollback_with_image_ids(self, expected_image_id: str, started_image_id: str) -> dict[str, object]:
+        bash = bash_executable()
+        if bash is None:
+            self.skipTest("bash unavailable")
+        with tempfile.TemporaryDirectory() as temp:
+            temp_path = Path(temp)
+            bin_path = temp_path / "bin"
+            bin_path.mkdir()
+            deploy_dir = temp_path / "pub-system" / "deploy"
+            deploy_dir.mkdir(parents=True)
+            active_color_file = deploy_dir / "active-color"
+            active_color_file.write_text("blue\n", encoding="utf-8")
+            releases_file = deploy_dir / "releases.json"
+            releases_file.write_text(
+                json.dumps(
+                    {
+                        "active": {
+                            "color": "blue",
+                            "imageId": IMAGE_ID_ACTIVE,
+                            "containerName": "pub-backend-blue",
+                        },
+                        "previous": {
+                            "color": "green",
+                            "imageId": expected_image_id,
+                            "containerName": "pub-backend-green",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            state_file = temp_path / "docker-state"
+            docker_log = temp_path / "docker.log"
+            state_file.write_text("pub-backend-blue=running\npub-backend-green=exited\n", encoding="utf-8")
+            docker = bin_path / "docker"
+            docker.write_text(
+                """#!/usr/bin/env bash
+set -euo pipefail
+cmd="$1"; shift
+case "$cmd" in
+  inspect)
+    name="$1"; shift
+    status="$(awk -F= -v n="$name" '$1 == n {print $2}' "$FAKE_DOCKER_STATE")"
+    [[ -n "$status" ]] || exit 1
+    if [[ "$*" == *"{{.Image}}"* ]]; then printf '%s\\n' "$FAKE_DOCKER_IMAGE_ID"; else echo "$status"; fi
+    ;;
+  start|stop)
+    name="$1"
+    if [[ "$cmd" == start ]]; then value=running; else value=exited; fi
+    echo "$cmd $name" >> "$FAKE_DOCKER_LOG"
+    awk -F= -v n="$name" -v value="$value" '$1 == n {$2 = value} {print $1 "=" $2}' "$FAKE_DOCKER_STATE" > "$FAKE_DOCKER_STATE.tmp"
+    mv "$FAKE_DOCKER_STATE.tmp" "$FAKE_DOCKER_STATE"
+    ;;
+  rm) echo "rm $*" >> "$FAKE_DOCKER_LOG"; exit 99 ;;
+  *) exit 99 ;;
+esac
+""",
+                encoding="utf-8",
+            )
+            docker.chmod(0o755)
+            jq = bin_path / "jq"
+            jq.write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                '[[ "$#" -eq 3 && "$1" == "-er" && "$2" == ".previous.imageId // empty" && -f "$3" ]]\n'
+                'printf "%s\\n" "$FAKE_PREVIOUS_IMAGE_ID"\n',
+                encoding="utf-8",
+            )
+            jq.chmod(0o755)
+            command = (
+                f'source "{bash_path(ROLLBACK)}"; '
+                "sleep() { :; }; curl() { return 0; }; "
+                "update_nginx() { return 0; }; external_health_check() { return 0; }; "
+                "register_rollback() { return 0; }; "
+                "main --force"
+            )
+            environment = os.environ.copy()
+            environment.update(
+                {
+                    "HOME": bash_path(temp_path),
+                    "PATH": f"{bash_path(bin_path)}:/usr/bin:/bin",
+                    "FAKE_DOCKER_STATE": bash_path(state_file),
+                    "FAKE_DOCKER_LOG": bash_path(docker_log),
+                    "FAKE_DOCKER_IMAGE_ID": started_image_id,
+                    "FAKE_PREVIOUS_IMAGE_ID": expected_image_id,
+                    "INTERNAL_ALERTS_SECRET": "",
+                }
+            )
+            result = subprocess.run(
+                [bash, "-c", command],
+                env=environment,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            return {
+                "returncode": result.returncode,
+                "output": result.stdout + result.stderr,
+                "active_color": active_color_file.read_text(encoding="utf-8").strip(),
+                "docker_state": state_file.read_text(encoding="utf-8"),
+                "docker_log": docker_log.read_text(encoding="utf-8") if docker_log.exists() else "",
+                "releases": json.loads(releases_file.read_text(encoding="utf-8")),
+            }
+
+    def test_rollback_accepts_previous_image_id_when_started_candidate_matches(self) -> None:
+        result = self.run_rollback_with_image_ids(IMAGE_ID_MATCH, IMAGE_ID_MATCH)
+        self.assertEqual(result["returncode"], 0, result["output"])
+        self.assertEqual(result["active_color"], "green")
+        self.assertEqual(result["docker_state"], "pub-backend-blue=exited\npub-backend-green=running\n")
+        self.assertEqual(result["docker_log"].splitlines(), ["start pub-backend-green", "stop pub-backend-blue"])
+        self.assertEqual(result["releases"]["previous"]["imageId"], IMAGE_ID_MATCH)
+
+    def test_rollback_rejects_previous_image_id_when_started_candidate_differs(self) -> None:
+        result = self.run_rollback_with_image_ids(IMAGE_ID_MATCH, IMAGE_ID_OTHER)
+        self.assertNotEqual(result["returncode"], 0)
+        self.assertIn("rollback candidate image ID differs from releases.json previous.imageId", result["output"])
+        self.assertEqual(result["active_color"], "blue")
+        self.assertEqual(result["docker_state"], "pub-backend-blue=running\npub-backend-green=exited\n")
+        self.assertEqual(result["docker_log"], "")
+        self.assertEqual(result["releases"]["previous"]["imageId"], IMAGE_ID_MATCH)
 
     def test_rollback_absent_candidate_fails_before_any_switch(self) -> None:
         bash = bash_executable()
