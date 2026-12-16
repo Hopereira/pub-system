@@ -77,6 +77,7 @@ secrets.yml
 
 # Backups de banco de dados
 *.sql
+!backend/src/database/bootstrap/v1-entity-snapshot-08e204.sql
 *.sql.gz
 *.dump
 *.bak

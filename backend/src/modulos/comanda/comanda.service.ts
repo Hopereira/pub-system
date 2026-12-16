@@ -9,7 +9,7 @@ import {
   Optional,
   Scope,
 } from '@nestjs/common';
-import { Brackets, IsNull } from 'typeorm';
+import { Brackets, EntityManager, IsNull } from 'typeorm';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { REQUEST } from '@nestjs/core';
@@ -168,6 +168,41 @@ export class ComandaService {
     }
 
     return [...tenantIds][0];
+  }
+
+  /**
+   * Executa uma unidade tenant-scoped em conexão dedicada.
+   * SET LOCAL e todas as queries do manager compartilham este QueryRunner,
+   * mantendo o contexto na transação e evitando vazamento pelo pool.
+   */
+  private async withTenantTransaction<T>(
+    tenantId: string,
+    operation: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    const queryRunner = this.comandaRepository.rawRepository.manager.connection.createQueryRunner();
+    let connected = false;
+    try {
+      await queryRunner.connect();
+      connected = true;
+      await queryRunner.startTransaction();
+      await queryRunner.query(
+        "SELECT set_config('app.current_tenant_id', $1, true)",
+        [tenantId],
+      );
+
+      const result = await operation(queryRunner.manager);
+      await queryRunner.commitTransaction();
+      return result;
+    } catch (error) {
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
+      throw error;
+    } finally {
+      if (connected && !queryRunner.isReleased) {
+        await queryRunner.release();
+      }
+    }
   }
 
   async createPublicWithAccess(
@@ -862,9 +897,7 @@ export class ComandaService {
       throw new ForbiddenException('Operador não autorizado a fechar comandas.');
     }
 
-    const transactionManager = this.comandaRepository.publicManager ??
-      this.comandaRepository.rawRepository.manager;
-    const resultado = await transactionManager.transaction(async (manager) => {
+    const resultado = await this.withTenantTransaction(tenantId, async (manager) => {
       // O lock da linha serializa retries/fechamentos concorrentes da mesma comanda.
       const comandaBloqueada = await manager.findOne(Comanda, {
         where: { id, tenantId },
