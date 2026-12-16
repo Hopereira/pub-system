@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { DataSource, QueryRunner } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { MedalhaService } from './medalha.service';
 import { Medalha } from './entities/medalha.entity';
 import { MedalhaGarcom } from './entities/medalha-garcom.entity';
@@ -28,12 +28,65 @@ describe('MedalhaService tenant transaction', () => {
       manager: { getRepository: jest.fn((entity) => repositories.get(entity)) },
     };
     const dataSource = { createQueryRunner: jest.fn(() => runner) } as unknown as DataSource;
-    service = new MedalhaService({} as any, {} as any, {} as any, dataSource);
+    service = new MedalhaService(dataSource);
   });
 
   it('falha fechado sem tenant antes de abrir conexão', async () => {
     await expect(service.verificarNovasMedalhas(garcomId, undefined as any)).rejects.toBeInstanceOf(ForbiddenException);
     expect(runner.connect).not.toHaveBeenCalled();
+    await expect(service.getMedalhasGarcom(garcomId, undefined as any)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.getProgressoMedalhas(garcomId, undefined as any)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('lista conquistas usando tenant local e filtros em award e catalog', async () => {
+    repositories.set(Funcionario, { findOne: jest.fn().mockResolvedValue({ id: garcomId, tenantId }) });
+    repositories.set(MedalhaGarcom, {
+      find: jest.fn().mockResolvedValue([{ medalhaId: 'medalha-1', conquistadaEm: new Date(0), metadata: { periodo: 'dia' } }]),
+    });
+    repositories.set(Medalha, {
+      find: jest.fn().mockResolvedValue([{ id: 'medalha-1', tipo: TipoMedalha.ROOKIE, nome: 'Rookie' }]),
+    });
+
+    const result = await service.getMedalhasGarcom(garcomId, tenantId);
+
+    expect(runner.query).toHaveBeenCalledWith("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+    expect(repositories.get(MedalhaGarcom).find).toHaveBeenCalledWith({
+      where: { tenantId, funcionarioId: garcomId }, order: { conquistadaEm: 'DESC' },
+    });
+    expect(repositories.get(Medalha).find).toHaveBeenCalledWith({
+      where: expect.objectContaining({ tenantId, id: expect.anything() }),
+    });
+    expect(result).toEqual([expect.objectContaining({ id: 'medalha-1', metadata: { periodo: 'dia' } })]);
+    expect(runner.commitTransaction).toHaveBeenCalled();
+  });
+
+  it('calcula progresso com leituras tenant-bound e rejeita funcionário de outro tenant', async () => {
+    const funcionarioRepo = { findOne: jest.fn().mockResolvedValueOnce(null) };
+    repositories.set(Funcionario, funcionarioRepo);
+    await expect(service.getProgressoMedalhas(garcomId, tenantId)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(funcionarioRepo.findOne).toHaveBeenCalledWith({ where: { id: garcomId, tenantId } });
+    expect(runner.rollbackTransaction).toHaveBeenCalled();
+    expect(repositories.has(Medalha)).toBe(false);
+  });
+
+  it('inclui tenant nos filtros do catálogo, awards e entregas do progresso', async () => {
+    repositories.set(Funcionario, { findOne: jest.fn().mockResolvedValue({ id: garcomId, tenantId }) });
+    repositories.set(Medalha, { find: jest.fn().mockResolvedValue([
+      { id: 'medalha-rookie', tipo: TipoMedalha.ROOKIE, requisitos: {}, ativo: true },
+    ]) });
+    repositories.set(MedalhaGarcom, { find: jest.fn().mockResolvedValue([]) });
+    repositories.set(ItemPedido, { find: jest.fn().mockResolvedValue([{ entregueEm: new Date(), tempoReacaoMinutos: null }]) });
+
+    const result = await service.getProgressoMedalhas(garcomId, tenantId);
+
+    expect(repositories.get(Medalha).find).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId, ativo: true } }));
+    expect(repositories.get(MedalhaGarcom).find).toHaveBeenCalledWith({ where: { tenantId, funcionarioId: garcomId } });
+    expect(repositories.get(ItemPedido).find).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId, status: PedidoStatus.ENTREGUE, garcomEntregaId: garcomId },
+    }));
+    expect(result.totalMedalhas).toBe(1);
+    expect(result.proximasConquistas[0].progresso).toBe(100);
+    expect(runner.commitTransaction).toHaveBeenCalled();
   });
 
   it('usa contexto local e filtros tenant explícitos no fluxo de concessão', async () => {
