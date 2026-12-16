@@ -90,6 +90,32 @@ function getTempoEsperaPedidoCard(itens: ItemPedido[], pedido: Pedido): string {
   return `${Math.max(0, Math.floor((Date.now() - primeiraDataStatus) / 60000))} min`;
 }
 
+function getLatestDeliveredAtForGarcom(pedido: Pedido, garcomId: string): number {
+  const timestamps = (pedido.itens || [])
+    .filter((item) => item.status === PedidoStatus.ENTREGUE && item.garcomEntregaId === garcomId)
+    .map((item) => new Date(item.entregueEm || '').getTime())
+    .filter((timestamp) => Number.isFinite(timestamp));
+
+  return timestamps.length > 0 ? Math.max(...timestamps) : Number.NEGATIVE_INFINITY;
+}
+
+function compareLatestDeliveredPedidos(a: Pedido, b: Pedido, garcomId: string): number {
+  const deliveredAtA = getLatestDeliveredAtForGarcom(a, garcomId);
+  const deliveredAtB = getLatestDeliveredAtForGarcom(b, garcomId);
+  if (deliveredAtA !== deliveredAtB) return deliveredAtA > deliveredAtB ? -1 : 1;
+
+  const orderDateDifference = new Date(b.data).getTime() - new Date(a.data).getTime();
+  if (Number.isFinite(orderDateDifference) && orderDateDifference !== 0) return orderDateDifference;
+
+  return b.id.localeCompare(a.id);
+}
+
+function latestThreeDeliveredForGarcom(pedidos: Pedido[], garcomId: string): Pedido[] {
+  return dedupePedidos(pedidos.filter((pedido) => temItensEntreguesPorGarcom(pedido, garcomId)))
+    .sort((a, b) => compareLatestDeliveredPedidos(a, b, garcomId))
+    .slice(0, 3);
+}
+
 function getPedidoCardGarcom(pedido: Pedido, itens: ItemPedido[]): PedidoCardGarcom | null {
   if (itens.length === 0) return null;
   const mesa = pedido.comanda?.mesa;
@@ -186,9 +212,7 @@ function GarcomPageContent() {
       const aCaminho = dedupePedidos(
         (retirados as Pedido[]).filter((pedido) => temItensRetiradosPorGarcom(pedido, user.id)),
       );
-      const entregues = dedupePedidos(
-        (entreguesResponse as Pedido[]).filter((pedido) => temItensEntreguesPorGarcom(pedido, user.id)),
-      ).slice(0, 3);
+      const entregues = latestThreeDeliveredForGarcom(entreguesResponse as Pedido[], user.id);
       const deixadosDoGarcom = deixados.filter(
         (item) => !item.deixadoPorGarcom?.id || item.deixadoPorGarcom.id === user.id,
       );
@@ -244,7 +268,10 @@ function GarcomPageContent() {
     if (entreguePorUsuario) {
       setPedidosProntos(prev => removePedido(prev, pedidoAtualizado.id));
       setMinhasEntregas(prev => removePedido(prev, pedidoAtualizado.id));
-      setPedidosEntregues(prev => upsertPedido(prev, pedidoAtualizado).slice(0, 3));
+      setPedidosEntregues((prev) => latestThreeDeliveredForGarcom(
+        upsertPedido(prev, pedidoAtualizado),
+        user?.id || '',
+      ));
     } else if (pronto) {
       setPedidosProntos(prev => upsertPedido(prev, pedidoAtualizado));
       setMinhasEntregas(prev => removePedido(prev, pedidoAtualizado.id));
@@ -414,7 +441,8 @@ function GarcomPageContent() {
     setEntregandoIds((prev) => new Set(prev).add(itemId));
 
     try {
-      await pedidoService.marcarComoEntregue(itemId);
+      const persistedItem = await pedidoService.marcarComoEntregue(itemId);
+      const persistedGarcomId = persistedItem.garcomEntregaId || user.id;
       let entregue: Pedido | null = null;
 
       setMinhasEntregas((prev) =>
@@ -425,9 +453,11 @@ function GarcomPageContent() {
               .map((item) => ({
                 ...item,
                 status: PedidoStatus.ENTREGUE,
-                entregueEm: new Date().toISOString(),
-                garcomEntregaId: user.id,
-                garcomEntrega: { id: user.id, nome: user.nome },
+                entregueEm: persistedItem.entregueEm || new Date().toISOString(),
+                garcomEntregaId: persistedGarcomId,
+                garcomEntrega: persistedItem.garcomEntrega ?? (
+                  persistedGarcomId === user.id ? { id: user.id, nome: user.nome } : item.garcomEntrega
+                ),
               }));
             if (itensEntregues.length > 0) {
               entregue = { ...pedido, status: PedidoStatus.ENTREGUE, itens: itensEntregues };
@@ -441,7 +471,10 @@ function GarcomPageContent() {
       );
 
       if (entregue) {
-        setPedidosEntregues((prev) => dedupePedidos([entregue as Pedido, ...prev]).slice(0, 3));
+        setPedidosEntregues((prev) => latestThreeDeliveredForGarcom(
+          [entregue as Pedido, ...prev],
+          user.id,
+        ));
       }
       toast.success('Item entregue com sucesso');
       scheduleFallbackRefresh();
