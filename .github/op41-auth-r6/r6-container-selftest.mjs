@@ -56,8 +56,14 @@ assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not 
 assert.match(diagnosticWriter, /stage = \$FailureStage; exitCode = 1/);
 assert.match(coordinator, /\/proc\/meminfo/);
 assert.match(coordinator, /-json', '-4', 'route', 'show'/);
-assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS dependencies"));
-assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS runtime"));
+assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb AS dependencies"));
+assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb AS runtime"));
+assert.ok(coordinator.includes("RepoDigests"));
+assert.ok(coordinator.includes("$PostgresImageId = Assert-LocalImage"));
+assert.ok(coordinator.includes("$RedisImageId = Assert-LocalImage"));
+assert.ok(workflow.includes("public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb"));
+assert.ok(workflow.includes("public.ecr.aws/docker/library/postgres@sha256:66b6a97eac1771fc78bd201b918b4253859f436c6913aeede97bd5366cce89ae"));
+assert.ok(workflow.includes("public.ecr.aws/docker/library/redis@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7"));
 assert.match(dockerfile, /npm ci --include=dev --omit=optional --no-audit --no-fund/);
 assert.doesNotMatch(dockerfile, /COPY\s+backend\/node_modules/i, 'host node_modules must never enter the Linux image');
 assert.match(dockerfile, /org\.opencontainers\.image\.revision/);

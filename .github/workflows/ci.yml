@@ -38,7 +38,7 @@ jobs:
 
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+        image: public.ecr.aws/docker/library/postgres@sha256:a14efa697bb582f59212a4f2005ba9429e8d5d1211c0473420c5355b81413006
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: testpass
@@ -51,7 +51,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: public.ecr.aws/docker/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        image: public.ecr.aws/docker/library/redis@sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446
         ports:
           - 6379:6379
         options: >-
@@ -60,7 +60,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       audit_redis:
-        image: public.ecr.aws/docker/library/redis@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
+        image: public.ecr.aws/docker/library/redis@sha256:84b07a33a16c4584d2933128ffb28b66ee4d3284ac9dc327a5170782d5cf5b27
         ports:
           - 127.0.0.1:6387:6379
         options: >-
@@ -139,6 +139,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Alias pinned test images for local Compose contract probes
+        run: |
+          set -euo pipefail
+          POSTGRES_ID=$(docker image inspect --format '{{.Id}}' 'public.ecr.aws/docker/library/postgres@sha256:a14efa697bb582f59212a4f2005ba9429e8d5d1211c0473420c5355b81413006')
+          REDIS_ID=$(docker image inspect --format '{{.Id}}' 'public.ecr.aws/docker/library/redis@sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446')
+          AUDIT_REDIS_ID=$(docker image inspect --format '{{.Id}}' 'public.ecr.aws/docker/library/redis@sha256:84b07a33a16c4584d2933128ffb28b66ee4d3284ac9dc327a5170782d5cf5b27')
+          docker image tag "$POSTGRES_ID" postgres:17-alpine
+          docker image tag "$REDIS_ID" redis:7-alpine
+          docker image tag "$AUDIT_REDIS_ID" redis:7.4.8-alpine
+          docker image inspect postgres:17-alpine redis:7-alpine redis:7.4.8-alpine >/dev/null
       - name: Deploy control-plane regression tests
         working-directory: .
         run: |
@@ -214,7 +224,7 @@ jobs:
 
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+        image: public.ecr.aws/docker/library/postgres@sha256:a14efa697bb582f59212a4f2005ba9429e8d5d1211c0473420c5355b81413006
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: testpass
@@ -227,7 +237,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: public.ecr.aws/docker/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        image: public.ecr.aws/docker/library/redis@sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446
         ports:
           - 6379:6379
         options: >-

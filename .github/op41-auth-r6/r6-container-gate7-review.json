@@ -5,15 +5,15 @@
   "approvalScope": "NONE",
   "runtimeApproved": false,
   "fileSha256": {
-    "r6-container.Dockerfile": "5B3A88995BD51AFBC46708451B934E1B87F2B272C3CD8B37A163070719FAF2D8",
+    "r6-container.Dockerfile": "7D76D32FAF9FF668A960C51787BDD30DF3E3A671558FA3CAF57C9596ACB54F49",
     "r6-container-runner.mjs": "F7890C3A5E75319326BD99EA1CCB50FC7097F0DF226E3BA4D92CB4C06E06C2AB",
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
-    "r6-container-coordinator.ps1": "A84D5F4CC80C9A3C74DA3B224B31AE87905821DCDF20BB9D5D289A58AD9BF424",
-    "r6-container-selftest.mjs": "9E17539F6A0637622E17EBF07F7E4ECDFCBF1A71F25FAA3DE08C8F7E5DAEA980",
+    "r6-container-coordinator.ps1": "03971A3FFC31E8F0C4ECA9ED2AD77B8A7ADF16E9F0BCE5B97C50E1A6EF6AA088",
+    "r6-container-selftest.mjs": "47721F4A3B05A53EDD2C0BDC73D18A3EBBD4E84A0FB04FD072C429DC6B8C70CD",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
-    "op41-auth-r6-isolated.yml": "C2780132EFA2C00B5A51E13140E9B8CAE4DC40211EC2BB728AC790F9D6088321",
-    "r6-container-HANDOFF.md": "218E61EF100AA42541DE58ECE7743C38A29AEA8B8CCCA3BE1071AC66C7811EC1"
+    "op41-auth-r6-isolated.yml": "BD6E476AD3C293113BFFB2145B853FA0076E20091F2D1C20AB5CF51174015591",
+    "r6-container-HANDOFF.md": "3777C29B172FB269A90676533CB165B95A84D53B2F80A0A88ED53EDDACA0C385"
   },
-  "reviewNote": "Independent re-review required after Docker Hub 429 mitigation changed frozen R6 image registry references to Amazon ECR Public; exact existing R6 digests returned HTTP 200."
+  "reviewNote": "Independent review required: switched to direct linux/amd64 manifest digests, changed local image identity check to RepoDigests plus OS/architecture, and moved workflow pre-pulls to ECR Public. Runtime remains closed pending updated hash and CI pull proof."
 }

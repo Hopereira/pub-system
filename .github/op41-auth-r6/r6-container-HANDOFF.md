@@ -54,3 +54,5 @@ Gate 7 reviews the refreshed hashes, successful image/build manifest identity, r
 - Integrated CI run 49899653551 failed before tests: GitHub hosted Ubuntu 26.04 received HTTP 429 from Docker Hub anonymous token service while pulling postgres:17-alpine.
 - Verified anonymous Amazon ECR Public Registry HEAD 200 for the exact prior Node, PostgreSQL, and Redis R6 manifest digests. CI service refs now use official Docker image mirrors pinned to ECR manifest digests.
 - Runtime approval was reset to PENDING for independent re-review; no R6 runtime dispatch occurred.
+
+- The workflow pre-pull step now also uses direct pinned linux/amd64 child digests from ECR Public; the coordinator validates the exact RepoDigest and platform before using Docker's config image ID for container creation.
