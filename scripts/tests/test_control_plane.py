@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 DEPLOY = ROOT / "scripts" / "deploy-blue-green.sh"
 ROLLBACK = ROOT / "scripts" / "rollback-global.sh"
+PINNED_SSH = ROOT / "scripts" / "prepare-pinned-ssh.sh"
 IMAGE_ID_MATCH = "sha256:" + "a" * 64
 IMAGE_ID_OTHER = "sha256:" + "b" * 64
 IMAGE_ID_ACTIVE = "sha256:" + "c" * 64
@@ -53,7 +54,8 @@ class ControlPlaneContractsTests(unittest.TestCase):
         block = section(self.workflow, "      - name: Update .env on VM", "      - name: Execute Blue-Green deploy")
         self.assertNotIn("set_env", block)
         self.assertNotIn("sed -i", block)
-        self.assertIn("umask 077", block)
+        self.assertIn("bash scripts/prepare-pinned-ssh.sh", block)
+        self.assertLess(PINNED_SSH.read_text(encoding="utf-8").index("umask 077"), PINNED_SSH.read_text(encoding="utf-8").index('> "$SSH_DIR/deploy_key"'))
         self.assertIn("update-env-safe.py prepare", block)
         self.assertIn("scp", block)
         self.assertIn("command -v python3", block)
@@ -70,6 +72,94 @@ class ControlPlaneContractsTests(unittest.TestCase):
         self.assertNotRegex(block, r"3001[^\n]*\|\|[^\n]*3002")
         self.assertIn("test \"$actual_color\" = \"$EXPECTED_ROLLBACK_COLOR\"", block)
         self.assertIn("/health/ready", block)
+
+    def test_release_jobs_pin_ssh_and_protect_private_key_creation(self) -> None:
+        legacy = section(self.workflow, "  deploy-legacy-candidate:", "  deploy-blue-green:")
+        blue_green = self.workflow[self.workflow.index("  deploy-blue-green:") :]
+        helper = PINNED_SSH.read_text(encoding="utf-8")
+
+        for job in (legacy, blue_green):
+            self.assertNotIn("ssh-keyscan", job)
+            self.assertNotIn("StrictHostKeyChecking=no", job)
+            self.assertNotIn('echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key', job)
+            self.assertIn("StrictHostKeyChecking=yes", job)
+            self.assertIn("UserKnownHostsFile=$HOME/.ssh/known_hosts", job)
+            self.assertEqual(job.count("scripts/prepare-pinned-ssh.sh"), job.count("secrets.ORACLE_KNOWN_HOSTS"))
+            options = re.findall(r'^\s*SSH_OPTS="([^"]+)"', job, re.MULTILINE)
+            self.assertTrue(options)
+            self.assertTrue(all("StrictHostKeyChecking=yes" in option for option in options))
+            self.assertTrue(all("UserKnownHostsFile=" in option for option in options))
+            steps = re.split(r"(?m)^      - ", job)[1:]
+            for step in steps:
+                if "ssh " in step or "scp " in step:
+                    self.assertIn("scripts/prepare-pinned-ssh.sh", step)
+                    self.assertIn("secrets.ORACLE_KNOWN_HOSTS", step)
+
+        self.assertLess(helper.index("umask 077"), helper.index('> "$SSH_DIR/deploy_key"'))
+        self.assertIn("ssh-keygen -F", helper)
+        self.assertIn("ORACLE_KNOWN_HOSTS is required", helper)
+        self.assertIn(r'^[A-Za-z0-9][A-Za-z0-9._-]*$', helper)
+        self.assertIn(r'^[A-Za-z0-9][A-Za-z0-9.-]*$', helper)
+
+    def test_release_metadata_is_validated_before_remote_shell_interpolation(self) -> None:
+        build = section(
+            self.workflow,
+            "      - name: Build Docker image (no runner)",
+            "      - name: Create Git bundle",
+        )
+        for contract in (
+            '[[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]',
+            '[[ "$GITHUB_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]',
+            '[[ "$GITHUB_SERVER_URL" =~ ^https://[A-Za-z0-9.-]+$ ]]',
+            '[[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]',
+            '[[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]',
+            'test "$IMAGE_PLATFORM" = "linux/amd64"',
+            'test "$IMAGE_REVISION" = "$GITHUB_SHA"',
+            '[[ "$IMAGE_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]',
+            '[[ "$BUILD_RUN_URL" =~ ^https://',
+        ):
+            self.assertIn(contract, build)
+        self.assertIn('IMAGE_TAG="$GITHUB_SHA"', build)
+        docker_build = build.index("docker build")
+        for contract in (
+            '[[ "$GITHUB_SHA" =~',
+            '[[ "$GITHUB_REPOSITORY" =~',
+            '[[ "$GITHUB_SERVER_URL" =~',
+            '[[ "$GITHUB_RUN_ID" =~',
+        ):
+            self.assertLess(build.index(contract), docker_build)
+        self.assertLess(build.index('[[ "$IMAGE_ID" =~'), build.index('printf \'IMAGE_TAG='))
+        self.assertLess(build.index('[[ "$IMAGE_ARCHIVE_SHA256" =~'), build.index('printf \'IMAGE_TAG='))
+        self.assertLess(build.index('[[ "$BUILD_RUN_URL" =~'), build.index('printf \'IMAGE_TAG='))
+        self.assertIn("EXPECTED_IMAGE_ID='$IMAGE_ID'", self.workflow)
+
+    def test_remote_step_outputs_are_validated_before_shell_use(self) -> None:
+        execute = section(
+            self.workflow,
+            "      - name: Execute Blue-Green deploy",
+            "      - name: Verify external health",
+        )
+        self.assertIn('case "$BEFORE" in blue|green|NOT_SET)', execute)
+        self.assertIn("printf 'active_before=%s\\n' \"$BEFORE\" >> \"$GITHUB_OUTPUT\"", execute)
+        self.assertIn('case "$AFTER" in blue|green|UNKNOWN)', execute)
+        self.assertIn("printf 'active_after=%s\\n' \"$AFTER\" >> \"$GITHUB_OUTPUT\"", execute)
+
+        rollback = section(
+            self.workflow,
+            "      - name: Rollback on failure (rollback-global.sh --force)",
+            "      - name: Deploy report",
+        )
+        self.assertIn("ACTIVE_BEFORE: ${{ steps.bg.outputs.active_before }}", rollback)
+        self.assertIn('EXPECTED_ROLLBACK_COLOR="$ACTIVE_BEFORE"', rollback)
+        self.assertNotIn('EXPECTED_ROLLBACK_COLOR="${{', rollback)
+
+        report = self.workflow[self.workflow.index("      - name: Deploy report") :]
+        self.assertIn("ACTIVE_BEFORE: ${{ steps.bg.outputs.active_before || 'N/A' }}", report)
+        self.assertIn("ACTIVE_AFTER: ${{ steps.bg.outputs.active_after || 'N/A' }}", report)
+        self.assertIn("printf 'Cor antes: %s\\n' \"$ACTIVE_BEFORE\"", report)
+        self.assertIn("printf 'Cor depois: %s\\n' \"$ACTIVE_AFTER\"", report)
+        self.assertNotIn('echo "Cor antes: ${{', report)
+        self.assertNotIn('echo "Cor depois: ${{', report)
 
     def test_deploy_preserves_previous_and_uses_full_release_identity(self) -> None:
         park = section(self.deploy, "park_previous_container()", "# O candidato parado")
@@ -101,7 +191,7 @@ class ControlPlaneContractsTests(unittest.TestCase):
         bash = bash_executable()
         if bash is None:
             self.skipTest("bash unavailable")
-        for script in (DEPLOY, ROLLBACK):
+        for script in (DEPLOY, ROLLBACK, PINNED_SSH):
             result = subprocess.run([bash, "-n", str(script)], capture_output=True, text=True, check=False)
             if result.returncode != 0 and "not found" in (result.stderr or "").lower():
                 self.skipTest("bash unavailable")

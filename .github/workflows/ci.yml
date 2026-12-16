@@ -484,6 +484,7 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
           EMAIL_ENABLED: ${{ secrets.EMAIL_ENABLED }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -504,14 +505,12 @@ jobs:
           BACKUP_RESTORE_TEST_ENABLED: "false"
           SUPPORT_ATTACHMENTS_ENABLED: "false"
         run: |
+          set -euo pipefail
           echo "🚀 Deploying backend to staging..."
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
+          bash scripts/prepare-pinned-ssh.sh
 
           # Opções SSH comuns (keepalive para evitar Broken pipe)
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
 
           # =============================================================================
           # 1. PREPARAR DIRETÓRIO SEGURO NA VM
@@ -692,12 +691,10 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+          bash scripts/prepare-pinned-ssh.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
 
           echo "🔍 Validando candidato na porta 3099 (aguardando até 180s)..."
           CANDIDATE_HEALTHY=false
@@ -744,12 +741,10 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+          bash scripts/prepare-pinned-ssh.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
 
           echo "🔄 Promovendo candidato para produção..."
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
@@ -814,12 +809,10 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+          bash scripts/prepare-pinned-ssh.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
 
           echo "🔍 Checking deployment health (aguardando até 150s)..."
           for i in $(seq 1 15); do
@@ -851,13 +844,11 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
           echo "🧹 Executando cleanup pós-deploy..."
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30"
+          bash scripts/prepare-pinned-ssh.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
 
           # =============================================================================
           # ZD-GLOBAL: Cleanup SEGURO — preservar imagens necessárias para rollback
@@ -917,18 +908,17 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
           echo "🔄 Rolling back to previous version (CODE-ONLY — banco NÃO será restaurado)..."
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
+          bash scripts/prepare-pinned-ssh.sh
 
           # =============================================================================
           # ZD-GLOBAL: Rollback code-only com suporte ao candidate pattern
           # Banco NUNCA é restaurado automaticamente
           # =============================================================================
-          SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
 
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
             set -euo pipefail
@@ -1001,28 +991,32 @@ jobs:
       - name: Build Docker image (no runner)
         run: |
           set -euo pipefail
-          echo "🔨 Building backend image for ${GITHUB_SHA}..."
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "GITHUB_SHA is not a full commit SHA" >&2; exit 1; }
+          [[ "$GITHUB_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "GITHUB_REPOSITORY contains unsupported characters" >&2; exit 1; }
+          [[ "$GITHUB_SERVER_URL" =~ ^https://[A-Za-z0-9.-]+$ ]] || { echo "GITHUB_SERVER_URL contains unsupported characters" >&2; exit 1; }
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || { echo "GITHUB_RUN_ID must be numeric" >&2; exit 1; }
+          echo "🔨 Building backend image for $GITHUB_SHA..."
           IMAGE_TAG="$GITHUB_SHA"
           docker build --platform linux/amd64 -f backend/Dockerfile.micro \
-            --build-arg OCI_SOURCE="https://github.com/${GITHUB_REPOSITORY}" \
+            --build-arg OCI_SOURCE="https://github.com/$GITHUB_REPOSITORY" \
             --build-arg OCI_REVISION="$GITHUB_SHA" \
             --build-arg OCI_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            -t "pub-backend:${IMAGE_TAG}" ./backend
-          IMAGE_ID=$(docker image inspect --format '{{.Id}}' "pub-backend:${IMAGE_TAG}")
-          IMAGE_PLATFORM=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:${IMAGE_TAG}")
-          IMAGE_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pub-backend:${IMAGE_TAG}")
-          test "$IMAGE_ID" != ""
+            -t "pub-backend:$IMAGE_TAG" ./backend
+          IMAGE_ID=$(docker image inspect --format '{{.Id}}' "pub-backend:$IMAGE_TAG")
+          IMAGE_PLATFORM=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:$IMAGE_TAG")
+          IMAGE_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pub-backend:$IMAGE_TAG")
+          [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Docker image ID is not a SHA-256 ID" >&2; exit 1; }
           test "$IMAGE_PLATFORM" = "linux/amd64"
           test "$IMAGE_REVISION" = "$GITHUB_SHA"
-          docker save "pub-backend:${IMAGE_TAG}" | gzip > /tmp/pub-backend.tar.gz
+          docker save "pub-backend:$IMAGE_TAG" | gzip > /tmp/pub-backend.tar.gz
           IMAGE_ARCHIVE_SHA256=$(sha256sum /tmp/pub-backend.tar.gz | cut -d ' ' -f1)
+          [[ "$IMAGE_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "Image archive checksum is invalid" >&2; exit 1; }
           printf '%s  %s\n' "$IMAGE_ARCHIVE_SHA256" /tmp/pub-backend.tar.gz > /tmp/pub-backend.tar.gz.sha256
-          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
-          echo "IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
-          echo "IMAGE_PLATFORM=$IMAGE_PLATFORM" >> "$GITHUB_ENV"
-          echo "IMAGE_ARCHIVE_SHA256=$IMAGE_ARCHIVE_SHA256" >> "$GITHUB_ENV"
-          echo "BUILD_RUN_ID=$GITHUB_RUN_ID" >> "$GITHUB_ENV"
-          echo "BUILD_RUN_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_ENV"
+          BUILD_RUN_ID="$GITHUB_RUN_ID"
+          BUILD_RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID"
+          [[ "$BUILD_RUN_URL" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+$ ]] || { echo "Build run URL contains unsupported characters" >&2; exit 1; }
+          printf 'IMAGE_TAG=%s\nIMAGE_ID=%s\nIMAGE_PLATFORM=%s\nIMAGE_ARCHIVE_SHA256=%s\nBUILD_RUN_ID=%s\nBUILD_RUN_URL=%s\n' \
+            "$IMAGE_TAG" "$IMAGE_ID" "$IMAGE_PLATFORM" "$IMAGE_ARCHIVE_SHA256" "$BUILD_RUN_ID" "$BUILD_RUN_URL" >> "$GITHUB_ENV"
           echo "✅ Image: $(du -sh /tmp/pub-backend.tar.gz)"
 
       - name: Create Git bundle
@@ -1039,14 +1033,7 @@ jobs:
           ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
-          umask 077
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          if [[ -z "$ORACLE_KNOWN_HOSTS" ]]; then echo "ORACLE_KNOWN_HOSTS is required for pinned SSH" >&2; exit 1; fi
-          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
-          if ! ssh-keygen -F "$SSH_HOST" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then echo "ORACLE_KNOWN_HOSTS has no pin for ORACLE_HOST" >&2; exit 1; fi
+          bash scripts/prepare-pinned-ssh.sh
           SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
             set -euo pipefail
@@ -1067,10 +1054,9 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
+          bash scripts/prepare-pinned-ssh.sh
           SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
           scp $SSH_OPTS /tmp/pub-backend.tar.gz $SSH_USER@$SSH_HOST:/tmp/pub-backend.tar.gz
           scp $SSH_OPTS /tmp/pub-backend.tar.gz.sha256 $SSH_USER@$SSH_HOST:/tmp/pub-backend.tar.gz.sha256
@@ -1105,6 +1091,7 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
           EMAIL_ENABLED: ${{ secrets.EMAIL_ENABLED }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -1118,10 +1105,7 @@ jobs:
           PUBLIC_COMANDA_TOKEN_SECRET: ${{ secrets.PUBLIC_COMANDA_TOKEN_SECRET }}
         run: |
           set -euo pipefail
-          umask 077
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
+          bash scripts/prepare-pinned-ssh.sh
           PATCH_FILE="$(mktemp)"
           REMOTE_PATCH="pub-system/deploy/.env-patch.json"
           REMOTE_PATCH_TMP="pub-system/deploy/.env-patch.json.tmp"
@@ -1161,15 +1145,15 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
+          bash scripts/prepare-pinned-ssh.sh
           trap 'rm -f ~/.ssh/deploy_key' EXIT
           SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=30"
           BEFORE=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/active-color 2>/dev/null || echo NOT_SET")
-          echo "active_before=$BEFORE" >> $GITHUB_OUTPUT
+          case "$BEFORE" in blue|green|NOT_SET) ;; *) echo "❌ Cor ativa retornou valor inválido" >&2; exit 1 ;; esac
+          printf 'active_before=%s\n' "$BEFORE" >> "$GITHUB_OUTPUT"
           echo "🚀 Cor antes: $BEFORE"
           set +e
           ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" \
@@ -1181,7 +1165,8 @@ jobs:
           DEPLOY_STATUS=$?
           set -e
           AFTER=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/active-color 2>/dev/null || echo UNKNOWN" || echo UNKNOWN)
-          echo "active_after=$AFTER" >> $GITHUB_OUTPUT
+          case "$AFTER" in blue|green|UNKNOWN) ;; *) echo "❌ Cor ativa retornou valor inválido" >&2; exit 1 ;; esac
+          printf 'active_after=%s\n' "$AFTER" >> "$GITHUB_OUTPUT"
           echo "✅ Cor depois: $AFTER"
           exit "$DEPLOY_STATUS"
         continue-on-error: false
@@ -1192,10 +1177,10 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
+          set -euo pipefail
+          bash scripts/prepare-pinned-ssh.sh
           SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
           HEALTH_OK=false
           for i in $(seq 1 12); do
@@ -1215,15 +1200,15 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+          ACTIVE_BEFORE: ${{ steps.bg.outputs.active_before }}
         run: |
           set -euo pipefail
           echo "🔄 ROLLBACK code-only — banco NÃO será tocado..."
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
+          bash scripts/prepare-pinned-ssh.sh
           trap 'rm -f ~/.ssh/deploy_key' EXIT
           SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
-          EXPECTED_ROLLBACK_COLOR="${{ steps.bg.outputs.active_before }}"
+          EXPECTED_ROLLBACK_COLOR="$ACTIVE_BEFORE"
           case "$EXPECTED_ROLLBACK_COLOR" in blue|green) ;; *) echo "❌ active_before ausente/inválido"; exit 1 ;; esac
           ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "EXPECTED_ROLLBACK_COLOR='$EXPECTED_ROLLBACK_COLOR' bash -s" <<'REMOTE_ROLLBACK'
             set -euo pipefail
@@ -1248,15 +1233,17 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+          ACTIVE_BEFORE: ${{ steps.bg.outputs.active_before || 'N/A' }}
+          ACTIVE_AFTER: ${{ steps.bg.outputs.active_after || 'N/A' }}
+          RELEASE_JOB_STATUS: ${{ job.status }}
         run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
+          bash scripts/prepare-pinned-ssh.sh
           SSH_OPTS="-i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30"
           echo "===== ZD2 DEPLOY REPORT ====="
-          echo "Cor antes: ${{ steps.bg.outputs.active_before || 'N/A' }}"
-          echo "Cor depois: ${{ steps.bg.outputs.active_after || 'N/A' }}"
-          echo "Status: ${{ job.status }}"
+          printf 'Cor antes: %s\n' "$ACTIVE_BEFORE"
+          printf 'Cor depois: %s\n' "$ACTIVE_AFTER"
+          printf 'Status: %s\n' "$RELEASE_JOB_STATUS"
           ssh $SSH_OPTS $SSH_USER@$SSH_HOST '
             echo "Cor ativa: $(cat ~/pub-system/deploy/active-color 2>/dev/null || echo UNKNOWN)"
             echo "Commit: $(cd ~/pub-system && git rev-parse --short HEAD 2>/dev/null || echo UNKNOWN)"
