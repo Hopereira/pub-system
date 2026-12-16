@@ -112,34 +112,52 @@ export class MercadoPagoGateway implements IPaymentGateway {
         body: JSON.stringify(preference),
       });
 
-      const result = await response.json();
+      // These responses do not prove that the provider did not create the checkout.
+      if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
+        throw new Error('Resultado da criação do pagamento indeterminado.');
+      }
 
       if (!response.ok) {
+        let result: any;
+        try {
+          result = await response.json();
+        } catch (error) {
+          if (response.status < 400 || response.status > 499) {
+            throw error;
+          }
+          result = {};
+        }
+
         this.logger.error('Erro ao criar preferência MP:', result);
         return {
           success: false,
           status: 'error',
-          error: result.message || 'Erro ao criar pagamento',
+          error: result?.message || 'Erro ao criar pagamento',
           rawResponse: result,
         };
       }
 
+      const result = await response.json();
+      const checkoutUrl = this.sandbox ? result?.sandbox_init_point : result?.init_point;
+      if (
+        !result || typeof result !== 'object' || Array.isArray(result) ||
+        typeof result.id !== 'string' || !result.id.trim() ||
+        typeof checkoutUrl !== 'string' || !checkoutUrl.trim()
+      ) {
+        throw new Error('Resposta de checkout do Mercado Pago incompleta.');
+      }
       this.logger.log(`✅ Preferência MP criada: ${result.id}`);
 
       return {
         success: true,
         paymentId: result.id,
         status: 'pending',
-        checkoutUrl: this.sandbox ? result.sandbox_init_point : result.init_point,
+        checkoutUrl,
         rawResponse: result,
       };
-    } catch (error) {
-      this.logger.error('Erro ao criar pagamento MP:', error);
-      return {
-        success: false,
-        status: 'error',
-        error: error.message,
-      };
+    } catch {
+      this.logger.error('Resultado da criação do pagamento MP indeterminado após exceção.');
+      throw new Error('Resultado da criação do pagamento indeterminado.');
     }
   }
 
