@@ -63,6 +63,6 @@ export class MedalhaController {
   @ApiResponse({ status: 403, description: 'Sem permissão' })
   async verificarNovasMedalhas(@Param('garcomId') garcomId: string, @Request() req?: any) {
     this.assertGarcomCanAccessFuncionario(req?.user, garcomId);
-    return this.medalhaService.verificarNovasMedalhas(garcomId);
+    return this.medalhaService.verificarNovasMedalhas(garcomId, req?.user?.tenantId);
   }
 }

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { Medalha } from './entities/medalha.entity';
 import { MedalhaGarcom } from './entities/medalha-garcom.entity';
 import { ItemPedido } from '../pedido/entities/item-pedido.entity';
@@ -8,6 +8,8 @@ import { NivelMedalha } from './enums/nivel-medalha.enum';
 import { MedalhaRepository } from './medalha.repository';
 import { MedalhaGarcomRepository } from './medalha-garcom.repository';
 import { ItemPedidoRepository } from '../pedido/item-pedido.repository';
+import { DataSource } from 'typeorm';
+import { Funcionario } from '../funcionario/entities/funcionario.entity';
 
 @Injectable()
 export class MedalhaService {
@@ -17,6 +19,7 @@ export class MedalhaService {
     private medalhaRepository: MedalhaRepository,
     private medalhaGarcomRepository: MedalhaGarcomRepository,
     private itemPedidoRepository: ItemPedidoRepository,
+    private readonly dataSource: DataSource,
   ) {}
 
   async getMedalhasGarcom(garcomId: string) {
@@ -97,32 +100,50 @@ export class MedalhaService {
     };
   }
 
-  async verificarNovasMedalhas(garcomId: string) {
-    this.logger.log(`🔍 Verificando novas medalhas para ${garcomId}`);
+  async verificarNovasMedalhas(garcomId: string, tenantId: string) {
+    if (!tenantId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId)) {
+      throw new ForbiddenException('Tenant válido obrigatório para verificar medalhas.');
+    }
 
-    const stats = await this.calcularEstatisticas(garcomId);
-    const todasMedalhas = await this.medalhaRepository.find({
-      where: { ativo: true },
-    });
+    const runner = this.dataSource.createQueryRunner();
+    try {
+      await runner.connect();
+      await runner.startTransaction();
+      // Bind the tenant to this exact connection and transaction. The table's
+      // mapped name is medalhas_garcons (plural); avoid middleware pool state.
+      await runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+      await runner.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`medalhas_garcons:${tenantId}:${garcomId}`]);
 
-    const medalhasConquistadas = await this.medalhaGarcomRepository.find({
-      where: { funcionarioId: garcomId },
-    });
+      const funcionarios = runner.manager.getRepository(Funcionario);
+      const garcom = await funcionarios.findOne({ where: { id: garcomId, tenantId } });
+      if (!garcom) throw new ForbiddenException('Garçom não pertence ao tenant informado.');
 
-    const medalhasConquistadasIds = new Set(
-      medalhasConquistadas.map((mg) => mg.medalhaId),
-    );
+      const medalhas = runner.manager.getRepository(Medalha);
+      const awards = runner.manager.getRepository(MedalhaGarcom);
+      const itensRepo = runner.manager.getRepository(ItemPedido);
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+      const itens = await itensRepo.find({
+        where: { tenantId, status: PedidoStatus.ENTREGUE, garcomEntregaId: garcomId },
+        order: { entregueEm: 'ASC' },
+      });
+      const stats = {
+        totalEntregas: itens.length,
+        entregasHoje: itens.filter((item) => new Date(item.entregueEm) >= hoje).length,
+        entregasRapidas: itens.filter((item) => item.tempoReacaoMinutos !== null && item.tempoReacaoMinutos < 2).length,
+        itens,
+      };
+      const todasMedalhas = await medalhas.find({ where: { tenantId, ativo: true } });
+      const medalhasConquistadas = await awards.find({ where: { tenantId, funcionarioId: garcomId } });
+      const conquistadas = new Set(medalhasConquistadas.map((item) => item.medalhaId));
+      const novasMedalhas = [];
 
-    const novasMedalhas = [];
-
-    for (const medalha of todasMedalhas) {
-      if (medalhasConquistadasIds.has(medalha.id)) {
-        continue;
-      }
-
-      if (this.verificarRequisitos(medalha, stats)) {
-        // Conquistou!
-        const novaMedalha = await this.medalhaGarcomRepository.save({
+      for (const medalha of todasMedalhas) {
+        if (conquistadas.has(medalha.id) || !this.verificarRequisitos(medalha, stats)) continue;
+        const existente = await awards.findOne({ where: { tenantId, funcionarioId: garcomId, medalhaId: medalha.id } });
+        if (existente) continue;
+        await awards.save({
+          tenantId,
           funcionarioId: garcomId,
           medalhaId: medalha.id,
           metadata: {
@@ -130,27 +151,17 @@ export class MedalhaService {
             periodo: new Date().toISOString().split('T')[0],
           },
         });
-
-        novasMedalhas.push({
-          id: medalha.id,
-          tipo: medalha.tipo,
-          nome: medalha.nome,
-          icone: medalha.icone,
-          nivel: medalha.nivel,
-        });
-
-        // TODO: Emitir evento WebSocket quando EventsModule estiver disponível
-        // this.eventsGateway.server
-        //   .to(`user:${garcomId}`)
-        //   .emit('medalha_conquistada', { medalha: {...} });
-
-        this.logger.log(
-          `🏆 Nova medalha conquistada! ${medalha.nome} por ${garcomId}`,
-        );
+        novasMedalhas.push({ id: medalha.id, tipo: medalha.tipo, nome: medalha.nome, icone: medalha.icone, nivel: medalha.nivel });
+        this.logger.log(`🏆 Nova medalha conquistada! ${medalha.nome} por ${garcomId}`);
       }
+      await runner.commitTransaction();
+      return novasMedalhas;
+    } catch (error) {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+      throw error;
+    } finally {
+      await runner.release();
     }
-
-    return novasMedalhas;
   }
 
   private async calcularEstatisticas(garcomId: string) {

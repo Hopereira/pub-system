@@ -61,7 +61,7 @@ export class MedalhaScheduler {
       for (const garcom of garcons) {
         try {
           const novasMedalhas =
-            await this.medalhaService.verificarNovasMedalhas(garcom.id);
+            await this.medalhaService.verificarNovasMedalhas(garcom.id, garcom.tenantId);
 
           if (novasMedalhas.length > 0) {
             totalNovasMedalhas += novasMedalhas.length;
