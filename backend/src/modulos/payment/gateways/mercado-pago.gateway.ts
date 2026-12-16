@@ -133,13 +133,9 @@ export class MercadoPagoGateway implements IPaymentGateway {
         checkoutUrl: this.sandbox ? result.sandbox_init_point : result.init_point,
         rawResponse: result,
       };
-    } catch (error) {
-      this.logger.error('Erro ao criar pagamento MP:', error);
-      return {
-        success: false,
-        status: 'error',
-        error: error.message,
-      };
+    } catch {
+      this.logger.error('Resultado da criação do pagamento MP indeterminado após exceção.');
+      throw new Error('Resultado da criação do pagamento indeterminado.');
     }
   }
 

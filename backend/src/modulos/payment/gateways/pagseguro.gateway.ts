@@ -106,13 +106,9 @@ export class PagSeguroGateway implements IPaymentGateway {
         checkoutUrl: checkoutLink?.href,
         rawResponse: result,
       };
-    } catch (error) {
-      this.logger.error('Erro ao criar pagamento PagSeguro:', error);
-      return {
-        success: false,
-        status: 'error',
-        error: error.message,
-      };
+    } catch {
+      this.logger.error('Resultado da criação do pagamento PagSeguro indeterminado após exceção.');
+      throw new Error('Resultado da criação do pagamento indeterminado.');
     }
   }
 
