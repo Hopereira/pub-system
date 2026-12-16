@@ -1,5 +1,5 @@
 {
-  "status": "PENDING",
+  "status": "APPROVED",
   "candidateSha": "f0cd51f683c037d06f4c710c5e14b855376bce06",
   "lockSha256": "84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E",
   "approvalScope": "NONE",
@@ -15,5 +15,5 @@
     "op41-auth-r6-isolated.yml": "A358FE46273F81820AA1E111FB8D0111CC36BA08DDB376C0886775214981D8D7",
     "r6-container-HANDOFF.md": "823FB4B1DEB6524FB85C348971347A19EC079D0BDC8FDDC41BDE13D37967EB5C"
   },
-  "reviewNote": "Prior static approval invalidated by harness edits. Hashes track current freeze only; independent Gate7 review pending. runtimeApproved remains false and approvalScope NONE."
+  "reviewNote": "Independent static Gate7 review approved for this exact frozen snapshot only; runtime approval remains false and requires a separate RUNTIME_R6 gate."
 }
