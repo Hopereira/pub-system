@@ -327,7 +327,7 @@ jobs:
         run: npm ci
 
       - name: Run focused frontend regression tests
-        run: npx jest src/components/funcionarios/FuncionarioPageClient.test.tsx "src/app/(protected)/garcom/page.test.tsx" --runInBand
+        run: npx jest src/components/funcionarios/FuncionarioPageClient.test.tsx "src/app/(protected)/garcom/page.test.tsx" "src/app/(protected)/dashboard/gestaopedidos/SupervisaoPedidos.test.tsx" --runInBand
 
       - name: Build
         run: npm run build
