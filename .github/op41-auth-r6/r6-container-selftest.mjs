@@ -56,8 +56,8 @@ assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not 
 assert.match(diagnosticWriter, /stage = \$FailureStage; exitCode = 1/);
 assert.match(coordinator, /\/proc\/meminfo/);
 assert.match(coordinator, /-json', '-4', 'route', 'show'/);
-assert.match(dockerfile, /FROM --platform=linux\/amd64 node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS dependencies/);
-assert.match(dockerfile, /FROM --platform=linux\/amd64 node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS runtime/);
+assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS dependencies"));
+assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS runtime"));
 assert.match(dockerfile, /npm ci --include=dev --omit=optional --no-audit --no-fund/);
 assert.doesNotMatch(dockerfile, /COPY\s+backend\/node_modules/i, 'host node_modules must never enter the Linux image');
 assert.match(dockerfile, /org\.opencontainers\.image\.revision/);

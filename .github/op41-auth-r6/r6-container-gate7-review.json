@@ -1,30 +1,19 @@
 {
-  "status": "APPROVED",
+  "status": "PENDING",
   "candidateSha": "e75642905d439d548b88ababaea73b264e67d4ba",
   "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
-  "approvalScope": "RUNTIME_R6",
-  "runtimeApproved": true,
+  "approvalScope": "NONE",
+  "runtimeApproved": false,
   "fileSha256": {
-    "r6-container.Dockerfile": "85243763B0C619DADCE2E42B515EADCF7514B6AB83FB0A0733D2B94C80105586",
+    "r6-container.Dockerfile": "5B3A88995BD51AFBC46708451B934E1B87F2B272C3CD8B37A163070719FAF2D8",
     "r6-container-runner.mjs": "F7890C3A5E75319326BD99EA1CCB50FC7097F0DF226E3BA4D92CB4C06E06C2AB",
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
-    "r6-container-coordinator.ps1": "DCEAA8050A7CDC2C1ADA8CD6F305F5B91598C75A69E7D7B0E716B43CBDC46338",
-    "r6-container-selftest.mjs": "40FA18FDFE3DB676C41BEB3016C1813BB04B7FFFF0897540C4703D220B77F981",
+    "r6-container-coordinator.ps1": "A84D5F4CC80C9A3C74DA3B224B31AE87905821DCDF20BB9D5D289A58AD9BF424",
+    "r6-container-selftest.mjs": "9E17539F6A0637622E17EBF07F7E4ECDFCBF1A71F25FAA3DE08C8F7E5DAEA980",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
     "op41-auth-r6-isolated.yml": "C2780132EFA2C00B5A51E13140E9B8CAE4DC40211EC2BB728AC790F9D6088321",
-    "r6-container-HANDOFF.md": "0B1B1169F584F6BC46206409275C64499A57E76B9D62E915B398DAA5DC8343F5"
+    "r6-container-HANDOFF.md": "218E61EF100AA42541DE58ECE7743C38A29AEA8B8CCCA3BE1071AC66C7811EC1"
   },
-  "reviewNote": "Gate7 independent source and runner review recommends exactly one isolated RUNTIME_R6 attempt for this SHA after harness PR merges. Coordinator approved this bounded scope from recorded evidence; no other runtime or release approval is implied.",
-  "runtimeApproval": {
-    "maxRuns": 1,
-    "timeoutMinutes": 75,
-    "computeCreditUsdCap": 0.45,
-    "additionalBudgetUsd": 0,
-    "paidRunnerAllowed": false,
-    "overageBlocked": true,
-    "candidateRef": "refs/heads/codex/prod15-socket-efc2",
-    "reviewEvidence": "Independent Gate 7 review of candidate e75642905d439d548b88ababaea73b264e67d4ba; all nine indexed-file hashes and lockfile SHA verified; isolated runtime egress controls, minimal permissions, no secrets, resource floors, and artifact sanitation reviewed.",
-    "workflowExecutionCondition": "Dispatch only from main after this manifest/workflow change merges; fresh active-run and included-credit check before one attempt."
-  }
+  "reviewNote": "Independent re-review required after Docker Hub 429 mitigation changed frozen R6 image registry references to Amazon ECR Public; exact existing R6 digests returned HTTP 200."
 }

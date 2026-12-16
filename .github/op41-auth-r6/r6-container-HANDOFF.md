@@ -49,3 +49,8 @@ Gate 7 reviews the refreshed hashes, successful image/build manifest identity, r
 - This change is static harness correction only. Runtime approval remains false; no dispatch or R6 runtime has been run.
 - Hash audit found the inherited f0cd freeze values did not match several current e6f7 main Git blobs (Dockerfile, Redis relay(s), coordinator, egress guard). The workflow would fail its pre-pull hash validation. Freeze/review maps are being refreshed from Git index blob bytes for the exact candidate; no harness code changed in this hash correction.
 - Candidate update `e75642905d439d548b88ababaea73b264e67d4ba` adds two exact-callsite allowlist entries for the transaction advisory lock and transaction-local tenant context. Local gate check passes with 83 rules. PR CI #49894077749 exposed these findings after prior backend checks passed; this correction preserves the CI gate rather than suppressing it.- Candidate `e7564290` package-lock SHA-256 from Git blob bytes is `5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC`; Windows working-copy SHA `56B3...` was line-ending dependent and is not used by the runner. Workflow/coordinator/freeze/review now pin the blob hash.
+## Registry mirror mitigation (2026-12-16)
+
+- Integrated CI run 49899653551 failed before tests: GitHub hosted Ubuntu 26.04 received HTTP 429 from Docker Hub anonymous token service while pulling postgres:17-alpine.
+- Verified anonymous Amazon ECR Public Registry HEAD 200 for the exact prior Node, PostgreSQL, and Redis R6 manifest digests. CI service refs now use official Docker image mirrors pinned to ECR manifest digests.
+- Runtime approval was reset to PENDING for independent re-review; no R6 runtime dispatch occurred.
