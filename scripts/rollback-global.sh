@@ -158,6 +158,25 @@ start_previous_container() {
     esac
 }
 
+assert_previous_release_image_id() {
+    local container_name="$1"
+    local expected_image_id="$2"
+    local actual_image_id
+
+    [[ "${expected_image_id}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+        error "rollback metadata lacks a valid previous.imageId; refusing unidentified candidate"
+        return 1
+    }
+    actual_image_id=$(docker inspect "${container_name}" --format '{{.Image}}' 2>/dev/null) || {
+        error "could not inspect rollback candidate image ID"
+        return 1
+    }
+    [[ "${actual_image_id}" == "${expected_image_id}" ]] || {
+        error "rollback candidate image ID differs from releases.json previous.imageId"
+        return 1
+    }
+}
+
 update_nginx() {
     local new_color="$1"
     local nginx_conf="/etc/nginx/conf.d/backend-upstream.conf"
@@ -309,7 +328,7 @@ main() {
     done
 
     mkdir -p "${DEPLOY_DIR}"
-    local active_color previous_color previous_name previous_image_id
+    local active_color previous_color previous_name previous_image_id expected_previous_image_id
     active_color=$(get_active_color)
     previous_color=$(get_other_color "${active_color}")
     previous_name=$(get_container_name_for_color "${previous_color}")
@@ -324,6 +343,20 @@ main() {
         read -r -p "Continuar rollback para ${previous_color}? (yes/no): " confirm
         [[ "${confirm}" == "yes" ]] || { log "Rollback cancelado"; return 0; }
     fi
+
+    [[ -f "${RELEASES_FILE}" ]] || {
+        error "releases.json ausente; rollback candidate não pode ser identificado"
+        return 1
+    }
+    command -v jq > /dev/null 2>&1 || {
+        error "jq é obrigatório para validar a identidade do rollback candidate"
+        return 1
+    }
+    expected_previous_image_id=$(jq -er '.previous.imageId // empty' "${RELEASES_FILE}") || {
+        error "releases.json previous.imageId ausente ou inválido"
+        return 1
+    }
+    assert_previous_release_image_id "${previous_name}" "${expected_previous_image_id}" || return 1
 
     start_previous_container "${previous_color}"
     wait_for_local_readiness "${previous_color}"

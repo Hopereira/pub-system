@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-import re
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,10 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 DEPLOY = ROOT / "scripts" / "deploy-blue-green.sh"
 ROLLBACK = ROOT / "scripts" / "rollback-global.sh"
+PINNED_SSH = ROOT / "scripts" / "prepare-pinned-ssh.sh"
+IMAGE_ID_MATCH = "sha256:" + "a" * 64
+IMAGE_ID_OTHER = "sha256:" + "b" * 64
+IMAGE_ID_ACTIVE = "sha256:" + "c" * 64
 
 
 def bash_executable() -> str | None:
@@ -49,7 +54,8 @@ class ControlPlaneContractsTests(unittest.TestCase):
         block = section(self.workflow, "      - name: Update .env on VM", "      - name: Execute Blue-Green deploy")
         self.assertNotIn("set_env", block)
         self.assertNotIn("sed -i", block)
-        self.assertIn("umask 077", block)
+        self.assertIn("bash scripts/prepare-pinned-ssh.sh", block)
+        self.assertLess(PINNED_SSH.read_text(encoding="utf-8").index("umask 077"), PINNED_SSH.read_text(encoding="utf-8").index('> "$SSH_DIR/deploy_key"'))
         self.assertIn("update-env-safe.py prepare", block)
         self.assertIn("scp", block)
         self.assertIn("command -v python3", block)
@@ -66,6 +72,94 @@ class ControlPlaneContractsTests(unittest.TestCase):
         self.assertNotRegex(block, r"3001[^\n]*\|\|[^\n]*3002")
         self.assertIn("test \"$actual_color\" = \"$EXPECTED_ROLLBACK_COLOR\"", block)
         self.assertIn("/health/ready", block)
+
+    def test_release_jobs_pin_ssh_and_protect_private_key_creation(self) -> None:
+        legacy = section(self.workflow, "  deploy-legacy-candidate:", "  deploy-blue-green:")
+        blue_green = self.workflow[self.workflow.index("  deploy-blue-green:") :]
+        helper = PINNED_SSH.read_text(encoding="utf-8")
+
+        for job in (legacy, blue_green):
+            self.assertNotIn("ssh-keyscan", job)
+            self.assertNotIn("StrictHostKeyChecking=no", job)
+            self.assertNotIn('echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key', job)
+            self.assertIn("StrictHostKeyChecking=yes", job)
+            self.assertIn("UserKnownHostsFile=$HOME/.ssh/known_hosts", job)
+            self.assertEqual(job.count("scripts/prepare-pinned-ssh.sh"), job.count("secrets.ORACLE_KNOWN_HOSTS"))
+            options = re.findall(r'^\s*SSH_OPTS="([^"]+)"', job, re.MULTILINE)
+            self.assertTrue(options)
+            self.assertTrue(all("StrictHostKeyChecking=yes" in option for option in options))
+            self.assertTrue(all("UserKnownHostsFile=" in option for option in options))
+            steps = re.split(r"(?m)^      - ", job)[1:]
+            for step in steps:
+                if "ssh " in step or "scp " in step:
+                    self.assertIn("scripts/prepare-pinned-ssh.sh", step)
+                    self.assertIn("secrets.ORACLE_KNOWN_HOSTS", step)
+
+        self.assertLess(helper.index("umask 077"), helper.index('> "$SSH_DIR/deploy_key"'))
+        self.assertIn("ssh-keygen -F", helper)
+        self.assertIn("ORACLE_KNOWN_HOSTS is required", helper)
+        self.assertIn(r'^[A-Za-z0-9][A-Za-z0-9._-]*$', helper)
+        self.assertIn(r'^[A-Za-z0-9][A-Za-z0-9.-]*$', helper)
+
+    def test_release_metadata_is_validated_before_remote_shell_interpolation(self) -> None:
+        build = section(
+            self.workflow,
+            "      - name: Build Docker image (no runner)",
+            "      - name: Create Git bundle",
+        )
+        for contract in (
+            '[[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]',
+            '[[ "$GITHUB_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]',
+            '[[ "$GITHUB_SERVER_URL" =~ ^https://[A-Za-z0-9.-]+$ ]]',
+            '[[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]',
+            '[[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]',
+            'test "$IMAGE_PLATFORM" = "linux/amd64"',
+            'test "$IMAGE_REVISION" = "$GITHUB_SHA"',
+            '[[ "$IMAGE_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]',
+            '[[ "$BUILD_RUN_URL" =~ ^https://',
+        ):
+            self.assertIn(contract, build)
+        self.assertIn('IMAGE_TAG="$GITHUB_SHA"', build)
+        docker_build = build.index("docker build")
+        for contract in (
+            '[[ "$GITHUB_SHA" =~',
+            '[[ "$GITHUB_REPOSITORY" =~',
+            '[[ "$GITHUB_SERVER_URL" =~',
+            '[[ "$GITHUB_RUN_ID" =~',
+        ):
+            self.assertLess(build.index(contract), docker_build)
+        self.assertLess(build.index('[[ "$IMAGE_ID" =~'), build.index('printf \'IMAGE_TAG='))
+        self.assertLess(build.index('[[ "$IMAGE_ARCHIVE_SHA256" =~'), build.index('printf \'IMAGE_TAG='))
+        self.assertLess(build.index('[[ "$BUILD_RUN_URL" =~'), build.index('printf \'IMAGE_TAG='))
+        self.assertIn("EXPECTED_IMAGE_ID='$IMAGE_ID'", self.workflow)
+
+    def test_remote_step_outputs_are_validated_before_shell_use(self) -> None:
+        execute = section(
+            self.workflow,
+            "      - name: Execute Blue-Green deploy",
+            "      - name: Verify external health",
+        )
+        self.assertIn('case "$BEFORE" in blue|green|NOT_SET)', execute)
+        self.assertIn("printf 'active_before=%s\\n' \"$BEFORE\" >> \"$GITHUB_OUTPUT\"", execute)
+        self.assertIn('case "$AFTER" in blue|green|UNKNOWN)', execute)
+        self.assertIn("printf 'active_after=%s\\n' \"$AFTER\" >> \"$GITHUB_OUTPUT\"", execute)
+
+        rollback = section(
+            self.workflow,
+            "      - name: Rollback on failure (rollback-global.sh --force)",
+            "      - name: Deploy report",
+        )
+        self.assertIn("ACTIVE_BEFORE: ${{ steps.bg.outputs.active_before }}", rollback)
+        self.assertIn('EXPECTED_ROLLBACK_COLOR="$ACTIVE_BEFORE"', rollback)
+        self.assertNotIn('EXPECTED_ROLLBACK_COLOR="${{', rollback)
+
+        report = self.workflow[self.workflow.index("      - name: Deploy report") :]
+        self.assertIn("ACTIVE_BEFORE: ${{ steps.bg.outputs.active_before || 'N/A' }}", report)
+        self.assertIn("ACTIVE_AFTER: ${{ steps.bg.outputs.active_after || 'N/A' }}", report)
+        self.assertIn("printf 'Cor antes: %s\\n' \"$ACTIVE_BEFORE\"", report)
+        self.assertIn("printf 'Cor depois: %s\\n' \"$ACTIVE_AFTER\"", report)
+        self.assertNotIn('echo "Cor antes: ${{', report)
+        self.assertNotIn('echo "Cor depois: ${{', report)
 
     def test_deploy_preserves_previous_and_uses_full_release_identity(self) -> None:
         park = section(self.deploy, "park_previous_container()", "# O candidato parado")
@@ -97,7 +191,7 @@ class ControlPlaneContractsTests(unittest.TestCase):
         bash = bash_executable()
         if bash is None:
             self.skipTest("bash unavailable")
-        for script in (DEPLOY, ROLLBACK):
+        for script in (DEPLOY, ROLLBACK, PINNED_SSH):
             result = subprocess.run([bash, "-n", str(script)], capture_output=True, text=True, check=False)
             if result.returncode != 0 and "not found" in (result.stderr or "").lower():
                 self.skipTest("bash unavailable")
@@ -126,7 +220,7 @@ case "$cmd" in
     name="$1"; shift
     status="$(awk -F= -v n="$name" '$1 == n {print $2}' "$FAKE_DOCKER_STATE")"
     [[ -n "$status" ]]
-    if [[ "$*" == *"{{.Image}}"* ]]; then echo "sha256:rollback-image"; else echo "$status"; fi
+    if [[ "$*" == *"{{.Image}}"* ]]; then printf '%s\n' "$FAKE_DOCKER_IMAGE_ID"; else echo "$status"; fi
     ;;
   start)
     name="$1"; echo "start $name" >> "$FAKE_DOCKER_LOG"
@@ -160,6 +254,7 @@ esac
                     "PATH": f"{bash_path(bin_path)}:/usr/bin:/bin",
                     "FAKE_DOCKER_STATE": bash_path(state_file),
                     "FAKE_DOCKER_LOG": bash_path(docker_log),
+                    "FAKE_DOCKER_IMAGE_ID": IMAGE_ID_MATCH,
                 }
             )
             command = command.replace(str(ROLLBACK), bash_path(ROLLBACK))
@@ -170,6 +265,128 @@ esac
                 "pub-backend-blue=exited\npub-backend-green=running\n",
             )
             self.assertNotIn("rm ", docker_log.read_text(encoding="utf-8"))
+
+    def run_rollback_with_image_ids(self, expected_image_id: str, started_image_id: str) -> dict[str, object]:
+        bash = bash_executable()
+        if bash is None:
+            self.skipTest("bash unavailable")
+        with tempfile.TemporaryDirectory() as temp:
+            temp_path = Path(temp)
+            bin_path = temp_path / "bin"
+            bin_path.mkdir()
+            deploy_dir = temp_path / "pub-system" / "deploy"
+            deploy_dir.mkdir(parents=True)
+            active_color_file = deploy_dir / "active-color"
+            active_color_file.write_text("blue\n", encoding="utf-8")
+            releases_file = deploy_dir / "releases.json"
+            releases_file.write_text(
+                json.dumps(
+                    {
+                        "active": {
+                            "color": "blue",
+                            "imageId": IMAGE_ID_ACTIVE,
+                            "containerName": "pub-backend-blue",
+                        },
+                        "previous": {
+                            "color": "green",
+                            "imageId": expected_image_id,
+                            "containerName": "pub-backend-green",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            state_file = temp_path / "docker-state"
+            docker_log = temp_path / "docker.log"
+            state_file.write_text("pub-backend-blue=running\npub-backend-green=exited\n", encoding="utf-8")
+            docker = bin_path / "docker"
+            docker.write_text(
+                """#!/usr/bin/env bash
+set -euo pipefail
+cmd="$1"; shift
+case "$cmd" in
+  inspect)
+    name="$1"; shift
+    status="$(awk -F= -v n="$name" '$1 == n {print $2}' "$FAKE_DOCKER_STATE")"
+    [[ -n "$status" ]] || exit 1
+    if [[ "$*" == *"{{.Image}}"* ]]; then printf '%s\\n' "$FAKE_DOCKER_IMAGE_ID"; else echo "$status"; fi
+    ;;
+  start|stop)
+    name="$1"
+    if [[ "$cmd" == start ]]; then value=running; else value=exited; fi
+    echo "$cmd $name" >> "$FAKE_DOCKER_LOG"
+    awk -F= -v n="$name" -v value="$value" '$1 == n {$2 = value} {print $1 "=" $2}' "$FAKE_DOCKER_STATE" > "$FAKE_DOCKER_STATE.tmp"
+    mv "$FAKE_DOCKER_STATE.tmp" "$FAKE_DOCKER_STATE"
+    ;;
+  rm) echo "rm $*" >> "$FAKE_DOCKER_LOG"; exit 99 ;;
+  *) exit 99 ;;
+esac
+""",
+                encoding="utf-8",
+            )
+            docker.chmod(0o755)
+            jq = bin_path / "jq"
+            jq.write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                '[[ "$#" -eq 3 && "$1" == "-er" && "$2" == ".previous.imageId // empty" && -f "$3" ]]\n'
+                'printf "%s\\n" "$FAKE_PREVIOUS_IMAGE_ID"\n',
+                encoding="utf-8",
+            )
+            jq.chmod(0o755)
+            command = (
+                f'source "{bash_path(ROLLBACK)}"; '
+                "sleep() { :; }; curl() { return 0; }; "
+                "update_nginx() { return 0; }; external_health_check() { return 0; }; "
+                "register_rollback() { return 0; }; "
+                "main --force"
+            )
+            environment = os.environ.copy()
+            environment.update(
+                {
+                    "HOME": bash_path(temp_path),
+                    "PATH": f"{bash_path(bin_path)}:/usr/bin:/bin",
+                    "FAKE_DOCKER_STATE": bash_path(state_file),
+                    "FAKE_DOCKER_LOG": bash_path(docker_log),
+                    "FAKE_DOCKER_IMAGE_ID": started_image_id,
+                    "FAKE_PREVIOUS_IMAGE_ID": expected_image_id,
+                    "INTERNAL_ALERTS_SECRET": "",
+                }
+            )
+            result = subprocess.run(
+                [bash, "-c", command],
+                env=environment,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            return {
+                "returncode": result.returncode,
+                "output": result.stdout + result.stderr,
+                "active_color": active_color_file.read_text(encoding="utf-8").strip(),
+                "docker_state": state_file.read_text(encoding="utf-8"),
+                "docker_log": docker_log.read_text(encoding="utf-8") if docker_log.exists() else "",
+                "releases": json.loads(releases_file.read_text(encoding="utf-8")),
+            }
+
+    def test_rollback_accepts_previous_image_id_when_started_candidate_matches(self) -> None:
+        result = self.run_rollback_with_image_ids(IMAGE_ID_MATCH, IMAGE_ID_MATCH)
+        self.assertEqual(result["returncode"], 0, result["output"])
+        self.assertEqual(result["active_color"], "green")
+        self.assertEqual(result["docker_state"], "pub-backend-blue=exited\npub-backend-green=running\n")
+        self.assertEqual(result["docker_log"].splitlines(), ["start pub-backend-green", "stop pub-backend-blue"])
+        self.assertEqual(result["releases"]["previous"]["imageId"], IMAGE_ID_MATCH)
+
+    def test_rollback_rejects_previous_image_id_when_started_candidate_differs(self) -> None:
+        result = self.run_rollback_with_image_ids(IMAGE_ID_MATCH, IMAGE_ID_OTHER)
+        self.assertNotEqual(result["returncode"], 0)
+        self.assertIn("rollback candidate image ID differs from releases.json previous.imageId", result["output"])
+        self.assertEqual(result["active_color"], "blue")
+        self.assertEqual(result["docker_state"], "pub-backend-blue=running\npub-backend-green=exited\n")
+        self.assertEqual(result["docker_log"], "")
+        self.assertEqual(result["releases"]["previous"]["imageId"], IMAGE_ID_MATCH)
 
     def test_rollback_absent_candidate_fails_before_any_switch(self) -> None:
         bash = bash_executable()
