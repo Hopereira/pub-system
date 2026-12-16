@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-08-09",
+  "updatedAt": "2026-12-15",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -394,6 +394,14 @@
       "justification": "Múltiplas queries de comanda (busca, fechamento, pagamento): todas usam createQueryBuilder do BaseTenantRepository com filtro de tenant automático. Verificado: nenhuma usa .where() sem andWhere() para sobrescrever.",
       "owner": "backend",
       "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/modulos/comanda/comanda.service.ts",
+      "pattern": "queryRunner.query",
+      "reason": "RLS_INFRASTRUCTURE",
+      "justification": "No fechamento autenticado de comanda, define app.current_tenant_id com parâmetro bind e escopo SET LOCAL após BEGIN, usando o mesmo QueryRunner cujos manager executam as leituras e escritas da transação. Falha ao configurar o contexto aborta a operação; não cobre outros fluxos.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-15"
     },
     {
       "file": "src/modulos/comanda/comanda.service.ts",
