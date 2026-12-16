@@ -9,6 +9,9 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { io, Socket } from 'socket.io-client';
 import { randomBytes, randomUUID } from 'crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { RefreshTokenService } from '../src/auth/refresh-token.service';
 import { assertSafeTestDatabase } from './helpers/assert-safe-test-database';
 
 type TenantFixture = {
@@ -505,6 +508,60 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
 
     const raceRefreshSession = await login(tenantA);
     const raceLogoutControlSession = await login(tenantA);
+
+    const refreshTokenService = app!.get(RefreshTokenService);
+    const originalActiveSessionLookup = refreshTokenService.isActiveAccessSession.bind(
+      refreshTokenService,
+    );
+    const activeSessionLookupMs: number[] = [];
+    const activeSessionLookupSpy = jest
+      .spyOn(refreshTokenService, 'isActiveAccessSession')
+      .mockImplementation(async (...args) => {
+        const startedAt = process.hrtime.bigint();
+        try {
+          return await originalActiveSessionLookup(...args);
+        } finally {
+          activeSessionLookupMs.push(
+            Number(process.hrtime.bigint() - startedAt) / 1_000_000,
+          );
+        }
+      });
+
+    try {
+      for (let sample = 0; sample < 5; sample += 1) {
+        const response = await request(app!.getHttpServer())
+          .get('/auth/sessions')
+          .set('Authorization', 'Bearer ' + raceLogoutControlSession.accessToken)
+          .set('x-tenant-id', tenantA.id);
+        expect(response.status).toBe(200);
+      }
+    } finally {
+      activeSessionLookupSpy.mockRestore();
+    }
+
+    expect(activeSessionLookupMs).toHaveLength(5);
+    expect(activeSessionLookupMs.every(Number.isFinite)).toBe(true);
+    const sortedLookupMs = [...activeSessionLookupMs].sort((left, right) => left - right);
+    const roundMs = (duration: number): number => Math.round(duration * 1000) / 1000;
+    const lookupEvidence = {
+      classification: 'synthetic AppModule + PostgreSQL + Redis',
+      measure: 'RefreshTokenService.isActiveAccessSession duration per HTTP request',
+      sampleCount: activeSessionLookupMs.length,
+      samplesMs: activeSessionLookupMs.map(roundMs),
+      medianMs: roundMs(sortedLookupMs[Math.floor((sortedLookupMs.length - 1) / 2)]),
+      p95Ms: roundMs(sortedLookupMs[Math.ceil(sortedLookupMs.length * 0.95) - 1]),
+      maxMs: roundMs(sortedLookupMs[sortedLookupMs.length - 1]),
+      note: 'Includes TypeORM and the active-session query; not a production load benchmark.',
+      recordedAt: new Date().toISOString(),
+    };
+    const evidenceDirectory = resolve(requiredEnv('OP41_AUTH_EVIDENCE_DIR'));
+    mkdirSync(evidenceDirectory, { recursive: true });
+    writeFileSync(
+      join(evidenceDirectory, `auth-http-sid-lookup-${randomUUID()}.json`),
+      JSON.stringify(lookupEvidence, null, 2) + '\n',
+      { encoding: 'utf8', flag: 'wx' },
+    );
+
     const [raceRefresh, raceLogoutAll] = await Promise.all([
       request(app!.getHttpServer())
         .post('/auth/refresh')
