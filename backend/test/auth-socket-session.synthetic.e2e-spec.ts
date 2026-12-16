@@ -221,8 +221,16 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     });
 
     const runKey = randomUUID().replace(/-/g, '').slice(0, 16);
-    const runtimeUser = 'op41_rt_' + runKey;
-    const runtimePassword = randomBytes(36).toString('base64url');
+    const precreatedRuntimeRole = process.env.OP41_AUTH_RUNTIME_ROLE_PRECREATED === '1';
+    const runtimeUser = precreatedRuntimeRole
+      ? requiredEnv('OP41_AUTH_RUNTIME_USER')
+      : 'op41_rt_' + runKey;
+    const runtimePassword = precreatedRuntimeRole
+      ? requiredEnv('OP41_AUTH_RUNTIME_PASSWORD')
+      : randomBytes(36).toString('base64url');
+    if (precreatedRuntimeRole && !/^op41_rt_[a-z0-9_]+$/i.test(runtimeUser)) {
+      throw new Error('Synthetic precreated runtime role has an unexpected name');
+    }
     syntheticPassword = randomBytes(24).toString('base64url');
 
     ownerClient = new Client({
@@ -239,32 +247,64 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     if (databaseCheck.rows[0]?.name !== database) {
       throw new Error('Synthetic owner connection reached an unexpected database');
     }
-
-    const createRole = await ownerClient.query(
-      'SELECT format($1::text, $2::text, $3::text) AS statement',
-      ['CREATE ROLE %I LOGIN PASSWORD %L', runtimeUser, runtimePassword],
-    );
-    const createRoleStatement = createRole.rows[0]?.statement;
-    if (
-      typeof createRoleStatement !== 'string' ||
-      !createRoleStatement.startsWith('CREATE ROLE op41_rt_') ||
-      !createRoleStatement.includes(' LOGIN PASSWORD ')
-    ) {
-      throw new Error('Synthetic runtime-role statement has an unexpected shape');
+    if (process.env.OP41_AUTH_OWNER_ROLE_RESTRICTED === '1') {
+      const fixtureIdentity = await ownerClient.query(
+        'SELECT current_user AS name, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = current_user',
+      );
+      if (
+        fixtureIdentity.rows[0]?.name !== ownerUser ||
+        fixtureIdentity.rows[0]?.rolsuper !== false ||
+        fixtureIdentity.rows[0]?.rolcreatedb !== false ||
+        fixtureIdentity.rows[0]?.rolcreaterole !== false ||
+        fixtureIdentity.rows[0]?.rolbypassrls !== false
+      ) {
+        throw new Error('Synthetic fixture owner must remain restricted and NOBYPASSRLS');
+      }
     }
-    await ownerClient.query(createRoleStatement);
-    await ownerClient.query(
-      'GRANT CONNECT ON DATABASE ' + quoteIdentifier(database) + ' TO ' + quoteIdentifier(runtimeUser),
-    );
-    await ownerClient.query(
-      'GRANT USAGE ON SCHEMA public TO ' + quoteIdentifier(runtimeUser),
-    );
-    await ownerClient.query(
-      'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' + quoteIdentifier(runtimeUser),
-    );
-    await ownerClient.query(
-      'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ' + quoteIdentifier(runtimeUser),
-    );
+
+    if (!precreatedRuntimeRole) {
+      const createRole = await ownerClient.query(
+        'SELECT format($1::text, $2::text, $3::text) AS statement',
+        ['CREATE ROLE %I LOGIN PASSWORD %L', runtimeUser, runtimePassword],
+      );
+      const createRoleStatement = createRole.rows[0]?.statement;
+      if (
+        typeof createRoleStatement !== 'string' ||
+        !createRoleStatement.startsWith('CREATE ROLE op41_rt_') ||
+        !createRoleStatement.includes(' LOGIN PASSWORD ')
+      ) {
+        throw new Error('Synthetic runtime-role statement has an unexpected shape');
+      }
+      await ownerClient.query(createRoleStatement);
+      await ownerClient.query(
+        'GRANT CONNECT ON DATABASE ' + quoteIdentifier(database) + ' TO ' + quoteIdentifier(runtimeUser),
+      );
+      await ownerClient.query(
+        'GRANT USAGE ON SCHEMA public TO ' + quoteIdentifier(runtimeUser),
+      );
+      await ownerClient.query(
+        'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' + quoteIdentifier(runtimeUser),
+      );
+      await ownerClient.query(
+        'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ' + quoteIdentifier(runtimeUser),
+      );
+    } else {
+      const runtimeGrants = await ownerClient.query(
+        `SELECT has_database_privilege($1, current_database(), 'CONNECT') AS can_connect,
+                has_schema_privilege($1, 'public', 'USAGE') AS can_use_schema,
+                has_table_privilege($1, 'tenants', 'SELECT') AS can_read_tenants,
+                has_table_privilege($1, 'tenants', 'INSERT') AS can_seed_tenants`,
+        [runtimeUser],
+      );
+      if (
+        runtimeGrants.rows[0]?.can_connect !== true ||
+        runtimeGrants.rows[0]?.can_use_schema !== true ||
+        runtimeGrants.rows[0]?.can_read_tenants !== true ||
+        runtimeGrants.rows[0]?.can_seed_tenants !== true
+      ) {
+        throw new Error('Precreated synthetic runtime role lacks required database grants');
+      }
+    }
 
     const roleFlags = await ownerClient.query(
       'SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = $1',
@@ -334,11 +374,13 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
 
     runtimeDataSource = moduleFixture.get<DataSource>(DataSource);
     const runtimeIdentity = await runtimeDataSource.query(
-      'SELECT current_user AS name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user',
+      'SELECT current_user AS name, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = current_user',
     );
     if (
       runtimeIdentity[0]?.name !== runtimeUser ||
       runtimeIdentity[0]?.rolsuper !== false ||
+      runtimeIdentity[0]?.rolcreatedb !== false ||
+      runtimeIdentity[0]?.rolcreaterole !== false ||
       runtimeIdentity[0]?.rolbypassrls !== false
     ) {
       throw new Error('AppModule did not connect through the synthetic restricted role');
