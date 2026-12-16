@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { IsNull, MoreThan, Repository } from 'typeorm';
+import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { RefreshTokenService } from './refresh-token.service';
 import { SocketSessionRegistry } from './socket-session-registry';
@@ -25,6 +26,17 @@ describe('RefreshTokenService access-session correlation', () => {
   let oldSessionConsumed: boolean;
   let nextSessionNumber: number;
   let forcedUpdateResults: number[];
+  let storedSessionRows: RefreshToken[];
+  let userLockRequestCount: number;
+  let userLockRequestHook: ((count: number) => void) | undefined;
+  let nextTransactionUpdateGate: {
+    started: () => void;
+    wait: Promise<void>;
+  } | undefined;
+  let nextTransactionSaveGate: {
+    started: () => void;
+    wait: Promise<void>;
+  } | undefined;
 
   beforeEach(() => {
     oldSession = Object.assign(new RefreshToken(), {
@@ -40,17 +52,43 @@ describe('RefreshTokenService access-session correlation', () => {
       create: jest.fn((entity: any) => Object.assign(new RefreshToken(), entity)),
       save: jest.fn(async (entity: any) => entity),
       findOne: jest.fn(),
+      find: jest.fn(),
     } as any;
     transactionRepositories = [];
     committedReplacementRows = [];
     oldSessionConsumed = false;
     nextSessionNumber = 0;
     forcedUpdateResults = [];
+    storedSessionRows = [Object.assign(new RefreshToken(), oldSession)];
+    userLockRequestCount = 0;
+    userLockRequestHook = undefined;
+    nextTransactionUpdateGate = undefined;
+    nextTransactionSaveGate = undefined;
     jwtService = { sign: jest.fn().mockReturnValue('new-access-token') } as any;
     configService = { get: jest.fn().mockReturnValue('true') } as any;
+    let userLockTail = Promise.resolve();
+    const acquireUserLock = async (): Promise<() => void> => {
+      const previous = userLockTail;
+      let release!: () => void;
+      userLockTail = new Promise<void>((resolve) => { release = resolve; });
+      await previous;
+      return release;
+    };
+    const matches = (row: RefreshToken, criteria: any): boolean => {
+      if (criteria.id !== undefined && row.id !== criteria.id) return false;
+      if (criteria.token !== undefined && row.token !== criteria.token) return false;
+      if (criteria.revoked !== undefined && row.revoked !== criteria.revoked) return false;
+      if (criteria.funcionario?.id && row.funcionario?.id !== criteria.funcionario.id) return false;
+      if (criteria.tenantId?.type === 'isNull' && row.tenantId != null) return false;
+      if (criteria.tenantId && criteria.tenantId.type !== 'isNull' && row.tenantId !== criteria.tenantId) return false;
+      if (criteria.expiresAt?.type === 'moreThan' && !(row.expiresAt > criteria.expiresAt.value)) return false;
+      return true;
+    };
     dataSource = {
       transaction: jest.fn(async (work: (manager: any) => Promise<any>) => {
         const pendingRows: RefreshToken[] = [];
+        const pendingUpdates: Array<{ id: string; values: Partial<RefreshToken> }> = [];
+        let releaseUserLock: (() => void) | undefined;
         const currentRepository = {
           create: jest.fn((entity: any) => Object.assign(new RefreshToken(), {
             id: ++nextSessionNumber === 1 ? newSessionId : `${newSessionId}-${nextSessionNumber}`,
@@ -58,24 +96,64 @@ describe('RefreshTokenService access-session correlation', () => {
           })),
           save: jest.fn(async (entity: RefreshToken) => {
             pendingRows.push(entity);
+            const gate = nextTransactionSaveGate;
+            if (gate) {
+              nextTransactionSaveGate = undefined;
+              gate.started();
+              await gate.wait;
+            }
             return entity;
           }),
-          update: jest.fn(async () => {
-            if (forcedUpdateResults.length > 0) {
-              return { affected: forcedUpdateResults.shift() };
+          findOne: jest.fn(async (options: any) =>
+            [...storedSessionRows, ...pendingRows].find((row) => matches(row, options.where)) ?? null),
+          find: jest.fn(async (options: any) =>
+            [...storedSessionRows, ...pendingRows].filter((row) => matches(row, options.where))),
+          update: jest.fn(async (criteria: any, values: Partial<RefreshToken>) => {
+            let forcedResult: number | undefined;
+            if (forcedUpdateResults.length > 0) forcedResult = forcedUpdateResults.shift();
+            const row = [...storedSessionRows, ...pendingRows].find((candidate) => matches(candidate, criteria));
+            if (forcedResult === 0 || !row) return { affected: 0 };
+            pendingUpdates.push({ id: row.id, values });
+            if (row.id === oldSessionId && values.revoked === true) oldSessionConsumed = true;
+            const gate = nextTransactionUpdateGate;
+            if (gate) {
+              nextTransactionUpdateGate = undefined;
+              gate.started();
+              await gate.wait;
             }
-            if (oldSessionConsumed) return { affected: 0 };
-            oldSessionConsumed = true;
-            return { affected: 1 };
+            return { affected: forcedResult ?? 1 };
           }),
         } as any as jest.Mocked<Repository<RefreshToken>>;
         transactionRepositories.push(currentRepository);
         transactionRepository = currentRepository;
-        const manager = { getRepository: jest.fn().mockReturnValue(currentRepository) };
+        const manager = {
+          getRepository: jest.fn().mockReturnValue(currentRepository),
+          query: jest.fn(async (sql: string, parameters: unknown[]) => {
+            expect(sql).toContain('pg_advisory_xact_lock(hashtextextended($1, 0))');
+            expect(parameters).toEqual([`pubsystem:auth-refresh-session:${funcionarioId}`]);
+            userLockRequestCount += 1;
+            userLockRequestHook?.(userLockRequestCount);
+            releaseUserLock = await acquireUserLock();
+            return [];
+          }),
+        };
 
-        const result = await work(manager);
-        committedReplacementRows.push(...pendingRows);
-        return result;
+        try {
+          const result = await work(manager);
+          for (const update of pendingUpdates) {
+            const row = [...storedSessionRows, ...pendingRows].find((candidate) => candidate.id === update.id);
+            if (row) Object.assign(row, update.values);
+          }
+          for (const row of pendingRows) {
+            if (row.revoked === undefined) row.revoked = false;
+            if (row.tenantId === undefined) row.tenantId = null;
+          }
+          committedReplacementRows.push(...pendingRows);
+          storedSessionRows.push(...pendingRows);
+          return result;
+        } finally {
+          releaseUserLock?.();
+        }
       }),
     } as any;
     socketSessionRegistry = { disconnectSession: jest.fn(), register: jest.fn() } as any;
@@ -119,6 +197,70 @@ describe('RefreshTokenService access-session correlation', () => {
     expect(updateCriteria.expiresAt.value).toBeInstanceOf(Date);
     expect(committedReplacementRows).toHaveLength(1);
     expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(oldSessionId);
+    expect(userLockRequestCount).toBe(1);
+  });
+
+  it('keeps login JWT signing inside the session lock before logout-all', async () => {
+    const funcionario = { id: funcionarioId, email: 'synthetic@example.test' } as Funcionario;
+    let releaseSave!: () => void;
+    const saveGate = new Promise<void>((resolve) => { releaseSave = resolve; });
+    let saveStartedResolve!: () => void;
+    const saveStarted = new Promise<void>((resolve) => { saveStartedResolve = resolve; });
+    nextTransactionSaveGate = { started: saveStartedResolve, wait: saveGate };
+
+    let signedSessionId: string | undefined;
+    const loginSession = service.generateLoginSession(
+      funcionario,
+      '127.0.0.1',
+      'synthetic-browser',
+      tenantId,
+      (session) => {
+        signedSessionId = session.id;
+        expect(userLockRequestCount).toBe(2);
+        expect(storedSessionRows.some((row) => row.id === session.id)).toBe(false);
+        return `access-for-${session.id}`;
+      },
+    );
+    await saveStarted;
+
+    let secondLockRequestedResolve!: () => void;
+    const secondLockRequested = new Promise<void>((resolve) => { secondLockRequestedResolve = resolve; });
+    userLockRequestHook = (count) => {
+      if (count === 2) secondLockRequestedResolve();
+    };
+    const logoutAll = service.revokeAllUserTokens(funcionarioId, '127.0.0.1');
+    await secondLockRequested;
+    releaseSave();
+
+    const issued = await loginSession;
+    await logoutAll;
+
+    expect(issued.refreshToken).toEqual(expect.objectContaining({
+      funcionario: expect.objectContaining({ id: funcionarioId }),
+      tenantId,
+    }));
+    expect(issued.accessToken).toBe(`access-for-${issued.refreshToken.id}`);
+    expect(signedSessionId).toBe(issued.refreshToken.id);
+    expect(transactionRepositories[0].save).toHaveBeenCalledWith(issued.refreshToken);
+    expect(storedSessionRows.find((row) => row.id === issued.refreshToken.id)?.revoked).toBe(true);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(issued.refreshToken.id);
+    expect(userLockRequestCount).toBe(2);
+  });
+
+  it('rolls back login-session persistence when JWT signing fails', async () => {
+    const funcionario = { id: funcionarioId, email: 'synthetic@example.test' } as Funcionario;
+
+    await expect(service.generateLoginSession(
+      funcionario,
+      '127.0.0.1',
+      'synthetic-browser',
+      tenantId,
+      () => { throw new Error('synthetic login signing failure'); },
+    )).rejects.toThrow('synthetic login signing failure');
+
+    expect(committedReplacementRows).toHaveLength(0);
+    expect(storedSessionRows).toHaveLength(1);
+    expect(userLockRequestCount).toBe(1);
   });
 
   it('keeps the old refresh session active when signing the replacement fails', async () => {
@@ -205,6 +347,7 @@ describe('RefreshTokenService access-session correlation', () => {
 
   it('rotates a platform session with exact NULL tenant and unexpired-row predicates', async () => {
     const platformSession = Object.assign(new RefreshToken(), oldSession, { tenantId: null });
+    storedSessionRows[0].tenantId = null;
     repository.findOne.mockResolvedValueOnce(platformSession);
 
     const result = await service.refreshAccessToken('refresh-secret', '127.0.0.1');
@@ -217,7 +360,7 @@ describe('RefreshTokenService access-session correlation', () => {
     expect(criteria.expiresAt.value).toBeInstanceOf(Date);
   });
 
-  it('keeps the current persisted session id when rotation is disabled', async () => {
+  it('revalidates and signs the current session under lock when rotation is disabled', async () => {
     configService.get.mockReturnValue('false' as any);
     repository.findOne.mockResolvedValueOnce(oldSession);
 
@@ -227,8 +370,50 @@ describe('RefreshTokenService access-session correlation', () => {
       expect.objectContaining({ sid: oldSessionId }),
       { expiresIn: '1h' },
     );
-    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(transactionRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: oldSessionId,
+        token: 'refresh-secret',
+        funcionario: { id: funcionarioId },
+        tenantId,
+        revoked: false,
+      }),
+    }));
+    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(userLockRequestCount).toBe(1);
     expect(socketSessionRegistry.disconnectSession).not.toHaveBeenCalled();
+  });
+
+  it('does not sign a non-rotating access token when logout-all wins the lock', async () => {
+    configService.get.mockReturnValue('false' as any);
+    let releaseLogoutUpdate!: () => void;
+    const holdLogoutUpdate = new Promise<void>((resolve) => { releaseLogoutUpdate = resolve; });
+    let logoutUpdateStartedResolve!: () => void;
+    const logoutUpdateStarted = new Promise<void>((resolve) => { logoutUpdateStartedResolve = resolve; });
+    nextTransactionUpdateGate = {
+      started: logoutUpdateStartedResolve,
+      wait: holdLogoutUpdate,
+    };
+
+    const logoutAll = service.revokeAllUserTokens(funcionarioId, '127.0.0.1');
+    await logoutUpdateStarted;
+    repository.findOne.mockResolvedValueOnce(Object.assign(new RefreshToken(), oldSession));
+
+    let secondLockRequestedResolve!: () => void;
+    const secondLockRequested = new Promise<void>((resolve) => { secondLockRequestedResolve = resolve; });
+    userLockRequestHook = (count) => {
+      if (count === 2) secondLockRequestedResolve();
+    };
+    const refresh = service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId);
+    await secondLockRequested;
+    releaseLogoutUpdate();
+
+    await logoutAll;
+    await expect(refresh).rejects.toThrow('Refresh token expirado, revogado ou já utilizado');
+
+    expect(jwtService.sign).not.toHaveBeenCalled();
+    expect(storedSessionRows.find((row) => row.id === oldSessionId)?.revoked).toBe(true);
+    expect(userLockRequestCount).toBe(2);
   });
 
   it('queries the exact active session, user, tenant and unexpired row', async () => {
@@ -267,8 +452,113 @@ describe('RefreshTokenService access-session correlation', () => {
   it('disconnects connected sockets after a persisted session is revoked', async () => {
     await service.revokeToken(oldSession, '127.0.0.1', 'synthetic logout');
 
-    expect(repository.save).toHaveBeenCalledWith(expect.objectContaining({ revoked: true }));
+    expect(transactionRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: oldSessionId, funcionario: { id: funcionarioId }, tenantId }),
+    }));
+    expect(transactionRepository.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: oldSessionId, tenantId, revoked: false }),
+      expect.objectContaining({ revoked: true, revokedByIp: '127.0.0.1' }),
+    );
     expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(oldSessionId);
+    expect(userLockRequestCount).toBe(1);
+  });
+
+  it('revokes a rotated successor when logout races with refresh using the old cookie', async () => {
+    const staleLogoutSession = Object.assign(new RefreshToken(), oldSession);
+    const refreshSnapshot = Object.assign(new RefreshToken(), oldSession);
+    let releaseLogoutLookup!: () => void;
+    const holdLogoutLookup = new Promise<void>((resolve) => { releaseLogoutLookup = resolve; });
+    let logoutLookupStartedResolve!: () => void;
+    const logoutLookupStarted = new Promise<void>((resolve) => { logoutLookupStartedResolve = resolve; });
+    repository.findOne
+      .mockImplementationOnce(async () => {
+        logoutLookupStartedResolve();
+        await holdLogoutLookup;
+        return staleLogoutSession;
+      })
+      .mockResolvedValueOnce(refreshSnapshot);
+
+    const logout = service.revokeTokenByString('refresh-secret', '127.0.0.1', 'synthetic logout');
+    await logoutLookupStarted;
+
+    await service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId);
+    const replacement = committedReplacementRows[0];
+    expect(replacement).toBeDefined();
+
+    releaseLogoutLookup();
+    await logout;
+
+    expect(replacement.revoked).toBe(true);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(newSessionId);
+    expect(transactionRepositories[1].findOne).toHaveBeenCalledTimes(2);
+  });
+
+  it('rolls back refresh when logout wins the session lock', async () => {
+    repository.findOne
+      .mockResolvedValueOnce(Object.assign(new RefreshToken(), oldSession))
+      .mockResolvedValueOnce(Object.assign(new RefreshToken(), oldSession));
+
+    let releaseLogoutUpdate!: () => void;
+    const holdLogoutUpdate = new Promise<void>((resolve) => { releaseLogoutUpdate = resolve; });
+    let logoutUpdateStartedResolve!: () => void;
+    const logoutUpdateStarted = new Promise<void>((resolve) => { logoutUpdateStartedResolve = resolve; });
+    nextTransactionUpdateGate = {
+      started: logoutUpdateStartedResolve,
+      wait: holdLogoutUpdate,
+    };
+
+    const logout = service.revokeTokenByString('refresh-secret', '127.0.0.1', 'synthetic logout');
+    await logoutUpdateStarted;
+
+    let secondLockRequestedResolve!: () => void;
+    const secondLockRequested = new Promise<void>((resolve) => { secondLockRequestedResolve = resolve; });
+    userLockRequestHook = (count) => {
+      if (count === 2) secondLockRequestedResolve();
+    };
+    const refresh = service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId);
+    await secondLockRequested;
+    releaseLogoutUpdate();
+
+    await logout;
+    await expect(refresh).rejects.toThrow('Refresh token expirado, revogado ou já utilizado');
+
+    expect(storedSessionRows.find((row) => row.id === oldSessionId)?.revoked).toBe(true);
+    expect(committedReplacementRows).toHaveLength(0);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledTimes(1);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(oldSessionId);
+  });
+
+  it('serializes logout-all behind a concurrent refresh and revokes its committed successor', async () => {
+    repository.findOne.mockResolvedValueOnce(Object.assign(new RefreshToken(), oldSession));
+
+    let releaseRefreshUpdate!: () => void;
+    const holdRefreshUpdate = new Promise<void>((resolve) => { releaseRefreshUpdate = resolve; });
+    let refreshUpdateStartedResolve!: () => void;
+    const refreshUpdateStarted = new Promise<void>((resolve) => { refreshUpdateStartedResolve = resolve; });
+    nextTransactionUpdateGate = {
+      started: refreshUpdateStartedResolve,
+      wait: holdRefreshUpdate,
+    };
+    const refresh = service.refreshAccessToken('refresh-secret', '127.0.0.1', tenantId);
+    await refreshUpdateStarted;
+
+    let secondLockRequestedResolve!: () => void;
+    const secondLockRequested = new Promise<void>((resolve) => { secondLockRequestedResolve = resolve; });
+    userLockRequestHook = (count) => {
+      if (count === 2) secondLockRequestedResolve();
+    };
+    const logoutAll = service.revokeAllUserTokens(funcionarioId, '127.0.0.1');
+    await secondLockRequested;
+    releaseRefreshUpdate();
+
+    await refresh;
+    await logoutAll;
+    const replacement = committedReplacementRows[0];
+    expect(replacement).toBeDefined();
+
+    expect(replacement.revoked).toBe(true);
+    expect(socketSessionRegistry.disconnectSession).toHaveBeenCalledWith(newSessionId);
+    expect(userLockRequestCount).toBe(2);
   });
 
   it.each(['revoked', 'expired', 'missing'])(

@@ -216,28 +216,23 @@ export class AuthService {
       }
     }
     
-    const refreshToken = await this.refreshTokenService.generateRefreshToken(
+    const { refreshToken, accessToken } = await this.refreshTokenService.generateLoginSession(
       user,
       ipAddress,
       userAgent,
       tenantId,
+      (session) => this.jwtService.sign({
+        id: user.id,
+        sub: user.id,
+        sid: session.id,
+        email: user.email,
+        nome: user.nome,
+        cargo: cargoNormalizado,
+        role: cargoNormalizado,
+        ambienteId: user.ambienteId,
+        tenantId: tenantId || null,
+      }, { expiresIn: '1h' }),
     );
-
-    const payload = {
-      id: user.id,
-      sub: user.id,
-      sid: refreshToken.id,
-      email: user.email,
-      nome: user.nome,
-      cargo: cargoNormalizado,
-      role: cargoNormalizado,
-      ambienteId: user.ambienteId,
-      tenantId: tenantId || null,
-    };
-
-    const accessToken = this.jwtService.sign(payload, {
-      expiresIn: '1h',
-    });
 
     this.logger.log(
       `🔑 Tokens gerados: ${maskEmail(user.email)} (ID: ${user.id}) [tenant: ${tenantId}]`,
