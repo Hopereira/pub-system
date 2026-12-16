@@ -29,6 +29,7 @@ describe('JwtStrategy active access session', () => {
     await expect(strategy.validate(payload)).resolves.toEqual(expect.objectContaining({
       id: 'employee-a',
       sub: 'employee-a',
+      sid: 'session-a',
       tenantId: 'tenant-a',
     }));
     expect(refreshTokenService.isActiveAccessSession).toHaveBeenCalledWith(

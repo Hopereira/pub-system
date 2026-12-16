@@ -356,7 +356,7 @@ export class RefreshTokenService {
     tenantId: string | null,
     reason?: string,
   ): Promise<void> {
-    if (!funcionarioId) {
+    if (typeof token !== 'string' || !token.trim() || !funcionarioId) {
       throw new UnauthorizedException('Escopo de sessão inválido');
     }
     const tenantScope = tenantId === null ? IsNull() : tenantId;

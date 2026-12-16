@@ -170,13 +170,11 @@ export class AuthController {
   @ApiOperation({ summary: 'Fazer logout e revogar refresh token' })
   @ApiResponse({ status: 200, description: 'Logout realizado com sucesso.' })
   async logout(
-    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @CurrentUser() user: any,
     @Ip() ipAddress: string,
   ) {
-    const refreshToken = req.cookies?.['refresh_token'];
-    await this.authService.logout(refreshToken, ipAddress, user);
+    await this.authService.logout(ipAddress, user);
     res.clearCookie('refresh_token', { path: '/auth' });
     res.clearCookie('access_token', { path: '/' });
     return { message: 'Logout realizado com sucesso' };
