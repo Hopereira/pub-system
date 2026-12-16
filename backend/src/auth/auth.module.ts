@@ -17,6 +17,7 @@ import { TurnoFuncionario } from '../modulos/turno/entities/turno-funcionario.en
 import { PasswordResetService } from './password-reset.service';
 import { PasswordResetController } from './password-reset.controller';
 import { EmployeeSessionGuard } from './guards/employee-session.guard';
+import { SocketSessionRegistry } from './socket-session-registry';
 
 @Module({
   imports: [
@@ -32,8 +33,8 @@ import { EmployeeSessionGuard } from './guards/employee-session.guard';
       }),
     }),
   ],
-  providers: [AuthService, RefreshTokenService, RefreshTokenCleanupService, PasswordResetService, JwtStrategy, EmployeeSessionGuard],
+  providers: [AuthService, RefreshTokenService, RefreshTokenCleanupService, PasswordResetService, JwtStrategy, EmployeeSessionGuard, SocketSessionRegistry],
   controllers: [AuthController, CreateSuperAdminController, PasswordResetController],
-  exports: [AuthService, RefreshTokenService, PasswordResetService, EmployeeSessionGuard],
+  exports: [AuthService, RefreshTokenService, PasswordResetService, EmployeeSessionGuard, SocketSessionRegistry],
 })
 export class AuthModule {}
