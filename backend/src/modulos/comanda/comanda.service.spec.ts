@@ -39,6 +39,18 @@ describe('ComandaService', () => {
     createQueryBuilder: jest.fn(),
   };
 
+  const mockTenantQueryRunner = {
+    connect: jest.fn(),
+    startTransaction: jest.fn(),
+    query: jest.fn(),
+    manager: mockTransactionManager,
+    commitTransaction: jest.fn(),
+    rollbackTransaction: jest.fn(),
+    release: jest.fn(),
+    isTransactionActive: true,
+    isReleased: false,
+  };
+
   const mockComandaRepository = {
     find: jest.fn(),
     findOne: jest.fn(),
@@ -62,6 +74,9 @@ describe('ComandaService', () => {
       manager: {
         transaction: jest.fn((cb) => cb(mockTransactionManager)),
         createQueryBuilder: jest.fn(),
+        connection: {
+          createQueryRunner: jest.fn(() => mockTenantQueryRunner),
+        },
       },
     },
   };
@@ -884,6 +899,16 @@ describe('ComandaService', () => {
       const result = await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
 
       expect(result.status).toBe(ComandaStatus.FECHADA);
+      expect(mockTenantQueryRunner.query).toHaveBeenCalledWith(
+        "SELECT set_config('app.current_tenant_id', $1, true)",
+        ['tenant-uuid'],
+      );
+      expect(mockTenantQueryRunner.startTransaction.mock.invocationCallOrder[0])
+        .toBeLessThan(mockTenantQueryRunner.query.mock.invocationCallOrder[0]);
+      expect(mockTenantQueryRunner.query.mock.invocationCallOrder[0])
+        .toBeLessThan(mockTransactionManager.findOne.mock.invocationCallOrder[0]);
+      expect(mockTenantQueryRunner.commitTransaction).toHaveBeenCalledTimes(1);
+      expect(mockTenantQueryRunner.release).toHaveBeenCalledTimes(1);
       expect(mockCaixaService.registrarVenda).toHaveBeenCalled();
       expect(mockCaixaService.registrarVenda).toHaveBeenCalledWith(
         expect.objectContaining({ comandaId: mockComanda.id }),
@@ -1053,6 +1078,20 @@ describe('ComandaService', () => {
       await expect(
         service.fecharComanda('id-invalido', fecharDto, operadorAdmin),
       ).rejects.toThrow(NotFoundException);
+      expect(mockTenantQueryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
+      expect(mockTenantQueryRunner.release).toHaveBeenCalledTimes(1);
+    });
+
+    it('falha fechada sem executar queries de domínio quando SET LOCAL falha', async () => {
+      mockTenantQueryRunner.query.mockRejectedValueOnce(new Error('set local failed'));
+
+      await expect(
+        service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin),
+      ).rejects.toThrow('set local failed');
+
+      expect(mockTransactionManager.findOne).not.toHaveBeenCalled();
+      expect(mockTenantQueryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
+      expect(mockTenantQueryRunner.release).toHaveBeenCalledTimes(1);
     });
 
     it('deve lançar erro se comanda já estiver fechada', async () => {
