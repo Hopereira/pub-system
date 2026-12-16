@@ -82,6 +82,11 @@ export class PagSeguroGateway implements IPaymentGateway {
         body: JSON.stringify(order),
       });
 
+      // These responses do not prove that the provider did not create the checkout.
+      if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
+        throw new Error('Resultado da criação do pagamento indeterminado.');
+      }
+
       const result = await response.json();
 
       if (!response.ok) {
