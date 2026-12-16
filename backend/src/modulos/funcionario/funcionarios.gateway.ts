@@ -1,6 +1,6 @@
 // Caminho: backend/src/modulos/funcionario/funcionarios.gateway.ts
 
-import { Logger } from '@nestjs/common';
+import { Logger, OnModuleDestroy } from '@nestjs/common';
 import {
   OnGatewayConnection,
   OnGatewayDisconnect,
@@ -11,6 +11,9 @@ import {
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { BaseTenantGateway } from '../../common/tenant/gateways/base-tenant.gateway';
+import { RefreshTokenService } from '../../auth/refresh-token.service';
+import { SocketSessionRegistry } from '../../auth/socket-session-registry';
+import { registerSocketSessionAuthorization } from '../../auth/socket-session-auth';
 
 /**
  * Evento emitido quando funcionário faz login e fica online
@@ -47,12 +50,13 @@ export interface FuncionarioOfflineEvent {
 })
 export class FuncionariosGateway
   extends BaseTenantGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
 {
   @WebSocketServer()
   server: Server;
 
   protected readonly logger = new Logger(FuncionariosGateway.name);
+  private unregisterSessionServer?: () => void;
 
   // Tracking de funcionários online por tenant (funcionarioId -> socketId[])
   private funcionariosOnline = new Map<string, string[]>();
@@ -60,20 +64,37 @@ export class FuncionariosGateway
   // Timers para agendar offline (funcionarioId -> timeoutId)
   private offlineTimers = new Map<string, NodeJS.Timeout>();
 
-  constructor(jwtService: JwtService) {
+  constructor(
+    jwtService: JwtService,
+    private readonly refreshTokenService: RefreshTokenService,
+    private readonly socketSessionRegistry: SocketSessionRegistry,
+  ) {
     super();
     this.jwtService = jwtService;
   }
 
   afterInit(server: Server) {
+    this.server = server;
+    this.unregisterSessionServer = registerSocketSessionAuthorization(
+      server,
+      this.jwtService,
+      this.refreshTokenService,
+      this.socketSessionRegistry,
+      this.logger,
+    );
     this.logger.log('🔌 Gateway de Funcionários inicializado com isolamento por tenant!');
   }
 
   handleConnection(client: Socket, ...args: any[]) {
-    const tenantId = this.joinTenantRoom(client);
+    const tenantId = this.joinAuthenticatedTenantRoom(client);
     if (tenantId) {
       this.logger.log(`✅ Cliente ${client.id} conectado ao FuncionariosGateway | Tenant: ${tenantId}`);
     }
+  }
+
+  onModuleDestroy() {
+    this.unregisterSessionServer?.();
+    this.unregisterSessionServer = undefined;
   }
 
   handleDisconnect(client: Socket) {

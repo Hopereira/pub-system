@@ -10,7 +10,8 @@ import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { BaseTenantGateway } from '../../common/tenant/gateways/base-tenant.gateway';
 import { RefreshTokenService } from '../../auth/refresh-token.service';
-import { SocketSessionRegistry, socketSessionRoom } from '../../auth/socket-session-registry';
+import { SocketSessionRegistry } from '../../auth/socket-session-registry';
+import { registerSocketSessionAuthorization } from '../../auth/socket-session-auth';
 
 @WebSocketGateway({
   cors: {
@@ -46,108 +47,24 @@ export class TurnoGateway
 
   afterInit(server: Server) {
     this.server = server;
-    this.unregisterSessionServer = this.socketSessionRegistry.register(server);
-    server.use((client, next) => {
-      this.authorizeSocketSession(client)
-        .then((session) => {
-          if (session.authenticated) {
-            client.data.sessionAuthorized = true;
-            client.data.authenticatedTenantId = session.tenantId;
-          }
-          next();
-        })
-        .catch(() => {
-          const sessionRoom = client.data.authSessionRoom;
-          if (typeof sessionRoom === 'string') {
-            void Promise.resolve(client.leave(sessionRoom)).catch(() => undefined);
-            delete client.data.authSessionRoom;
-          }
-          this.logger.warn('Handshake Socket.IO recusado: sessão inválida ou revogada');
-          next(new Error('Unauthorized'));
-        });
-    });
+    this.unregisterSessionServer = registerSocketSessionAuthorization(
+      server,
+      this.jwtService,
+      this.refreshTokenService,
+      this.socketSessionRegistry,
+      this.logger,
+    );
     this.logger.log('🔌 Gateway de Turnos inicializado com isolamento por tenant!');
   }
 
   handleConnection(client: Socket, ...args: any[]) {
-    const token = this.getHandshakeToken(client);
-    if (token !== undefined && client.data.sessionAuthorized !== true) {
-      client.disconnect(true);
-      return;
-    }
-    if (token !== undefined) this.scheduleSessionExpiry(client);
-    const tenantId = this.joinTenantRoom(client);
-    if (token !== undefined && tenantId !== client.data.authenticatedTenantId) {
-      client.disconnect(true);
-      return;
-    }
+    const tenantId = this.joinAuthenticatedTenantRoom(client);
     if (tenantId) {
       this.logger.log(`✅ Cliente ${client.id} conectado ao TurnoGateway | Tenant: ${tenantId}`);
     }
-    // Sem tenantId → BaseTenantGateway já desconectou o cliente
-  }
-
-  private getHandshakeToken(client: Socket): string | undefined {
-    const authToken = client.handshake.auth?.token;
-    const authorization = client.handshake.headers?.authorization;
-    const rawToken = typeof authToken === 'string' && authToken.length > 0
-      ? authToken
-      : typeof authorization === 'string'
-        ? authorization
-        : undefined;
-
-    return rawToken?.replace(/^Bearer\s+/i, '');
-  }
-
-  private async authorizeSocketSession(
-    client: Socket,
-  ): Promise<{ authenticated: boolean; tenantId: string | null }> {
-    const token = this.getHandshakeToken(client);
-    if (token === undefined) return { authenticated: false, tenantId: null };
-
-    const payload = this.jwtService.verify(token) as {
-      sid?: unknown;
-      sub?: unknown;
-      tenantId?: unknown;
-      exp?: unknown;
-    };
-
-    if (
-      typeof payload?.sid !== 'string' ||
-      typeof payload?.sub !== 'string' ||
-      (typeof payload?.tenantId !== 'string' && payload?.tenantId !== null) ||
-      typeof payload?.exp !== 'number' ||
-      !Number.isFinite(payload.exp) ||
-      payload.exp * 1000 <= Date.now()
-    ) {
-      throw new Error('Socket session is not active');
-    }
-
-    const sessionRoom = socketSessionRoom(payload.sid);
-    await client.join(sessionRoom);
-    client.data.authSessionRoom = sessionRoom;
-
-    try {
-      const active = await this.refreshTokenService.isActiveAccessSession(
-        payload.sid,
-        payload.sub,
-        payload.tenantId as string | null,
-      );
-      if (!active) throw new Error('Socket session is not active');
-    } catch (error) {
-      await client.leave(sessionRoom);
-      delete client.data.authSessionRoom;
-      throw error;
-    }
-
-    client.data.sessionExpiresAt = payload.exp * 1000;
-    return { authenticated: true, tenantId: payload.tenantId as string | null };
   }
 
   handleDisconnect(client: Socket) {
-    const expiryTimer = client.data.sessionExpiryTimer;
-    if (expiryTimer) clearTimeout(expiryTimer);
-    delete client.data.sessionExpiryTimer;
     this.leaveTenantRoom(client);
     this.logger.log(`❌ Cliente desconectado do TurnoGateway: ${client.id}`);
   }
@@ -155,28 +72,6 @@ export class TurnoGateway
   onModuleDestroy() {
     this.unregisterSessionServer?.();
     this.unregisterSessionServer = undefined;
-  }
-
-  private scheduleSessionExpiry(client: Socket): void {
-    const expiresAt = client.data.sessionExpiresAt;
-    if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) {
-      client.disconnect(true);
-      return;
-    }
-
-    const disconnectAtExpiry = () => {
-      const remaining = expiresAt - Date.now();
-      if (remaining <= 0) {
-        client.disconnect(true);
-        return;
-      }
-      client.data.sessionExpiryTimer = setTimeout(
-        disconnectAtExpiry,
-        Math.min(remaining, 2_147_000_000),
-      );
-    };
-
-    disconnectAtExpiry();
   }
 
   /**
