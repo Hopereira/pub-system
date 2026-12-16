@@ -109,6 +109,17 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
     socketB.on('status_atualizado', (event) => eventsB.push(event));
 
     const gateway = app.get(PedidosGateway);
+    // Socket.IO emits the client-side `connect` event before Nest finishes the
+    // async post-connect room join. Wait on the server-side membership barrier
+    // so this tenant isolation assertion does not race the authorization path.
+    await waitUntilAsync(async () => {
+      const [socketsA, socketsB] = await Promise.all([
+        gateway.server.in(`tenant_${tenantAId}`).fetchSockets(),
+        gateway.server.in(`tenant_${tenantBId}`).fetchSockets(),
+      ]);
+      return socketsA.some((socket) => socket.id === socketA?.id)
+        && socketsB.some((socket) => socket.id === socketB?.id);
+    });
     const roomA = await gateway.server.in(`tenant_${tenantAId}`).fetchSockets();
     const roomB = await gateway.server.in(`tenant_${tenantBId}`).fetchSockets();
     expect(roomA.map((socket) => socket.id)).toContain(socketA.id);
@@ -336,6 +347,15 @@ async function waitUntil(condition: () => boolean): Promise<void> {
     await pause(20);
   }
   expect(condition()).toBe(true);
+}
+
+async function waitUntilAsync(condition: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (await condition()) return;
+    await pause(20);
+  }
+  expect(await condition()).toBe(true);
 }
 
 function pause(milliseconds: number): Promise<void> {
