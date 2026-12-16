@@ -1,0 +1,185 @@
+name: OP41 Auth R6 isolated certification
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Fixed candidate allowlist; changing it requires a reviewed workflow update
+        required: true
+        type: choice
+        options:
+          - f0cd51f683c037d06f4c710c5e14b855376bce06
+      candidate_ref:
+        description: Fixed temporary ref; #526 remains unchanged until R6 certification
+        required: true
+        type: choice
+        options:
+          - refs/heads/op41/r6-candidate-f0cd51f
+      gate7_reviewed:
+        description: Gate 7 review manifest is merged on main and matches all frozen hashes
+        required: true
+        type: boolean
+        default: false
+      execute:
+        description: Run isolated migrations, fixture seed, and focused Auth R6 integration
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: op41-auth-r6-main
+  cancel-in-progress: false
+
+jobs:
+  isolated-auth-r6:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Check out workflow revision without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Validate explicit gates and candidate allowlist
+        shell: bash
+        env:
+          INPUT_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          INPUT_CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          INPUT_GATE7_REVIEWED: ${{ inputs.gate7_reviewed }}
+          INPUT_EXECUTE: ${{ inputs.execute }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$INPUT_CANDIDATE_SHA" = f0cd51f683c037d06f4c710c5e14b855376bce06
+          test "$INPUT_CANDIDATE_REF" = refs/heads/op41/r6-candidate-f0cd51f
+          test "$INPUT_GATE7_REVIEWED" = true
+          test "$INPUT_EXECUTE" = true
+          if [[ ! -f .github/op41-auth-r6/r6-container-gate7-review.json ]]; then
+            echo 'Gate 7 review manifest missing; refusing R6 build/run.' >&2
+            exit 1
+          fi
+
+      - name: Check hosted runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(nproc)" -ge 2
+          available_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+          test -n "$available_kb"
+          test "$available_kb" -ge 6291456
+          free_kb="$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
+          test "$free_kb" -ge 12582912
+          printf 'runner_cpu_count=%s\nhost_mem_available_kib=%s\ndisk_free_kib=%s\n' \
+            "$(nproc)" "$available_kb" "$free_kb" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install pinned Docker Engine and verify daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(. /etc/os-release && echo "$VERSION_CODENAME")" = noble
+          test "$(dpkg --print-architecture)" = amd64
+          for service in docker.socket docker.service containerd.service; do
+            if sudo systemctl is-active --quiet "$service"; then sudo systemctl stop "$service"; fi
+          done
+          conflicts=()
+          for package in docker.io docker-doc docker-compose docker-compose-v2 docker-buildx podman-docker containerd runc; do
+            if dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null | grep -q '^ii'; then
+              conflicts+=("$package")
+            fi
+          done
+          if ((${#conflicts[@]})); then sudo apt-get remove -y "${conflicts[@]}"; fi
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          sudo chmod a+r /etc/apt/keyrings/docker.asc
+          printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: noble\nComponents: stable\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
+            | sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null
+          sudo apt-get update
+          engine_version='5:29.9.3-1~ubuntu.24.04~noble'
+          containerd_version='2.4.3-1~ubuntu.24.04~noble'
+          apt-cache madison docker-ce | grep -F "$engine_version" >/dev/null
+          apt-cache madison docker-ce-cli | grep -F "$engine_version" >/dev/null
+          apt-cache madison containerd.io | grep -F "$containerd_version" >/dev/null
+          sudo apt-get install -y "docker-ce=$engine_version" "docker-ce-cli=$engine_version" "containerd.io=$containerd_version"
+          sudo systemctl enable --now docker
+          healthy=false
+          for attempt in $(seq 1 30); do
+            if sudo docker info >/dev/null 2>&1; then healthy=true; break; fi
+            sleep 2
+          done
+          test "$healthy" = true
+          docker version --format '{{.Server.Version}}' | grep -Fx 29.9.3
+          docker --version | grep -F '29.9.3'
+          sudo containerd --version | grep -F '2.4.3'
+          docker info >/dev/null
+          context="$(docker context inspect --format='{{.Name}}' default)"
+          endpoint="$(docker context inspect --format='{{.Endpoints.docker.Host}}' default)"
+          test "$context" = default
+          test "$endpoint" = unix:///var/run/docker.sock
+          docker info --format '{{.MemTotal}}' | awk '{exit ($1 >= 6442450944 ? 0 : 1)}'
+          printf 'docker_engine=29.9.3\ncontainerd=2.4.3\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch exact temporary candidate ref and validate lock
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$CANDIDATE_REF:refs/remotes/op41/r6-candidate"
+          test "$(git rev-parse refs/remotes/op41/r6-candidate)" = "$CANDIDATE_SHA"
+          candidate="$RUNNER_TEMP/op41-auth-r6-candidate"
+          git worktree add --detach "$candidate" "$CANDIDATE_SHA"
+          test -z "$(git -C "$candidate" status --porcelain)"
+          test "$(sha256sum "$candidate/backend/package-lock.json" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')" = 84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E
+          printf 'OP41_R6_CANDIDATE_ROOT=%s\n' "$candidate" >> "$GITHUB_ENV"
+
+      - name: Pull pinned images, then build reviewed runner image
+        shell: pwsh
+        env:
+          OP41_R6_CANDIDATE_ROOT: ${{ runner.temp }}/op41-auth-r6-candidate
+          OP41_R6_COORDINATOR: ${{ github.workspace }}/.github/op41-auth-r6/r6-container-coordinator.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($image in @(
+            'node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293',
+            'postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545',
+            'redis@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99'
+          )) {
+            docker pull $image | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned image pull failed.' }
+          }
+          $runId = (openssl rand -hex 5).Trim()
+          if ($runId -notmatch '^[a-f0-9]{10}$') { throw 'Unable to create a unique synthetic run id.' }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "OP41_R6_RUN_ID=$runId"
+          & $env:OP41_R6_COORDINATOR -Mode build -RunId $runId -CandidateRoot $env:OP41_R6_CANDIDATE_ROOT -Gate7Reviewed -BuildAuthorized
+          if ($LASTEXITCODE -ne 0) { throw 'R6 isolated image build failed closed.' }
+
+      - name: Execute isolated R6 AppModule/Auth proof
+        shell: pwsh
+        env:
+          OP41_R6_CANDIDATE_ROOT: ${{ runner.temp }}/op41-auth-r6-candidate
+          OP41_R6_COORDINATOR: ${{ github.workspace }}/.github/op41-auth-r6/r6-container-coordinator.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:OP41_R6_COORDINATOR -Mode run -RunId $env:OP41_R6_RUN_ID -CandidateRoot $env:OP41_R6_CANDIDATE_ROOT -Gate7Reviewed -Execute
+          if ($LASTEXITCODE -ne 0) { throw 'R6 isolated AppModule/Auth run failed closed.' }
+
+      - name: Preserve sanitized R6 handoff
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: op41-auth-r6-${{ inputs.candidate_sha }}-${{ github.run_id }}
+          path: |
+            .github/op41-auth-r6/r6-container-build-*.json
+            .github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json
+            .github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json
+          if-no-files-found: warn
+          retention-days: 14

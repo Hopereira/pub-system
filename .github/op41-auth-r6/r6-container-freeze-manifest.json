@@ -1,0 +1,80 @@
+{
+  "schema": "op41-r6-container-freeze-v1",
+  "state": "STATIC_DRAFT_PENDING_GATE7_REVIEW",
+  "candidate": {
+    "branch": "codex/op41/auth-logout-race-2c0f",
+    "commit": "f0cd51f683c037d06f4c710c5e14b855376bce06",
+    "worktreeClean": true,
+    "dirtyFiles": [],
+    "lockSha256": "84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E"
+  },
+  "files": {
+    "r6-container.Dockerfile": "367FECE5CA3F7C5EC6857492E788B9C0BAC87C1DCDF8893DA4DD999CDA84EFEA",
+    "r6-container-runner.mjs": "16B748D2FF37332DFC06B6B5D71E37B617ACCD1C7AD874CE86C825D5CB2474FC",
+    "r6-container-redis-relay.mjs": "463C02D2E94053497D62FE3C1C55974F0A8890F16C0156DF6818F40EEC775119",
+    "r6-redis-relay.mjs": "D5F770B9D5D33D761A5109B8C01097A3D30E9463FF79D4882ADB9A893333F32F",
+    "r6-container-coordinator.ps1": "E8FDD1622065783ADC2ECE3F7378C9F820110E3722AEC1898387079ADA02D981",
+    "r6-container-selftest.mjs": "8CE2CE1B70D84A5FAA5E402017605785E703050C354B16B5DF377AA4DFA4987C",
+    "r6-egress-guard.cjs": "729D6E516E3D3D0230E5613356CDBC2CE71A8E21E6119790BB57FFDE9A0200C0",
+    "op41-auth-r6-isolated.yml": "E6E3FA48FCCD5FEBAB67DBB1C8D0B40E2E536813D7B88544ED37BB09F769E303"
+  },
+  "pinnedImages": {
+    "node": "node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293",
+    "postgres": "postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545",
+    "redis": "redis@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99"
+  },
+  "preservedLegacyArtifacts": {
+    "r6-runner.mjs": {
+      "expected": "133282266B37D29AB78FC140592DA0B83295B5A454AF3B83DA6267BA13FC7F4F",
+      "actual": "133282266B37D29AB78FC140592DA0B83295B5A454AF3B83DA6267BA13FC7F4F"
+    },
+    "r6-egress-guard.cjs": {
+      "expected": "729D6E516E3D3D0230E5613356CDBC2CE71A8E21E6119790BB57FFDE9A0200C0",
+      "actual": "729D6E516E3D3D0230E5613356CDBC2CE71A8E21E6119790BB57FFDE9A0200C0"
+    },
+    "r6-egress-guard-selftest.cjs": {
+      "expected": "F9E97F85838DD6AA46A979689870BC0B28AEFFDC032799C19FF06CD93772AC20",
+      "actual": "F9E97F85838DD6AA46A979689870BC0B28AEFFDC032799C19FF06CD93772AC20"
+    },
+    "r6-launch.ps1": {
+      "expected": "E723FE988C57B666DE8134466BDEF8086B6093541F048DCB5747D677BD6096E7",
+      "actual": "E723FE988C57B666DE8134466BDEF8086B6093541F048DCB5747D677BD6096E7"
+    }
+  },
+  "checks": {
+    "nodeSyntax": "PASS: container runner and private Redis relay",
+    "powershellParser": "PASS: coordinator via PowerShell 7.6.11",
+    "localPolicySelftest": "PASS",
+    "candidate": "f0cd51f6 clean in isolated PR worktree",
+    "lock": "matches expected SHA256",
+    "postgresAuth": "static implementation: SCRAM, runtime role flags, and denial of postgres login using runtime password; runtime probe not executed",
+    "actionsWorkflow": "manual fixed-SHA workflow; Gate7 manifest required; not dispatched",
+    "coordinatorSelftest": "PASS after Linux adaptation; no Docker operations"
+  },
+  "buildContext": {
+    "testFiles": [
+      "test/jest-e2e.json",
+      "test/auth-socket-session.synthetic.e2e-spec.ts",
+      "test/helpers/assert-safe-test-database.ts"
+    ],
+    "excluded": "remaining test files/specs",
+    "source": "backend/src plus package/tsconfig files"
+  },
+  "resourceGate": {
+    "build": "NOT RUN",
+    "integration": "NOT RUN",
+    "lastHostFreeMemoryReportedByCoordinator": "3.25 GiB",
+    "requiredFreeMemoryGiB": {
+      "build": 4,
+      "run": 6
+    },
+    "decision": "FAIL CLOSED; do not lower caps without measured evidence"
+  },
+  "approvals": {
+    "gate7ReviewManifest": "absent",
+    "build": "blocked until Gate7 review and explicit authorization",
+    "execute": "blocked until Gate7 review and explicit execute gate",
+    "publish": "not requested"
+  },
+  "scope": "Synthetic Auth only. No payment checkout, 8-tab browser proof, shared Redis, Billing DB, production, SSH, push, or deploy is part of this artifact."
+}

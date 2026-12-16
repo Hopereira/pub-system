@@ -1,1 +1,3 @@
 *.sh text eol=lf
+.github/op41-auth-r6/** text eol=lf
+.github/workflows/op41-auth-r6-isolated.yml text eol=lf
