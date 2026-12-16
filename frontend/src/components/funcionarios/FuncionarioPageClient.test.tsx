@@ -8,7 +8,6 @@ const mockSocketHandlers: Record<string, (...args: unknown[]) => void> = {};
 const mockSocket = {
   on: jest.fn((event: string, callback: (...args: unknown[]) => void) => {
     mockSocketHandlers[event] = callback;
-    return mockSocket;
   }),
   disconnect: jest.fn(),
 };
