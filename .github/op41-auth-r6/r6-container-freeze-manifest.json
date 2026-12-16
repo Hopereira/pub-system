@@ -1,6 +1,6 @@
 {
   "schema": "op41-r6-container-freeze-v1",
-  "state": "REGISTRY_MIRROR_REVIEW_PENDING",
+  "state": "RUNTIME_R6_APPROVED_SINGLE_ATTEMPT_PENDING_MERGE",
   "candidate": {
     "branch": "codex/prod15-socket-efc2",
     "commit": "e75642905d439d548b88ababaea73b264e67d4ba",
@@ -170,12 +170,26 @@
       "failure": "Docker Hub auth.docker.io token endpoint returned HTTP 429 Too Many Requests while pulling postgres:17-alpine; backend tests never started",
       "change": "Switched CI and R6 pulls to Docker Official Images on Amazon ECR Public using fixed image digests; R6 exact prior manifest digests return HTTP 200 from ECR",
       "capturedAt": "2026-12-16"
+    },
+    {
+      "status": "One bounded RUNTIME_R6 authorization recorded after independent review and successful CI",
+      "candidateSha": "e75642905d439d548b88ababaea73b264e67d4ba",
+      "reviewedHarnessCommit": "cb5254145fa54f801fcad7a7e726f2dec12f942c",
+      "ciRun": "49905223346",
+      "ciConclusion": "SUCCESS",
+      "maxRuns": 1,
+      "timeoutMinutes": 75,
+      "computeCreditUsdCap": 0.45,
+      "additionalBudgetUsd": 0,
+      "paidRunnerAllowed": false,
+      "capturedAt": "2026-12-16",
+      "note": "This authorization permits a single run after merge and immediate active-run/included-credit check; it is not certification or release approval."
     }
   ],
   "runtimeAuthorization": {
-    "approvalScope": "NONE",
-    "runtimeApproved": false,
-    "status": "PENDING_INDEPENDENT_REVIEW_AFTER_REGISTRY_MIRROR_CHANGE",
+    "approvalScope": "RUNTIME_R6",
+    "runtimeApproved": true,
+    "status": "APPROVED_FOR_ONE_ISOLATED_ATTEMPT_PENDING_MERGE",
     "maxRuns": 1,
     "timeoutMinutes": 75,
     "computeCreditUsdCap": 0.45,
@@ -184,8 +198,11 @@
     "overageBlocked": true,
     "includedCreditSnapshotUsd": 7.3,
     "ownerConfirmed": true,
-    "reviewedBy": null,
-    "reviewEvidence": "Prior review is superseded by the registry reference change. R6 remains unapproved until Gate 7 re-review."
+    "reviewedBy": "OP41 coordinator after independent Gate 7 review",
+    "reviewEvidence": "Nine refreshed hashes and selftest pass; CI #1127 confirms pinned ECR linux/amd64 child image pulls and integrated checks; static review confirms no secret refs and internal-only runtime boundary.",
+    "reviewedCommit": "cb5254145fa54f801fcad7a7e726f2dec12f942c",
+    "ciRun": "49905223346",
+    "ciConclusion": "SUCCESS"
   },
   "hashAudit": {
     "source": "Git index blob bytes",

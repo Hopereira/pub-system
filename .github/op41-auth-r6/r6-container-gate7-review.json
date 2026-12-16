@@ -1,9 +1,9 @@
 {
-  "status": "PENDING",
+  "status": "APPROVED",
   "candidateSha": "e75642905d439d548b88ababaea73b264e67d4ba",
   "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
-  "approvalScope": "NONE",
-  "runtimeApproved": false,
+  "approvalScope": "RUNTIME_R6",
+  "runtimeApproved": true,
   "fileSha256": {
     "r6-container.Dockerfile": "7D76D32FAF9FF668A960C51787BDD30DF3E3A671558FA3CAF57C9596ACB54F49",
     "r6-container-runner.mjs": "F7890C3A5E75319326BD99EA1CCB50FC7097F0DF226E3BA4D92CB4C06E06C2AB",
@@ -15,5 +15,19 @@
     "op41-auth-r6-isolated.yml": "BD6E476AD3C293113BFFB2145B853FA0076E20091F2D1C20AB5CF51174015591",
     "r6-container-HANDOFF.md": "3777C29B172FB269A90676533CB165B95A84D53B2F80A0A88ED53EDDACA0C385"
   },
-  "reviewNote": "Independent review required: switched to direct linux/amd64 manifest digests, changed local image identity check to RepoDigests plus OS/architecture, and moved workflow pre-pulls to ECR Public. Runtime remains closed pending updated hash and CI pull proof."
+  "reviewNote": "Coordinator approved exactly one RUNTIME_R6 attempt after independent Gate 7 recommendation and successful CI #1127 on corrected commit cb5254145fa54f801fcad7a7e726f2dec12f942c. This is runtime authorization only, not an R6 PASS or release approval.",
+  "runtimeApproval": {
+    "maxRuns": 1,
+    "timeoutMinutes": 75,
+    "computeCreditUsdCap": 0.45,
+    "additionalBudgetUsd": 0,
+    "paidRunnerAllowed": false,
+    "overageBlocked": true,
+    "candidateRef": "refs/heads/codex/prod15-socket-efc2",
+    "reviewedCommit": "cb5254145fa54f801fcad7a7e726f2dec12f942c",
+    "ciRun": "49905223346",
+    "ciConclusion": "SUCCESS",
+    "reviewEvidence": "Independent Gate 7 review of the exact corrected harness: all nine indexed-file hashes match; selftest PASS; CI #1127 SUCCESS including ECR service pulls, backend, multi-tenant, frontend, public smoke, security audit, and Vercel; direct linux/amd64 child digests pinned; exact RepoDigests and platform validation; internal-only runtime with no host ports/mounts/socket and no provider or productive secrets.",
+    "executionCondition": "This approval becomes executable only after this manifest/workflow PR merges to main; immediately before dispatch verify no active run and confirm the included-credit bound. Exactly one attempt for the fixed candidate; no retry without a new review."
+  }
 }
