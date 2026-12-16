@@ -176,8 +176,8 @@ Se uma migration quebrar em produção:
 # 1. Identificar qual migration falhou
 npm run typeorm:migration:show
 
-# 2. Reverter última migration
-npm run typeorm:migration:revert
+# 2. Preservar schema e preparar uma migration corretiva forward-only revisada.
+# Nunca apagar migrations aplicadas nem editar o histórico.
 
 # 3. Se necessário, restaurar backup do banco
 # (consultar docs/infra/backup-restore.md)

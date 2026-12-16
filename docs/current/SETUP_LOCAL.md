@@ -175,16 +175,16 @@ npm run dev
 As migrations são executadas automaticamente pelo script `start:dev` e `start:prod` no `package.json`:
 
 ```json
-"start:dev": "npm run typeorm:migration:run && nest start --watch"
+"start:dev": "npm run migration:run && nest start --watch"
 ```
 
 ### Comandos manuais
 
 ```bash
 # Dentro do container backend
-docker compose exec backend npm run typeorm:migration:run
+docker compose exec backend npm run migration:run
 docker compose exec backend npm run typeorm:migration:generate -- -n NomeDaMigration
-docker compose exec backend npm run typeorm -- migration:show
+docker compose exec backend npm run typeorm:migration:show
 ```
 
 ---

@@ -113,11 +113,11 @@ cd ~/pub-system/backend
 # Ver status das migrations
 npm run typeorm:migration:show
 
-# Reverter ultima migration
-npm run typeorm:migration:revert
+# Migrations são forward-only; preserve o schema e prepare uma correção revisada.
+# Não execute down; aplique uma migration corretiva nova.
 
 # Re-executar
-npm run typeorm:migration:run
+npm run migration:run
 ```
 
 Se o erro persistir, restaurar backup antes de tentar novamente (ver `docs/infra/backup-e-restore.md`).
