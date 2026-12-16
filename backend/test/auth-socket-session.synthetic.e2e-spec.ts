@@ -53,6 +53,7 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
   let funcionariosSocketB: Socket | undefined;
   let raceSocket: Socket | undefined;
   let raceLogoutControlSocket: Socket | undefined;
+  let raceLogoutControlFuncionariosSocket: Socket | undefined;
   let socketAdapter: RedisIoAdapter | undefined;
   let appJwtService: JwtService | undefined;
   let runtimeDataSource: DataSource | undefined;
@@ -170,7 +171,7 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     throw new Error('Timed out waiting for synthetic Socket.IO tenant room membership');
   };
 
-  const reconnectRejected = (token: string, namespace = ''): Promise<boolean> =>
+  const reconnectOutcome = (token: string, namespace = ''): Promise<string> =>
     new Promise((resolve, reject) => {
       const socket = io(apiUrl + namespace, {
         auth: { token },
@@ -185,12 +186,12 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
       socket.once('connect', () => {
         clearTimeout(timer);
         socket.close();
-        resolve(false);
+        resolve('connected');
       });
-      socket.once('connect_error', () => {
+      socket.once('connect_error', (error: Error) => {
         clearTimeout(timer);
         socket.close();
-        resolve(true);
+        resolve(error.message);
       });
     });
 
@@ -367,6 +368,7 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     funcionariosSocketB?.disconnect();
     raceSocket?.disconnect();
     raceLogoutControlSocket?.disconnect();
+    raceLogoutControlFuncionariosSocket?.disconnect();
     try {
       if (app) await app.close();
     } finally {
@@ -511,9 +513,13 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     await Promise.all(sharedSidDisconnects);
     expect(sharedSidSockets.every((socket) => !socket.connected)).toBe(true);
     expect(await Promise.all([
-      reconnectRejected(loginA.accessToken),
-      reconnectRejected(loginA.accessToken, '/funcionarios'),
-    ])).toEqual([true, true]);
+      reconnectOutcome(loginA.accessToken),
+      reconnectOutcome(loginA.accessToken, '/funcionarios'),
+    ])).toEqual(['Unauthorized', 'Unauthorized']);
+    expect(await Promise.all([
+      reconnectOutcome(rotatedAccessToken),
+      reconnectOutcome(rotatedAccessToken, '/funcionarios'),
+    ])).toEqual(['connected', 'connected']);
 
     socketA = await connectSocket(rotatedAccessToken);
     socketB = await connectSocket(loginB.accessToken);
@@ -628,23 +634,33 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     );
     expect(revokedRow[0]?.revoked).toBe(true);
     expect(await Promise.all([
-      reconnectRejected(rotatedAccessToken),
-      reconnectRejected(rotatedAccessToken, '/funcionarios'),
-    ])).toEqual([true, true]);
+      reconnectOutcome(rotatedAccessToken),
+      reconnectOutcome(rotatedAccessToken, '/funcionarios'),
+    ])).toEqual(['Unauthorized', 'Unauthorized']);
     expect(socketB.connected).toBe(true);
 
     const raceRefreshSession = await login(tenantA);
     const raceLogoutControlSession = await login(tenantA);
+    expect(raceLogoutControlSession.sid).not.toBe(raceRefreshSession.sid);
     const raceOtherEmployeeSession = await login(tenantAOtherEmployee);
     raceSocket = await connectSocket(raceRefreshSession.accessToken);
     raceLogoutControlSocket = await connectSocket(raceLogoutControlSession.accessToken);
+    raceLogoutControlFuncionariosSocket = await connectSocket(
+      raceLogoutControlSession.accessToken,
+      '/funcionarios',
+    );
     const raceSocketDisconnect = waitForDisconnect(raceSocket);
     const raceLogoutControlDisconnect = waitForDisconnect(raceLogoutControlSocket);
+    const raceLogoutControlFuncionariosDisconnect = waitForDisconnect(
+      raceLogoutControlFuncionariosSocket,
+    );
     await Promise.all([
       waitForSocketInRoom(turnoGateway.server, 'auth_session_' + raceRefreshSession.sid, raceSocket.id),
       waitForSocketInRoom(turnoGateway.server, 'tenant_' + tenantA.id, raceSocket.id),
       waitForSocketInRoom(turnoGateway.server, 'auth_session_' + raceLogoutControlSession.sid, raceLogoutControlSocket.id),
       waitForSocketInRoom(turnoGateway.server, 'tenant_' + tenantA.id, raceLogoutControlSocket.id),
+      waitForSocketInRoom(funcionariosGateway.server, 'auth_session_' + raceLogoutControlSession.sid, raceLogoutControlFuncionariosSocket.id),
+      waitForSocketInRoom(funcionariosGateway.server, 'tenant_' + tenantA.id, raceLogoutControlFuncionariosSocket.id),
     ]);
 
     const refreshTokenService = app!.get(RefreshTokenService);
@@ -714,14 +730,22 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
 
     expect(successful(raceLogoutAll.status)).toBe(true);
     expect(successful(raceRefresh.status) || raceRefresh.status === 401).toBe(true);
-    await Promise.all([raceSocketDisconnect, raceLogoutControlDisconnect]);
+    await Promise.all([
+      raceSocketDisconnect,
+      raceLogoutControlDisconnect,
+      raceLogoutControlFuncionariosDisconnect,
+    ]);
     expect(raceSocket.connected).toBe(false);
     expect(raceLogoutControlSocket.connected).toBe(false);
+    expect(raceLogoutControlFuncionariosSocket.connected).toBe(false);
+    expect(socketB.connected).toBe(true);
+    expect(funcionariosSocketB.connected).toBe(true);
     const raceProbeAccessToken =
       successful(raceRefresh.status) && typeof raceRefresh.body.access_token === 'string'
         ? raceRefresh.body.access_token as string
         : raceRefreshSession.accessToken;
     const raceProbeSessionId = readSid(raceProbeAccessToken);
+    expect(raceProbeSessionId).not.toBe(raceLogoutControlSession.sid);
     const revokedHttpRequest = await request(app!.getHttpServer())
       .get('/auth/sessions')
       .set('Authorization', 'Bearer ' + raceProbeAccessToken);
@@ -740,13 +764,16 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     expect(logoutRaceRows).toHaveLength(logoutRaceSessionIds.length);
     expect(logoutRaceRows.every((row) => row.revoked)).toBe(true);
     expect(await Promise.all([
-      reconnectRejected(raceRefreshSession.accessToken),
-      reconnectRejected(raceRefreshSession.accessToken, '/funcionarios'),
-      reconnectRejected(raceProbeAccessToken),
-      reconnectRejected(raceProbeAccessToken, '/funcionarios'),
-      reconnectRejected(raceLogoutControlSession.accessToken),
-      reconnectRejected(raceLogoutControlSession.accessToken, '/funcionarios'),
-    ])).toEqual([true, true, true, true, true, true]);
+      reconnectOutcome(raceRefreshSession.accessToken),
+      reconnectOutcome(raceRefreshSession.accessToken, '/funcionarios'),
+      reconnectOutcome(raceProbeAccessToken),
+      reconnectOutcome(raceProbeAccessToken, '/funcionarios'),
+      reconnectOutcome(raceLogoutControlSession.accessToken),
+      reconnectOutcome(raceLogoutControlSession.accessToken, '/funcionarios'),
+    ])).toEqual([
+      'Unauthorized', 'Unauthorized', 'Unauthorized',
+      'Unauthorized', 'Unauthorized', 'Unauthorized',
+    ]);
 
     const otherEmployeeSessions = await request(app!.getHttpServer())
       .get('/auth/sessions')
@@ -809,8 +836,8 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
       .set('x-tenant-id', tenantB.id);
     expect(expiredHttpSession.status).toBe(401);
     expect(await Promise.all([
-      reconnectRejected(persistedExpirySession.accessToken),
-      reconnectRejected(persistedExpirySession.accessToken, '/funcionarios'),
-    ])).toEqual([true, true]);
+      reconnectOutcome(persistedExpirySession.accessToken),
+      reconnectOutcome(persistedExpirySession.accessToken, '/funcionarios'),
+    ])).toEqual(['Unauthorized', 'Unauthorized']);
   });
 });
