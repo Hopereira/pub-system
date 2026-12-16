@@ -300,9 +300,7 @@ def apply_patch(patch_path: Path, env_path: Path) -> None:
     print(f"applied version={PATCH_VERSION} keys={len(values)}")
 
 
-def render_docker_env(env_path: Path, output_path: Path) -> None:
-    """Render canonical dotenv values for Docker's raw --env-file contract."""
-
+def _docker_env_values(env_path: Path) -> dict[str, str]:
     text, _ = _read_env(env_path)
     values: dict[str, str] = {}
     for line in text.splitlines(keepends=True):
@@ -313,6 +311,48 @@ def render_docker_env(env_path: Path, output_path: Path) -> None:
         if key in values:
             raise SafeEnvError(f"duplicate key in .env: {key}")
         values[key] = value
+    return values
+
+
+def render_docker_env(
+    env_path: Path,
+    output_path: Path,
+    role: str = "all",
+    runtime_env_path: Path | None = None,
+) -> None:
+    """Render a raw Docker env-file, optionally scoped to migration or app role."""
+
+    values = _docker_env_values(env_path)
+
+    migration_keys = {"DB_MIGRATION_USER", "DB_MIGRATION_PASSWORD"}
+    if role == "runtime":
+        if runtime_env_path is not None:
+            raise SafeEnvError("runtime projection does not accept another env file")
+        values = {key: value for key, value in values.items() if key not in migration_keys}
+    elif role == "migration":
+        required = ("DB_HOST", "DB_DATABASE", "DB_MIGRATION_USER", "DB_MIGRATION_PASSWORD")
+        missing = sorted(key for key in required if not values.get(key, "").strip())
+        if missing:
+            raise SafeEnvError("migration env is missing required database role settings")
+        runtime_values = _docker_env_values(runtime_env_path) if runtime_env_path else values
+        runtime_user = runtime_values.get("DB_USER", "").strip()
+        runtime_password = runtime_values.get("DB_PASSWORD", "")
+        if not runtime_user or not runtime_password:
+            raise SafeEnvError("runtime database credentials are required to verify migration role separation")
+        if values.get("DB_MIGRATION_USER") == runtime_user:
+            raise SafeEnvError("migration and runtime database roles must be distinct")
+        if values.get("DB_MIGRATION_PASSWORD") == runtime_password:
+            raise SafeEnvError("migration and runtime database passwords must be distinct")
+        selected = {key: values[key] for key in required}
+        selected["DB_RUNTIME_USER"] = runtime_user
+        for key in ("DB_PORT", "DB_SSL"):
+            if key in values:
+                selected[key] = values[key]
+        values = selected
+    elif role != "all":
+        raise SafeEnvError("unsupported Docker env role")
+    elif runtime_env_path is not None:
+        raise SafeEnvError("role comparison is supported only for migration projection")
 
     rendered = "".join(f"{key}={value}\n" for key, value in values.items()).encode("utf-8")
     _atomic_write(output_path, rendered, 0o600)
@@ -336,6 +376,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     render_parser.add_argument("--env-file", required=True, type=Path)
     render_parser.add_argument("--output", required=True, type=Path)
+    render_parser.add_argument("--role", choices=("all", "runtime", "migration"), default="all")
+    render_parser.add_argument("--runtime-env-file", type=Path)
     return parser
 
 
@@ -347,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "apply":
             apply_patch(args.patch, args.env_file)
         else:
-            render_docker_env(args.env_file, args.output)
+            render_docker_env(args.env_file, args.output, args.role, args.runtime_env_file)
     except (SafeEnvError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

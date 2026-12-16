@@ -139,23 +139,112 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return output
 
-    def _render_result(self, source: Path, output: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def _render_result(
+        self,
+        source: Path,
+        output: Path | None = None,
+        role: str = "all",
+        runtime_env_file: Path | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         destination = output or (self.root / "rendered.env")
+        command = [
+            sys.executable,
+            str(SCRIPT),
+            "render-docker-env",
+            "--env-file",
+            str(source),
+            "--output",
+            str(destination),
+            "--role",
+            role,
+        ]
+        if runtime_env_file is not None:
+            command.extend(["--runtime-env-file", str(runtime_env_file)])
         return subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPT),
-                "render-docker-env",
-                "--env-file",
-                str(source),
-                "--output",
-                str(destination),
-            ],
+            command,
             cwd=ROOT,
             text=True,
             capture_output=True,
             check=False,
         )
+
+    def test_migration_and_runtime_docker_projections_are_disjoint(self) -> None:
+        runtime_marker = "runtime-secret-marker"
+        migration_marker = "migration-secret-marker"
+        source = self.root / "combined.env"
+        source.write_text(
+            "DB_HOST=postgres\nDB_PORT=5432\nDB_DATABASE=pubsystem\n"
+            f"DB_USER=app_role\nDB_PASSWORD={runtime_marker}\n"
+            f"DB_MIGRATION_USER=migration_role\nDB_MIGRATION_PASSWORD={migration_marker}\n"
+            "JWT_SECRET=application-secret-marker\n",
+            encoding="utf-8",
+        )
+
+        runtime_path = self.root / "runtime.env"
+        runtime_result = self._render_result(source, runtime_path, "runtime")
+        self.assertEqual(runtime_result.returncode, 0, runtime_result.stderr)
+        runtime = runtime_path.read_text(encoding="utf-8")
+        self.assertIn("DB_USER=app_role", runtime)
+        self.assertIn(f"DB_PASSWORD={runtime_marker}", runtime)
+        self.assertNotIn("DB_MIGRATION_USER", runtime)
+        self.assertNotIn(migration_marker, runtime)
+
+        migration_path = self.root / "migration.env"
+        migration_result = self._render_result(source, migration_path, "migration")
+        self.assertEqual(migration_result.returncode, 0, migration_result.stderr)
+        migration = migration_path.read_text(encoding="utf-8")
+        self.assertIn("DB_MIGRATION_USER=migration_role", migration)
+        self.assertIn(f"DB_MIGRATION_PASSWORD={migration_marker}", migration)
+        self.assertIn("DB_RUNTIME_USER=app_role", migration)
+        self.assertIn("DB_HOST=postgres", migration)
+        self.assertNotIn("DB_USER=app_role", migration)
+        self.assertNotIn(runtime_marker, migration)
+        self.assertNotIn("JWT_SECRET", migration)
+
+    def test_migration_projection_fails_closed_without_migration_credentials(self) -> None:
+        marker = "must-not-be-logged"
+        source = self.root / "incomplete-migration.env"
+        source.write_text(
+            f"DB_HOST=postgres\nDB_DATABASE=pubsystem\nDB_PASSWORD={marker}\n",
+            encoding="utf-8",
+        )
+        result = self._render_result(source, role="migration")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(marker, result.stdout + result.stderr)
+
+    def test_migration_projection_checks_separate_runtime_role_name(self) -> None:
+        migration = self.root / "migration-only.env"
+        migration.write_text(
+            "DB_HOST=postgres\nDB_DATABASE=pubsystem\n"
+            "DB_MIGRATION_USER=migration_role\n"
+            "DB_MIGRATION_PASSWORD=migration-secret-marker\n",
+            encoding="utf-8",
+        )
+        runtime = self.root / "runtime-role.env"
+        runtime.write_text("DB_USER=app_role\nDB_PASSWORD=runtime-secret-marker\n", encoding="utf-8")
+        output = self.root / "migration-projection.env"
+        result = self._render_result(migration, output, "migration", runtime)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        projected = output.read_text(encoding="utf-8")
+        self.assertIn("DB_RUNTIME_USER=app_role", projected)
+        self.assertNotIn("DB_USER=app_role", projected)
+        self.assertNotIn("runtime-secret-marker", projected)
+
+        runtime.write_text("DB_USER=migration_role\nDB_PASSWORD=runtime-secret-marker\n", encoding="utf-8")
+        failed = self._render_result(migration, output, "migration", runtime)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertNotIn("migration-secret-marker", failed.stdout + failed.stderr)
+
+        runtime.write_text("DB_USER=app_role\nDB_PASSWORD=same-password\n", encoding="utf-8")
+        migration.write_text(
+            "DB_HOST=postgres\nDB_DATABASE=pubsystem\n"
+            "DB_MIGRATION_USER=migration_role\n"
+            "DB_MIGRATION_PASSWORD=same-password\n",
+            encoding="utf-8",
+        )
+        failed_password = self._render_result(migration, output, "migration", runtime)
+        self.assertNotEqual(failed_password.returncode, 0)
+        self.assertNotIn("same-password", failed_password.stdout + failed_password.stderr)
 
     def _apply_dummy_values(self, values: dict[str, str]) -> None:
         self.env_file.write_text(

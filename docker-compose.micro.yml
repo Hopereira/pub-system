@@ -7,6 +7,8 @@
 # - Database: PostgreSQL 17 local (Docker)
 #
 # Uso: docker compose -f docker-compose.micro.yml up -d
+# Configure .env.runtime, .env.bootstrap, and .env.migration from the examples.
+# Use: docker compose --env-file .env.runtime -f docker-compose.micro.yml up -d
 
 services:
   # ============================================
@@ -18,16 +20,20 @@ services:
     networks:
       - pub-network
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-pubuser}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      POSTGRES_DB: ${POSTGRES_DB:-pubsystem}
+      DB_USER: ${DB_USER:?DB_USER must be a dedicated runtime role}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be the runtime role password}
+      DB_DATABASE: ${DB_DATABASE:?DB_DATABASE must match POSTGRES_DB}
+    env_file:
+      - ./.env.bootstrap
+      - ./.env.migration
     volumes:
       - infra_postgres_data:/var/lib/postgresql/data
+      - ./scripts/db/initialize-micro-roles.sh:/docker-entrypoint-initdb.d/10-initialize-micro-roles.sh:ro
     ports:
       - "5432:5432"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pubuser} -d ${POSTGRES_DB:-pubsystem}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -48,6 +54,8 @@ services:
   # Backend API (NestJS) - Otimizado para 512MB
   # ============================================
   backend:
+    image: pub-backend:micro
+    command: ["app"]
     build:
       context: ./backend
       dockerfile: Dockerfile.micro
@@ -59,14 +67,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       - NODE_ENV=production
       - NODE_OPTIONS=--max-old-space-size=384
       - DB_HOST=postgres
       - DB_PORT=5432
-      - DB_USER=${POSTGRES_USER:-pubuser}
-      - DB_PASSWORD=${POSTGRES_PASSWORD}
-      - DB_DATABASE=${POSTGRES_DB:-pubsystem}
+      - DB_USER=${DB_USER:?DB_USER must be a dedicated runtime role}
+      - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be the runtime role password}
+      - DB_DATABASE=${DB_DATABASE:?DB_DATABASE is required}
       - DB_SSL=false
       - JWT_SECRET=${JWT_SECRET}
       - BACKEND_URL=${BACKEND_URL}
@@ -81,7 +91,7 @@ services:
       - BACKUP_MAX_AGE_HOURS=${BACKUP_MAX_AGE_HOURS:-24}
       - SUPER_ADMIN_HARD_DELETE_ENABLED=${SUPER_ADMIN_HARD_DELETE_ENABLED:-false}
     env_file:
-      - ./.env
+      - ./.env.runtime
     volumes:
       - ${GCS_CREDENTIALS_HOST_PATH}:/app/gcs-credentials.json:ro
       - pub_backups:/backups
@@ -100,6 +110,41 @@ services:
         reservations:
           memory: 256M
           cpus: '0.3'
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # Dedicated one-shot migration job. Runtime credentials are never passed
+  # to this service; it receives only the migration role file.
+  migrate:
+    image: pub-backend:micro
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.micro
+    entrypoint: ["/usr/local/bin/pubsystem-container-entrypoint"]
+    command: ["migrate"]
+    networks:
+      - pub-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - NODE_ENV=production
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_DATABASE=${DB_DATABASE:?DB_DATABASE is required}
+      - DB_RUNTIME_USER=${DB_USER:?DB_USER must be a dedicated runtime role}
+      - DB_SSL=false
+    env_file:
+      - ./.env.migration
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+          cpus: '0.5'
     logging:
       driver: "json-file"
       options:
