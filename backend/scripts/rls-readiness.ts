@@ -16,17 +16,11 @@
 import { DataSource } from 'typeorm';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { classifyRlsReadiness, RLS_READINESS_TENANT_TABLES } from '../src/database/rls-readiness-policy';
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
 
-const TENANT_TABLES = [
-  'funcionarios', 'empresas', 'ambientes', 'mesas', 'produtos', 'clientes',
-  'comandas', 'comanda_agregados', 'pedidos', 'itens_pedido', 'retirada_itens',
-  'eventos', 'paginas_evento', 'pontos_entrega', 'avaliacoes', 'medalhas',
-  'medalhas_garcom', 'turnos_funcionario', 'aberturas_caixa',
-  'fechamentos_caixa', 'sangrias', 'movimentacoes_caixa', 'audit_logs',
-  'refresh_tokens', 'layouts_estabelecimento',
-];
+const TENANT_TABLES = RLS_READINESS_TENANT_TABLES;
 
 interface CheckResult {
   name: string;
@@ -85,21 +79,33 @@ async function main() {
     );
     const hasTenantCol = hasColTenantId[0]?.e;
 
-    if (!hasTenantCol) {
-      results.push({ name: `rls:${table}`, status: 'WARN', detail: 'no tenant_id column' });
+    const classification = classifyRlsReadiness({
+      hasTenantColumn: Boolean(hasTenantCol),
+      rlsEnabled: hasRls,
+      hasPolicy,
+      forceRls,
+    });
+    const detail = {
+      NO_TENANT_ID: 'no tenant_id column',
+      RLS_NO_POLICY: 'RLS enabled but no policy',
+      FORCE: 'FORCE',
+      ENABLED_NOT_FORCED: 'RLS enabled but FORCE is disabled',
+      MONITOR_MODE: 'RLS not enabled — monitor mode (expected)',
+    }[classification.detail];
+    results.push({ name: `rls:${table}`, status: classification.status, detail });
+
+    if (classification.detail === 'NO_TENANT_ID') {
       console.log(`  ⚠️  ${table.padEnd(30)} NO_TENANT_ID`);
-    } else if (hasRls && hasPolicy) {
-      const status = forceRls ? 'FORCE' : 'ENABLED';
-      results.push({ name: `rls:${table}`, status: 'OK', detail: status });
-      console.log(`  ✅ ${table.padEnd(30)} ${status} (policies: ${policies.map((p: any) => p.polname).join(', ')})`);
-    } else if (hasRls && !hasPolicy) {
-      results.push({ name: `rls:${table}`, status: 'FAIL', detail: 'RLS enabled but no policy' });
+    } else if (classification.detail === 'FORCE') {
+      console.log(`  ✅ ${table.padEnd(30)} FORCE (policies: ${policies.map((p: any) => p.polname).join(', ')})`);
+    } else if (classification.detail === 'ENABLED_NOT_FORCED') {
+      console.log(`  ⚠️  ${table.padEnd(30)} ENABLED_NOT_FORCED (policies: ${policies.map((p: any) => p.polname).join(', ')})`);
+    } else if (classification.detail === 'RLS_NO_POLICY') {
       console.log(`  ❌ ${table.padEnd(30)} RLS_NO_POLICY`);
     } else {
       // RLS não habilitado = modo monitoramento (design atual do sistema).
       // Isolation real é garantida pela aplicação (TenantGuard + queries filtradas).
       // Não é FAIL — é o estado esperado enquanto não ativarmos RLS no banco.
-      results.push({ name: `rls:${table}`, status: 'WARN', detail: 'RLS not enabled — monitor mode (expected)' });
       console.log(`  ⏸️  ${table.padEnd(30)} MONITOR_MODE (isolation via app)`);
     }
   }
@@ -229,3 +235,4 @@ main().catch(err => {
   console.log('::error title=RLS readiness fatal::Unexpected fatal error in rls-readiness script.');
   process.exit(1);
 });
+
