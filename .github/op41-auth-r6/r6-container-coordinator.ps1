@@ -3,7 +3,7 @@ param(
   [string]$Mode = 'selftest',
   [string]$RunId,
   [string]$CandidateRoot = $env:OP41_R6_CANDIDATE_ROOT,
-  [string]$ExpectedSourceSha = 'f0cd51f683c037d06f4c710c5e14b855376bce06',
+  [string]$ExpectedSourceSha = 'e75642905d439d548b88ababaea73b264e67d4ba',
   [switch]$Gate7Reviewed,
   [switch]$BuildAuthorized,
   [switch]$Execute
@@ -22,7 +22,7 @@ $FailureStage = 'startup'
 $BuildFailureCategory = 'unclassified'
 $BuildFailureOutputSha256 = $null
 $Backend = if ($CandidateRoot) { Join-Path $CandidateRoot 'backend' } else { $null }
-$ExpectedLockSha = '84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E'
+$ExpectedLockSha = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'
 $NodeBase = 'node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293'
 $NodeBaseId = 'sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293'
 $PostgresImage = 'postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545'

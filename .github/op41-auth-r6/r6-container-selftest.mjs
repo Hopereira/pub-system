@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(join(root, name), 'utf8');
-const sha256 = (name) => createHash('sha256').update(readFileSync(join(root, name))).digest('hex').toUpperCase();
+const sha256 = (name) => createHash('sha256').update(readFileSync(join(root, name), 'utf8').replace(/\r\n/g, '\n')).digest('hex').toUpperCase();
 
 const dockerfile = read('r6-container.Dockerfile');
 const runner = read('r6-container-runner.mjs');
@@ -17,7 +17,7 @@ const egressGuard = read('r6-container-egress-guard.cjs');
 const coordinator = read('r6-container-coordinator.ps1');
 const workflow = readFileSync(join(root, '../workflows/op41-auth-r6-isolated.yml'), 'utf8');
 
-assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'f0cd51f683c037d06f4c710c5e14b855376bce06'/);
+assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'e75642905d439d548b88ababaea73b264e67d4ba'/);
 assert.match(coordinator, /\$DockerContext = 'default'/);
 assert.match(coordinator, /\$AllowedDockerEndpoints = @\('unix:\/\/\/var\/run\/docker\.sock', 'npipe:\/\/\/\/\.\/pipe\/docker_engine'\)/);
 assert.match(coordinator, /\$name -ne 'default' -or \$endpoint -notin \$AllowedDockerEndpoints/);
@@ -163,8 +163,8 @@ assert.match(coordinator, /rolinherit \|\| '\|' \|\| rolcanlogin/);
 
 assert.match(workflow, /workflow_dispatch:/);
 assert.match(workflow, /permissions:\n  contents: read/);
-assert.match(workflow, /f0cd51f683c037d06f4c710c5e14b855376bce06/);
-assert.match(workflow, /refs\/heads\/op41\/r6-candidate-f0cd51f/);
+assert.match(workflow, /e75642905d439d548b88ababaea73b264e67d4ba/);
+assert.match(workflow, /refs\/heads\/codex\/prod15-socket-efc2/);
 assert.match(workflow, /r6-container-gate7-review\.json/);
 assert.match(workflow, /runtimeApproved[\s\S]*?RUNTIME_R6[\s\S]*?no images will be pulled/);
 assert.match(workflow, /hashlib\.sha256\(path\.read_bytes\(\)\)[\s\S]*?R6 frozen file hash mismatch/);
