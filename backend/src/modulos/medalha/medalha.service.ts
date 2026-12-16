@@ -4,100 +4,91 @@ import { MedalhaGarcom } from './entities/medalha-garcom.entity';
 import { ItemPedido } from '../pedido/entities/item-pedido.entity';
 import { PedidoStatus } from '../pedido/enums/pedido-status.enum';
 import { TipoMedalha } from './enums/tipo-medalha.enum';
-import { NivelMedalha } from './enums/nivel-medalha.enum';
-import { MedalhaRepository } from './medalha.repository';
-import { MedalhaGarcomRepository } from './medalha-garcom.repository';
-import { ItemPedidoRepository } from '../pedido/item-pedido.repository';
-import { DataSource } from 'typeorm';
+import { DataSource, In, QueryRunner } from 'typeorm';
 import { Funcionario } from '../funcionario/entities/funcionario.entity';
 
 @Injectable()
 export class MedalhaService {
   private readonly logger = new Logger(MedalhaService.name);
 
-  constructor(
-    private medalhaRepository: MedalhaRepository,
-    private medalhaGarcomRepository: MedalhaGarcomRepository,
-    private itemPedidoRepository: ItemPedidoRepository,
-    private readonly dataSource: DataSource,
-  ) {}
+  constructor(private readonly dataSource: DataSource) {}
 
-  async getMedalhasGarcom(garcomId: string) {
+  async getMedalhasGarcom(garcomId: string, tenantId: string) {
     this.logger.log(`🏅 Buscando medalhas do garçom ${garcomId}`);
-
-    const medalhasConquistadas = await this.medalhaGarcomRepository.find({
-      where: { funcionarioId: garcomId },
-      relations: ['medalha'],
-      order: { conquistadaEm: 'DESC' },
+    return this.withTenantTransaction(tenantId, async (runner) => {
+      await this.assertEmployeeBelongsToTenant(runner, garcomId, tenantId);
+      const awards = await runner.manager.getRepository(MedalhaGarcom).find({
+        where: { tenantId, funcionarioId: garcomId },
+        order: { conquistadaEm: 'DESC' },
+      });
+      const medalhaIds = [...new Set(awards.map((award) => award.medalhaId))];
+      const medals = medalhaIds.length
+        ? await runner.manager.getRepository(Medalha).find({
+            where: { tenantId, id: In(medalhaIds) },
+          })
+        : [];
+      const medalsById = new Map<string, Medalha>(
+        medals.map((medalha) => [medalha.id, medalha] as const),
+      );
+      return awards.flatMap((award) => {
+        const medalha = medalsById.get(award.medalhaId);
+        if (!medalha) return [];
+        return [
+          {
+            id: medalha.id,
+            tipo: medalha.tipo,
+            nome: medalha.nome,
+            descricao: medalha.descricao,
+            icone: medalha.icone,
+            nivel: medalha.nivel,
+            conquistadaEm: award.conquistadaEm,
+            metadata: award.metadata,
+          },
+        ];
+      });
     });
-
-    return medalhasConquistadas.map((mg) => ({
-      id: mg.medalha.id,
-      tipo: mg.medalha.tipo,
-      nome: mg.medalha.nome,
-      descricao: mg.medalha.descricao,
-      icone: mg.medalha.icone,
-      nivel: mg.medalha.nivel,
-      conquistadaEm: mg.conquistadaEm,
-      metadata: mg.metadata,
-    }));
   }
 
-  async getProgressoMedalhas(garcomId: string) {
+  async getProgressoMedalhas(garcomId: string, tenantId: string) {
     this.logger.log(`📊 Calculando progresso de medalhas para ${garcomId}`);
-
-    // Buscar todas as medalhas disponíveis
-    const todasMedalhas = await this.medalhaRepository.find({
-      where: { ativo: true },
-      order: { tipo: 'ASC', nivel: 'ASC' },
-    });
-
-    // Buscar medalhas já conquistadas
-    const medalhasConquistadas = await this.medalhaGarcomRepository.find({
-      where: { funcionarioId: garcomId },
-      relations: ['medalha'],
-    });
-
-    const medalhasConquistadasIds = new Set(
-      medalhasConquistadas.map((mg) => mg.medalhaId),
-    );
-
-    // Calcular estatísticas do garçom
-    const stats = await this.calcularEstatisticas(garcomId);
-
-    // Calcular progresso para cada medalha não conquistada
-    const progressos = [];
-
-    for (const medalha of todasMedalhas) {
-      if (medalhasConquistadasIds.has(medalha.id)) {
-        continue; // Já conquistou
-      }
-
-      const progresso = this.calcularProgresso(medalha, stats);
-      progressos.push({
-        medalha: {
-          id: medalha.id,
-          tipo: medalha.tipo,
-          nome: medalha.nome,
-          descricao: medalha.descricao,
-          icone: medalha.icone,
-          nivel: medalha.nivel,
-        },
-        progresso: progresso.percentual,
-        valorAtual: progresso.valorAtual,
-        valorNecessario: progresso.valorNecessario,
-        faltam: progresso.faltam,
+    return this.withTenantTransaction(tenantId, async (runner) => {
+      await this.assertEmployeeBelongsToTenant(runner, garcomId, tenantId);
+      const todasMedalhas = await runner.manager.getRepository(Medalha).find({
+        where: { tenantId, ativo: true },
+        order: { tipo: 'ASC', nivel: 'ASC' },
       });
-    }
+      const medalhasConquistadas = await runner.manager.getRepository(MedalhaGarcom).find({
+        where: { tenantId, funcionarioId: garcomId },
+      });
+      const medalhasConquistadasIds = new Set(medalhasConquistadas.map((award) => award.medalhaId));
+      const stats = await this.calcularEstatisticas(garcomId, tenantId, runner);
+      const progressos = todasMedalhas
+        .filter((medalha) => !medalhasConquistadasIds.has(medalha.id))
+        .map((medalha) => {
+          const progresso = this.calcularProgresso(medalha, stats);
+          return {
+            medalha: {
+              id: medalha.id,
+              tipo: medalha.tipo,
+              nome: medalha.nome,
+              descricao: medalha.descricao,
+              icone: medalha.icone,
+              nivel: medalha.nivel,
+            },
+            progresso: progresso.percentual,
+            valorAtual: progresso.valorAtual,
+            valorNecessario: progresso.valorNecessario,
+            faltam: progresso.faltam,
+          };
+        })
+        .sort((a, b) => b.progresso - a.progresso);
 
-    // Ordenar por progresso (maior primeiro)
-    progressos.sort((a, b) => b.progresso - a.progresso);
-
-    return {
-      medalhasConquistadas: medalhasConquistadas.length,
-      totalMedalhas: todasMedalhas.length,
-      proximasConquistas: progressos.slice(0, 5), // Top 5 mais próximas
-    };
+      return {
+        medalhasConquistadas: medalhasConquistadas.length,
+        totalMedalhas: todasMedalhas.length,
+        proximasConquistas: progressos.slice(0, 5),
+      };
+    });
   }
 
   async verificarNovasMedalhas(garcomId: string, tenantId: string) {
@@ -164,19 +155,48 @@ export class MedalhaService {
     }
   }
 
-  private async calcularEstatisticas(garcomId: string) {
+  private async withTenantTransaction<T>(
+    tenantId: string,
+    operation: (runner: QueryRunner) => Promise<T>,
+  ): Promise<T> {
+    if (!tenantId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId)) {
+      throw new ForbiddenException('Tenant válido obrigatório para consultar medalhas.');
+    }
+    const runner = this.dataSource.createQueryRunner();
+    try {
+      await runner.connect();
+      await runner.startTransaction();
+      await runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+      const result = await operation(runner);
+      await runner.commitTransaction();
+      return result;
+    } catch (error) {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+      throw error;
+    } finally {
+      await runner.release();
+    }
+  }
+
+  private async assertEmployeeBelongsToTenant(
+    runner: QueryRunner,
+    garcomId: string,
+    tenantId: string,
+  ): Promise<void> {
+    const garcom = await runner.manager
+      .getRepository(Funcionario)
+      .findOne({ where: { id: garcomId, tenantId } });
+    if (!garcom) throw new ForbiddenException('Garçom não pertence ao tenant informado.');
+  }
+
+  private async calcularEstatisticas(garcomId: string, tenantId: string, runner: QueryRunner) {
     const hoje = new Date();
     hoje.setHours(0, 0, 0, 0);
 
-    const semanaAtras = new Date(hoje);
-    semanaAtras.setDate(hoje.getDate() - 7);
-
-    const mesAtras = new Date(hoje);
-    mesAtras.setDate(hoje.getDate() - 30);
-
     // Buscar todos os itens entregues pelo garçom
-    const itens = await this.itemPedidoRepository.find({
+    const itens = await runner.manager.getRepository(ItemPedido).find({
       where: {
+        tenantId,
         status: PedidoStatus.ENTREGUE,
         garcomEntregaId: garcomId,
       },
