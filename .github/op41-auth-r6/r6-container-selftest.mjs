@@ -216,6 +216,10 @@ const oldArtifactHashes = {
   'r6-egress-guard-selftest.cjs': 'F9E97F85838DD6AA46A979689870BC0B28AEFFDC032799C19FF06CD93772AC20',
   'r6-launch.ps1': 'E723FE988C57B666DE8134466BDEF8086B6093541F048DCB5747D677BD6096E7',
 };
+assert.match(runner, /GUARD_PATH = '\/opt\/op41\/r6-container-egress-guard\.cjs'/);
+assert.match(runner, /OP41_R6_INTERNAL_ROLE: internalRole/);
+assert.match(runner, /OP41_R6_INTERNAL_ROLE: 'migration'/);
+assert.match(runner, /internalRole: 'jest'/);
 for (const [name, expected] of Object.entries(oldArtifactHashes)) {
   assert.equal(sha256(name), expected, `${name} was changed; preserving the prior r6 artifacts is required`);
 }

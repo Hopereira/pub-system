@@ -35,3 +35,9 @@ Gate 7 reviews the refreshed hashes, successful image/build manifest identity, r
 - Second Gate 7 review found the migration role was blocked by its intentionally empty loopback list. The container guard now requires exactly zero loopback ports for `migration` and exactly `16379,39001` for `jest`; the selftest probes both accepted configurations and rejects incomplete or overbroad lists using a sanitized child environment without opening sockets. It passes. Await another Gate 7 review; no runtime approval or dispatch has been granted.
 - Added a workflow-side preflight before candidate checkout/image work: it reads the approved review and freeze, verifies all frozen hashes, and requires `runtimeApproved=true` with `approvalScope=RUNTIME_R6`. The current approved static manifest intentionally fails this check; it will exit before pulls until a separate runtime review scope is valid. These workflow/selftest changes require a fresh Gate 7 hash review.
 
+
+## Automated review corrections (pending independent re-review)
+
+- The preserved legacy R6 artifacts are included in the repository at their existing paths so the clean-checkout hash selftest can verify all four original hashes.
+- The container runner now uses the installed container egress-guard path and forwards the exact `migration` and `jest` internal roles into child environments.
+- This change is static harness correction only. Runtime approval remains false; no dispatch or R6 runtime has been run.

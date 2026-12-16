@@ -12,7 +12,7 @@ const BACKEND = '/workspace/backend';
 const RELAY_PORT = 16379;
 const API_PORT = 39001;
 const EVIDENCE_DIR = '/tmp/op41-auth-evidence';
-const GUARD_PATH = '/opt/op41/r6-egress-guard.cjs';
+const GUARD_PATH = '/opt/op41/r6-container-egress-guard.cjs';
 const requireBackend = createRequire(path.join(BACKEND, 'package.json'));
 
 function fail(message) {
@@ -95,7 +95,7 @@ function spawnCaptured(command, args, env, stage, secrets = [], timeoutMs = 10 *
   });
 }
 
-function minimalChildEnvironment({ dbHost, dbPort, database, dbUser, dbPassword, redisHost, redisPort, fixtures }) {
+function minimalChildEnvironment({ dbHost, dbPort, database, dbUser, dbPassword, redisHost, redisPort, fixtures, internalRole }) {
   const inheritedTargets = JSON.parse(process.env.OP41_R6_INTERNAL_TARGETS || 'null');
   if (
     process.env.OP41_R6_INTERNAL_NETWORK !== '1' ||
@@ -115,6 +115,7 @@ function minimalChildEnvironment({ dbHost, dbPort, database, dbUser, dbPassword,
     NODE_ENV: 'test',
     NODE_OPTIONS: `--require=${GUARD_PATH}`,
     OP41_R6_INTERNAL_NETWORK: '1',
+    OP41_R6_INTERNAL_ROLE: internalRole,
     OP41_R6_INTERNAL_TARGETS: JSON.stringify([pgTarget, redisTarget]),
     OP41_R6_LOOPBACK_PORTS: `${RELAY_PORT},${API_PORT}`,
     DB_HOST: dbHost,
@@ -195,6 +196,7 @@ async function migrateAndSeed() {
     NODE_ENV: 'test',
     NODE_OPTIONS: `--require=${GUARD_PATH}`,
     OP41_R6_INTERNAL_NETWORK: '1',
+    OP41_R6_INTERNAL_ROLE: 'migration',
     OP41_R6_INTERNAL_TARGETS: JSON.stringify([{ host: config.pgHost, port: 5432 }]),
     OP41_R6_LOOPBACK_PORTS: '',
     DB_HOST: config.pgHost,
@@ -366,6 +368,7 @@ async function runJest() {
       redisHost: config.redisHost,
       redisPort: relay.port,
       fixtures: config.fixtures,
+      internalRole: 'jest',
     });
     const jestEntry = requireBackend.resolve('jest/bin/jest');
     const result = await spawnCaptured(process.execPath, [
