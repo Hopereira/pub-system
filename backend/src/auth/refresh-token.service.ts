@@ -5,13 +5,14 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan, MoreThan, IsNull } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository, LessThan, MoreThan, IsNull } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { normalizeCargo } from '../modulos/funcionario/enums/cargo.enum';
+import { SocketSessionRegistry } from './socket-session-registry';
 import * as crypto from 'crypto';
 
 /**
@@ -29,6 +30,8 @@ export class RefreshTokenService {
     private readonly refreshTokenRepository: Repository<RefreshToken>,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly socketSessionRegistry: SocketSessionRegistry,
   ) {}
 
   /**
@@ -86,8 +89,9 @@ export class RefreshTokenService {
       throw new UnauthorizedException('Refresh token expirado ou revogado');
     }
 
-    // Validação de isolamento por tenant
-    if (tenantId && refreshToken.tenantId && refreshToken.tenantId !== tenantId) {
+    // Refresh sessions are bound to exactly one tenant scope. A missing
+    // request scope cannot silently turn a tenant session into a global one.
+    if ((refreshToken.tenantId ?? null) !== (tenantId ?? null)) {
       this.logger.warn(
         `🚫 Tentativa de uso de refresh token cross-tenant! ` +
         `Token tenant: ${refreshToken.tenantId}, Request tenant: ${tenantId}, ` +
@@ -114,6 +118,81 @@ export class RefreshTokenService {
   ): Promise<{ access_token: string; refresh_token?: string; tenant_id?: string }> {
     const refreshToken = await this.validateRefreshToken(token, tenantId);
 
+    const rotateRefreshToken = this.configService.get(
+      'ROTATE_REFRESH_TOKEN',
+      'true',
+    );
+
+    const activeSessionId = refreshToken.id;
+
+    if (rotateRefreshToken === 'true') {
+      const rotation = await this.dataSource.transaction(async (manager) => {
+        const repository = manager.getRepository(RefreshToken);
+        const newRefreshToken = this.createRefreshTokenEntity(
+          repository,
+          refreshToken.funcionario,
+          ipAddress,
+          refreshToken.userAgent,
+          refreshToken.tenantId,
+        );
+        const persistedNewRefreshToken = await repository.save(newRefreshToken);
+
+        // Create and sign the replacement inside the transaction. The final
+        // conditional update consumes the old row only once; a losing
+        // concurrent rotation throws and rolls its replacement back.
+        const accessToken = this.jwtService.sign(
+          {
+            sub: refreshToken.funcionario.id,
+            email: refreshToken.funcionario.email,
+            cargo: normalizeCargo(refreshToken.funcionario.cargo),
+            tenantId: refreshToken.tenantId,
+            sid: persistedNewRefreshToken.id,
+          },
+          { expiresIn: '1h' },
+        );
+
+        const revokedAt = new Date();
+        const revokeResult = await repository.update(
+          {
+            id: refreshToken.id,
+            token,
+            revoked: false,
+            expiresAt: MoreThan(revokedAt),
+            tenantId: refreshToken.tenantId ?? IsNull(),
+          },
+          {
+            revoked: true,
+            revokedAt,
+            revokedByIp: ipAddress,
+            replacedByToken: persistedNewRefreshToken.id,
+          },
+        );
+        if (revokeResult.affected !== 1) {
+          throw new UnauthorizedException('Refresh token expirado, revogado ou já utilizado');
+        }
+
+        return { revokedAt, newRefreshToken: persistedNewRefreshToken, accessToken };
+      });
+
+      refreshToken.revoked = true;
+      refreshToken.revokedAt = rotation.revokedAt;
+      refreshToken.revokedByIp = ipAddress;
+      refreshToken.replacedByToken = rotation.newRefreshToken.id;
+      const accessToken = rotation.accessToken;
+      this.socketSessionRegistry.disconnectSession(refreshToken.id);
+
+      this.logger.log(
+        `🔄 Access token renovado e refresh token rotacionado para ${refreshToken.funcionario.email}` +
+        `${refreshToken.tenantId ? ` [tenant: ${refreshToken.tenantId}]` : ''}`,
+      );
+
+      return {
+        access_token: accessToken,
+        refresh_token: rotation.newRefreshToken.token,
+        tenant_id: refreshToken.tenantId,
+      };
+    }
+
     const payload = {
       sub: refreshToken.funcionario.id,
       email: refreshToken.funcionario.email,
@@ -121,47 +200,10 @@ export class RefreshTokenService {
       tenantId: refreshToken.tenantId, // Incluir tenantId no JWT
     };
 
-    const rotateRefreshToken = this.configService.get(
-      'ROTATE_REFRESH_TOKEN',
-      'true',
-    );
-
-    let activeSessionId = refreshToken.id;
-    let newRefreshToken: RefreshToken | undefined;
-
-    if (rotateRefreshToken === 'true') {
-      await this.revokeToken(refreshToken, ipAddress, 'Rotacionado');
-
-      newRefreshToken = await this.generateRefreshToken(
-        refreshToken.funcionario,
-        ipAddress,
-        refreshToken.userAgent,
-        refreshToken.tenantId, // Manter o mesmo tenantId
-      );
-
-      refreshToken.replacedByToken = newRefreshToken.id;
-      await this.refreshTokenRepository.save(refreshToken);
-      activeSessionId = newRefreshToken.id;
-
-      this.logger.log(
-        `🔄 Access token renovado e refresh token rotacionado para ${refreshToken.funcionario.email}` +
-        `${refreshToken.tenantId ? ` [tenant: ${refreshToken.tenantId}]` : ''}`,
-      );
-
-    }
-
     const accessToken = this.jwtService.sign(
       { ...payload, sid: activeSessionId },
       { expiresIn: '1h' },
     );
-
-    if (newRefreshToken) {
-      return {
-        access_token: accessToken,
-        refresh_token: newRefreshToken.token,
-        tenant_id: refreshToken.tenantId,
-      };
-    }
 
     this.logger.log(
       `🔄 Access token renovado para ${refreshToken.funcionario.email}` +
@@ -209,6 +251,7 @@ export class RefreshTokenService {
     refreshToken.revokedByIp = ipAddress;
 
     await this.refreshTokenRepository.save(refreshToken);
+    this.socketSessionRegistry.disconnectSession(refreshToken.id);
 
     this.logger.log(
       `🗑️ Refresh token revogado para ${refreshToken.funcionario.email}. Motivo: ${reason || 'Não especificado'}`,
@@ -316,5 +359,26 @@ export class RefreshTokenService {
     }
 
     await this.revokeToken(session, ipAddress, 'Revogado pelo usuário');
+  }
+
+  private createRefreshTokenEntity(
+    repository: Repository<RefreshToken>,
+    funcionario: Funcionario,
+    ipAddress: string,
+    userAgent: string | undefined,
+    tenantId?: string,
+  ): RefreshToken {
+    const token = crypto.randomBytes(64).toString('hex');
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
+
+    return repository.create({
+      token,
+      funcionario,
+      ipAddress,
+      userAgent,
+      expiresAt,
+      tenantId,
+    });
   }
 }

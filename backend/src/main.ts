@@ -180,7 +180,7 @@ Todas as rotas protegidas requerem token JWT no header:
   // 🔌 Multi-node WebSocket: Redis adapter para Socket.IO
   if (process.env.SOCKET_IO_REDIS_ENABLED === 'true') {
     const redisIoAdapter = new RedisIoAdapter(app);
-    await redisIoAdapter.connectToRedis();
+    await redisIoAdapter.connectToRedis(true);
     app.useWebSocketAdapter(redisIoAdapter);
     logger.log('🔌 Socket.IO Redis adapter habilitado (multi-node)');
   }

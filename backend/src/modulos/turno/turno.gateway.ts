@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, OnModuleDestroy } from '@nestjs/common';
 import {
   OnGatewayConnection,
   OnGatewayDisconnect,
@@ -10,6 +10,7 @@ import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { BaseTenantGateway } from '../../common/tenant/gateways/base-tenant.gateway';
 import { RefreshTokenService } from '../../auth/refresh-token.service';
+import { SocketSessionRegistry, socketSessionRoom } from '../../auth/socket-session-registry';
 
 @WebSocketGateway({
   cors: {
@@ -26,16 +27,18 @@ import { RefreshTokenService } from '../../auth/refresh-token.service';
 })
 export class TurnoGateway
   extends BaseTenantGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
 {
   @WebSocketServer()
   server: Server;
 
   protected readonly logger = new Logger(TurnoGateway.name);
+  private unregisterSessionServer?: () => void;
 
   constructor(
     jwtService: JwtService,
     private readonly refreshTokenService: RefreshTokenService,
+    private readonly socketSessionRegistry: SocketSessionRegistry,
   ) {
     super();
     this.jwtService = jwtService;
@@ -43,6 +46,7 @@ export class TurnoGateway
 
   afterInit(server: Server) {
     this.server = server;
+    this.unregisterSessionServer = this.socketSessionRegistry.register(server);
     server.use((client, next) => {
       this.authorizeSocketSession(client)
         .then((session) => {
@@ -53,6 +57,11 @@ export class TurnoGateway
           next();
         })
         .catch(() => {
+          const sessionRoom = client.data.authSessionRoom;
+          if (typeof sessionRoom === 'string') {
+            void Promise.resolve(client.leave(sessionRoom)).catch(() => undefined);
+            delete client.data.authSessionRoom;
+          }
           this.logger.warn('Handshake Socket.IO recusado: sessão inválida ou revogada');
           next(new Error('Unauthorized'));
         });
@@ -66,6 +75,7 @@ export class TurnoGateway
       client.disconnect(true);
       return;
     }
+    if (token !== undefined) this.scheduleSessionExpiry(client);
     const tenantId = this.joinTenantRoom(client);
     if (token !== undefined && tenantId !== client.data.authenticatedTenantId) {
       client.disconnect(true);
@@ -99,27 +109,74 @@ export class TurnoGateway
       sid?: unknown;
       sub?: unknown;
       tenantId?: unknown;
+      exp?: unknown;
     };
 
     if (
       typeof payload?.sid !== 'string' ||
       typeof payload?.sub !== 'string' ||
       (typeof payload?.tenantId !== 'string' && payload?.tenantId !== null) ||
-      !(await this.refreshTokenService.isActiveAccessSession(
-        payload.sid,
-        payload.sub,
-        payload.tenantId as string | null,
-      ))
+      typeof payload?.exp !== 'number' ||
+      !Number.isFinite(payload.exp) ||
+      payload.exp * 1000 <= Date.now()
     ) {
       throw new Error('Socket session is not active');
     }
 
+    const sessionRoom = socketSessionRoom(payload.sid);
+    await client.join(sessionRoom);
+    client.data.authSessionRoom = sessionRoom;
+
+    try {
+      const active = await this.refreshTokenService.isActiveAccessSession(
+        payload.sid,
+        payload.sub,
+        payload.tenantId as string | null,
+      );
+      if (!active) throw new Error('Socket session is not active');
+    } catch (error) {
+      await client.leave(sessionRoom);
+      delete client.data.authSessionRoom;
+      throw error;
+    }
+
+    client.data.sessionExpiresAt = payload.exp * 1000;
     return { authenticated: true, tenantId: payload.tenantId as string | null };
   }
 
   handleDisconnect(client: Socket) {
+    const expiryTimer = client.data.sessionExpiryTimer;
+    if (expiryTimer) clearTimeout(expiryTimer);
+    delete client.data.sessionExpiryTimer;
     this.leaveTenantRoom(client);
     this.logger.log(`❌ Cliente desconectado do TurnoGateway: ${client.id}`);
+  }
+
+  onModuleDestroy() {
+    this.unregisterSessionServer?.();
+    this.unregisterSessionServer = undefined;
+  }
+
+  private scheduleSessionExpiry(client: Socket): void {
+    const expiresAt = client.data.sessionExpiresAt;
+    if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) {
+      client.disconnect(true);
+      return;
+    }
+
+    const disconnectAtExpiry = () => {
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) {
+        client.disconnect(true);
+        return;
+      }
+      client.data.sessionExpiryTimer = setTimeout(
+        disconnectAtExpiry,
+        Math.min(remaining, 2_147_000_000),
+      );
+    };
+
+    disconnectAtExpiry();
   }
 
   /**
