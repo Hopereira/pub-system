@@ -128,7 +128,7 @@ ssh oracle "docker exec pub-backend npx typeorm-ts-node-commonjs migration:show 
 
 ```bash
 # Se migration faltando, aplicar manualmente (Z-2)
-ssh oracle "docker exec pub-backend npx typeorm-ts-node-commonjs migration:run -d dist/database/data-source.js"
+ssh oracle "docker exec pub-backend npm run migration:run:prod"
 
 # Se falhar, verificar erro e criar hotfix
 ```
@@ -240,7 +240,7 @@ ssh oracle "docker stop pub-backend"
 # ssh oracle "docker exec -i pub-postgres psql -U pubuser < ~/pub-system/backups/backup_YYYYMMDD.sql"
 
 # 4. Aplicar migrations
-# ssh oracle "docker exec pub-backend npm run migration:run"
+# ssh oracle "docker exec pub-backend npm run migration:run:prod"
 
 # 5. Subir aplicação
 # ssh oracle "docker start pub-backend"
@@ -303,7 +303,7 @@ ssh oracle "docker exec -it pub-postgres psql -U pubuser -d pubsystem"
 ssh oracle "docker exec pub-backend npx typeorm-ts-node-commonjs migration:show -d dist/database/data-source.js"
 
 # Aplicar migration específica
-ssh oracle "docker exec pub-backend npx typeorm-ts-node-commonjs migration:run -d dist/database/data-source.js"
+ssh oracle "docker exec pub-backend npm run migration:run:prod"
 
 # Verificar locks
 ssh oracle "docker exec pub-postgres psql -U pubuser -d pubsystem -c 'SELECT * FROM pg_locks WHERE NOT granted;'"

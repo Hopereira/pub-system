@@ -108,13 +108,13 @@ openssl rand -base64 32
 **Solução:**
 ```bash
 # Ver status das migrations
-docker compose exec backend npm run typeorm -- migration:show
+docker compose exec backend npm run typeorm:migration:show
 
-# Se necessário, reverter última migration
-docker compose exec backend npm run typeorm -- migration:revert
+## Schema changes are forward-only; use a reviewed corrective migration.
+# Keep the current schema and prepare a reviewed forward correction.
 
 # Executar novamente
-docker compose exec backend npm run typeorm:migration:run
+docker compose exec backend npm run migration:run
 ```
 
 ### TypeORM "relation not found"
@@ -122,7 +122,7 @@ docker compose exec backend npm run typeorm:migration:run
 **Causa:** Migration não foi executada ou tabela não existe.  
 **Solução:** Executar migrations:
 ```bash
-docker compose exec backend npm run typeorm:migration:run
+docker compose exec backend npm run migration:run
 ```
 
 ### PostgreSQL integer overflow com CPF

@@ -164,7 +164,7 @@ jobs:
           PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
 
       - name: Sync schema (criar estrutura completa)
-        run: npm run typeorm -- schema:sync
+        run: npm run typeorm:schema:sync
 
       - name: Verify test schema
         run: |
@@ -272,7 +272,7 @@ jobs:
           PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
           PGPASSWORD=testpass psql -h localhost -U postgres -d pub_system_test -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
           npm run build
-          npm run typeorm -- schema:sync
+          npm run typeorm:schema:sync
 
       - name: Verify test schema
         run: |
