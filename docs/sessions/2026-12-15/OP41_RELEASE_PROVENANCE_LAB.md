@@ -2,9 +2,34 @@
 
 ## Estado desta unidade
 
-Este runbook foi preparado por revisão estática no worktree codex/release-provenance-672fe, rebased sobre origin/main 2846e8de309ae31e2638f808c0ba2f0b003d02a3. Os comandos de build, transferência, docker load e rollback abaixo não foram executados. A execução aguarda liberação do lane Auth e de recursos.
+Este runbook foi preparado no branch `codex/release-provenance-672fe`, baseado em `origin/main` `2846e8de309ae31e2638f808c0ba2f0b003d02a3`. Em 2026-12-16 foi executado um build local restrito, export/cópia/load e um ensaio sintético de rollback no Docker Desktop Linux/amd64. Os comandos exemplificativos abaixo não foram executados literalmente; os limites e as diferenças do ensaio local estão registrados nesta nota. O ensaio não usou SSH, produção, banco, rede de aplicação ou Nginx real.
 
 O ensaio aprovado anteriormente cobre três testes com Docker fake: helper de start/park, correspondência do previous.imageId e divergência fail-closed. Ele não certifica imagem real, daemon, banco, Nginx ou produção.
+
+## Evidência local executada — 2026-12-16
+
+- Worktree: `C:\tmp\op41-pg-gate7-efc2-20261215\wt-release-672fe`; commit exato `e24391ca16f80a3724f0069989638b89d687f9c5`; worktree limpa antes do build.
+- Preflight: Docker `29.9.3`, daemon Linux/amd64, sem containers ativos; buildx aceitou limites `memory=2560m` e `cpu-quota=200000`. O host tinha 3.66 GiB livres no início do build.
+- Build único com `backend/Dockerfile.micro`, plataforma `linux/amd64`, tag `pub-backend:e24391ca16f80a3724f0069989638b89d687f9c5`, source OCI `https://github.com/Hopereira/pub-system`, revision igual ao commit e `created=2026-12-16T03:57:39Z`.
+- O `.Id` local foi `sha256:4eaf4ecc6fe902e67d1424d0a69a04968ece8355dae881893b1034b207906e97`; depois do `docker load`, `.Id`, revision label, source label, creation label e `linux/amd64` continuaram iguais. O log de build informou cinco vulnerabilidades npm moderadas.
+- O arquivo `pub-backend-e24391ca16f80a3724f0069989638b89d687f9c5.tar.gz` teve 91,717,047 bytes. O hash SHA-256 da origem, cópia de transferência e sidecar coincidiu: `3d63778e27ae7ba0b0e19ff7c1d1dd1a799ae710a1de2c5cc94a0729cac9cee7`. O hash e o tamanho foram validados antes do `docker load`.
+- Evidências locais preservadas em `C:\tmp\op41-release-provenance-e24391` (incluem tar/sidecar, snapshots sanitizados de releases.json, logs de rollback e o wrapper sintético).
+
+### Ensaio negativo: previous.imageId divergente
+
+- HOME temporário, estado inicial `active-color=blue`, `previous.imageId` SHA-256 válido porém diferente do `.Image` do container green.
+- O wrapper saiu com código 1 e a mensagem `rollback candidate image ID differs from releases.json previous.imageId` antes de iniciar o candidato, chamar o update sintético do Nginx ou registrar rollback.
+- O estado permaneceu fail-closed: cor ativa blue, sentinel do Nginx sintético intacto, blue running e green exited; nenhum container foi removido.
+
+### Ensaio positivo: previous.imageId correspondente
+
+- HOME e containers sintéticos exclusivos da execução `20261216-e8c4dd74`; `releases.json.previous.imageId` era igual ao `.Image` retornado pelo Docker para o container green e ao `.Id` da imagem construída.
+- O wrapper concluiu com código 0: iniciou o container green, passou pelos checks locais sintéticos de health/readiness, atualizou um arquivo Nginx sintético para a porta 3002, atualizou `active-color` para green, registrou um `rollbackEvent` e estacionou blue.
+- A atualização de `releases.json` foi exercitada por um shim Python limitado ao filtro usado por `register_rollback`, pois `jq` não estava disponível no Git Bash. Um selftest separado confirmou active/previous, imageId/containerName, evento e contador; isso não certifica o executável `jq` real.
+- A primeira tentativa positiva (`20261216-f2348d1e`) passou identidade, start e readiness sintéticos, mas parou em `register_rollback` porque a versão inicial do shim não reconheceu a chamada jq de 17 argumentos. O estado parcial ficou apenas no HOME temporário (active-color green, metadata não reconciliada); snapshots e log foram preservados. Após corrigir o shim e validar a transformação JSON separadamente, o caso positivo foi repetido uma vez com os nomes novos `20261216-e8c4dd74` e concluiu.
+- Health local/externo e Nginx foram substituídos por funções de teste. O ensaio não certifica health real, configuração/reload do Nginx, banco, rede da aplicação nem um rollback entre imagens diferentes.
+- Os quatro containers sintéticos criados por esta unidade foram preservados e parados. Todos usam `network=none`, sem bindings de portas e `Mounts=[]`; não foram criadas redes nem volumes. O inventário final tem zero containers ativos. Os estados `Exited (137)` vieram dos comandos `docker stop` com timeout (OOMKilled=false), não de OOM.
+- O daemon continha recursos históricos parados e não era um daemon vazio dedicado. Foram usados somente nomes novos exclusivos, sem alterar/remover containers, imagens, volumes ou redes anteriores. `docker-compose.micro` não foi usado.
 
 ## Contrato de proveniência revisado
 
@@ -209,7 +234,7 @@ Menor alteração futura para testar o artefato CI sem produção: acrescentar u
 
 ## Resultado e gate
 
-- Baseline desta nota: branch local rebased sobre origin/main 2846e8de309ae31e2638f808c0ba2f0b003d02a3, com commit local de proveniência.
-- git diff --check passou após a criação desta nota. Os três testes fake-Docker focais já passaram; não devem ser repetidos sem delta técnico.
-- Build, cópia, load, rollback real, registry digest e produção: pendentes/não certificados.
+- Baseline desta nota: `e24391ca16f80a3724f0069989638b89d687f9c5`, baseado em `2846e8de309ae31e2638f808c0ba2f0b003d02a3`.
+- Os cinco checks estáticos focais, parse YAML, `git diff --check` e ausência de `ssh-keyscan`/`StrictHostKeyChecking=no` passaram em `e24391c`; não foram repetidos porque o código não mudou.
+- Build/export/cópia/load local e comparação sintética positiva/negativa do `.Image` estão evidenciados nesta nota, com os limites acima. A imagem exata de uma execução CI, RepoDigest de registry, rollback com Nginx/health reais e produção continuam pendentes/não certificados.
 - Gate Zero permanece independente; Gate 7 permanece parcial/aberto até suas certificações; RELEASE continua NO_GO.
