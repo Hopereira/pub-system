@@ -899,6 +899,14 @@ describe('ComandaService', () => {
       const result = await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
 
       expect(result.status).toBe(ComandaStatus.FECHADA);
+      expect(result.dataFechamento).toBeInstanceOf(Date);
+      expect(mockTransactionManager.save).toHaveBeenCalledWith(
+        Comanda,
+        expect.objectContaining({
+          status: ComandaStatus.FECHADA,
+          dataFechamento: expect.any(Date),
+        }),
+      );
       expect(mockTenantQueryRunner.query).toHaveBeenCalledWith(
         "SELECT set_config('app.current_tenant_id', $1, true)",
         ['tenant-uuid'],
@@ -970,7 +978,13 @@ describe('ComandaService', () => {
     });
 
     it('aceita retry do mesmo operador quando a venda já foi confirmada', async () => {
-      const comandaFechada = { ...mockComanda, status: ComandaStatus.FECHADA, pedidos: [mockPedido] };
+      const originalDataFechamento = new Date('2026-12-15T14:30:00.000Z');
+      const comandaFechada = {
+        ...mockComanda,
+        status: ComandaStatus.FECHADA,
+        dataFechamento: originalDataFechamento,
+        pedidos: [mockPedido],
+      };
       const movement = {
         tenantId: 'tenant-uuid', comandaId: mockComanda.id, tipo: 'VENDA',
         formaPagamento: FormaPagamento.PIX, aberturaCaixaId: mockCaixaAberto.id,
@@ -985,7 +999,9 @@ describe('ComandaService', () => {
       const result = await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
 
       expect(result.status).toBe(ComandaStatus.FECHADA);
+      expect(result.dataFechamento).toBe(originalDataFechamento);
       expect(mockCaixaService.registrarVenda).not.toHaveBeenCalled();
+      expect(mockTransactionManager.save).not.toHaveBeenCalled();
       expect(mockTransactionManager.createQueryBuilder).toHaveBeenCalled();
     });
 
@@ -1187,6 +1203,10 @@ describe('ComandaService', () => {
 
       // Verifica que save NÃO foi chamado (comanda permanece ABERTA)
       expect(mockComandaRepository.save).not.toHaveBeenCalled();
+      expect(mockTransactionManager.save).not.toHaveBeenCalledWith(
+        Comanda,
+        expect.objectContaining({ dataFechamento: expect.any(Date) }),
+      );
     });
   });
 

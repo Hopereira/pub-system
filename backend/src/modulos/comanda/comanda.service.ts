@@ -1056,6 +1056,7 @@ export class ComandaService {
         await manager.save(Mesa, comanda.mesa);
       }
       comanda.status = ComandaStatus.FECHADA;
+      comanda.dataFechamento = new Date();
       const comandaFechada = await manager.save(Comanda, comanda);
       return { comandaFechada, caixaId: caixaAberto.id };
     });
