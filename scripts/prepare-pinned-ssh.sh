@@ -20,8 +20,6 @@ umask 077
 SSH_DIR="$HOME/.ssh"
 mkdir -p "$SSH_DIR"
 chmod 700 "$SSH_DIR"
-printf '%s\n' "$SSH_PRIVATE_KEY" > "$SSH_DIR/deploy_key"
-chmod 600 "$SSH_DIR/deploy_key"
 printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$SSH_DIR/known_hosts"
 chmod 600 "$SSH_DIR/known_hosts"
 
@@ -29,3 +27,7 @@ if ! ssh-keygen -F "$SSH_HOST" -f "$SSH_DIR/known_hosts" >/dev/null 2>&1; then
     echo "ORACLE_KNOWN_HOSTS has no pin for SSH_HOST" >&2
     exit 1
 fi
+
+# Do not materialize the private key until the pinned host entry has been verified.
+printf '%s\n' "$SSH_PRIVATE_KEY" > "$SSH_DIR/deploy_key"
+chmod 600 "$SSH_DIR/deploy_key"

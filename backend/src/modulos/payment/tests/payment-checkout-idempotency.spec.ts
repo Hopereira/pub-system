@@ -1,4 +1,4 @@
-import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { PaymentController } from '../payment.controller';
@@ -6,6 +6,7 @@ import { PaymentService } from '../payment.service';
 import { PaymentConfig, PaymentGateway } from '../entities/payment-config.entity';
 import { BillingCycle, Subscription } from '../entities/subscription.entity';
 import {
+  CheckoutCreationState,
   PaymentTransaction,
 } from '../entities/payment-transaction.entity';
 import { Tenant, TenantPlano } from '../../../common/tenant/entities/tenant.entity';
@@ -15,6 +16,59 @@ import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
 import { PagSeguroGateway } from '../gateways/pagseguro.gateway';
 import { PicPayGateway } from '../gateways/picpay.gateway';
 import { Plan } from '../../plan/entities/plan.entity';
+
+const oneTimeGatewayCases = [
+  {
+    name: 'Mercado Pago',
+    create: () => new MercadoPagoGateway(),
+    successResponse: {
+      id: 'synthetic-mp-preference',
+      init_point: 'https://example.invalid/checkout',
+      sandbox_init_point: 'https://example.invalid/sandbox-checkout',
+    },
+    expectedPaymentId: 'synthetic-mp-preference',
+    expectedCheckoutUrl: 'https://example.invalid/sandbox-checkout',
+    errorResponse: { message: 'Synthetic validation failure' },
+    expectedError: 'Synthetic validation failure',
+  },
+  {
+    name: 'PagSeguro',
+    create: () => new PagSeguroGateway(),
+    successResponse: {
+      id: 'synthetic-pagseguro-order',
+      status: 'PENDING',
+      links: [{ rel: 'PAY', href: 'https://example.invalid/pagseguro-checkout' }],
+    },
+    expectedPaymentId: 'synthetic-pagseguro-order',
+    expectedCheckoutUrl: 'https://example.invalid/pagseguro-checkout',
+    errorResponse: { error_messages: [{ description: 'Synthetic validation failure' }] },
+    expectedError: 'Synthetic validation failure',
+  },
+  {
+    name: 'PicPay',
+    create: () => new PicPayGateway(),
+    successResponse: {
+      paymentUrl: 'https://example.invalid/picpay-checkout',
+      qrcode: { content: 'synthetic-qr' },
+    },
+    expectedPaymentId: '00000000-0000-4000-8000-000000000001',
+    expectedCheckoutUrl: 'https://example.invalid/picpay-checkout',
+    errorResponse: { message: 'Synthetic validation failure' },
+    expectedError: 'Synthetic validation failure',
+  },
+] as const;
+
+const syntheticPaymentData = {
+  customer: { email: 'synthetic@example.test', name: 'Synthetic Customer' },
+  amount: 1,
+  description: 'Synthetic checkout transport test',
+  metadata: {
+    externalReference: '00000000-0000-4000-8000-000000000001',
+    webhookUrl: 'https://example.invalid/webhook',
+  },
+  successUrl: 'https://example.invalid/success',
+  failureUrl: 'https://example.invalid/failure',
+};
 
 const makeConfigRepo = () => ({
   findOne: jest.fn().mockResolvedValue({
@@ -690,6 +744,205 @@ describe('Payment checkout idempotency', () => {
       response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
     });
     expect(gateway.createPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(oneTimeGatewayCases)(
+    '$name propaga exceção de transporte para a classificação UNCERTAIN do serviço',
+    async ({ create }) => {
+      const gateway = create();
+      gateway.initialize({ sandbox: true });
+      const fetchSpy = jest.spyOn(global, 'fetch').mockRejectedValueOnce(
+        new Error('synthetic network failure'),
+      );
+
+      try {
+        await expect(gateway.createPayment(syntheticPaymentData)).rejects.toThrow(
+          'Resultado da criação do pagamento indeterminado.',
+        );
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+  );
+
+  it.each(oneTimeGatewayCases)(
+    '$name mantém a resposta de sucesso e respostas HTTP 4xx explícitas',
+    async ({ create, successResponse, expectedPaymentId, expectedCheckoutUrl, errorResponse, expectedError }) => {
+      const gateway = create();
+      gateway.initialize({ sandbox: true });
+      const loggerErrorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue(successResponse),
+      } as any);
+
+      try {
+        const result = await gateway.createPayment(syntheticPaymentData);
+        expect(result).toEqual(expect.objectContaining({
+          success: true,
+          paymentId: expectedPaymentId,
+          checkoutUrl: expectedCheckoutUrl,
+        }));
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+        fetchSpy.mockResolvedValueOnce({
+          ok: false,
+          status: 400,
+          json: jest.fn().mockResolvedValue(errorResponse),
+        } as any);
+        const failedResult = await gateway.createPayment(syntheticPaymentData);
+        expect(failedResult).toEqual(expect.objectContaining({
+          success: false,
+          status: 'error',
+          error: expectedError,
+        }));
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        fetchSpy.mockRestore();
+        loggerErrorSpy.mockRestore();
+      }
+    },
+  );
+
+  it('PaymentService classifica rejeição de rede do adapter real como UNCERTAIN e bloqueia retry', async () => {
+    const gateway = new MercadoPagoGateway();
+    const { service, transactionRepo } = await buildService({ gateway });
+    const fetchSpy = jest.spyOn(global, 'fetch').mockRejectedValueOnce(
+      new Error('synthetic network failure'),
+    );
+
+    try {
+      await expect(
+        service.createPlanCheckout(
+          request.tenantId,
+          request.targetPlan,
+          request.billingCycle,
+          request.gateway,
+          request.customer,
+          request.urls,
+          'client-key-1',
+        ),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+      });
+      expect(transactionRepo.rows[0].checkoutCreationState).toBe(CheckoutCreationState.UNCERTAIN);
+
+      await expect(
+        service.createPlanCheckout(
+          request.tenantId,
+          request.targetPlan,
+          request.billingCycle,
+          request.gateway,
+          request.customer,
+          request.urls,
+          'client-key-1',
+        ),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('PaymentService classifica sucesso HTTP sem dados de checkout como UNCERTAIN e bloqueia retry', async () => {
+    const gateway = new MercadoPagoGateway();
+    const { service, transactionRepo } = await buildService({ gateway });
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: jest.fn().mockResolvedValue({}),
+    } as any);
+
+    try {
+      const createCheckout = () => service.createPlanCheckout(
+        request.tenantId,
+        request.targetPlan,
+        request.billingCycle,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'client-key-1',
+      );
+
+      await expect(createCheckout()).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+      });
+      expect(transactionRepo.rows[0].checkoutCreationState).toBe(CheckoutCreationState.UNCERTAIN);
+
+      await expect(createCheckout()).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('PaymentService classifica HTTP 429 do adapter como UNCERTAIN e bloqueia retry com a mesma chave', async () => {
+    const gateway = new MercadoPagoGateway();
+    const { service, transactionRepo } = await buildService({ gateway });
+    const responseJson = jest.fn();
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      json: responseJson,
+    } as any);
+
+    try {
+      const createCheckout = () => service.createPlanCheckout(
+        request.tenantId,
+        request.targetPlan,
+        request.billingCycle,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'client-key-429',
+      );
+
+      await expect(createCheckout()).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+      });
+      expect(transactionRepo.rows[0].checkoutCreationState).toBe(CheckoutCreationState.UNCERTAIN);
+
+      await expect(createCheckout()).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(responseJson).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('PaymentService keeps an explicit HTTP 4xx with a null body FAILED', async () => {
+    const gateway = new MercadoPagoGateway();
+    const { service, transactionRepo } = await buildService({ gateway });
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: jest.fn().mockResolvedValue(null),
+    } as any);
+
+    try {
+      const result = await service.createPlanCheckout(
+        request.tenantId,
+        request.targetPlan,
+        request.billingCycle,
+        request.gateway,
+        request.customer,
+        request.urls,
+        'client-key-1',
+      );
+
+      expect(result).toMatchObject({ success: false, status: 'rejected' });
+      expect(transactionRepo.rows[0].checkoutCreationState).toBe(CheckoutCreationState.FAILED);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('unique violation não relacionada é relançada', async () => {

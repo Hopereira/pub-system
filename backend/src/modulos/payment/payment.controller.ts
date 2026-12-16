@@ -32,19 +32,54 @@ import { TenantPlano, TenantStatus } from '../../common/tenant/entities/tenant.e
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 import { TenantPaymentStatusCode } from './payment-reconciliation.service';
 import { Public } from '../../auth/decorators/public.decorator';
+import { Type } from 'class-transformer';
+import {
+  IsDefined,
+  IsEmail,
+  IsEnum,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  ValidateNested,
+} from 'class-validator';
 
 /**
  * DTO para criar checkout
  */
+class CheckoutCustomerDto {
+  @IsDefined()
+  @IsEmail()
+  email: string;
+
+  @IsDefined()
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  document?: string;
+}
+
 class CreateCheckoutDto {
+  @IsDefined()
+  @IsEnum(TenantPlano)
   targetPlan: TenantPlano;
+
+  @IsDefined()
+  @IsEnum(BillingCycle)
   billingCycle: BillingCycle;
+
+  @IsDefined()
+  @IsEnum(PaymentGateway)
   gateway: PaymentGateway;
-  customer: {
-    email: string;
-    name: string;
-    document?: string;
-  };
+
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => CheckoutCustomerDto)
+  customer: CheckoutCustomerDto;
 }
 
 /**
