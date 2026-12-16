@@ -17,7 +17,7 @@ const egressGuard = read('r6-container-egress-guard.cjs');
 const coordinator = read('r6-container-coordinator.ps1');
 const workflow = readFileSync(join(root, '../workflows/op41-auth-r6-isolated.yml'), 'utf8');
 
-assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'e75642905d439d548b88ababaea73b264e67d4ba'/);
+assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'c4284a759709307a5f28d0cfc820be711e7a254f'/);
 assert.match(coordinator, /\$DockerContext = 'default'/);
 assert.match(coordinator, /\$AllowedDockerEndpoints = @\('unix:\/\/\/var\/run\/docker\.sock', 'npipe:\/\/\/\/\.\/pipe\/docker_engine'\)/);
 assert.match(coordinator, /\$name -ne 'default' -or \$endpoint -notin \$AllowedDockerEndpoints/);
@@ -169,7 +169,7 @@ assert.match(coordinator, /rolinherit \|\| '\|' \|\| rolcanlogin/);
 
 assert.match(workflow, /workflow_dispatch:/);
 assert.match(workflow, /permissions:\n  contents: read/);
-assert.match(workflow, /e75642905d439d548b88ababaea73b264e67d4ba/);
+assert.match(workflow, /c4284a759709307a5f28d0cfc820be711e7a254f/);
 assert.match(workflow, /refs\/heads\/codex\/prod15-socket-efc2/);
 assert.match(workflow, /r6-container-gate7-review\.json/);
 assert.match(workflow, /runtimeApproved[\s\S]*?RUNTIME_R6[\s\S]*?no images will be pulled/);
