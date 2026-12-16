@@ -216,28 +216,23 @@ export class AuthService {
       }
     }
     
-    const refreshToken = await this.refreshTokenService.generateRefreshToken(
+    const { refreshToken, accessToken } = await this.refreshTokenService.generateLoginSession(
       user,
       ipAddress,
       userAgent,
       tenantId,
+      (session) => this.jwtService.sign({
+        id: user.id,
+        sub: user.id,
+        sid: session.id,
+        email: user.email,
+        nome: user.nome,
+        cargo: cargoNormalizado,
+        role: cargoNormalizado,
+        ambienteId: user.ambienteId,
+        tenantId: tenantId || null,
+      }, { expiresIn: '1h' }),
     );
-
-    const payload = {
-      id: user.id,
-      sub: user.id,
-      sid: refreshToken.id,
-      email: user.email,
-      nome: user.nome,
-      cargo: cargoNormalizado,
-      role: cargoNormalizado,
-      ambienteId: user.ambienteId,
-      tenantId: tenantId || null,
-    };
-
-    const accessToken = this.jwtService.sign(payload, {
-      expiresIn: '1h',
-    });
 
     this.logger.log(
       `🔑 Tokens gerados: ${maskEmail(user.email)} (ID: ${user.id}) [tenant: ${tenantId}]`,
@@ -271,11 +266,15 @@ export class AuthService {
     };
   }
 
-  async logout(refreshToken: string, ipAddress: string, user?: any): Promise<void> {
-    await this.refreshTokenService.revokeTokenByString(
-      refreshToken,
+  async logout(ipAddress: string, user: any): Promise<void> {
+    if (!user?.sub || typeof user.sid !== 'string' || !user.sid || user.tenantId === undefined) {
+      throw new UnauthorizedException('Sessão inválida');
+    }
+    await this.refreshTokenService.revokeSessionById(
+      user.sid,
+      user.sub,
+      user.tenantId,
       ipAddress,
-      'Logout',
     );
     
     // Registrar logout
@@ -293,8 +292,12 @@ export class AuthService {
     this.logger.log(`🚪 Logout realizado`);
   }
 
-  async logoutAll(funcionarioId: string, ipAddress: string): Promise<void> {
-    await this.refreshTokenService.revokeAllUserTokens(funcionarioId, ipAddress);
+  async logoutAll(
+    funcionarioId: string,
+    tenantId: string | null,
+    ipAddress: string,
+  ): Promise<void> {
+    await this.refreshTokenService.revokeAllUserTokens(funcionarioId, tenantId, ipAddress);
     this.logger.log(`🚪 Logout de todas as sessões realizado`);
   }
 }

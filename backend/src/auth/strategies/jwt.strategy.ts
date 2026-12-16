@@ -3,6 +3,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
+import { RefreshTokenService } from '../refresh-token.service';
 
 /**
  * Extrai JWT do Bearer header com fallback para cookie httpOnly.
@@ -26,7 +27,10 @@ function extractJwtFromBearerOrCookie(req: Request): string | null {
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly refreshTokenService: RefreshTokenService,
+  ) {
     super({
       jwtFromRequest: extractJwtFromBearerOrCookie,
       ignoreExpiration: false,
@@ -35,12 +39,33 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
+    if (
+      typeof payload?.sub !== 'string' ||
+      typeof payload?.sid !== 'string' ||
+      payload.sid.length === 0 ||
+      payload.tenantId === undefined
+    ) {
+      throw new UnauthorizedException('Token sem sessão válida');
+    }
+
     // SUPER_ADMIN não pertence a nenhum tenant (tenantId pode ser null)
     if (!payload.tenantId && payload.cargo !== 'SUPER_ADMIN') {
       throw new UnauthorizedException('Token inválido: tenantId ausente');
     }
+
+    const activeSession = await this.refreshTokenService.isActiveAccessSession(
+      payload.sid,
+      payload.sub,
+      payload.tenantId,
+    );
+    if (!activeSession) {
+      throw new UnauthorizedException('Sessão expirada ou revogada');
+    }
+
     return {
       id: payload.sub,
+      sub: payload.sub,
+      sid: payload.sid,
       email: payload.email,
       cargo: payload.cargo,
       nome: payload.nome,

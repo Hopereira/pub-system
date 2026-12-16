@@ -53,9 +53,12 @@ describe('TurnoGateway session handshake', () => {
         headers: {},
         query: {},
       },
+      connected: true,
       data: {},
       join: jest.fn().mockResolvedValue(undefined),
       leave: jest.fn().mockResolvedValue(undefined),
+      use: jest.fn(),
+      once: jest.fn(),
       disconnect: jest.fn(),
     } as any;
 
@@ -69,23 +72,24 @@ describe('TurnoGateway session handshake', () => {
     jest.useRealTimers();
   });
 
-  it('accepts an active session, joins its sid room before lookup, and disconnects that room on revoke', async () => {
+  it('rejoins its sid room after namespace connection and disconnects that room on revoke', async () => {
     jwtService.verify.mockReturnValue(activePayload() as any);
     refreshTokenService.isActiveAccessSession.mockResolvedValue(true);
 
     const error = await runHandshake();
     expect(error).toBeUndefined();
-    expect(socket.join).toHaveBeenCalledWith(socketSessionRoom(sessionId));
-    expect(socket.join.mock.invocationCallOrder[0]).toBeLessThan(
-      refreshTokenService.isActiveAccessSession.mock.invocationCallOrder[0],
-    );
+    expect(socket.join).not.toHaveBeenCalledWith(socketSessionRoom(sessionId));
     expect(refreshTokenService.isActiveAccessSession).toHaveBeenCalledWith(
       sessionId,
       funcionarioId,
       tenantId,
     );
 
-    gateway.handleConnection(socket);
+    await gateway.handleConnection(socket);
+    expect(socket.join).toHaveBeenCalledWith(socketSessionRoom(sessionId));
+    expect(socket.join.mock.invocationCallOrder[0]).toBeLessThan(
+      refreshTokenService.isActiveAccessSession.mock.invocationCallOrder[1],
+    );
     expect(socket.join).toHaveBeenCalledWith('tenant_' + tenantId);
     expect(socket.disconnect).not.toHaveBeenCalled();
 
@@ -114,8 +118,8 @@ describe('TurnoGateway session handshake', () => {
       const error = await runHandshake();
 
       expect(error).toBeInstanceOf(Error);
-      expect(socket.join).toHaveBeenCalledWith(socketSessionRoom(sessionId));
-      expect(socket.leave).toHaveBeenCalledWith(socketSessionRoom(sessionId));
+      expect(socket.join).not.toHaveBeenCalledWith(socketSessionRoom(sessionId));
+      expect(socket.leave).not.toHaveBeenCalledWith(socketSessionRoom(sessionId));
     },
   );
 
@@ -126,8 +130,8 @@ describe('TurnoGateway session handshake', () => {
     const error = await runHandshake();
 
     expect(error).toBeInstanceOf(Error);
-    expect(socket.join).toHaveBeenCalledWith(socketSessionRoom(sessionId));
-    expect(socket.leave).toHaveBeenCalledWith(socketSessionRoom(sessionId));
+    expect(socket.join).not.toHaveBeenCalledWith(socketSessionRoom(sessionId));
+    expect(socket.leave).not.toHaveBeenCalledWith(socketSessionRoom(sessionId));
   });
 
   it('keeps the existing anonymous connection path when no token is supplied', async () => {
@@ -137,13 +141,13 @@ describe('TurnoGateway session handshake', () => {
     expect(error).toBeUndefined();
     expect(refreshTokenService.isActiveAccessSession).not.toHaveBeenCalled();
 
-    gateway.handleConnection(socket);
+    await gateway.handleConnection(socket);
     expect(socket.disconnect).not.toHaveBeenCalled();
     expect(socket.join).not.toHaveBeenCalled();
   });
 
   it('keeps a persisted super-admin session outside tenant rooms', async () => {
-    jwtService.verify.mockReturnValue({ ...activePayload(), tenantId: null } as any);
+    jwtService.verify.mockReturnValue({ ...activePayload(), tenantId: null, cargo: 'SUPER_ADMIN' } as any);
     refreshTokenService.isActiveAccessSession.mockResolvedValue(true);
 
     const error = await runHandshake();
@@ -154,7 +158,7 @@ describe('TurnoGateway session handshake', () => {
       null,
     );
 
-    gateway.handleConnection(socket);
+    await gateway.handleConnection(socket);
     expect(socket.disconnect).not.toHaveBeenCalled();
     expect(socket.join).toHaveBeenCalledWith(socketSessionRoom(sessionId));
     expect(socket.join).not.toHaveBeenCalledWith('tenant_null');
@@ -177,7 +181,7 @@ describe('TurnoGateway session handshake', () => {
     refreshTokenService.isActiveAccessSession.mockResolvedValue(true);
 
     expect(await runHandshake()).toBeUndefined();
-    gateway.handleConnection(socket);
+    await gateway.handleConnection(socket);
     expect(socket.disconnect).not.toHaveBeenCalled();
 
     await jest.advanceTimersByTimeAsync(1_500);

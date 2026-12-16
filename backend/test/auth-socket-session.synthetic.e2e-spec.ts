@@ -3,18 +3,29 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { RedisIoAdapter } from '../src/common/adapters/redis-io.adapter';
 import * as cookieParser from 'cookie-parser';
-import * as bcrypt from 'bcrypt';
 import * as request from 'supertest';
-import { Client } from 'pg';
 import { DataSource } from 'typeorm';
+import { Namespace, Server } from 'socket.io';
 import { io, Socket } from 'socket.io-client';
 import { randomBytes, randomUUID } from 'crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { RefreshTokenService } from '../src/auth/refresh-token.service';
+import { FuncionariosGateway } from '../src/modulos/funcionario/funcionarios.gateway';
+import { TurnoGateway } from '../src/modulos/turno/turno.gateway';
 import { assertSafeTestDatabase } from './helpers/assert-safe-test-database';
 
 type TenantFixture = {
   id: string;
   employeeId: string;
   email: string;
+};
+
+type AuthFixtureManifest = {
+  syntheticPassword: string;
+  tenantA: TenantFixture;
+  tenantAOtherEmployee: TenantFixture;
+  tenantB: TenantFixture;
 };
 
 type LoginSession = {
@@ -34,16 +45,39 @@ const describeSyntheticAuth =
 
 describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', () => {
   let app: INestApplication | undefined;
-  let ownerClient: Client | undefined;
   let socketA: Socket | undefined;
   let socketB: Socket | undefined;
   let expiringSocket: Socket | undefined;
+  let sharedSidSockets: Socket[] = [];
+  let funcionariosSocketA: Socket | undefined;
+  let funcionariosSocketB: Socket | undefined;
+  let raceSocket: Socket | undefined;
+  let raceLogoutControlSocket: Socket | undefined;
+  let raceLogoutControlFuncionariosSocket: Socket | undefined;
   let socketAdapter: RedisIoAdapter | undefined;
   let appJwtService: JwtService | undefined;
+  let runtimeDataSource: DataSource | undefined;
   let tenantA: TenantFixture;
+  let tenantAOtherEmployee: TenantFixture;
   let tenantB: TenantFixture;
   let syntheticPassword: string;
   let appPort: number;
+
+  const readRefreshRows = async (tenantId: string, query: string, params: unknown[]) => {
+    if (!runtimeDataSource) throw new Error('AppModule runtime DataSource is not available');
+    return runtimeDataSource.transaction(async (manager) => {
+      // Assertions use the AppModule NOBYPASSRLS role and transaction-local tenant context.
+      await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+      return manager.query(query, params);
+    });
+  };
+  const updateRefreshRows = async (tenantId: string, query: string, params: unknown[]) => {
+    if (!runtimeDataSource) throw new Error('AppModule runtime DataSource is not available');
+    return runtimeDataSource.transaction(async (manager) => {
+      await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+      return manager.query(query, params);
+    });
+  };
   let apiUrl: string;
 
   const requiredEnv = (name: string): string => {
@@ -52,7 +86,17 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     return value;
   };
 
-  const quoteIdentifier = (value: string): string => '"' + value.replace(/"/g, '""') + '"';
+  const isPrivateIpv4Literal = (host: string): boolean => {
+    const parts = host.split('.').map(Number);
+    const canonical = parts.length === 4 && parts.every((part, index) =>
+      Number.isInteger(part) && part >= 0 && part <= 255 && String(part) === host.split('.')[index],
+    );
+    return canonical && (
+      parts[0] === 10 ||
+      (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
+      (parts[0] === 192 && parts[1] === 168)
+    );
+  };
 
   const extractCookiePair = (headers: string[] | string | undefined, name: string): string => {
     const headerList = Array.isArray(headers) ? headers : headers ? [headers] : [];
@@ -90,9 +134,9 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     };
   };
 
-  const connectSocket = (token: string): Promise<Socket> =>
+  const connectSocket = (token: string, namespace = ''): Promise<Socket> =>
     new Promise((resolve, reject) => {
-      const socket = io(apiUrl, {
+      const socket = io(apiUrl + namespace, {
         auth: { token },
         transports: ['websocket'],
         reconnection: false,
@@ -113,9 +157,23 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
       });
     });
 
-  const reconnectRejected = (token: string): Promise<boolean> =>
+  const waitForSocketInRoom = async (
+    namespace: Server | Namespace,
+    room: string,
+    socketId: string,
+  ): Promise<void> => {
+    const deadline = Date.now() + 7_000;
+    while (Date.now() < deadline) {
+      const sockets = await namespace.in(room).fetchSockets();
+      if (sockets.some((socket) => socket.id === socketId)) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('Timed out waiting for synthetic Socket.IO tenant room membership');
+  };
+
+  const reconnectOutcome = (token: string, namespace = ''): Promise<string> =>
     new Promise((resolve, reject) => {
-      const socket = io(apiUrl, {
+      const socket = io(apiUrl + namespace, {
         auth: { token },
         transports: ['websocket'],
         reconnection: false,
@@ -128,12 +186,12 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
       socket.once('connect', () => {
         clearTimeout(timer);
         socket.close();
-        resolve(false);
+        resolve('connected');
       });
-      socket.once('connect_error', () => {
+      socket.once('connect_error', (error: Error) => {
         clearTimeout(timer);
         socket.close();
-        resolve(true);
+        resolve(error.message);
       });
     });
 
@@ -167,18 +225,39 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
       socket.once('disconnect', onDisconnect);
     });
 
+  const waitForSocketDeliveryBarrier = async (
+    namespace: Server | Namespace,
+    socket: Socket,
+  ): Promise<void> => {
+    const barrierEvent = `__op41_delivery_barrier_${randomUUID()}`;
+    const delivered = waitForEvent<void>(socket, barrierEvent);
+    namespace.to(socket.id).emit(barrierEvent);
+    await delivered;
+  };
+
   beforeAll(async () => {
     const host = requiredEnv('OP41_AUTH_PG_HOST');
     const dbPort = Number(requiredEnv('OP41_AUTH_PG_PORT'));
     const database = requiredEnv('OP41_AUTH_DB_NAME');
-    const ownerUser = requiredEnv('OP41_AUTH_OWNER_USER');
-    const ownerPassword = requiredEnv('OP41_AUTH_OWNER_PASSWORD');
     const redisHost = requiredEnv('OP41_AUTH_REDIS_HOST');
     const redisPort = Number(requiredEnv('OP41_AUTH_REDIS_PORT'));
     appPort = Number(requiredEnv('OP41_AUTH_API_PORT'));
 
-    if (host !== '127.0.0.1' || redisHost !== '127.0.0.1') {
-      throw new Error('Synthetic Auth harness accepts loopback database and Redis only');
+    const internalNetworkRun = process.env.OP41_AUTH_INTERNAL_NETWORK_RUN === '1';
+    if (internalNetworkRun) {
+      const pinnedPgHost = requiredEnv('OP41_AUTH_PINNED_PG_HOST');
+      const pinnedRedisHost = requiredEnv('OP41_AUTH_PINNED_REDIS_HOST');
+      if (
+        host !== pinnedPgHost || !isPrivateIpv4Literal(host) || !isPrivateIpv4Literal(pinnedRedisHost) ||
+        redisHost !== '127.0.0.1'
+      ) {
+        throw new Error('Internal Auth harness requires pinned private PostgreSQL/Redis IPs and the local DB15 relay');
+      }
+    } else if (
+      host !== '127.0.0.1' || redisHost !== '127.0.0.1' ||
+      process.env.OP41_AUTH_PINNED_PG_HOST || process.env.OP41_AUTH_PINNED_REDIS_HOST
+    ) {
+      throw new Error('Synthetic Auth harness accepts loopback endpoints only outside pinned internal mode');
     }
     if (!Number.isInteger(dbPort) || !Number.isInteger(redisPort) || !Number.isInteger(appPort)) {
       throw new Error('Synthetic Auth harness ports must be integers');
@@ -212,94 +291,39 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
       host,
       database,
       databaseUrl: process.env.DATABASE_URL,
-      allowedHosts: ['127.0.0.1'],
+      allowedHosts: [host],
     });
 
-    const runKey = randomUUID().replace(/-/g, '').slice(0, 16);
-    const runtimeUser = 'op41_rt_' + runKey;
-    const runtimePassword = randomBytes(36).toString('base64url');
-    syntheticPassword = randomBytes(24).toString('base64url');
-
-    ownerClient = new Client({
-      host,
-      port: dbPort,
-      user: ownerUser,
-      password: ownerPassword,
-      database,
-      connectionTimeoutMillis: 5_000,
-    });
-    await ownerClient.connect();
-
-    const databaseCheck = await ownerClient.query('SELECT current_database() AS name');
-    if (databaseCheck.rows[0]?.name !== database) {
-      throw new Error('Synthetic owner connection reached an unexpected database');
+    if (process.env.OP41_AUTH_RUNTIME_ROLE_PRECREATED !== '1') {
+      throw new Error('Synthetic Auth harness requires a precreated restricted runtime role');
     }
-
-    const createRole = await ownerClient.query(
-      'SELECT format($1::text, $2::text, $3::text) AS statement',
-      ['CREATE ROLE %I LOGIN PASSWORD %L', runtimeUser, runtimePassword],
-    );
-    const createRoleStatement = createRole.rows[0]?.statement;
+    const runtimeUser = requiredEnv('OP41_AUTH_RUNTIME_USER');
+    const runtimePassword = requiredEnv('OP41_AUTH_RUNTIME_PASSWORD');
+    if (!/^op41_rt_[a-z0-9_]+$/i.test(runtimeUser)) {
+      throw new Error('Synthetic runtime role has an unexpected name');
+    }
+    let fixtureData: AuthFixtureManifest;
+    try {
+      fixtureData = JSON.parse(requiredEnv('OP41_AUTH_FIXTURE_JSON')) as AuthFixtureManifest;
+    } catch {
+      throw new Error('Synthetic fixture coordinator did not provide valid fixture metadata');
+    }
+    const fixtures = [fixtureData?.tenantA, fixtureData?.tenantAOtherEmployee, fixtureData?.tenantB];
     if (
-      typeof createRoleStatement !== 'string' ||
-      !createRoleStatement.startsWith('CREATE ROLE op41_rt_') ||
-      !createRoleStatement.includes(' LOGIN PASSWORD ')
+      typeof fixtureData?.syntheticPassword !== 'string' || fixtureData.syntheticPassword.length < 20 ||
+      fixtures.some((fixture) => !fixture || typeof fixture.id !== 'string' || !fixture.id ||
+        typeof fixture.employeeId !== 'string' || !fixture.employeeId ||
+        typeof fixture.email !== 'string' || !/^op41-auth-[a-z0-9-]+@example\.invalid$/i.test(fixture.email)) ||
+      fixtureData.tenantA.id !== fixtureData.tenantAOtherEmployee.id ||
+      fixtureData.tenantA.id === fixtureData.tenantB.id ||
+      new Set(fixtures.map((fixture) => fixture.employeeId)).size !== fixtures.length
     ) {
-      throw new Error('Synthetic runtime-role statement has an unexpected shape');
+      throw new Error('Synthetic fixture metadata is incomplete or not tenant-isolated');
     }
-    await ownerClient.query(createRoleStatement);
-    await ownerClient.query(
-      'GRANT CONNECT ON DATABASE ' + quoteIdentifier(database) + ' TO ' + quoteIdentifier(runtimeUser),
-    );
-    await ownerClient.query(
-      'GRANT USAGE ON SCHEMA public TO ' + quoteIdentifier(runtimeUser),
-    );
-    await ownerClient.query(
-      'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' + quoteIdentifier(runtimeUser),
-    );
-    await ownerClient.query(
-      'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ' + quoteIdentifier(runtimeUser),
-    );
-
-    const roleFlags = await ownerClient.query(
-      'SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = $1',
-      [runtimeUser],
-    );
-    if (
-      roleFlags.rows.length !== 1 ||
-      roleFlags.rows[0].rolsuper ||
-      roleFlags.rows[0].rolcreatedb ||
-      roleFlags.rows[0].rolcreaterole ||
-      roleFlags.rows[0].rolbypassrls
-    ) {
-      throw new Error('Synthetic AppModule role must remain non-owner and unprivileged');
-    }
-
-    const suffix = runKey;
-    const tenantAResult = await ownerClient.query(
-      'INSERT INTO tenants (nome, slug, plano, status) VALUES ($1, $2, $3, $4) RETURNING id',
-      ['Synthetic Auth A ' + suffix, 'op41-auth-a-' + suffix, 'PRO', 'ATIVO'],
-    );
-    const tenantBResult = await ownerClient.query(
-      'INSERT INTO tenants (nome, slug, plano, status) VALUES ($1, $2, $3, $4) RETURNING id',
-      ['Synthetic Auth B ' + suffix, 'op41-auth-b-' + suffix, 'PRO', 'ATIVO'],
-    );
-    const tenantAId = tenantAResult.rows[0].id as string;
-    const tenantBId = tenantBResult.rows[0].id as string;
-    const emailA = 'op41-auth-a-' + suffix + '@example.invalid';
-    const emailB = 'op41-auth-b-' + suffix + '@example.invalid';
-    const passwordHash = await bcrypt.hash(syntheticPassword, 10);
-
-    const employeeAResult = await ownerClient.query(
-      'INSERT INTO funcionarios (nome, email, senha, cargo, status, tenant_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-      ['Synthetic GARCOM A', emailA, passwordHash, 'GARCOM', 'ATIVO', tenantAId],
-    );
-    const employeeBResult = await ownerClient.query(
-      'INSERT INTO funcionarios (nome, email, senha, cargo, status, tenant_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-      ['Synthetic GARCOM B', emailB, passwordHash, 'GARCOM', 'ATIVO', tenantBId],
-    );
-    tenantA = { id: tenantAId, employeeId: employeeAResult.rows[0].id, email: emailA };
-    tenantB = { id: tenantBId, employeeId: employeeBResult.rows[0].id, email: emailB };
+    syntheticPassword = fixtureData.syntheticPassword;
+    tenantA = fixtureData.tenantA;
+    tenantAOtherEmployee = fixtureData.tenantAOtherEmployee;
+    tenantB = fixtureData.tenantB;
 
     process.env.DB_USER = runtimeUser;
     process.env.DB_PASSWORD = runtimePassword;
@@ -317,13 +341,16 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
     await app.init();
 
-    const dataSource = moduleFixture.get<DataSource>(DataSource);
-    const runtimeIdentity = await dataSource.query(
-      'SELECT current_user AS name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user',
+    runtimeDataSource = moduleFixture.get<DataSource>(DataSource);
+    const runtimeIdentity = await runtimeDataSource.query(
+      'SELECT current_database() AS database, current_user AS name, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = current_user',
     );
     if (
+      runtimeIdentity[0]?.database !== database ||
       runtimeIdentity[0]?.name !== runtimeUser ||
       runtimeIdentity[0]?.rolsuper !== false ||
+      runtimeIdentity[0]?.rolcreatedb !== false ||
+      runtimeIdentity[0]?.rolcreaterole !== false ||
       runtimeIdentity[0]?.rolbypassrls !== false
     ) {
       throw new Error('AppModule did not connect through the synthetic restricted role');
@@ -336,36 +363,107 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     socketA?.disconnect();
     socketB?.disconnect();
     expiringSocket?.disconnect();
+    for (const socket of sharedSidSockets) socket.disconnect();
+    funcionariosSocketA?.disconnect();
+    funcionariosSocketB?.disconnect();
+    raceSocket?.disconnect();
+    raceLogoutControlSocket?.disconnect();
+    raceLogoutControlFuncionariosSocket?.disconnect();
     try {
       if (app) await app.close();
     } finally {
-      try {
-        if (socketAdapter) await socketAdapter.closeRedisClients();
-      } finally {
-        if (ownerClient) await ownerClient.end();
-      }
+      if (socketAdapter) await socketAdapter.closeRedisClients();
     }
   }, 30_000);
 
   it('correlates login/rotation/revocation to tenant-isolated Socket.IO sessions', async () => {
     const loginA = await login(tenantA);
+    const loginAOtherEmployee = await login(tenantAOtherEmployee);
     const loginB = await login(tenantB);
 
-    const initialRows = await ownerClient!.query(
-      'SELECT id, revoked, tenant_id, "expiresAt" FROM refresh_tokens WHERE id = ANY($1::uuid[])',
-      [[loginA.sid, loginB.sid]],
+    const employeeASessions = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + loginA.accessToken)
+      .set('x-tenant-id', tenantA.id);
+    expect(employeeASessions.status).toBe(200);
+    expect(employeeASessions.body.map((session: { id: string }) => session.id)).toContain(loginA.sid);
+    expect(employeeASessions.body.map((session: { id: string }) => session.id)).not.toContain(
+      loginAOtherEmployee.sid,
     );
-    expect(initialRows.rows).toHaveLength(2);
-    expect(initialRows.rows.find((row) => row.id === loginA.sid)).toMatchObject({
+    const tenantBSessions = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + loginB.accessToken)
+      .set('x-tenant-id', tenantB.id);
+    expect(tenantBSessions.status).toBe(200);
+    expect(tenantBSessions.body.map((session: { id: string }) => session.id)).toEqual([loginB.sid]);
+
+    const concurrentSessionRequests = await Promise.all(
+      Array.from({ length: 12 }, (_, index) => {
+        const usesTenantA = index % 2 === 0;
+        const session = usesTenantA ? loginA : loginB;
+        const tenant = usesTenantA ? tenantA : tenantB;
+        return request(app!.getHttpServer())
+          .get('/auth/sessions')
+          .set('Authorization', 'Bearer ' + session.accessToken)
+          .set('x-tenant-id', tenant.id)
+          .then((response) => ({ response, usesTenantA }));
+      }),
+    );
+    for (const { response, usesTenantA } of concurrentSessionRequests) {
+      expect(response.status).toBe(200);
+      const sessionIds = response.body.map((session: { id: string }) => session.id);
+      if (usesTenantA) {
+        expect(sessionIds).toContain(loginA.sid);
+        expect(sessionIds).not.toContain(loginAOtherEmployee.sid);
+        expect(sessionIds).not.toContain(loginB.sid);
+      } else {
+        expect(sessionIds).toEqual([loginB.sid]);
+        expect(sessionIds).not.toContain(loginA.sid);
+      }
+    }
+    const runtimePool = await runtimeDataSource!.query(
+      'SELECT count(*)::int AS connection_count FROM pg_stat_activity WHERE datname = current_database() AND usename = current_user',
+    );
+    expect(Number(runtimePool[0]?.connection_count)).toBeGreaterThan(1);
+
+    const initialRows = [
+      ...(await readRefreshRows(tenantA.id,
+        'SELECT id, revoked, tenant_id, "expiresAt" FROM refresh_tokens WHERE tenant_id = $1 AND id = ANY($2::uuid[])',
+        [tenantA.id, [loginA.sid]],
+      )),
+      ...(await readRefreshRows(tenantB.id,
+        'SELECT id, revoked, tenant_id, "expiresAt" FROM refresh_tokens WHERE tenant_id = $1 AND id = ANY($2::uuid[])',
+        [tenantB.id, [loginB.sid]],
+      )),
+    ];
+    expect(initialRows).toHaveLength(2);
+    expect(initialRows.find((row) => row.id === loginA.sid)).toMatchObject({
       id: loginA.sid,
       revoked: false,
       tenant_id: tenantA.id,
     });
-    expect(initialRows.rows.find((row) => row.id === loginB.sid)).toMatchObject({
+    expect(initialRows.find((row) => row.id === loginB.sid)).toMatchObject({
       id: loginB.sid,
       revoked: false,
       tenant_id: tenantB.id,
     });
+
+    // Wait for both session and tenant membership before rotating; otherwise a
+    // disconnect or cross-tenant negative could pass before room joins complete.
+    sharedSidSockets = await Promise.all(Array.from({ length: 8 }, (_, index) =>
+      connectSocket(loginA.accessToken, index % 2 === 0 ? '' : '/funcionarios'),
+    ));
+    const turnoGateway = app!.get(TurnoGateway);
+    const sharedSidDisconnects = sharedSidSockets.map((socket) => waitForDisconnect(socket));
+    await Promise.all(sharedSidSockets.flatMap((socket, index) => {
+      const namespace = index % 2 === 0
+        ? turnoGateway.server
+        : app!.get(FuncionariosGateway).server;
+      return [
+        waitForSocketInRoom(namespace, 'auth_session_' + loginA.sid, socket.id),
+        waitForSocketInRoom(namespace, 'tenant_' + tenantA.id, socket.id),
+      ];
+    }));
 
     const concurrentRefreshes = await Promise.all([
       request(app!.getHttpServer())
@@ -389,30 +487,62 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
 
     const rotatedAccessToken = refreshA.body.access_token as string;
     const rotatedSid = readSid(rotatedAccessToken);
-    const rotatedCookie = extractCookiePair(refreshA.headers['set-cookie'], 'refresh_token');
     expect(rotatedSid).not.toBe(loginA.sid);
 
-    const rotatedRows = await ownerClient!.query(
-      'SELECT id, revoked, tenant_id, "expiresAt" FROM refresh_tokens WHERE id = ANY($1::uuid[])',
-      [[loginA.sid, rotatedSid]],
+    const rotatedRows = await readRefreshRows(
+      tenantA.id,
+      'SELECT id, revoked, tenant_id, "expiresAt" FROM refresh_tokens WHERE tenant_id = $1 AND id = ANY($2::uuid[])',
+      [tenantA.id, [loginA.sid, rotatedSid]],
     );
-    expect(rotatedRows.rows.find((row) => row.id === loginA.sid)?.revoked).toBe(true);
-    expect(rotatedRows.rows.find((row) => row.id === rotatedSid)).toMatchObject({
+    expect(rotatedRows.find((row) => row.id === loginA.sid)?.revoked).toBe(true);
+    expect(rotatedRows.find((row) => row.id === rotatedSid)).toMatchObject({
       id: rotatedSid,
       revoked: false,
       tenant_id: tenantA.id,
     });
     expect(
-      new Date(rotatedRows.rows.find((row) => row.id === rotatedSid).expiresAt).getTime(),
+      new Date(rotatedRows.find((row) => row.id === rotatedSid).expiresAt).getTime(),
     ).toBeGreaterThan(Date.now());
-    const activeTenantRefreshRows = await ownerClient!.query(
+    const activeTenantRefreshRows = await readRefreshRows(
+      tenantA.id,
       'SELECT id FROM refresh_tokens WHERE tenant_id = $1 AND revoked = false AND "expiresAt" > NOW()',
       [tenantA.id],
     );
-    expect(activeTenantRefreshRows.rows).toEqual([{ id: rotatedSid }]);
+    expect(activeTenantRefreshRows).toEqual([{ id: rotatedSid }]);
+
+    await Promise.all(sharedSidDisconnects);
+    expect(sharedSidSockets.every((socket) => !socket.connected)).toBe(true);
+    expect(await Promise.all([
+      reconnectOutcome(loginA.accessToken),
+      reconnectOutcome(loginA.accessToken, '/funcionarios'),
+    ])).toEqual(['Unauthorized', 'Unauthorized']);
+    expect(await Promise.all([
+      reconnectOutcome(rotatedAccessToken),
+      reconnectOutcome(rotatedAccessToken, '/funcionarios'),
+    ])).toEqual(['connected', 'connected']);
 
     socketA = await connectSocket(rotatedAccessToken);
     socketB = await connectSocket(loginB.accessToken);
+    funcionariosSocketA = await connectSocket(rotatedAccessToken, '/funcionarios');
+    funcionariosSocketB = await connectSocket(loginB.accessToken, '/funcionarios');
+    const funcionariosGateway = app!.get(FuncionariosGateway);
+    await Promise.all([
+      waitForSocketInRoom(turnoGateway.server, 'auth_session_' + rotatedSid, socketA!.id),
+      waitForSocketInRoom(turnoGateway.server, 'auth_session_' + loginB.sid, socketB!.id),
+      waitForSocketInRoom(funcionariosGateway.server, 'auth_session_' + rotatedSid, funcionariosSocketA.id),
+      waitForSocketInRoom(funcionariosGateway.server, 'auth_session_' + loginB.sid, funcionariosSocketB.id),
+      waitForSocketInRoom(turnoGateway.server, 'tenant_' + tenantA.id, socketA!.id),
+      waitForSocketInRoom(turnoGateway.server, 'tenant_' + tenantB.id, socketB!.id),
+      waitForSocketInRoom(funcionariosGateway.server, 'tenant_' + tenantA.id, funcionariosSocketA.id),
+      waitForSocketInRoom(funcionariosGateway.server, 'tenant_' + tenantB.id, funcionariosSocketB.id),
+    ]);
+    const waitForTenantAUpdate = waitForEvent(funcionariosSocketA, 'funcionarios.atualizados');
+    const tenantBUpdate = jest.fn();
+    funcionariosSocketB.on('funcionarios.atualizados', tenantBUpdate);
+    funcionariosGateway.emitFuncionariosAtualizados(tenantA.id);
+    await waitForTenantAUpdate;
+    await waitForSocketDeliveryBarrier(funcionariosGateway.server, funcionariosSocketB);
+    expect(tenantBUpdate).not.toHaveBeenCalled();
 
     const expiringToken = appJwtService!.sign(
       {
@@ -460,6 +590,7 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     expect(statusA.body.hasActiveTurno).toBe(true);
     expect(statusB.body.hasActiveTurno).toBe(true);
 
+    // This is employee-shift checkout (/turnos/check-out), not payment checkout evidence.
     const waitBCheckout = waitForEvent<CheckoutEvent>(socketB, 'funcionario_check_out');
     const checkOutB = await request(app!.getHttpServer())
       .post('/turnos/check-out')
@@ -468,7 +599,7 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     expect(checkOutB.status).toBe(200);
     expect(checkOutB.body.funcionarioId).toBe(tenantB.employeeId);
     expect((await waitBCheckout).funcionarioId).toBe(tenantB.employeeId);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await waitForSocketDeliveryBarrier(turnoGateway.server, socketA);
     expect(checkoutCountA).toBe(0);
     expect(checkoutCountB).toBe(1);
 
@@ -480,27 +611,233 @@ describeSyntheticAuth('synthetic AppModule Auth + Socket.IO session journey', ()
     expect(checkOutA.status).toBe(200);
     expect(checkOutA.body.funcionarioId).toBe(tenantA.employeeId);
     expect((await waitACheckout).funcionarioId).toBe(tenantA.employeeId);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await waitForSocketDeliveryBarrier(turnoGateway.server, socketB);
     expect(checkoutCountA).toBe(1);
     expect(checkoutCountB).toBe(1);
 
     const connectedSocketA = socketA!;
     const logoutDisconnect = waitForDisconnect(connectedSocketA);
+    const funcionariosLogoutDisconnect = waitForDisconnect(funcionariosSocketA!);
     const logout = await request(app!.getHttpServer())
       .post('/auth/logout')
       .set('Authorization', 'Bearer ' + rotatedAccessToken)
-      .set('Cookie', rotatedCookie)
       .send({});
     expect(successful(logout.status)).toBe(true);
-    await logoutDisconnect;
+    await Promise.all([logoutDisconnect, funcionariosLogoutDisconnect]);
     expect(connectedSocketA.connected).toBe(false);
+    expect(funcionariosSocketA!.connected).toBe(false);
 
-    const revokedRow = await ownerClient!.query(
-      'SELECT revoked FROM refresh_tokens WHERE id = $1',
-      [rotatedSid],
+    const revokedRow = await readRefreshRows(
+      tenantA.id,
+      'SELECT revoked FROM refresh_tokens WHERE tenant_id = $1 AND id = $2',
+      [tenantA.id, rotatedSid],
     );
-    expect(revokedRow.rows[0]?.revoked).toBe(true);
-    expect(await reconnectRejected(rotatedAccessToken)).toBe(true);
+    expect(revokedRow[0]?.revoked).toBe(true);
+    expect(await Promise.all([
+      reconnectOutcome(rotatedAccessToken),
+      reconnectOutcome(rotatedAccessToken, '/funcionarios'),
+    ])).toEqual(['Unauthorized', 'Unauthorized']);
     expect(socketB.connected).toBe(true);
+
+    const raceRefreshSession = await login(tenantA);
+    const raceLogoutControlSession = await login(tenantA);
+    expect(raceLogoutControlSession.sid).not.toBe(raceRefreshSession.sid);
+    const raceOtherEmployeeSession = await login(tenantAOtherEmployee);
+    raceSocket = await connectSocket(raceRefreshSession.accessToken);
+    raceLogoutControlSocket = await connectSocket(raceLogoutControlSession.accessToken);
+    raceLogoutControlFuncionariosSocket = await connectSocket(
+      raceLogoutControlSession.accessToken,
+      '/funcionarios',
+    );
+    const raceSocketDisconnect = waitForDisconnect(raceSocket);
+    const raceLogoutControlDisconnect = waitForDisconnect(raceLogoutControlSocket);
+    const raceLogoutControlFuncionariosDisconnect = waitForDisconnect(
+      raceLogoutControlFuncionariosSocket,
+    );
+    await Promise.all([
+      waitForSocketInRoom(turnoGateway.server, 'auth_session_' + raceRefreshSession.sid, raceSocket.id),
+      waitForSocketInRoom(turnoGateway.server, 'tenant_' + tenantA.id, raceSocket.id),
+      waitForSocketInRoom(turnoGateway.server, 'auth_session_' + raceLogoutControlSession.sid, raceLogoutControlSocket.id),
+      waitForSocketInRoom(turnoGateway.server, 'tenant_' + tenantA.id, raceLogoutControlSocket.id),
+      waitForSocketInRoom(funcionariosGateway.server, 'auth_session_' + raceLogoutControlSession.sid, raceLogoutControlFuncionariosSocket.id),
+      waitForSocketInRoom(funcionariosGateway.server, 'tenant_' + tenantA.id, raceLogoutControlFuncionariosSocket.id),
+    ]);
+
+    const refreshTokenService = app!.get(RefreshTokenService);
+    const originalActiveSessionLookup = refreshTokenService.isActiveAccessSession.bind(
+      refreshTokenService,
+    );
+    const activeSessionLookupMs: number[] = [];
+    const activeSessionLookupSpy = jest
+      .spyOn(refreshTokenService, 'isActiveAccessSession')
+      .mockImplementation(async (...args) => {
+        const startedAt = process.hrtime.bigint();
+        try {
+          return await originalActiveSessionLookup(...args);
+        } finally {
+          activeSessionLookupMs.push(
+            Number(process.hrtime.bigint() - startedAt) / 1_000_000,
+          );
+        }
+      });
+
+    try {
+      for (let sample = 0; sample < 5; sample += 1) {
+        const response = await request(app!.getHttpServer())
+          .get('/auth/sessions')
+          .set('Authorization', 'Bearer ' + raceLogoutControlSession.accessToken)
+          .set('x-tenant-id', tenantA.id);
+        expect(response.status).toBe(200);
+      }
+    } finally {
+      activeSessionLookupSpy.mockRestore();
+    }
+
+    expect(activeSessionLookupMs).toHaveLength(5);
+    expect(activeSessionLookupMs.every(Number.isFinite)).toBe(true);
+    const sortedLookupMs = [...activeSessionLookupMs].sort((left, right) => left - right);
+    const roundMs = (duration: number): number => Math.round(duration * 1000) / 1000;
+    const lookupEvidence = {
+      classification: 'synthetic AppModule + PostgreSQL + Redis',
+      measure: 'RefreshTokenService.isActiveAccessSession duration per HTTP request',
+      sampleCount: activeSessionLookupMs.length,
+      samplesMs: activeSessionLookupMs.map(roundMs),
+      medianMs: roundMs(sortedLookupMs[Math.floor((sortedLookupMs.length - 1) / 2)]),
+      p95Ms: roundMs(sortedLookupMs[Math.ceil(sortedLookupMs.length * 0.95) - 1]),
+      maxMs: roundMs(sortedLookupMs[sortedLookupMs.length - 1]),
+      note: 'Includes TypeORM and the active-session query; not a production load benchmark.',
+      recordedAt: new Date().toISOString(),
+    };
+    const evidenceDirectory = resolve(requiredEnv('OP41_AUTH_EVIDENCE_DIR'));
+    mkdirSync(evidenceDirectory, { recursive: true });
+    writeFileSync(
+      join(evidenceDirectory, `auth-http-sid-lookup-${randomUUID()}.json`),
+      JSON.stringify(lookupEvidence, null, 2) + '\n',
+      { encoding: 'utf8', flag: 'wx' },
+    );
+
+    const [raceRefresh, raceLogoutAll] = await Promise.all([
+      request(app!.getHttpServer())
+        .post('/auth/refresh')
+        .set('x-tenant-id', tenantA.id)
+        .set('Cookie', raceRefreshSession.refreshCookie)
+        .send({}),
+      request(app!.getHttpServer())
+        .post('/auth/logout-all')
+        .set('Authorization', 'Bearer ' + raceLogoutControlSession.accessToken)
+        .send({}),
+    ]);
+
+    expect(successful(raceLogoutAll.status)).toBe(true);
+    expect(successful(raceRefresh.status) || raceRefresh.status === 401).toBe(true);
+    await Promise.all([
+      raceSocketDisconnect,
+      raceLogoutControlDisconnect,
+      raceLogoutControlFuncionariosDisconnect,
+    ]);
+    expect(raceSocket.connected).toBe(false);
+    expect(raceLogoutControlSocket.connected).toBe(false);
+    expect(raceLogoutControlFuncionariosSocket.connected).toBe(false);
+    expect(socketB.connected).toBe(true);
+    expect(funcionariosSocketB.connected).toBe(true);
+    const raceProbeAccessToken =
+      successful(raceRefresh.status) && typeof raceRefresh.body.access_token === 'string'
+        ? raceRefresh.body.access_token as string
+        : raceRefreshSession.accessToken;
+    const raceProbeSessionId = readSid(raceProbeAccessToken);
+    expect(raceProbeSessionId).not.toBe(raceLogoutControlSession.sid);
+    const revokedHttpRequest = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + raceProbeAccessToken);
+    expect(revokedHttpRequest.status).toBe(401);
+
+    const logoutRaceSessionIds = [...new Set([
+      raceRefreshSession.sid,
+      raceProbeSessionId,
+      raceLogoutControlSession.sid,
+    ])];
+    const logoutRaceRows = await readRefreshRows(
+      tenantA.id,
+      'SELECT id, revoked FROM refresh_tokens WHERE tenant_id = $1 AND id = ANY($2::uuid[])',
+      [tenantA.id, logoutRaceSessionIds],
+    );
+    expect(logoutRaceRows).toHaveLength(logoutRaceSessionIds.length);
+    expect(logoutRaceRows.every((row) => row.revoked)).toBe(true);
+    expect(await Promise.all([
+      reconnectOutcome(raceRefreshSession.accessToken),
+      reconnectOutcome(raceRefreshSession.accessToken, '/funcionarios'),
+      reconnectOutcome(raceProbeAccessToken),
+      reconnectOutcome(raceProbeAccessToken, '/funcionarios'),
+      reconnectOutcome(raceLogoutControlSession.accessToken),
+      reconnectOutcome(raceLogoutControlSession.accessToken, '/funcionarios'),
+    ])).toEqual([
+      'Unauthorized', 'Unauthorized', 'Unauthorized',
+      'Unauthorized', 'Unauthorized', 'Unauthorized',
+    ]);
+
+    const otherEmployeeSessions = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + raceOtherEmployeeSession.accessToken)
+      .set('x-tenant-id', tenantA.id);
+    expect(otherEmployeeSessions.status).toBe(200);
+    expect(otherEmployeeSessions.body.map((session: { id: string }) => session.id).sort()).toEqual(
+      [loginAOtherEmployee.sid, raceOtherEmployeeSession.sid].sort(),
+    );
+    const otherEmployeeRows = await readRefreshRows(
+      tenantA.id,
+      'SELECT id, revoked FROM refresh_tokens WHERE tenant_id = $1 AND id = ANY($2::uuid[])',
+      [tenantA.id, [loginAOtherEmployee.sid, raceOtherEmployeeSession.sid]],
+    );
+    expect(otherEmployeeRows).toHaveLength(2);
+    expect(otherEmployeeRows.every((row) => !row.revoked)).toBe(true);
+    const tenantBSessionsAfterLogoutAll = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + loginB.accessToken)
+      .set('x-tenant-id', tenantB.id);
+    expect(tenantBSessionsAfterLogoutAll.status).toBe(200);
+    expect(tenantBSessionsAfterLogoutAll.body.map((session: { id: string }) => session.id)).toEqual([
+      loginB.sid,
+    ]);
+    const tenantBRow = await readRefreshRows(
+      tenantB.id,
+      'SELECT revoked FROM refresh_tokens WHERE tenant_id = $1 AND id = $2',
+      [tenantB.id, loginB.sid],
+    );
+    expect(tenantBRow[0]?.revoked).toBe(false);
+
+    const persistedExpirySession = await login(tenantB);
+    // This forces only the persisted refresh-row expiry into the past; it does
+    // not certify natural JWT expiry or elapsed access-token TTL behavior.
+    const expiredRows = await updateRefreshRows(
+      tenantB.id,
+      'UPDATE refresh_tokens SET "expiresAt" = NOW() - INTERVAL \'1 second\' WHERE tenant_id = $1 AND id = $2 RETURNING id',
+      [tenantB.id, persistedExpirySession.sid],
+    );
+    expect(expiredRows).toEqual([{ id: persistedExpirySession.sid }]);
+    const persistedExpiryState = await readRefreshRows(
+      tenantB.id,
+      'SELECT id, revoked, "expiresAt" <= NOW() AS expired FROM refresh_tokens WHERE tenant_id = $1 AND id = $2',
+      [tenantB.id, persistedExpirySession.sid],
+    );
+    expect(persistedExpiryState).toEqual([{
+      id: persistedExpirySession.sid,
+      revoked: false,
+      expired: true,
+    }]);
+    const expiredRefresh = await request(app!.getHttpServer())
+      .post('/auth/refresh')
+      .set('x-tenant-id', tenantB.id)
+      .set('Cookie', persistedExpirySession.refreshCookie)
+      .send({});
+    expect(expiredRefresh.status).toBe(401);
+    const expiredHttpSession = await request(app!.getHttpServer())
+      .get('/auth/sessions')
+      .set('Authorization', 'Bearer ' + persistedExpirySession.accessToken)
+      .set('x-tenant-id', tenantB.id);
+    expect(expiredHttpSession.status).toBe(401);
+    expect(await Promise.all([
+      reconnectOutcome(persistedExpirySession.accessToken),
+      reconnectOutcome(persistedExpirySession.accessToken, '/funcionarios'),
+    ])).toEqual(['Unauthorized', 'Unauthorized']);
   });
 });

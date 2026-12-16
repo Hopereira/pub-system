@@ -75,8 +75,14 @@ $env:OP41_AUTH_OWNER_USER = '<synthetic-owner>'
 $env:OP41_AUTH_REDIS_HOST = '127.0.0.1'
 $env:OP41_AUTH_REDIS_PORT = '6380'
 $env:OP41_AUTH_API_PORT = '3002'
+$env:OP41_AUTH_EVIDENCE_DIR = 'C:\tmp\op41-auth-evidence-runkey'
 npm run test:e2e -- --runInBand --runTestsByPath test/auth-socket-session.synthetic.e2e-spec.ts
 ```
+
+O teste grava nesse diretório um JSON com contagem e latências sanitizadas do lookup de sessão
+ativa por requisição HTTP. Use um diretório exclusivo por execução e preserve o arquivo; ele não
+contém tokens, IDs de fixture ou credenciais. A medição é local/sintética, não é benchmark de carga
+ou de produção.
 
 Remova `OP41_AUTH_SYNTHETIC_RUN` ao terminar. O spec pode ser selecionado pelo Jest normalmente, mas
 permanece skipped até a opt-in explícita.
