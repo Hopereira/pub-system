@@ -192,7 +192,7 @@ export class AuthController {
     @CurrentUser() user: any,
     @Ip() ipAddress: string,
   ) {
-    await this.authService.logoutAll(user.sub, ipAddress);
+    await this.authService.logoutAll(user.sub, user.tenantId, ipAddress);
     return { message: 'Logout de todas as sessões realizado com sucesso' };
   }
 
@@ -205,6 +205,7 @@ export class AuthController {
   async getSessions(@CurrentUser() user: any) {
     const sessions = await this.refreshTokenService.getUserActiveSessions(
       user.sub,
+      user.tenantId,
     );
 
     return sessions.map((session) => ({
@@ -231,6 +232,7 @@ export class AuthController {
     await this.refreshTokenService.revokeSessionById(
       sessionId,
       user.sub,
+      user.tenantId,
       ipAddress,
     );
     return { message: 'Sessão revogada com sucesso' };
