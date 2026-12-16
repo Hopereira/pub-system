@@ -143,7 +143,7 @@ describe('TurnoGateway session handshake', () => {
   });
 
   it('keeps a persisted super-admin session outside tenant rooms', async () => {
-    jwtService.verify.mockReturnValue({ ...activePayload(), tenantId: null } as any);
+    jwtService.verify.mockReturnValue({ ...activePayload(), tenantId: null, cargo: 'SUPER_ADMIN' } as any);
     refreshTokenService.isActiveAccessSession.mockResolvedValue(true);
 
     const error = await runHandshake();

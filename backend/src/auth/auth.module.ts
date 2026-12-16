@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -22,7 +22,7 @@ import { SocketSessionRegistry } from './socket-session-registry';
 @Module({
   imports: [
     TypeOrmModule.forFeature([RefreshToken, PasswordReset, Funcionario, TurnoFuncionario]),
-    FuncionarioModule,
+    forwardRef(() => FuncionarioModule),
     PassportModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],

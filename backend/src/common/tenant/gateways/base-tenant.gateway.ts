@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
+import { getSocketAccessToken } from '../../../auth/socket-session-auth';
 
 /**
  * BaseTenantGateway - Gateway base com isolamento por tenant
@@ -89,17 +90,68 @@ export abstract class BaseTenantGateway {
   }
 
   /**
+   * Join the JWT tenant room only after the shared Socket.IO middleware has
+   * confirmed that the access token's persisted sid is still active.
+   */
+  protected joinAuthenticatedTenantRoom(client: Socket): string | null {
+    const token = getSocketAccessToken(client);
+    if (token !== undefined && client.data.sessionAuthorized !== true) {
+      BaseTenantGateway._authFailures++;
+      client.disconnect(true);
+      return null;
+    }
+
+    if (token !== undefined) {
+      const tenantId = this.extractTenantId(client);
+      if (tenantId !== client.data.authenticatedTenantId) {
+        BaseTenantGateway._authFailures++;
+        client.disconnect(true);
+        return null;
+      }
+    }
+
+    const tenantId = this.joinTenantRoom(client);
+    if (token !== undefined) this.scheduleSessionExpiry(client);
+    return tenantId;
+  }
+
+  /**
    * Remove cliente do room do tenant
    * Deve ser chamado no handleDisconnect
    */
   protected leaveTenantRoom(client: Socket): void {
     BaseTenantGateway._activeConnections = Math.max(0, BaseTenantGateway._activeConnections - 1);
+    const expiryTimer = client.data.sessionExpiryTimer;
+    if (expiryTimer) clearTimeout(expiryTimer);
+    delete client.data.sessionExpiryTimer;
     const tenantId = client.data.tenantId;
     if (tenantId) {
       const roomName = `tenant_${tenantId}`;
       client.leave(roomName);
       this.logger.log(`🏢 Cliente ${client.id} saiu do room: ${roomName}`);
     }
+  }
+
+  private scheduleSessionExpiry(client: Socket): void {
+    const expiresAt = client.data.sessionExpiresAt;
+    if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) {
+      client.disconnect(true);
+      return;
+    }
+
+    const disconnectAtExpiry = () => {
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) {
+        client.disconnect(true);
+        return;
+      }
+      client.data.sessionExpiryTimer = setTimeout(
+        disconnectAtExpiry,
+        Math.min(remaining, 2_147_000_000),
+      );
+    };
+
+    disconnectAtExpiry();
   }
 
   /**

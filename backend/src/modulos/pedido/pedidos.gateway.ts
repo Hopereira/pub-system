@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, OnModuleDestroy } from '@nestjs/common';
 import {
   OnGatewayConnection,
   OnGatewayDisconnect,
@@ -13,6 +13,9 @@ import { Pedido } from './entities/pedido.entity';
 import { Comanda } from '../comanda/entities/comanda.entity';
 import { BaseTenantGateway } from '../../common/tenant/gateways/base-tenant.gateway';
 import { PublicComandaTokenService } from '../../common/public-comanda/public-comanda-token.service';
+import { RefreshTokenService } from '../../auth/refresh-token.service';
+import { SocketSessionRegistry } from '../../auth/socket-session-registry';
+import { registerSocketSessionAuthorization } from '../../auth/socket-session-auth';
 
 @WebSocketGateway({
   cors: {
@@ -29,31 +32,47 @@ import { PublicComandaTokenService } from '../../common/public-comanda/public-co
 })
 export class PedidosGateway
   extends BaseTenantGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
 {
   @WebSocketServer()
   server: Server;
 
   protected readonly logger = new Logger(PedidosGateway.name);
+  private unregisterSessionServer?: () => void;
 
   constructor(
     jwtService: JwtService,
     private readonly publicComandaTokenService: PublicComandaTokenService,
+    private readonly refreshTokenService: RefreshTokenService,
+    private readonly socketSessionRegistry: SocketSessionRegistry,
   ) {
     super();
     this.jwtService = jwtService;
   }
 
   afterInit(server: Server) {
+    this.server = server;
+    this.unregisterSessionServer = registerSocketSessionAuthorization(
+      server,
+      this.jwtService,
+      this.refreshTokenService,
+      this.socketSessionRegistry,
+      this.logger,
+    );
     this.logger.log('🔌 Gateway de Pedidos inicializado com isolamento por tenant!');
   }
 
   handleConnection(client: Socket, ...args: any[]) {
-    const tenantId = this.joinTenantRoom(client);
+    const tenantId = this.joinAuthenticatedTenantRoom(client);
     if (tenantId) {
       this.logger.log(`✅ Cliente ${client.id} conectado ao tenant: ${tenantId}`);
     }
     // Sem tenantId → conexão pública permitida; a room exige capability.
+  }
+
+  onModuleDestroy() {
+    this.unregisterSessionServer?.();
+    this.unregisterSessionServer = undefined;
   }
 
   handleDisconnect(client: Socket) {
