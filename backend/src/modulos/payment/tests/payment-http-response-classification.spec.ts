@@ -78,4 +78,31 @@ describe.each(gatewayCases)('$name HTTP response classification', ({ create }) =
       });
     },
   );
+
+  it('preserves a failed result for HTTP 400 with a malformed body', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: jest.fn().mockRejectedValue(new SyntaxError('Synthetic invalid JSON')),
+    } as unknown as Response);
+
+    await expect(create().createPayment(paymentData)).resolves.toMatchObject({
+      success: false,
+      status: 'error',
+      error: 'Erro ao criar pagamento',
+      rawResponse: {},
+    });
+  });
+
+  it('keeps a malformed successful response indeterminate', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: jest.fn().mockRejectedValue(new SyntaxError('Synthetic invalid JSON')),
+    } as unknown as Response);
+
+    await expect(create().createPayment(paymentData)).rejects.toThrow(
+      'Resultado da criação do pagamento indeterminado.',
+    );
+  });
 });

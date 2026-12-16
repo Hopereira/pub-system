@@ -117,9 +117,17 @@ export class MercadoPagoGateway implements IPaymentGateway {
         throw new Error('Resultado da criação do pagamento indeterminado.');
       }
 
-      const result = await response.json();
-
       if (!response.ok) {
+        let result: any;
+        try {
+          result = await response.json();
+        } catch (error) {
+          if (response.status < 400 || response.status > 499) {
+            throw error;
+          }
+          result = {};
+        }
+
         this.logger.error('Erro ao criar preferência MP:', result);
         return {
           success: false,
@@ -129,6 +137,7 @@ export class MercadoPagoGateway implements IPaymentGateway {
         };
       }
 
+      const result = await response.json();
       this.logger.log(`✅ Preferência MP criada: ${result.id}`);
 
       return {

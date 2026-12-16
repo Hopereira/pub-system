@@ -74,9 +74,17 @@ export class PicPayGateway implements IPaymentGateway {
         throw new Error('Resultado da criação do pagamento indeterminado.');
       }
 
-      const result = await response.json();
-
       if (!response.ok) {
+        let result: any;
+        try {
+          result = await response.json();
+        } catch (error) {
+          if (response.status < 400 || response.status > 499) {
+            throw error;
+          }
+          result = {};
+        }
+
         this.logger.error('Erro ao criar pagamento PicPay:', result);
         return {
           success: false,
@@ -86,6 +94,7 @@ export class PicPayGateway implements IPaymentGateway {
         };
       }
 
+      const result = await response.json();
       this.logger.log(`✅ Pagamento PicPay criado: ${referenceId}`);
 
       return {
