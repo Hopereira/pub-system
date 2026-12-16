@@ -28,6 +28,14 @@ RUN if [ "$ARM64_CERTIFICATION" != "true" ]; then npm prune --production --force
 # Stage 2: Production
 FROM node:20-alpine AS production
 
+# Non-secret provenance supplied by the manual release workflow.
+ARG OCI_SOURCE=https://github.com/Hopereira/pub-system
+ARG OCI_REVISION=unknown
+ARG OCI_CREATED=unknown
+LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
+      org.opencontainers.image.revision="${OCI_REVISION}" \
+      org.opencontainers.image.created="${OCI_CREATED}"
+
 # Instalar apenas o necessário
 # postgresql-client: fornece pg_dump para backup global do Super Admin
 RUN apk add --no-cache wget postgresql-client
