@@ -8,7 +8,7 @@ on:
         required: true
         type: choice
         options:
-          - e75642905d439d548b88ababaea73b264e67d4ba
+          - c4284a759709307a5f28d0cfc820be711e7a254f
       candidate_ref:
         description: Exact PR #526 head ref; changes require a reviewed workflow update
         required: true
@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
-          test "$INPUT_CANDIDATE_SHA" = e75642905d439d548b88ababaea73b264e67d4ba
+          test "$INPUT_CANDIDATE_SHA" = c4284a759709307a5f28d0cfc820be711e7a254f
           test "$INPUT_CANDIDATE_REF" = refs/heads/codex/prod15-socket-efc2
           test "$INPUT_GATE7_REVIEWED" = true
           test "$INPUT_EXECUTE" = true
@@ -72,7 +72,7 @@ jobs:
           root = Path('.github/op41-auth-r6')
           review = json.loads((root / 'r6-container-gate7-review.json').read_text(encoding='utf-8'))
           freeze = json.loads((root / 'r6-container-freeze-manifest.json').read_text(encoding='utf-8'))
-          if review.get('status') != 'APPROVED' or review.get('candidateSha') != 'e75642905d439d548b88ababaea73b264e67d4ba':
+          if review.get('status') != 'APPROVED' or review.get('candidateSha') != 'c4284a759709307a5f28d0cfc820be711e7a254f':
               raise SystemExit('R6 static review does not approve the fixed candidate.')
           if review.get('lockSha256') != '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC':
               raise SystemExit('R6 static review lockfile identity does not match the fixed lock.')
