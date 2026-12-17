@@ -24,30 +24,97 @@ For an existing database or volume, that hook does not run again and this change
 
 ### Existing-volume conversion gate
 
-Treat conversion of a non-empty database as a separate, reviewed maintenance operation. Do not point the empty-volume initializer at an existing database or run the role-changing SQL against production as part of app startup.
+**This section is a disposable-clone design gate, not an execution procedure. Do not apply it to production or any existing service volume. Production conversion is prohibited unless a separate owner-reviewed and certified maintenance procedure is approved for that exact installation.** The empty-volume initializer is not an upgrade mechanism and must never be pointed at a non-empty database.
 
-1. Restore a full data backup plus the PostgreSQL role/grant inventory to a disposable PostgreSQL 17 target. Confirm `current_database()` and the application schema before changing roles.
-2. Inventory owners and attributes with read-only queries:
+1. Preserve the source volume and take a full database archive plus a separate PostgreSQL globals/role artifact. Store both with restricted access; globals can contain credential verifiers. Record their SHA-256 values without printing contents or credentials. The database archive must preserve owners and ACLs for this conversion proof; a restore made with `--no-owner --no-privileges` is insufficient.
+2. Restore the archive and required role metadata into a new disposable PostgreSQL 17 clone on an isolated network. Do not mount or reuse the source volume. Before any role change, verify the target identity and keep a before-inventory artifact:
 
    ```sql
-   SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole
-     FROM pg_roles
-    WHERE rolname IN ('<old_app_role>', '<new_runtime_role>', '<new_migration_role>');
+   SELECT current_database() AS database_name,
+          inet_server_addr() AS server_address,
+          inet_server_port() AS server_port,
+          version() AS server_version;
 
-   SELECT n.nspname, c.relkind, pg_get_userbyid(c.relowner) AS owner, count(*)
-     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   SELECT rolname, rolcanlogin, rolsuper, rolinherit, rolcreaterole,
+          rolcreatedb, rolreplication, rolbypassrls, rolconfig
+     FROM pg_roles
+    ORDER BY rolname;
+
+   SELECT pg_get_userbyid(member) AS member_role,
+          pg_get_userbyid(roleid) AS granted_role,
+          pg_get_userbyid(grantor) AS grantor,
+          admin_option, inherit_option, set_option
+     FROM pg_auth_members
+    ORDER BY member_role, granted_role;
+
+   SELECT datname, pg_get_userbyid(datdba) AS owner, datacl::text AS acl
+     FROM pg_database
+    WHERE datname = current_database();
+
+   SELECT nspname, pg_get_userbyid(nspowner) AS owner, nspacl::text AS acl
+     FROM pg_namespace
+    WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+    ORDER BY nspname;
+
+   SELECT n.nspname, c.relname, c.relkind,
+          pg_get_userbyid(c.relowner) AS owner, c.relacl::text AS acl
+     FROM pg_class c
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f', 'i', 'I')
+    ORDER BY n.nspname, c.relname;
+
+   SELECT n.nspname, c.relname, a.attname, a.attacl::text AS column_acl
+     FROM pg_attribute a
+     JOIN pg_class c ON c.oid = a.attrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+      AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
+    ORDER BY n.nspname, c.relname, a.attnum;
+
+   SELECT n.nspname, p.proname, p.prokind,
+          pg_get_function_identity_arguments(p.oid) AS identity_arguments,
+          pg_get_userbyid(p.proowner) AS owner, p.proacl::text AS acl
+     FROM pg_proc p
+     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-      AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
-    GROUP BY n.nspname, c.relkind, c.relowner
-    ORDER BY n.nspname, owner, c.relkind;
+    ORDER BY n.nspname, p.proname, identity_arguments;
+
+   SELECT n.nspname, t.typname, t.typtype,
+          pg_get_userbyid(t.typowner) AS owner, t.typacl::text AS acl
+     FROM pg_type t
+     JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+    ORDER BY n.nspname, t.typname;
+
+   SELECT e.extname, n.nspname AS schema_name,
+          pg_get_userbyid(e.extowner) AS owner, e.extversion
+     FROM pg_extension e
+     JOIN pg_namespace n ON n.oid = e.extnamespace
+    ORDER BY e.extname;
+
+   SELECT oid AS large_object_oid,
+          lomowner::regrole AS owner,
+          lomacl::text AS acl
+     FROM pg_largeobject_metadata
+    ORDER BY oid;
+
+   SELECT pg_get_userbyid(defaclrole) AS creator_role,
+          CASE WHEN defaclnamespace = 0 THEN '<all schemas>'
+               ELSE defaclnamespace::regnamespace::text END AS schema_name,
+          defaclobjtype, defaclacl::text AS default_acl
+     FROM pg_default_acl
+    ORDER BY creator_role, schema_name, defaclobjtype;
    ```
 
-3. Create distinct runtime and migration roles using the reviewed role creation block from `scripts/db/initialize-micro-roles.sh`, substituting secrets through protected environment variables/psql `\getenv`, never through command arguments. Preserve the old role until the restored copy and full app smoke pass.
-4. Generate an explicit ownership plan for each existing application object owned by the old role. Review tables/partitions, views, sequences, custom types, and functions separately; apply only statements for verified application objects. Do not use `REASSIGN OWNED` unless an object-owner inventory proves that every object it would affect belongs to this application and the change is approved.
-5. Set migration-role ownership for approved application objects, set default privileges for new application objects, and grant the runtime role only schema USAGE, application-table DML, and any application-sequence privileges actually required. Exclude `public.migrations` and `public.migrations_id_seq` from runtime access. Verify runtime `rolsuper=false`, `rolbypassrls=false`, no DDL/TRUNCATE/CREATE rights, and successful expected RLS behavior using separate logins.
-6. Re-run the complete restore, migration chain, and application journey on a second disposable target. Only a separately reviewed runbook may later apply the same explicit change plan to an existing service.
+   This inventory is read-only. Preserve NULL ACLs as meaningful evidence; they mean no explicit ACL entry, not proof that the owner lacks privileges. Do not include role password hashes in reports or logs. Extension-owned objects are inventoried but must not be transferred as ordinary application objects.
+3. Compare the before-inventory with the declared application schema and the reviewed runtime/migration contract. Create new distinct roles only inside the disposable clone using protected secret handling. Preserve the old roles until restore, migration, runtime access, and application smoke tests pass. Record memberships and inherited privileges explicitly; role names and `NOSUPERUSER` alone do not prove effective privilege boundaries.
+4. Generate a candidate SQL plan as a review artifact, one explicit statement per verified application object whose owner is the legacy application role. Include schema, object type, fully qualified name, current owner, target migration owner, relevant ACLs, and rationale. Review tables/partitions, views, materialized views, sequences, routines, custom types, and large objects separately. Exclude system and extension-owned objects, unrelated owners, and objects whose application ownership is ambiguous. Do not execute generated SQL automatically. Do not use generic `REASSIGN OWNED`, blanket schema ownership transfer, or a broad `ALTER ... OWNER` loop.
+5. After independent review of the plan, apply it only to the disposable clone. Configure defaults for objects created by the migration role, then grant the runtime role only required application-table DML and verified application-sequence privileges. Keep `public.migrations` and `public.migrations_id_seq` owned by the migrator and without direct runtime privileges. Do not add runtime CREATE, schema CREATE, ownership, role membership, or RLS bypass to make a failed migration pass.
+6. Capture the same read-only inventory after conversion and compare owners, memberships, database/schema/object ACLs, default ACLs, extensions, and large-object owners/ACLs against the approved plan. Verify effective privileges with separate migration and runtime logins, including runtime DDL denial, migration history access, application table access, and expected RLS behavior. Run the full migration chain and scoped application smoke against the clone; retain redacted logs and hashes.
+7. Restore the original preserved archive and role metadata into a second new disposable clone and repeat the exact reviewed plan and verification. Both clones must match the expected owners/grants and application checks before the conversion design can be considered reproducible.
 
-This procedure is deliberately not automated: a generic ownership transfer can move unrelated objects or leave application objects owned by the wrong principal. Existing-volume provisioning remains an explicit release blocker until an exact object plan and restore evidence exist.
+This runbook does not authorize a production change. Existing-volume conversion remains blocked until a separate installation-specific procedure is reviewed and certified, with the inventory, backup/restore, two-clone reproducibility, rollback/recovery, and application compatibility evidence attached. Do not delete, recreate, or modify an existing volume to trigger initialization.
 
 ## Blue-Green deploy contract
 
