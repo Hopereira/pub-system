@@ -18,6 +18,8 @@ The micro image supports three entrypoint modes:
 
 For a new local PostgreSQL volume, `scripts/db/initialize-micro-roles.sh` creates distinct non-superuser runtime and migration roles, makes the migration role owner of `public`, and configures future DML grants. The script runs only through the official PostgreSQL image's empty-data-directory initialization hook.
 
+TypeORM's `public.migrations` table and `public.migrations_id_seq` are migration metadata, not application data. After every migration run, `run-migrations.ts` revokes all direct runtime privileges on those objects; the migration role remains their owner and retains access. This post-migration step is required because PostgreSQL default table/sequence grants also match objects created by TypeORM. Runtime access to application tables remains governed by the grants above.
+
 For an existing database or volume, that hook does not run again and this change does not rewrite existing ownership or grants. Do not remove or recreate a volume to force initialization. A reviewed, forward-only role/ownership procedure and disposable PostgreSQL restore proof are required before using this path for an existing installation. Until then, deployment must fail closed.
 
 ### Existing-volume conversion gate
@@ -42,7 +44,7 @@ Treat conversion of a non-empty database as a separate, reviewed maintenance ope
 
 3. Create distinct runtime and migration roles using the reviewed role creation block from `scripts/db/initialize-micro-roles.sh`, substituting secrets through protected environment variables/psql `\getenv`, never through command arguments. Preserve the old role until the restored copy and full app smoke pass.
 4. Generate an explicit ownership plan for each existing application object owned by the old role. Review tables/partitions, views, sequences, custom types, and functions separately; apply only statements for verified application objects. Do not use `REASSIGN OWNED` unless an object-owner inventory proves that every object it would affect belongs to this application and the change is approved.
-5. Set migration-role ownership for approved application objects, set default privileges for new objects, and grant the runtime role only schema USAGE, table DML, and sequence USAGE/SELECT. Verify runtime `rolsuper=false`, `rolbypassrls=false`, no DDL/TRUNCATE/CREATE rights, and successful expected RLS behavior using separate logins.
+5. Set migration-role ownership for approved application objects, set default privileges for new application objects, and grant the runtime role only schema USAGE, application-table DML, and any application-sequence privileges actually required. Exclude `public.migrations` and `public.migrations_id_seq` from runtime access. Verify runtime `rolsuper=false`, `rolbypassrls=false`, no DDL/TRUNCATE/CREATE rights, and successful expected RLS behavior using separate logins.
 6. Re-run the complete restore, migration chain, and application journey on a second disposable target. Only a separately reviewed runbook may later apply the same explicit change plan to an existing service.
 
 This procedure is deliberately not automated: a generic ownership transfer can move unrelated objects or leave application objects owned by the wrong principal. Existing-volume provisioning remains an explicit release blocker until an exact object plan and restore evidence exist.

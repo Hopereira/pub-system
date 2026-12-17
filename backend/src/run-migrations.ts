@@ -1,5 +1,6 @@
 import dataSource from './database/data-source';
 import { runMigrationsSafely } from './database/bootstrap';
+import { runMigrationsWithRuntimeHistoryRestriction } from './database/runtime-role-privileges';
 
 async function runMigrations() {
   try {
@@ -7,7 +8,15 @@ async function runMigrations() {
     await dataSource.initialize();
     
     console.log('🔄 Executando migrations...');
-    const migrations = await runMigrationsSafely(dataSource);
+    const migrations = await runMigrationsWithRuntimeHistoryRestriction(
+      dataSource,
+      () => runMigrationsSafely(dataSource),
+      process.env.DB_RUNTIME_USER,
+      {
+        required: Boolean(process.env.DB_MIGRATION_USER),
+        migrationRole: process.env.DB_USER,
+      },
+    );
     
     if (migrations.length === 0) {
       console.log('ℹ️  Nenhuma migration pendente');
