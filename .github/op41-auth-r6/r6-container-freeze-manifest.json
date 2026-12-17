@@ -1,24 +1,24 @@
 {
   "schema": "op41-r6-container-freeze-v1",
-  "state": "RUNTIME_R6_APPROVED_SINGLE_ATTEMPT_PENDING_MERGE",
+  "state": "RUNTIME_R6_FAILED_BEFORE_AUTH_RUNTIME_REVIEW_REQUIRED",
   "candidate": {
     "branch": "codex/prod15-socket-efc2",
-    "commit": "e75642905d439d548b88ababaea73b264e67d4ba",
+    "commit": "c4284a759709307a5f28d0cfc820be711e7a254f",
     "worktreeClean": true,
     "dirtyFiles": [],
     "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
-    "tree": "4c081a30ad1603cac82f3f02dacc2003b7e2c71a"
+    "tree": "a5ead07fdc84071e69cde789750e552e50eb9876"
   },
   "files": {
     "r6-container.Dockerfile": "7D76D32FAF9FF668A960C51787BDD30DF3E3A671558FA3CAF57C9596ACB54F49",
     "r6-container-runner.mjs": "F7890C3A5E75319326BD99EA1CCB50FC7097F0DF226E3BA4D92CB4C06E06C2AB",
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
-    "r6-container-coordinator.ps1": "03971A3FFC31E8F0C4ECA9ED2AD77B8A7ADF16E9F0BCE5B97C50E1A6EF6AA088",
-    "r6-container-selftest.mjs": "47721F4A3B05A53EDD2C0BDC73D18A3EBBD4E84A0FB04FD072C429DC6B8C70CD",
+    "r6-container-coordinator.ps1": "CBBD9649E7A680D701901E0B192330B649BA73A597F42C51409A4FD43C4485F1",
+    "r6-container-selftest.mjs": "D3CCC482AF8DFD8A270F323A8804EE15B16348B251AEF98BDB69408FDCD58B7A",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
-    "op41-auth-r6-isolated.yml": "BD6E476AD3C293113BFFB2145B853FA0076E20091F2D1C20AB5CF51174015591",
-    "r6-container-HANDOFF.md": "3777C29B172FB269A90676533CB165B95A84D53B2F80A0A88ED53EDDACA0C385"
+    "op41-auth-r6-isolated.yml": "5F7A23B830CADDDD02186A437150A23F695A7BBDC0A7436374466C97BC07E8DE",
+    "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
   "pinnedImages": {
     "node": "public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb",
@@ -47,15 +47,16 @@
     "nodeSyntax": "PASS: container runner and private Redis relay",
     "powershellParser": "PASS: coordinator via PowerShell 7.6.11",
     "localPolicySelftest": "PASS: migration PG-only plus empty loopback; Jest PG+Redis plus exact relay ports; rejected mismatches without opening sockets; legacy egress guard hash preserved",
-    "candidate": "f0cd51f6 clean in isolated PR worktree",
+    "candidate": "c4284a759709307a5f28d0cfc820be711e7a254f clean; tree a5ead07fdc84071e69cde789750e552e50eb9876",
     "lock": "matches expected SHA256",
     "postgresAuth": "static: SCRAM, NOINHERIT role flags, exact table and column ACL matrix with extra grants denied, role memberships denied, and postgres invalid-password control; not runtime executed",
-    "actionsWorkflow": "manual allowlisted workflow; checks runtime scope and all frozen hashes before image work; policy selftest precedes pulls; separate pinned candidate checkout with non-persisted github.token; Docker key fingerprint/package pins; not dispatched",
+    "actionsWorkflow": "Run 49954976063 passed approval/hash/resource/Docker/selftest/image build stages, then failed in coordinator before Auth runtime evidence handoff; no runtime result. One-run scope is consumed and closed.",
     "coordinatorSelftest": "PASS: policy, category, and explicit runtime approval negative/positive guard checks; no Docker operations",
     "buildManifestBuilder": "records exact Buildx version from reviewed local/hosted allowlist",
     "diagnosticDelta": "allowlisted stage/category and output SHA only; GUID filename; no RunId, exception/process text; Git safe.directory scoped and exit code captured immediately; --pull=false Boolean required; Gate7 static review approved; runtime scope remains closed",
     "networkBoundary": "build pulls/npm install occur before run; migration container is pinned to PostgreSQL only with no loopback; Jest to PostgreSQL plus Redis and exact loopback relays on internal isolated runtime network",
-    "runtimeApprovalGuard": "PASS static negative/positive scope checks; current static review approved, runtimeApproved=false, approvalScope=NONE"
+    "runtimeApprovalGuard": "PASS one-run replay guard; approval consumed by 49954976063; runtimeApproved=false and scope NONE pending postmortem and fresh review.",
+    "execute": "Run 49954976063 failed before Auth runtime handoff; no automatic retry. Diagnose exact coordinator gate and make a reviewed corrective change before a separate future approval."
   },
   "buildContext": {
     "testFiles": [
@@ -74,13 +75,13 @@
       "build": 4,
       "run": 6
     },
-    "decision": "single runtime approval consumed; host RAM below floor; no R6 network/container created; no retry authorized",
+    "decision": "single runtime approval consumed by Actions run 49910414050; Docker signing-key validation failed before engine installation; no R6 network/container created; no retry without fresh review",
     "lastHostFreeMemoryGiB": "4.88 GiB at runtime attempt; below 6 GiB required"
   },
   "approvals": {
-    "gate7ReviewManifest": "PENDING re-review of exact candidate/ref and refreshed workflow hashes",
+    "gate7ReviewManifest": "PENDING independent re-review of corrected Ubuntu APT key fingerprint and refreshed hashes",
     "build": "NOT RUN for e7564290",
-    "execute": "NOT RUN; one run only after review, resource, and Actions budget check",
+    "execute": "Two bounded one-run authorizations have been consumed: 49910414050 failed before Docker install; 49954976063 failed in coordinator before R6 evidence/container handoff. No Auth runtime completed; do not retry the consumed authorization.",
     "publish": "Authorized through PR #526 after R6 and CI certification"
   },
   "hostToolPins": {
@@ -88,10 +89,18 @@
     "dockerCli": "5:29.9.3-1~ubuntu.24.04~noble",
     "containerd": "2.4.3-1~ubuntu.24.04~noble",
     "buildx": "0.39.1-1~ubuntu.24.04~noble",
-    "dockerSigningKeyFingerprint": "060A61C51B558A7F742B77AAC52FEB6B621E9F35",
-    "dockerSigningKeySource": "https://docs.docker.com/engine/install/centos/"
+    "dockerSigningKeyFingerprint": "9DC858229FC7DD38854AE2D88D81803C0EBFCD88",
+    "dockerSigningKeySource": "https://docs.docker.com/engine/install/ubuntu/"
   },
   "scope": "Synthetic Auth only. No payment checkout, 8-tab browser proof, shared Redis, Billing DB, production, SSH, push, deploy, Docker build, or R6 runtime is part of this static artifact.",
+  "lastRuntimeAttempt": {
+    "runId": "49910414050",
+    "candidateSha": "e75642905d439d548b88ababaea73b264e67d4ba",
+    "conclusion": "FAIL_BEFORE_DOCKER_INSTALL",
+    "failure": "workflow pinned Docker RPM key fingerprint while downloading the Ubuntu APT signing key",
+    "authRuntimeStarted": false,
+    "retryAuthorized": false
+  },
   "buildEvidence": {
     "manifest": "r6-container-build-c84a9f214e.json",
     "manifestSha256": "50C760F194ECABC32BCA693000BA96276CC654E0ACC6666D623C2269A6DD44FF",
@@ -187,9 +196,10 @@
     }
   ],
   "runtimeAuthorization": {
-    "approvalScope": "RUNTIME_R6",
-    "runtimeApproved": true,
-    "status": "APPROVED_FOR_ONE_ISOLATED_ATTEMPT_PENDING_MERGE",
+    "issuedAt": "2026-12-17T01:35:00Z",
+    "approvalScope": "NONE",
+    "runtimeApproved": false,
+    "status": "CONSUMED_FAILURE_BEFORE_AUTH_RUNTIME",
     "maxRuns": 1,
     "timeoutMinutes": 75,
     "computeCreditUsdCap": 0.45,
@@ -198,11 +208,29 @@
     "overageBlocked": true,
     "includedCreditSnapshotUsd": 7.3,
     "ownerConfirmed": true,
-    "reviewedBy": "OP41 coordinator after independent Gate 7 review",
+    "reviewedBy": "OP41 coordinator after independent Gate 7 runtime re-review",
     "reviewEvidence": "Nine refreshed hashes and selftest pass; CI #1127 confirms pinned ECR linux/amd64 child image pulls and integrated checks; static review confirms no secret refs and internal-only runtime boundary.",
-    "reviewedCommit": "cb5254145fa54f801fcad7a7e726f2dec12f942c",
-    "ciRun": "49905223346",
-    "ciConclusion": "SUCCESS"
+    "reviewedCommit": "c4284a759709307a5f28d0cfc820be711e7a254f",
+    "ciRun": "49935503441",
+    "ciConclusion": "SUCCESS",
+    "runsUsed": 1,
+    "failedRunId": "49910414050",
+    "failureStage": "Docker signing key verification before daemon install",
+    "authRuntimeStarted": false,
+    "retryAllowed": false,
+    "candidateSha": "c4284a759709307a5f28d0cfc820be711e7a254f",
+    "candidateRef": "refs/heads/codex/prod15-socket-efc2",
+    "priorConsumedRun": "49910414050",
+    "priorFailureStage": "Docker signing key verification before daemon install; no Auth runtime",
+    "currentRunUsed": true,
+    "independentReview": "Exact candidate/tree review passed; nine frozen Git-object hashes matched; selftest passed; workflow egress/permissions controls unchanged.",
+    "billingCheck": "The single run 49954976063 completed under the approved maximum USD 0.45 included compute cap, USD 0 additional budget, no paid runner; owner-confirmed overage block remains active. Billing API returned 404.",
+    "dispatchCondition": "Consumed by 49954976063. runtimeApproved=false and scope NONE. Do not dispatch until exact failure cause is established, a corrective delta is independently reviewed, and a new bounded one-run approval is recorded.",
+    "failedRunId": "49954976063",
+    "failedRunConclusion": "FAILURE",
+    "failedRunArtifactSha256": "4AE484E33BE662EFE49934459ADD8D122B83A4DFEF0322F730BB523AD7E7439A",
+    "failureStage": "Coordinator refused/stopped before evidence handoff; exact internal gate not recorded",
+    "authRuntimeStarted": false
   },
   "hashAudit": {
     "source": "Git index blob bytes",
