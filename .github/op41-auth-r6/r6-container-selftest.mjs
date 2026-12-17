@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -17,7 +18,7 @@ const egressGuard = read('r6-container-egress-guard.cjs');
 const coordinator = read('r6-container-coordinator.ps1');
 const workflow = readFileSync(join(root, '../workflows/op41-auth-r6-isolated.yml'), 'utf8');
 
-assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'c4284a759709307a5f28d0cfc820be711e7a254f'/);
+assert.match(coordinator, /\[string\]\$ExpectedSourceSha = '574347a731739f082c36ba8e09229c764d265aa0'/);
 assert.match(coordinator, /\$DockerContext = 'default'/);
 assert.match(coordinator, /\$AllowedDockerEndpoints = @\('unix:\/\/\/var\/run\/docker\.sock', 'npipe:\/\/\/\/\.\/pipe\/docker_engine'\)/);
 assert.match(coordinator, /\$name -ne 'default' -or \$endpoint -notin \$AllowedDockerEndpoints/);
@@ -53,7 +54,101 @@ const failureHandler = coordinator.slice(coordinator.lastIndexOf('$buildFailureS
 assert.doesNotMatch(failureHandler, /Exception\.Message|StdOut|StdErr|rawOutput/i, 'failure diagnostics must not emit exception or process text');
 const diagnosticWriter = failureHandler.slice(0, failureHandler.indexOf('[Console]::Error.WriteLine'));
 assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not enter diagnostic fields or paths');
-assert.match(diagnosticWriter, /stage = \$FailureStage; exitCode = 1/);
+assert.match(diagnosticWriter, /stage = \$FailureStage; category = \$runtimeCategory; exitCode = 1/);
+assert.match(coordinator, /\$RuntimeFailureStages = @\('review'.*?'evidence_copy'\)/s);
+assert.match(coordinator, /candidateSha = \$ExpectedSourceSha; lockSha256 = \$ExpectedLockSha/);
+assert.match(coordinator, /preflightResult = \$preflightResult; evidenceSha256 = \$evidenceHashes/);
+assert.match(workflow, /r6-runtime-diagnostic-\*\.json/);
+assert.match(workflow, /-File \$env:OP41_R6_COORDINATOR -Mode run/);
+const priorRuntimeDiagnostics = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
+const failedRunProbe = spawnSync('pwsh', [
+  '-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(root, 'r6-container-coordinator.ps1'),
+  '-Mode', 'run', '-RunId', 'deadbeef00', '-CandidateRoot', root,
+], { cwd: root, encoding: 'utf8', timeout: 30000 });
+const createdRuntimeDiagnostics = readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name) && !priorRuntimeDiagnostics.has(name));
+try {
+  assert.equal(failedRunProbe.status, 1, 'runtime coordinator child must return exit 1 on the guarded review failure');
+  assert.equal(createdRuntimeDiagnostics.length, 1, 'runtime failure must write one GUID-named diagnostic artifact');
+  const runtimeDiagnostic = JSON.parse(readFileSync(join(root, createdRuntimeDiagnostics[0]), 'utf8'));
+  assert.equal(runtimeDiagnostic.mode, 'run');
+  assert.equal(runtimeDiagnostic.stage, 'review');
+  assert.equal(runtimeDiagnostic.category, 'preflight');
+  assert.equal(runtimeDiagnostic.exitCode, 1);
+  assert.equal(runtimeDiagnostic.candidateSha, '574347a731739f082c36ba8e09229c764d265aa0');
+  assert.equal(runtimeDiagnostic.lockSha256, '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC');
+  assert.equal(runtimeDiagnostic.preflightResult, 'FAILED');
+  assert.deepEqual(runtimeDiagnostic.evidenceSha256, {});
+  assert.deepEqual(Object.keys(runtimeDiagnostic).sort(), ['candidateSha', 'category', 'evidenceSha256', 'exitCode', 'lockSha256', 'mode', 'preflightResult', 'recordedAtUtc', 'stage'].sort());
+  assert.ok(Number.isFinite(Date.parse(runtimeDiagnostic.recordedAtUtc)));
+  assert.doesNotMatch(JSON.stringify(runtimeDiagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
+  assert.match(workflow, /path:\s*\|[\s\S]*?\.github\/op41-auth-r6\/r6-runtime-diagnostic-\*\.json/);
+} finally {
+  for (const name of createdRuntimeDiagnostics) unlinkSync(join(root, name));
+}
+const beforeAppModuleProbe = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
+const appModuleProbe = spawnSync('pwsh', [
+  '-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(root, 'r6-container-coordinator.ps1'),
+  '-Mode', 'selftest', '-SimulateRuntimeFailureStage', 'app_module',
+], { cwd: root, encoding: 'utf8', timeout: 30000 });
+const appModuleDiagnostics = readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name) && !beforeAppModuleProbe.has(name));
+try {
+  assert.equal(appModuleProbe.status, 1, 'internal later-stage seam must simulate a guarded app_module failure without R6 execution');
+  assert.equal(appModuleDiagnostics.length, 1, 'later runtime-stage failure must write one GUID-named diagnostic');
+  const appModuleDiagnostic = JSON.parse(readFileSync(join(root, appModuleDiagnostics[0]), 'utf8'));
+  assert.equal(appModuleDiagnostic.stage, 'app_module');
+  assert.equal(appModuleDiagnostic.category, 'auth_runtime');
+  assert.equal(appModuleDiagnostic.preflightResult, 'PASSED');
+  assert.equal(appModuleDiagnostic.exitCode, 1);
+  assert.equal(appModuleDiagnostic.candidateSha, '574347a731739f082c36ba8e09229c764d265aa0');
+  assert.deepEqual(appModuleDiagnostic.evidenceSha256, {});
+  assert.doesNotMatch(JSON.stringify(appModuleDiagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
+} finally {
+  for (const name of appModuleDiagnostics) unlinkSync(join(root, name));
+}
+
+const workflowStepStart = workflow.indexOf('      - name: Execute isolated R6 AppModule/Auth proof');
+const workflowStepEnd = workflow.indexOf('      - name: Preserve sanitized R6 handoff', workflowStepStart);
+assert.ok(workflowStepStart >= 0 && workflowStepEnd > workflowStepStart, 'runtime workflow step must be locatable for child-launch test');
+const runtimeStepLines = workflow.slice(workflowStepStart, workflowStepEnd).split(/\r?\n/);
+const runBlockIndex = runtimeStepLines.findIndex((line) => line.trim() === 'run: |');
+assert.ok(runBlockIndex >= 0, 'runtime workflow step must have a literal script block');
+const runtimeStepScript = runtimeStepLines.slice(runBlockIndex + 1)
+  .map((line) => line.startsWith('          ') ? line.slice(10) : line)
+  .join('\n')
+  .replace(/\n+$/, '');
+const wrapperWorkspace = mkdtempSync(join(tmpdir(), 'op41-r6-wrapper-selftest-'));
+const wrapperDiagnosticDirectory = join(wrapperWorkspace, '.github', 'op41-auth-r6');
+mkdirSync(wrapperDiagnosticDirectory, { recursive: true });
+const stubCoordinator = join(wrapperWorkspace, 'coordinator-stub.ps1');
+writeFileSync(stubCoordinator, 'exit 1\n', 'utf8');
+try {
+  const wrapperProbe = spawnSync('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', runtimeStepScript], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 30000,
+    env: {
+      ...process.env,
+      GITHUB_WORKSPACE: wrapperWorkspace,
+      OP41_R6_COORDINATOR: stubCoordinator,
+      OP41_R6_CANDIDATE_ROOT: wrapperWorkspace,
+      OP41_R6_RUN_ID: 'deadbeef00',
+    },
+  });
+  assert.equal(wrapperProbe.status, 1, 'workflow parent must capture the child coordinator exit 1');
+  const wrapperDiagnosticPath = join(wrapperDiagnosticDirectory, 'r6-runtime-diagnostic-workflow.json');
+  const wrapperDiagnostic = JSON.parse(readFileSync(wrapperDiagnosticPath, 'utf8'));
+  assert.equal(wrapperDiagnostic.stage, 'coordinator_exit');
+  assert.equal(wrapperDiagnostic.category, 'workflow_boundary');
+  assert.equal(wrapperDiagnostic.exitCode, 1);
+  assert.equal(wrapperDiagnostic.candidateSha, '574347a731739f082c36ba8e09229c764d265aa0');
+  assert.equal(wrapperDiagnostic.lockSha256, '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC');
+  assert.equal(wrapperDiagnostic.preflightResult, 'UNKNOWN');
+  assert.deepEqual(wrapperDiagnostic.evidenceSha256, {});
+  assert.doesNotMatch(JSON.stringify(wrapperDiagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
+  assert.match(workflow, /path:\s*\|[\s\S]*?\.github\/op41-auth-r6\/r6-runtime-diagnostic-\*\.json/);
+} finally {
+  rmSync(wrapperWorkspace, { recursive: true, force: true });
+}
 assert.match(coordinator, /\/proc\/meminfo/);
 assert.match(coordinator, /-json', '-4', 'route', 'show'/);
 assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb AS dependencies"));
@@ -170,8 +265,9 @@ assert.match(coordinator, /rolinherit \|\| '\|' \|\| rolcanlogin/);
 assert.match(workflow, /workflow_dispatch:/);
 assert.match(workflow, /permissions:\n  contents: read\n  actions: read/);
 assert.match(workflow, /Reject reused single-run approval[\s\S]*?GITHUB_RUN_ATTEMPT[\s\S]*?runtimeApproval\.issuedAt[\s\S]*?created_at >= \$issued[\s\S]*?workflow_dispatch already consumed this single-run approval/);
-assert.match(workflow, /c4284a759709307a5f28d0cfc820be711e7a254f/);
-assert.match(workflow, /refs\/heads\/codex\/prod15-socket-efc2/);
+assert.match(workflow, /574347a731739f082c36ba8e09229c764d265aa0/);
+assert.match(workflow, /description: Exact immutable candidate commit SHA[\s\S]*?options:[\s\S]*?- 574347a731739f082c36ba8e09229c764d265aa0/);
+assert.match(workflow, /test "\$INPUT_CANDIDATE_REF" = 574347a731739f082c36ba8e09229c764d265aa0/);
 assert.match(workflow, /r6-container-gate7-review\.json/);
 assert.match(workflow, /runtimeApproved[\s\S]*?RUNTIME_R6[\s\S]*?no images will be pulled/);
 assert.match(workflow, /hashlib\.sha256\(path\.read_bytes\(\)\)[\s\S]*?R6 frozen file hash mismatch/);
@@ -181,6 +277,22 @@ assert.match(workflow, /ref: \$\{\{ inputs\.candidate_ref \}\}[\s\S]*?token: \$\
 assert.match(workflow, /test "\$\(git -C "\$candidate" rev-parse HEAD\)" = "\$CANDIDATE_SHA"/);
 assert.match(workflow, /Run frozen R6 policy selftest before image work[\s\S]*?node \.github\/op41-auth-r6\/r6-container-selftest\.mjs[\s\S]*?Pull pinned images/);
 assert.match(workflow, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
+const artifactStepStart = workflow.indexOf('      - name: Preserve sanitized R6 handoff');
+assert.ok(artifactStepStart >= 0, 'sanitized artifact step must remain present');
+const artifactStep = workflow.slice(artifactStepStart);
+assert.match(artifactStep, /if-no-files-found: error/);
+assert.match(artifactStep, /include-hidden-files: true/);
+const artifactPathBlock = artifactStep.match(/^\s+path:\s*\|\s*\r?\n([\s\S]*?)(?=^\s+if-no-files-found:)/m)?.[1];
+assert.ok(artifactPathBlock, 'artifact upload must use an explicit path allowlist');
+const artifactPaths = artifactPathBlock.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+assert.deepEqual(artifactPaths, [
+  '.github/op41-auth-r6/r6-container-build-*.json',
+  '.github/op41-auth-r6/r6-build-diagnostic-*.json',
+  '.github/op41-auth-r6/r6-runtime-diagnostic-*.json',
+  '.github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json',
+  '.github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json',
+]);
+assert.doesNotMatch(artifactPathBlock, /\.github\/op41-auth-r6\/\*\*/);
 assert.match(workflow, /docker-ce=\$engine_version/);
 assert.match(workflow, /containerd\.io=\$containerd_version/);
 assert.match(workflow, /engine_version='5:29\.9\.3-1~ubuntu\.24\.04~noble'/);
