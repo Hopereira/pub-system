@@ -3,7 +3,7 @@ param(
   [string]$Mode = 'selftest',
   [string]$RunId,
   [string]$CandidateRoot = $env:OP41_R6_CANDIDATE_ROOT,
-  [string]$ExpectedSourceSha = 'f0cd51f683c037d06f4c710c5e14b855376bce06',
+  [string]$ExpectedSourceSha = 'c4284a759709307a5f28d0cfc820be711e7a254f',
   [switch]$Gate7Reviewed,
   [switch]$BuildAuthorized,
   [switch]$Execute
@@ -22,13 +22,10 @@ $FailureStage = 'startup'
 $BuildFailureCategory = 'unclassified'
 $BuildFailureOutputSha256 = $null
 $Backend = if ($CandidateRoot) { Join-Path $CandidateRoot 'backend' } else { $null }
-$ExpectedLockSha = '84C7C3E4D0B516639F85E5F7629CBF3A1012FA9D7D051B1C76B5F1AD4E5ECD8E'
-$NodeBase = 'node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293'
-$NodeBaseId = 'sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293'
-$PostgresImage = 'postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545'
-$PostgresImageId = 'sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545'
-$RedisImage = 'redis@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99'
-$RedisImageId = 'sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99'
+$ExpectedLockSha = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'
+$NodeBase = 'public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb'
+$PostgresImage = 'public.ecr.aws/docker/library/postgres@sha256:66b6a97eac1771fc78bd201b918b4253859f436c6913aeede97bd5366cce89ae'
+$RedisImage = 'public.ecr.aws/docker/library/redis@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7'
 $ReviewFile = Join-Path $ArtifactRoot 'r6-container-gate7-review.json'
 $FreezeFile = Join-Path $ArtifactRoot 'r6-container-freeze-manifest.json'
 $Dockerfile = Join-Path $ArtifactRoot 'r6-container.Dockerfile'
@@ -174,12 +171,13 @@ function Assert-Candidate {
   }
 }
 
-function Assert-LocalImage([string]$Reference, [string]$ExpectedId, [string]$Label) {
-  $image = Invoke-Docker @('image', 'inspect', '--format={{.Id}}|{{.Os}}|{{.Architecture}}', $Reference) "$Label local image check"
-  $parts = $image.Trim().Split('|')
-  if ($parts.Count -ne 3 -or $parts[0] -ne $ExpectedId -or $parts[1] -ne 'linux' -or $parts[2] -ne 'amd64') {
-    Stop-R6 "$Label image ID/platform differs from the pinned linux/amd64 digest."
-  }
+function Assert-LocalImage([string]$Reference, [string]$Label) {
+  $image = Invoke-Docker @('image', 'inspect', '--format={{.Id}}|{{json .RepoDigests}}|{{.Os}}|{{.Architecture}}', $Reference) "$Label local image check"
+  $parts = $image.Trim() -split '\|', 4
+  if ($parts.Count -ne 4 -or $parts[0] -notmatch '^sha256:[0-9a-f]{64}$' -or $parts[2] -ne 'linux' -or $parts[3] -ne 'amd64') { Stop-R6 "$Label image identity/platform metadata is invalid." }
+  try { $repoDigests = @($parts[1] | ConvertFrom-Json -ErrorAction Stop) } catch { Stop-R6 "$Label image repository digest metadata is invalid." }
+  if ($repoDigests -notcontains $Reference) { Stop-R6 "$Label image repository digest differs from the pinned linux/amd64 reference." }
+  return $parts[0]
 }
 
 function Convert-IPv4ToUInt64([string]$Address) {
@@ -454,7 +452,7 @@ function Invoke-Build {
   $script:FailureStage = 'capacity'
   Assert-Resources 'build'
   $script:FailureStage = 'image'
-  Assert-LocalImage $NodeBase $NodeBaseId 'Node base'
+  $null = Assert-LocalImage $NodeBase 'Node base'
   $script:FailureStage = 'context_creation'
   $context = Join-Path $ArtifactRoot "r6-container-context-$RunId"
   $tag = "op41-auth-r6-runner:$RunId"
@@ -494,8 +492,8 @@ function Invoke-Run {
   Assert-DockerContext
   Assert-Candidate
   Assert-Resources 'run'
-  Assert-LocalImage $PostgresImage $PostgresImageId 'PostgreSQL 17.9'
-  Assert-LocalImage $RedisImage $RedisImageId 'Redis r6'
+  $PostgresImageId = Assert-LocalImage $PostgresImage 'PostgreSQL 17.9'
+  $RedisImageId = Assert-LocalImage $RedisImage 'Redis r6'
   $buildManifestPath = Join-Path $ArtifactRoot "r6-container-build-$RunId.json"
   if (-not (Test-Path -LiteralPath $buildManifestPath -PathType Leaf)) { Stop-R6 'no reviewed build manifest exists for this RunId.' }
   $buildManifest = Get-Content -LiteralPath $buildManifestPath -Raw | ConvertFrom-Json
