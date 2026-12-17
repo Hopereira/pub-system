@@ -1,6 +1,6 @@
 {
   "schema": "op41-r6-container-freeze-v1",
-  "state": "RUNTIME_R6_FAILED_BEFORE_DOCKER_INSTALL_REVIEW_REQUIRED",
+  "state": "RUNTIME_R6_APPROVED_SINGLE_RUN_PENDING_DISPATCH",
   "candidate": {
     "branch": "codex/prod15-socket-efc2",
     "commit": "c4284a759709307a5f28d0cfc820be711e7a254f",
@@ -15,10 +15,10 @@
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
     "r6-container-coordinator.ps1": "CBBD9649E7A680D701901E0B192330B649BA73A597F42C51409A4FD43C4485F1",
-    "r6-container-selftest.mjs": "A938ACF834D5C740D6BE277FBC7FD69F4C0B1C4FF18345B919A25F108E233B7F",
+    "r6-container-selftest.mjs": "D3CCC482AF8DFD8A270F323A8804EE15B16348B251AEF98BDB69408FDCD58B7A",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
-    "op41-auth-r6-isolated.yml": "9A6EEA60FCCDCC7794823A5A6BE0644DC8AB96C4AAA99C8D414241FAFB8919A4",
-    "r6-container-HANDOFF.md": "6A038EBA8CC879043708E5D386BE6B9B5910D6E21658C42C765C61F0995EE71F"
+    "op41-auth-r6-isolated.yml": "5F7A23B830CADDDD02186A437150A23F695A7BBDC0A7436374466C97BC07E8DE",
+    "r6-container-HANDOFF.md": "9092848CBB1A49B31E60082BB16BC61D9F3A269DA83643A3F602E77C621AAA64"
   },
   "pinnedImages": {
     "node": "public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb",
@@ -47,15 +47,16 @@
     "nodeSyntax": "PASS: container runner and private Redis relay",
     "powershellParser": "PASS: coordinator via PowerShell 7.6.11",
     "localPolicySelftest": "PASS: migration PG-only plus empty loopback; Jest PG+Redis plus exact relay ports; rejected mismatches without opening sockets; legacy egress guard hash preserved",
-    "candidate": "f0cd51f6 clean in isolated PR worktree",
+    "candidate": "c4284a759709307a5f28d0cfc820be711e7a254f clean; tree a5ead07fdc84071e69cde789750e552e50eb9876",
     "lock": "matches expected SHA256",
     "postgresAuth": "static: SCRAM, NOINHERIT role flags, exact table and column ACL matrix with extra grants denied, role memberships denied, and postgres invalid-password control; not runtime executed",
-    "actionsWorkflow": "manual allowlisted workflow; checks runtime scope and all frozen hashes before image work; policy selftest precedes pulls; separate pinned candidate checkout with non-persisted github.token; Docker key fingerprint/package pins; run 49910414050 failed at key verification before Docker install, no Auth runtime occurred",
+    "actionsWorkflow": "Manual workflow and exact candidate allowlist merged in #550; CI 49937447132 SUCCESS; no production credentials/providers/deploy; one new runtime attempt authorized only after PR merge and idle Actions queue.",
     "coordinatorSelftest": "PASS: policy, category, and explicit runtime approval negative/positive guard checks; no Docker operations",
     "buildManifestBuilder": "records exact Buildx version from reviewed local/hosted allowlist",
     "diagnosticDelta": "allowlisted stage/category and output SHA only; GUID filename; no RunId, exception/process text; Git safe.directory scoped and exit code captured immediately; --pull=false Boolean required; Gate7 static review approved; runtime scope remains closed",
     "networkBoundary": "build pulls/npm install occur before run; migration container is pinned to PostgreSQL only with no loopback; Jest to PostgreSQL plus Redis and exact loopback relays on internal isolated runtime network",
-    "runtimeApprovalGuard": "PASS static negative/positive scope checks; RUNTIME_R6 attempt 49910414050 consumed before Docker runtime; fresh independent review required"
+    "runtimeApprovalGuard": "PASS: independent Gate 7 review approved exact candidate and hashes; exactly one fresh RUNTIME_R6 attempt pending this approval PR merge; previous run 49910414050 failed before Docker/Auth runtime and remains consumed.",
+    "execute": "One new bounded RUNTIME_R6 attempt authorized for c4284a759709307a5f28d0cfc820be711e7a254f after approval PR merge and no active Actions runs; do not retry if it fails."
   },
   "buildContext": {
     "testFiles": [
@@ -195,9 +196,10 @@
     }
   ],
   "runtimeAuthorization": {
-    "approvalScope": "NONE",
-    "runtimeApproved": false,
-    "status": "CONSUMED_BY_FAILED_RUN_BEFORE_DOCKER_INSTALL",
+    "issuedAt": "2026-12-17T01:35:00Z",
+    "approvalScope": "RUNTIME_R6",
+    "runtimeApproved": true,
+    "status": "APPROVED_SINGLE_RUN_PENDING_DISPATCH",
     "maxRuns": 1,
     "timeoutMinutes": 75,
     "computeCreditUsdCap": 0.45,
@@ -206,16 +208,24 @@
     "overageBlocked": true,
     "includedCreditSnapshotUsd": 7.3,
     "ownerConfirmed": true,
-    "reviewedBy": "OP41 coordinator after independent Gate 7 review",
+    "reviewedBy": "OP41 coordinator after independent Gate 7 runtime re-review",
     "reviewEvidence": "Nine refreshed hashes and selftest pass; CI #1127 confirms pinned ECR linux/amd64 child image pulls and integrated checks; static review confirms no secret refs and internal-only runtime boundary.",
-    "reviewedCommit": "cb5254145fa54f801fcad7a7e726f2dec12f942c",
-    "ciRun": "49905223346",
+    "reviewedCommit": "c4284a759709307a5f28d0cfc820be711e7a254f",
+    "ciRun": "49935503441",
     "ciConclusion": "SUCCESS",
     "runsUsed": 1,
     "failedRunId": "49910414050",
     "failureStage": "Docker signing key verification before daemon install",
     "authRuntimeStarted": false,
-    "retryAllowed": false
+    "retryAllowed": false,
+    "candidateSha": "c4284a759709307a5f28d0cfc820be711e7a254f",
+    "candidateRef": "refs/heads/codex/prod15-socket-efc2",
+    "priorConsumedRun": "49910414050",
+    "priorFailureStage": "Docker signing key verification before daemon install; no Auth runtime",
+    "currentRunUsed": false,
+    "independentReview": "Exact candidate/tree review passed; nine frozen Git-object hashes matched; selftest passed; workflow egress/permissions controls unchanged.",
+    "billingCheck": "Billing API returned 404. Owner-confirmed included-credit snapshot and hard overage block remain the basis; conservatively estimated post-snapshot Actions use remains below USD 0.45. No active Actions run at approval preparation.",
+    "dispatchCondition": "Merge this manifest PR, verify Actions queue is idle and billing hard stop remains active, then dispatch once for the fixed candidate SHA. The workflow rejects reruns and later workflow_dispatch runs created at or after issuedAt; never retry automatically."
   },
   "hashAudit": {
     "source": "Git index blob bytes",

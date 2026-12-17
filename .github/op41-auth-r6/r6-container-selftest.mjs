@@ -168,7 +168,8 @@ assert.match(coordinator, /NOBYPASSRLS NOINHERIT/);
 assert.match(coordinator, /rolinherit \|\| '\|' \|\| rolcanlogin/);
 
 assert.match(workflow, /workflow_dispatch:/);
-assert.match(workflow, /permissions:\n  contents: read/);
+assert.match(workflow, /permissions:\n  contents: read\n  actions: read/);
+assert.match(workflow, /Reject reused single-run approval[\s\S]*?GITHUB_RUN_ATTEMPT[\s\S]*?runtimeApproval\.issuedAt[\s\S]*?created_at >= \$issued[\s\S]*?workflow_dispatch already consumed this single-run approval/);
 assert.match(workflow, /c4284a759709307a5f28d0cfc820be711e7a254f/);
 assert.match(workflow, /refs\/heads\/codex\/prod15-socket-efc2/);
 assert.match(workflow, /r6-container-gate7-review\.json/);
