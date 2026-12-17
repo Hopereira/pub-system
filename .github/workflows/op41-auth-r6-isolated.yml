@@ -262,9 +262,11 @@ jobs:
           name: op41-auth-r6-${{ inputs.candidate_sha }}-${{ github.run_id }}
           path: |
             .github/op41-auth-r6/r6-container-build-*.json
+            .github/op41-auth-r6/r6-build-diagnostic-*.json
             .github/op41-auth-r6/r6-runtime-diagnostic-*.json
             .github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json
             .github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
+          include-hidden-files: true
 

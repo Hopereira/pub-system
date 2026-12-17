@@ -10,9 +10,9 @@
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
     "r6-container-coordinator.ps1": "48F26E1ECCA8B9A88C09D893103AAB91CB9864E3FBE887459A4578CA80137E7C",
-    "r6-container-selftest.mjs": "0C3F54E7E051F2200C6FC4F8E22E05C3576B0EB0C2A71D2BA8F22796F260D330",
+    "r6-container-selftest.mjs": "C930A8ECFAB40DC6241CABCBA31B7D0B901D750D0744FD1FEEA281114F671DF9",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
-    "op41-auth-r6-isolated.yml": "00D77F6C88F744CA9577C8802F7594B77E60D0294486F5848D60F25E27246D67",
+    "op41-auth-r6-isolated.yml": "8D2DC46DA69C2AA9B5D5E801DBCF026418BFA72729632136330CE03D19D96D21",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
   "reviewNote": "Static Gate 7 review and one-run workflow controls were approved for candidate c428. The single authorized workflow run 49954976063 failed in the coordinator before any R6 evidence/container handoff; build image succeeded but no Auth runtime result exists. The approval is consumed and runtimeApproved is now false with scope NONE. GitHub logs expose only the generic coordinator refusal; the narrow cause is not yet proven. Do not dispatch again until a sanitized postmortem identifies and fixes the cause, an independent review approves the delta, a new one-run authorization is recorded, and budget/queue checks pass.",

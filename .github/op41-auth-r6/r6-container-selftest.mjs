@@ -277,6 +277,22 @@ assert.match(workflow, /ref: \$\{\{ inputs\.candidate_ref \}\}[\s\S]*?token: \$\
 assert.match(workflow, /test "\$\(git -C "\$candidate" rev-parse HEAD\)" = "\$CANDIDATE_SHA"/);
 assert.match(workflow, /Run frozen R6 policy selftest before image work[\s\S]*?node \.github\/op41-auth-r6\/r6-container-selftest\.mjs[\s\S]*?Pull pinned images/);
 assert.match(workflow, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
+const artifactStepStart = workflow.indexOf('      - name: Preserve sanitized R6 handoff');
+assert.ok(artifactStepStart >= 0, 'sanitized artifact step must remain present');
+const artifactStep = workflow.slice(artifactStepStart);
+assert.match(artifactStep, /if-no-files-found: error/);
+assert.match(artifactStep, /include-hidden-files: true/);
+const artifactPathBlock = artifactStep.match(/^\s+path:\s*\|\s*\r?\n([\s\S]*?)(?=^\s+if-no-files-found:)/m)?.[1];
+assert.ok(artifactPathBlock, 'artifact upload must use an explicit path allowlist');
+const artifactPaths = artifactPathBlock.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+assert.deepEqual(artifactPaths, [
+  '.github/op41-auth-r6/r6-container-build-*.json',
+  '.github/op41-auth-r6/r6-build-diagnostic-*.json',
+  '.github/op41-auth-r6/r6-runtime-diagnostic-*.json',
+  '.github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json',
+  '.github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json',
+]);
+assert.doesNotMatch(artifactPathBlock, /\.github\/op41-auth-r6\/\*\*/);
 assert.match(workflow, /docker-ce=\$engine_version/);
 assert.match(workflow, /containerd\.io=\$containerd_version/);
 assert.match(workflow, /engine_version='5:29\.9\.3-1~ubuntu\.24\.04~noble'/);
