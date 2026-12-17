@@ -1,5 +1,9 @@
+## Latest R6 outcome — 2026-12-17
+- The single authorized workflow run 49954976063 passed approvals, hash/resource preflight, pinned image pull/build and selftest, then failed in the coordinator before producing a run handoff. No Auth runtime result exists. The coordinator emitted only a generic refusal; exact internal gate is not yet proven.
+- Preserved sanitized artifact `artifacts/op41/r6-run-49954976063/r6-container-build-014c1e04ab.json`, SHA-256 `4AE484E33BE662EFE49934459ADD8D122B83A4DFEF0322F730BB523AD7E7439A`; it confirms source c428, lock 5036C..., image ID `sha256:9046eb4093f28ef88f8a8fe5bd4798c81d68c29a8e60c22db6ff7788c5c813ac`, Buildx v0.39.1. Artifact contains no runtime handoff.
+- The one-run approval is consumed; `runtimeApproved=false`, scope `NONE`. Do not rerun. A future attempt needs exact cause, reviewed corrective delta, new one-run timestamp/approval and fresh budget/queue check.
 
-## Current runtime approval — 2026-12-17
+## Prior runtime approval — 2026-12-17
 - Candidate c4284a759709307a5f28d0cfc820be711e7a254f (tree a5ead07fdc84071e69cde789750e552e50eb9876) passed independent Gate 7 review; all nine frozen Git-object SHA256 values and selftest pass. CI 49935503441 and Preview succeeded; #550 merged the current workflow/hash sync as a802b059 with CI 49937447132 successful.
 - The failed attempt 49910414050 is preserved as consumed; it stopped before Docker installation and no Auth runtime executed.
 - A new approval is recorded for exactly one RUNTIME_R6 attempt, maximum 75 minutes / USD 0.45 included compute, USD 0 additional budget, no paid runner, hard overage stop. The billing endpoint returned 404; use the owner-confirmed snapshot and verify queue idle before dispatch. Do not retry automatically.
