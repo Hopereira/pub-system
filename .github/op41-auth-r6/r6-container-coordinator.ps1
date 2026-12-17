@@ -4,6 +4,7 @@ param(
   [string]$RunId,
   [string]$CandidateRoot = $env:OP41_R6_CANDIDATE_ROOT,
   [string]$ExpectedSourceSha = '574347a731739f082c36ba8e09229c764d265aa0',
+  [string]$SimulateRuntimeFailureStage,
   [switch]$Gate7Reviewed,
   [switch]$BuildAuthorized,
   [switch]$Execute
@@ -22,6 +23,7 @@ $FailureStage = 'startup'
 $BuildFailureCategory = 'unclassified'
 $BuildFailureOutputSha256 = $null
 $RuntimeEvidenceHashes = @{}
+$RuntimeFailureStages = @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_preflight', 'network_create', 'postgres_start', 'postgres_ready', 'redis_start', 'redis_ready', 'role_setup', 'migration_seed', 'runtime_grants', 'app_module', 'network_membership', 'evidence_copy')
 $Backend = if ($CandidateRoot) { Join-Path $CandidateRoot 'backend' } else { $null }
 $ExpectedLockSha = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'
 $NodeBase = 'public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb'
@@ -783,6 +785,11 @@ try {
     [Environment]::SetEnvironmentVariable($name, $null, 'Process')
   }
   if ($Mode -eq 'selftest') {
+    if ($SimulateRuntimeFailureStage) {
+      if ($SimulateRuntimeFailureStage -notin $RuntimeFailureStages) { Stop-R6 'internal diagnostic simulation stage is not allowlisted.' }
+      $script:FailureStage = $SimulateRuntimeFailureStage
+      Stop-R6 'internal sanitized runtime diagnostic simulation.'
+    }
     $categoryCases = @(
       @{ Text = 'unauthorized: authentication required'; Expected = 'registry_auth' },
       @{ Text = 'no space left on device'; Expected = 'disk' },
@@ -809,8 +816,8 @@ try {
   }
 } catch {
   $buildFailureStages = @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'context_creation', 'docker_build', 'identity')
-  $runtimeFailureStages = @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_preflight', 'network_create', 'postgres_start', 'postgres_ready', 'redis_start', 'redis_ready', 'role_setup', 'migration_seed', 'runtime_grants', 'app_module', 'network_membership', 'evidence_copy')
-  if ($Mode -eq 'run' -and $FailureStage -in $runtimeFailureStages) {
+  $runtimeDiagnosticSimulation = $Mode -eq 'selftest' -and $SimulateRuntimeFailureStage -eq $FailureStage
+  if (($Mode -eq 'run' -or $runtimeDiagnosticSimulation) -and $FailureStage -in $RuntimeFailureStages) {
     $diagnosticSuffix = [Guid]::NewGuid().ToString('N')
     $diagnosticPath = Join-Path $ArtifactRoot "r6-runtime-diagnostic-$diagnosticSuffix.json"
     $runtimeCategory = if ($FailureStage -in @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_preflight')) { 'preflight' }

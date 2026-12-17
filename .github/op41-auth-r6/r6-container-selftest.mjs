@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -54,7 +55,7 @@ assert.doesNotMatch(failureHandler, /Exception\.Message|StdOut|StdErr|rawOutput/
 const diagnosticWriter = failureHandler.slice(0, failureHandler.indexOf('[Console]::Error.WriteLine'));
 assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not enter diagnostic fields or paths');
 assert.match(diagnosticWriter, /stage = \$FailureStage; category = \$runtimeCategory; exitCode = 1/);
-assert.match(coordinator, /\$runtimeFailureStages = @\('review'.*?'evidence_copy'\)/s);
+assert.match(coordinator, /\$RuntimeFailureStages = @\('review'.*?'evidence_copy'\)/s);
 assert.match(coordinator, /candidateSha = \$ExpectedSourceSha; lockSha256 = \$ExpectedLockSha/);
 assert.match(coordinator, /preflightResult = \$preflightResult; evidenceSha256 = \$evidenceHashes/);
 assert.match(workflow, /r6-runtime-diagnostic-\*\.json/);
@@ -83,6 +84,70 @@ try {
   assert.match(workflow, /path:\s*\|[\s\S]*?\.github\/op41-auth-r6\/r6-runtime-diagnostic-\*\.json/);
 } finally {
   for (const name of createdRuntimeDiagnostics) unlinkSync(join(root, name));
+}
+const beforeAppModuleProbe = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
+const appModuleProbe = spawnSync('pwsh', [
+  '-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(root, 'r6-container-coordinator.ps1'),
+  '-Mode', 'selftest', '-SimulateRuntimeFailureStage', 'app_module',
+], { cwd: root, encoding: 'utf8', timeout: 30000 });
+const appModuleDiagnostics = readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name) && !beforeAppModuleProbe.has(name));
+try {
+  assert.equal(appModuleProbe.status, 1, 'internal later-stage seam must simulate a guarded app_module failure without R6 execution');
+  assert.equal(appModuleDiagnostics.length, 1, 'later runtime-stage failure must write one GUID-named diagnostic');
+  const appModuleDiagnostic = JSON.parse(readFileSync(join(root, appModuleDiagnostics[0]), 'utf8'));
+  assert.equal(appModuleDiagnostic.stage, 'app_module');
+  assert.equal(appModuleDiagnostic.category, 'auth_runtime');
+  assert.equal(appModuleDiagnostic.preflightResult, 'PASSED');
+  assert.equal(appModuleDiagnostic.exitCode, 1);
+  assert.equal(appModuleDiagnostic.candidateSha, '574347a731739f082c36ba8e09229c764d265aa0');
+  assert.deepEqual(appModuleDiagnostic.evidenceSha256, {});
+  assert.doesNotMatch(JSON.stringify(appModuleDiagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
+} finally {
+  for (const name of appModuleDiagnostics) unlinkSync(join(root, name));
+}
+
+const workflowStepStart = workflow.indexOf('      - name: Execute isolated R6 AppModule/Auth proof');
+const workflowStepEnd = workflow.indexOf('      - name: Preserve sanitized R6 handoff', workflowStepStart);
+assert.ok(workflowStepStart >= 0 && workflowStepEnd > workflowStepStart, 'runtime workflow step must be locatable for child-launch test');
+const runtimeStepLines = workflow.slice(workflowStepStart, workflowStepEnd).split(/\r?\n/);
+const runBlockIndex = runtimeStepLines.findIndex((line) => line.trim() === 'run: |');
+assert.ok(runBlockIndex >= 0, 'runtime workflow step must have a literal script block');
+const runtimeStepScript = runtimeStepLines.slice(runBlockIndex + 1)
+  .map((line) => line.startsWith('          ') ? line.slice(10) : line)
+  .join('\n')
+  .replace(/\n+$/, '');
+const wrapperWorkspace = mkdtempSync(join(tmpdir(), 'op41-r6-wrapper-selftest-'));
+const wrapperDiagnosticDirectory = join(wrapperWorkspace, '.github', 'op41-auth-r6');
+mkdirSync(wrapperDiagnosticDirectory, { recursive: true });
+const stubCoordinator = join(wrapperWorkspace, 'coordinator-stub.ps1');
+writeFileSync(stubCoordinator, 'exit 1\n', 'utf8');
+try {
+  const wrapperProbe = spawnSync('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', runtimeStepScript], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 30000,
+    env: {
+      ...process.env,
+      GITHUB_WORKSPACE: wrapperWorkspace,
+      OP41_R6_COORDINATOR: stubCoordinator,
+      OP41_R6_CANDIDATE_ROOT: wrapperWorkspace,
+      OP41_R6_RUN_ID: 'deadbeef00',
+    },
+  });
+  assert.equal(wrapperProbe.status, 1, 'workflow parent must capture the child coordinator exit 1');
+  const wrapperDiagnosticPath = join(wrapperDiagnosticDirectory, 'r6-runtime-diagnostic-workflow.json');
+  const wrapperDiagnostic = JSON.parse(readFileSync(wrapperDiagnosticPath, 'utf8'));
+  assert.equal(wrapperDiagnostic.stage, 'coordinator_exit');
+  assert.equal(wrapperDiagnostic.category, 'workflow_boundary');
+  assert.equal(wrapperDiagnostic.exitCode, 1);
+  assert.equal(wrapperDiagnostic.candidateSha, '574347a731739f082c36ba8e09229c764d265aa0');
+  assert.equal(wrapperDiagnostic.lockSha256, '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC');
+  assert.equal(wrapperDiagnostic.preflightResult, 'UNKNOWN');
+  assert.deepEqual(wrapperDiagnostic.evidenceSha256, {});
+  assert.doesNotMatch(JSON.stringify(wrapperDiagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
+  assert.match(workflow, /path:\s*\|[\s\S]*?\.github\/op41-auth-r6\/r6-runtime-diagnostic-\*\.json/);
+} finally {
+  rmSync(wrapperWorkspace, { recursive: true, force: true });
 }
 assert.match(coordinator, /\/proc\/meminfo/);
 assert.match(coordinator, /-json', '-4', 'route', 'show'/);
