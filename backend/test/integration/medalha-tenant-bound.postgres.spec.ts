@@ -84,11 +84,11 @@ describe('MedalhaService PostgreSQL tenant boundary', () => {
 
     const awardRepository = dataSource.getRepository(MedalhaGarcom);
     await awardRepository.save([
-      awardRepository.create({ tenantId: tenantA, funcionarioId: employeeA.id, medalhaId: medalA.id, metadata: { observacao: runId, fixture: 'tenant-a-expected' } }),
+      awardRepository.create({ tenantId: tenantA, funcionarioId: employeeA.id, medalhaId: medalA.id, metadata: { observacao: `${runId}:tenant-a-expected` } }),
       // This foreign award points at A's medal: only the award tenant predicate can exclude it.
-      awardRepository.create({ tenantId: tenantB, funcionarioId: employeeA.id, medalhaId: medalA.id, metadata: { observacao: runId, fixture: 'tenant-b-award' } }),
+      awardRepository.create({ tenantId: tenantB, funcionarioId: employeeA.id, medalhaId: medalA.id, metadata: { observacao: `${runId}:tenant-b-award` } }),
       // This tenant-A award points at B's catalog row: only the medal tenant predicate can exclude it.
-      awardRepository.create({ tenantId: tenantA, funcionarioId: employeeA.id, medalhaId: medalB.id, metadata: { observacao: runId, fixture: 'tenant-b-medal' } }),
+      awardRepository.create({ tenantId: tenantA, funcionarioId: employeeA.id, medalhaId: medalB.id, metadata: { observacao: `${runId}:tenant-b-medal` } }),
     ]);
 
     const createRunner = dataSource.createQueryRunner.bind(dataSource);
@@ -140,7 +140,7 @@ describe('MedalhaService PostgreSQL tenant boundary', () => {
     const result = await service.getMedalhasGarcom(employeeA.id, tenantA);
 
     expect(result.map(({ id, metadata }) => ({ id, metadata }))).toEqual([
-      { id: medalA.id, metadata: { observacao: runId, fixture: 'tenant-a-expected' } },
+      { id: medalA.id, metadata: { observacao: `${runId}:tenant-a-expected` } },
     ]);
     expect(serviceQueryContexts.length).toBeGreaterThanOrEqual(3);
     const pids = new Set(serviceQueryContexts.map(({ pid }) => pid));
