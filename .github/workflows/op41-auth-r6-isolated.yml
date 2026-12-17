@@ -10,11 +10,11 @@ on:
         options:
           - 574347a731739f082c36ba8e09229c764d265aa0
       candidate_ref:
-        description: Exact PR #526 head ref; changes require a reviewed workflow update
+        description: Exact immutable candidate commit SHA; changes require a reviewed workflow update
         required: true
         type: choice
         options:
-          - refs/heads/codex/prod15-socket-efc2
+          - 574347a731739f082c36ba8e09229c764d265aa0
       gate7_reviewed:
         description: Gate 7 review manifest is merged on main and matches all frozen hashes
         required: true
@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$INPUT_CANDIDATE_SHA" = 574347a731739f082c36ba8e09229c764d265aa0
-          test "$INPUT_CANDIDATE_REF" = refs/heads/codex/prod15-socket-efc2
+          test "$INPUT_CANDIDATE_REF" = 574347a731739f082c36ba8e09229c764d265aa0
           test "$INPUT_GATE7_REVIEWED" = true
           test "$INPUT_EXECUTE" = true
           if [[ ! -f .github/op41-auth-r6/r6-container-gate7-review.json ]]; then
@@ -195,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           candidate="$GITHUB_WORKSPACE/op41-auth-r6-candidate"
-          test "$CANDIDATE_REF" = refs/heads/codex/prod15-socket-efc2
+          test "$CANDIDATE_REF" = 574347a731739f082c36ba8e09229c764d265aa0
           test "$(git -C "$candidate" rev-parse HEAD)" = "$CANDIDATE_SHA"
           test -z "$(git -C "$candidate" status --porcelain)"
           test "$(sha256sum "$candidate/backend/package-lock.json" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')" = 5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC
