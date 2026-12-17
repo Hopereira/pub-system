@@ -84,9 +84,11 @@ describe('MedalhaService PostgreSQL tenant boundary', () => {
 
     const awardRepository = dataSource.getRepository(MedalhaGarcom);
     await awardRepository.save([
-      awardRepository.create({ tenantId: tenantA, funcionarioId: employeeA.id, medalhaId: medalA.id, metadata: { observacao: runId } }),
-      // Deliberately cross-tenant row tied to A's employee. The service must filter it out.
-      awardRepository.create({ tenantId: tenantB, funcionarioId: employeeA.id, medalhaId: medalB.id, metadata: { observacao: runId } }),
+      awardRepository.create({ tenantId: tenantA, funcionarioId: employeeA.id, medalhaId: medalA.id, metadata: { observacao: runId, fixture: 'tenant-a-expected' } }),
+      // This foreign award points at A's medal: only the award tenant predicate can exclude it.
+      awardRepository.create({ tenantId: tenantB, funcionarioId: employeeA.id, medalhaId: medalA.id, metadata: { observacao: runId, fixture: 'tenant-b-award' } }),
+      // This tenant-A award points at B's catalog row: only the medal tenant predicate can exclude it.
+      awardRepository.create({ tenantId: tenantA, funcionarioId: employeeA.id, medalhaId: medalB.id, metadata: { observacao: runId, fixture: 'tenant-b-medal' } }),
     ]);
 
     const createRunner = dataSource.createQueryRunner.bind(dataSource);
@@ -137,7 +139,9 @@ describe('MedalhaService PostgreSQL tenant boundary', () => {
   it('keeps medalha read queries on one transaction connection and excludes cross-tenant awards', async () => {
     const result = await service.getMedalhasGarcom(employeeA.id, tenantA);
 
-    expect(result.map((medalha) => medalha.id)).toEqual([medalA.id]);
+    expect(result.map(({ id, metadata }) => ({ id, metadata }))).toEqual([
+      { id: medalA.id, metadata: { observacao: runId, fixture: 'tenant-a-expected' } },
+    ]);
     expect(serviceQueryContexts.length).toBeGreaterThanOrEqual(3);
     const pids = new Set(serviceQueryContexts.map(({ pid }) => pid));
     expect(pids.size).toBe(1);
@@ -174,3 +178,4 @@ describe('MedalhaService PostgreSQL tenant boundary', () => {
     }
   });
 });
+
