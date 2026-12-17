@@ -176,6 +176,10 @@ class SafeEnvUpdaterTests(unittest.TestCase):
             "DB_HOST=postgres\nDB_PORT=5432\nDB_DATABASE=pubsystem\n"
             f"DB_USER=app_role\nDB_PASSWORD={runtime_marker}\n"
             f"DB_MIGRATION_USER=migration_role\nDB_MIGRATION_PASSWORD={migration_marker}\n"
+            "DB_RUNTIME_USER=app_role\n"
+            "POSTGRES_USER=bootstrap_role\nPOSTGRES_DB=bootstrap_db\n"
+            "POSTGRES_PASSWORD=bootstrap-secret-marker\n"
+            "DB_RUNTIME_PRIVILEGES_APPLY=true\n"
             "JWT_SECRET=application-secret-marker\n",
             encoding="utf-8",
         )
@@ -187,6 +191,11 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         self.assertIn("DB_USER=app_role", runtime)
         self.assertIn(f"DB_PASSWORD={runtime_marker}", runtime)
         self.assertNotIn("DB_MIGRATION_USER", runtime)
+        self.assertNotIn("DB_RUNTIME_PRIVILEGES_APPLY", runtime)
+        self.assertNotIn("DB_RUNTIME_USER", runtime)
+        self.assertNotIn("POSTGRES_USER", runtime)
+        self.assertNotIn("POSTGRES_PASSWORD", runtime)
+        self.assertNotIn("bootstrap-secret-marker", runtime)
         self.assertNotIn(migration_marker, runtime)
 
         migration_path = self.root / "migration.env"
@@ -196,6 +205,7 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         self.assertIn("DB_MIGRATION_USER=migration_role", migration)
         self.assertIn(f"DB_MIGRATION_PASSWORD={migration_marker}", migration)
         self.assertIn("DB_RUNTIME_USER=app_role", migration)
+        self.assertIn("DB_RUNTIME_PRIVILEGES_APPLY=true", migration)
         self.assertIn("DB_HOST=postgres", migration)
         self.assertNotIn("DB_USER=app_role", migration)
         self.assertNotIn(runtime_marker, migration)
@@ -217,7 +227,8 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         migration.write_text(
             "DB_HOST=postgres\nDB_DATABASE=pubsystem\n"
             "DB_MIGRATION_USER=migration_role\n"
-            "DB_MIGRATION_PASSWORD=migration-secret-marker\n",
+            "DB_MIGRATION_PASSWORD=migration-secret-marker\n"
+            "DB_RUNTIME_PRIVILEGES_APPLY=true\n",
             encoding="utf-8",
         )
         runtime = self.root / "runtime-role.env"
@@ -227,6 +238,7 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         projected = output.read_text(encoding="utf-8")
         self.assertIn("DB_RUNTIME_USER=app_role", projected)
+        self.assertIn("DB_RUNTIME_PRIVILEGES_APPLY=true", projected)
         self.assertNotIn("DB_USER=app_role", projected)
         self.assertNotIn("runtime-secret-marker", projected)
 
@@ -235,11 +247,23 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertNotIn("migration-secret-marker", failed.stdout + failed.stderr)
 
+        migration.write_text(
+            "DB_HOST=postgres\nDB_DATABASE=pubsystem\n"
+            "DB_MIGRATION_USER=migration_role\n"
+            "DB_MIGRATION_PASSWORD=migration-secret-marker\n"
+            "DB_RUNTIME_PRIVILEGES_APPLY=false\n",
+            encoding="utf-8",
+        )
+        failed_gate = self._render_result(migration, output, "migration", runtime)
+        self.assertNotEqual(failed_gate.returncode, 0)
+        self.assertNotIn("migration-secret-marker", failed_gate.stdout + failed_gate.stderr)
+
         runtime.write_text("DB_USER=app_role\nDB_PASSWORD=same-password\n", encoding="utf-8")
         migration.write_text(
             "DB_HOST=postgres\nDB_DATABASE=pubsystem\n"
             "DB_MIGRATION_USER=migration_role\n"
-            "DB_MIGRATION_PASSWORD=same-password\n",
+            "DB_MIGRATION_PASSWORD=same-password\n"
+            "DB_RUNTIME_PRIVILEGES_APPLY=true\n",
             encoding="utf-8",
         )
         failed_password = self._render_result(migration, output, "migration", runtime)

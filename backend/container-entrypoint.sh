@@ -24,6 +24,7 @@ run_migrations() {
   [ -n "$runtime_role_reference" ] || { echo "DB_RUNTIME_USER is required for migration role separation" >&2; exit 64; }
   [ "$migration_user" != "$runtime_role_reference" ] || { echo "Migration and runtime roles must be distinct" >&2; exit 64; }
   [ -z "$runtime_password" ] || [ "$migration_password" != "$runtime_password" ] || { echo "Migration and runtime passwords must be distinct" >&2; exit 64; }
+  [ "${DB_RUNTIME_PRIVILEGES_APPLY:-}" = "true" ] || { echo "DB_RUNTIME_PRIVILEGES_APPLY=true is required for split-role migrations" >&2; exit 64; }
   DB_USER="$migration_user" DB_PASSWORD="$migration_password" \
     node /app/dist/src/run-migrations.js
 }
@@ -50,7 +51,7 @@ case "$mode" in
     [ "$migration_password" != "$runtime_password" ] || { echo "Migration and runtime passwords must be distinct" >&2; exit 64; }
     DB_RUNTIME_USER="$runtime_user" run_migrations
     unset DB_MIGRATION_USER DB_MIGRATION_PASSWORD
-    unset DB_RUNTIME_USER runtime_role_reference
+    unset DB_RUNTIME_USER DB_RUNTIME_PRIVILEGES_APPLY runtime_role_reference
     exec node /app/dist/src/main.js "$@"
     ;;
   *)

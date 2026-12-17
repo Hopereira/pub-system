@@ -42,10 +42,13 @@ SELECT format('GRANT CONNECT ON DATABASE %I TO %I', :'database_name', :'app_role
 SELECT format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', :'database_name', :'migration_role') \gexec
 ALTER SCHEMA public OWNER TO :"migration_role";
 GRANT USAGE ON SCHEMA public TO :"app_role";
-ALTER DEFAULT PRIVILEGES FOR ROLE :"migration_role" IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"app_role";
-ALTER DEFAULT PRIVILEGES FOR ROLE :"migration_role" IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO :"app_role";
-ALTER DEFAULT PRIVILEGES FOR ROLE :"migration_role" IN SCHEMA public
-  GRANT USAGE ON TYPES TO :"app_role";
+CREATE TABLE public.op41_runtime_privilege_state (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  schema_version integer NOT NULL,
+  manifest_sha256 text,
+  applied_at timestamptz
+);
+INSERT INTO public.op41_runtime_privilege_state (singleton, schema_version)
+VALUES (true, 1);
+ALTER TABLE public.op41_runtime_privilege_state OWNER TO :"migration_role";
 SQL

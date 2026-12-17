@@ -324,16 +324,34 @@ def render_docker_env(
 
     values = _docker_env_values(env_path)
 
-    migration_keys = {"DB_MIGRATION_USER", "DB_MIGRATION_PASSWORD"}
+    migration_keys = {
+        "DB_MIGRATION_USER",
+        "DB_MIGRATION_PASSWORD",
+        "DB_RUNTIME_PRIVILEGES_APPLY",
+    }
     if role == "runtime":
         if runtime_env_path is not None:
             raise SafeEnvError("runtime projection does not accept another env file")
-        values = {key: value for key, value in values.items() if key not in migration_keys}
+        values = {
+            key: value
+            for key, value in values.items()
+            if key not in migration_keys
+            and key != "DB_RUNTIME_USER"
+            and not key.startswith("POSTGRES_")
+        }
     elif role == "migration":
-        required = ("DB_HOST", "DB_DATABASE", "DB_MIGRATION_USER", "DB_MIGRATION_PASSWORD")
+        required = (
+            "DB_HOST",
+            "DB_DATABASE",
+            "DB_MIGRATION_USER",
+            "DB_MIGRATION_PASSWORD",
+            "DB_RUNTIME_PRIVILEGES_APPLY",
+        )
         missing = sorted(key for key in required if not values.get(key, "").strip())
         if missing:
             raise SafeEnvError("migration env is missing required database role settings")
+        if values["DB_RUNTIME_PRIVILEGES_APPLY"] != "true":
+            raise SafeEnvError("migration env must explicitly enable the runtime privilege gate")
         runtime_values = _docker_env_values(runtime_env_path) if runtime_env_path else values
         runtime_user = runtime_values.get("DB_USER", "").strip()
         runtime_password = runtime_values.get("DB_PASSWORD", "")

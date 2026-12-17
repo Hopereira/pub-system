@@ -7,7 +7,7 @@
 # - Database: PostgreSQL 17 local (Docker)
 #
 # Uso: docker compose -f docker-compose.micro.yml up -d
-# Configure .env.runtime, .env.bootstrap, and .env.migration from the examples.
+# Configure .env.runtime, .env.bootstrap, and .env.migration separately; see the role guide.
 # Use: docker compose --env-file .env.runtime -f docker-compose.micro.yml up -d
 
 services:
