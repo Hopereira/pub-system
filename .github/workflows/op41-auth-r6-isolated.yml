@@ -234,32 +234,23 @@ jobs:
           OP41_R6_COORDINATOR: ${{ github.workspace }}/.github/op41-auth-r6/r6-container-coordinator.ps1
         run: |
           $ErrorActionPreference = 'Stop'
-          $diagnosticPath = Join-Path $env:GITHUB_WORKSPACE '.github/op41-auth-r6/r6-runtime-diagnostic.json'
+          $diagnosticDirectory = Join-Path $env:GITHUB_WORKSPACE '.github/op41-auth-r6'
           try {
-            $null = & $env:OP41_R6_COORDINATOR -Mode run -RunId $env:OP41_R6_RUN_ID -CandidateRoot $env:OP41_R6_CANDIDATE_ROOT -Gate7Reviewed -Execute 2>$null
+            $pwshPath = (Get-Command pwsh -ErrorAction Stop).Source
+            $null = & $pwshPath -NoLogo -NoProfile -NonInteractive -File $env:OP41_R6_COORDINATOR -Mode run -RunId $env:OP41_R6_RUN_ID -CandidateRoot $env:OP41_R6_CANDIDATE_ROOT -Gate7Reviewed -Execute 2>$null
             $coordinatorExitCode = $LASTEXITCODE
             if ($null -eq $coordinatorExitCode) { $coordinatorExitCode = 1 }
             if ($coordinatorExitCode -ne 0) {
-              $diagnostic = [ordered]@{
-                mode = 'run'
-                stage = 'coordinator_run'
-                failureKind = 'coordinator_nonzero_exit'
-                exitCode = [int]$coordinatorExitCode
-                recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+              if (-not (Get-ChildItem -LiteralPath $diagnosticDirectory -Filter 'r6-runtime-diagnostic-*.json' -File -ErrorAction SilentlyContinue)) {
+                $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_exit'; category = 'workflow_boundary'; exitCode = [int]$coordinatorExitCode; candidateSha = 'c4284a759709307a5f28d0cfc820be711e7a254f'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
+                $diagnostic | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $diagnosticDirectory 'r6-runtime-diagnostic-workflow.json') -Encoding utf8NoBOM
               }
-              $diagnostic | ConvertTo-Json -Compress | Set-Content -LiteralPath $diagnosticPath -Encoding utf8NoBOM
               throw 'R6 isolated AppModule/Auth run failed closed.'
             }
           } catch {
-            if (-not (Test-Path -LiteralPath $diagnosticPath)) {
-              $diagnostic = [ordered]@{
-                mode = 'run'
-                stage = 'coordinator_run'
-                failureKind = 'coordinator_invocation_error'
-                exitCode = 1
-                recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
-              }
-              $diagnostic | ConvertTo-Json -Compress | Set-Content -LiteralPath $diagnosticPath -Encoding utf8NoBOM
+            if (-not (Get-ChildItem -LiteralPath $diagnosticDirectory -Filter 'r6-runtime-diagnostic-*.json' -File -ErrorAction SilentlyContinue)) {
+              $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_launch'; category = 'workflow_boundary'; exitCode = 1; candidateSha = 'c4284a759709307a5f28d0cfc820be711e7a254f'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
+              $diagnostic | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $diagnosticDirectory 'r6-runtime-diagnostic-workflow.json') -Encoding utf8NoBOM
             }
             throw 'R6 isolated AppModule/Auth run failed closed.'
           }
@@ -271,7 +262,7 @@ jobs:
           name: op41-auth-r6-${{ inputs.candidate_sha }}-${{ github.run_id }}
           path: |
             .github/op41-auth-r6/r6-container-build-*.json
-            .github/op41-auth-r6/r6-runtime-diagnostic.json
+            .github/op41-auth-r6/r6-runtime-diagnostic-*.json
             .github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json
             .github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json
           if-no-files-found: warn

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,7 +53,37 @@ const failureHandler = coordinator.slice(coordinator.lastIndexOf('$buildFailureS
 assert.doesNotMatch(failureHandler, /Exception\.Message|StdOut|StdErr|rawOutput/i, 'failure diagnostics must not emit exception or process text');
 const diagnosticWriter = failureHandler.slice(0, failureHandler.indexOf('[Console]::Error.WriteLine'));
 assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not enter diagnostic fields or paths');
-assert.match(diagnosticWriter, /stage = \$FailureStage; exitCode = 1/);
+assert.match(diagnosticWriter, /stage = \$FailureStage; category = \$runtimeCategory; exitCode = 1/);
+assert.match(coordinator, /\$runtimeFailureStages = @\('review'.*?'evidence_copy'\)/s);
+assert.match(coordinator, /candidateSha = \$ExpectedSourceSha; lockSha256 = \$ExpectedLockSha/);
+assert.match(coordinator, /preflightResult = \$preflightResult; evidenceSha256 = \$evidenceHashes/);
+assert.match(workflow, /r6-runtime-diagnostic-\*\.json/);
+assert.match(workflow, /-File \$env:OP41_R6_COORDINATOR -Mode run/);
+const priorRuntimeDiagnostics = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
+const failedRunProbe = spawnSync('pwsh', [
+  '-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(root, 'r6-container-coordinator.ps1'),
+  '-Mode', 'run', '-RunId', 'deadbeef00', '-CandidateRoot', root,
+], { cwd: root, encoding: 'utf8', timeout: 30000 });
+const createdRuntimeDiagnostics = readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name) && !priorRuntimeDiagnostics.has(name));
+try {
+  assert.equal(failedRunProbe.status, 1, 'runtime coordinator child must return exit 1 on the guarded review failure');
+  assert.equal(createdRuntimeDiagnostics.length, 1, 'runtime failure must write one GUID-named diagnostic artifact');
+  const runtimeDiagnostic = JSON.parse(readFileSync(join(root, createdRuntimeDiagnostics[0]), 'utf8'));
+  assert.equal(runtimeDiagnostic.mode, 'run');
+  assert.equal(runtimeDiagnostic.stage, 'review');
+  assert.equal(runtimeDiagnostic.category, 'preflight');
+  assert.equal(runtimeDiagnostic.exitCode, 1);
+  assert.equal(runtimeDiagnostic.candidateSha, 'c4284a759709307a5f28d0cfc820be711e7a254f');
+  assert.equal(runtimeDiagnostic.lockSha256, '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC');
+  assert.equal(runtimeDiagnostic.preflightResult, 'FAILED');
+  assert.deepEqual(runtimeDiagnostic.evidenceSha256, {});
+  assert.deepEqual(Object.keys(runtimeDiagnostic).sort(), ['candidateSha', 'category', 'evidenceSha256', 'exitCode', 'lockSha256', 'mode', 'preflightResult', 'recordedAtUtc', 'stage'].sort());
+  assert.ok(Number.isFinite(Date.parse(runtimeDiagnostic.recordedAtUtc)));
+  assert.doesNotMatch(JSON.stringify(runtimeDiagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
+  assert.match(workflow, /path:\s*\|[\s\S]*?\.github\/op41-auth-r6\/r6-runtime-diagnostic-\*\.json/);
+} finally {
+  for (const name of createdRuntimeDiagnostics) unlinkSync(join(root, name));
+}
 assert.match(coordinator, /\/proc\/meminfo/);
 assert.match(coordinator, /-json', '-4', 'route', 'show'/);
 assert.ok(dockerfile.includes("FROM --platform=linux/amd64 public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb AS dependencies"));
