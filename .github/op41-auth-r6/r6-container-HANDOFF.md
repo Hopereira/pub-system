@@ -2,7 +2,7 @@
 ## Current runtime approval — 2026-12-17
 - Candidate c4284a759709307a5f28d0cfc820be711e7a254f (tree a5ead07fdc84071e69cde789750e552e50eb9876) passed independent Gate 7 review; all nine frozen Git-object SHA256 values and selftest pass. CI 49935503441 and Preview succeeded; #550 merged the current workflow/hash sync as a802b059 with CI 49937447132 successful.
 - The failed attempt 49910414050 is preserved as consumed; it stopped before Docker installation and no Auth runtime executed.
-- A new approval is recorded for exactly one RUNTIME_R6 attempt, maximum 75 minutes / .45 included compute,  added budget, no paid runner, hard overage stop. The billing endpoint returned 404; use the owner-confirmed snapshot and verify queue idle before dispatch. Do not retry automatically.
+- A new approval is recorded for exactly one RUNTIME_R6 attempt, maximum 75 minutes / USD 0.45 included compute, USD 0 additional budget, no paid runner, hard overage stop. The billing endpoint returned 404; use the owner-confirmed snapshot and verify queue idle before dispatch. Do not retry automatically.
 - Runtime has not yet started.
 
 ## Current candidate — 2026-12-16

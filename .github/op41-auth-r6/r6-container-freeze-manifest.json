@@ -15,10 +15,10 @@
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
     "r6-container-coordinator.ps1": "CBBD9649E7A680D701901E0B192330B649BA73A597F42C51409A4FD43C4485F1",
-    "r6-container-selftest.mjs": "A938ACF834D5C740D6BE277FBC7FD69F4C0B1C4FF18345B919A25F108E233B7F",
+    "r6-container-selftest.mjs": "D3CCC482AF8DFD8A270F323A8804EE15B16348B251AEF98BDB69408FDCD58B7A",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
-    "op41-auth-r6-isolated.yml": "9A6EEA60FCCDCC7794823A5A6BE0644DC8AB96C4AAA99C8D414241FAFB8919A4",
-    "r6-container-HANDOFF.md": "9F28D60C516682CF6A0CA62F6AF2BD3DDF761F13375861D25725FF1A7ACF4E5E"
+    "op41-auth-r6-isolated.yml": "5F7A23B830CADDDD02186A437150A23F695A7BBDC0A7436374466C97BC07E8DE",
+    "r6-container-HANDOFF.md": "9092848CBB1A49B31E60082BB16BC61D9F3A269DA83643A3F602E77C621AAA64"
   },
   "pinnedImages": {
     "node": "public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb",
@@ -196,6 +196,7 @@
     }
   ],
   "runtimeAuthorization": {
+    "issuedAt": "2026-12-17T01:35:00Z",
     "approvalScope": "RUNTIME_R6",
     "runtimeApproved": true,
     "status": "APPROVED_SINGLE_RUN_PENDING_DISPATCH",
@@ -223,8 +224,8 @@
     "priorFailureStage": "Docker signing key verification before daemon install; no Auth runtime",
     "currentRunUsed": false,
     "independentReview": "Exact candidate/tree review passed; nine frozen Git-object hashes matched; selftest passed; workflow egress/permissions controls unchanged.",
-    "billingCheck": "Billing API returned 404. Owner-confirmed included-credit snapshot and hard overage block remain the basis; conservatively estimated post-snapshot Actions use remains below the .45 cap. No active Actions run at approval preparation.",
-    "dispatchCondition": "Merge this manifest PR, verify Actions queue is idle and billing hard stop remains active, then dispatch once for the fixed candidate SHA; never retry automatically."
+    "billingCheck": "Billing API returned 404. Owner-confirmed included-credit snapshot and hard overage block remain the basis; conservatively estimated post-snapshot Actions use remains below USD 0.45. No active Actions run at approval preparation.",
+    "dispatchCondition": "Merge this manifest PR, verify Actions queue is idle and billing hard stop remains active, then dispatch once for the fixed candidate SHA. The workflow rejects reruns and later workflow_dispatch runs created at or after issuedAt; never retry automatically."
   },
   "hashAudit": {
     "source": "Git index blob bytes",
