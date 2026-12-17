@@ -6,6 +6,16 @@ ENTRYPOINT="${ROOT_DIR}/backend/container-entrypoint.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf -- "${TMP_DIR}"' EXIT
 
+# CI may export database credentials for its backend tests. Start each case
+# without inherited DB_* values, then pass only the variables under test.
+isolated_env() {
+  env \
+    -u DB_HOST -u DB_PORT -u DB_DATABASE -u DB_SSL \
+    -u DB_USER -u DB_PASSWORD \
+    -u DB_MIGRATION_USER -u DB_MIGRATION_PASSWORD -u DB_RUNTIME_USER \
+    "$@"
+}
+
 cat > "${TMP_DIR}/node" <<'FAKE_NODE'
 #!/bin/sh
 set -eu
@@ -29,21 +39,21 @@ esac
 FAKE_NODE
 chmod 0700 "${TMP_DIR}/node"
 
-start_output="$(env PATH="${TMP_DIR}:${PATH}" \
+start_output="$(isolated_env PATH="${TMP_DIR}:${PATH}" \
   DB_HOST=postgres DB_DATABASE=pubsystem \
   DB_USER=runtime_test DB_PASSWORD=runtime-secret-test \
   DB_MIGRATION_USER=migration_test DB_MIGRATION_PASSWORD=migration-secret-test \
   sh "${ENTRYPOINT}" start)"
 [[ "${start_output}" == $'migration-ok\napp-ok' ]]
 
-migrate_output="$(env PATH="${TMP_DIR}:${PATH}" \
+migrate_output="$(isolated_env PATH="${TMP_DIR}:${PATH}" \
   DB_HOST=postgres DB_DATABASE=pubsystem \
   DB_RUNTIME_USER=runtime_test \
   DB_MIGRATION_USER=migration_test DB_MIGRATION_PASSWORD=migration-secret-test \
   sh "${ENTRYPOINT}" migrate)"
 [[ "${migrate_output}" == 'migration-ok' ]]
 
-if env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
+if isolated_env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
   DB_USER=runtime_test DB_PASSWORD=runtime-secret-test \
   DB_MIGRATION_USER=migration_test DB_MIGRATION_PASSWORD=migration-secret-test \
   sh "${ENTRYPOINT}" app >/dev/null 2>&1; then
@@ -51,7 +61,7 @@ if env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
   exit 1
 fi
 
-if env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
+if isolated_env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
   DB_USER=runtime_test DB_PASSWORD=runtime-secret-test \
   DB_MIGRATION_USER=migration_test DB_MIGRATION_PASSWORD=migration-secret-test \
   sh "${ENTRYPOINT}" migrate >/dev/null 2>&1; then
@@ -59,14 +69,14 @@ if env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
   exit 1
 fi
 
-if env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
+if isolated_env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
   DB_RUNTIME_USER=runtime_test DB_MIGRATION_USER=migration_test \
   sh "${ENTRYPOINT}" migrate >/dev/null 2>&1; then
   echo 'migration mode accepted missing migration password' >&2
   exit 1
 fi
 
-if env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
+if isolated_env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
   DB_USER=runtime_test DB_PASSWORD=same-test-password \
   DB_MIGRATION_USER=migration_test DB_MIGRATION_PASSWORD=same-test-password \
   sh "${ENTRYPOINT}" start >/dev/null 2>&1; then
