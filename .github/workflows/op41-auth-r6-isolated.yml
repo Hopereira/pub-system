@@ -8,7 +8,7 @@ on:
         required: true
         type: choice
         options:
-          - c4284a759709307a5f28d0cfc820be711e7a254f
+          - 574347a731739f082c36ba8e09229c764d265aa0
       candidate_ref:
         description: Exact PR #526 head ref; changes require a reviewed workflow update
         required: true
@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
-          test "$INPUT_CANDIDATE_SHA" = c4284a759709307a5f28d0cfc820be711e7a254f
+          test "$INPUT_CANDIDATE_SHA" = 574347a731739f082c36ba8e09229c764d265aa0
           test "$INPUT_CANDIDATE_REF" = refs/heads/codex/prod15-socket-efc2
           test "$INPUT_GATE7_REVIEWED" = true
           test "$INPUT_EXECUTE" = true
@@ -95,7 +95,7 @@ jobs:
           root = Path('.github/op41-auth-r6')
           review = json.loads((root / 'r6-container-gate7-review.json').read_text(encoding='utf-8'))
           freeze = json.loads((root / 'r6-container-freeze-manifest.json').read_text(encoding='utf-8'))
-          if review.get('status') != 'APPROVED' or review.get('candidateSha') != 'c4284a759709307a5f28d0cfc820be711e7a254f':
+          if review.get('status') != 'APPROVED' or review.get('candidateSha') != '574347a731739f082c36ba8e09229c764d265aa0':
               raise SystemExit('R6 static review does not approve the fixed candidate.')
           if review.get('lockSha256') != '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC':
               raise SystemExit('R6 static review lockfile identity does not match the fixed lock.')
@@ -242,14 +242,14 @@ jobs:
             if ($null -eq $coordinatorExitCode) { $coordinatorExitCode = 1 }
             if ($coordinatorExitCode -ne 0) {
               if (-not (Get-ChildItem -LiteralPath $diagnosticDirectory -Filter 'r6-runtime-diagnostic-*.json' -File -ErrorAction SilentlyContinue)) {
-                $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_exit'; category = 'workflow_boundary'; exitCode = [int]$coordinatorExitCode; candidateSha = 'c4284a759709307a5f28d0cfc820be711e7a254f'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
+                $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_exit'; category = 'workflow_boundary'; exitCode = [int]$coordinatorExitCode; candidateSha = '574347a731739f082c36ba8e09229c764d265aa0'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
                 $diagnostic | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $diagnosticDirectory 'r6-runtime-diagnostic-workflow.json') -Encoding utf8NoBOM
               }
               throw 'R6 isolated AppModule/Auth run failed closed.'
             }
           } catch {
             if (-not (Get-ChildItem -LiteralPath $diagnosticDirectory -Filter 'r6-runtime-diagnostic-*.json' -File -ErrorAction SilentlyContinue)) {
-              $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_launch'; category = 'workflow_boundary'; exitCode = 1; candidateSha = 'c4284a759709307a5f28d0cfc820be711e7a254f'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
+              $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_launch'; category = 'workflow_boundary'; exitCode = 1; candidateSha = '574347a731739f082c36ba8e09229c764d265aa0'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
               $diagnostic | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $diagnosticDirectory 'r6-runtime-diagnostic-workflow.json') -Encoding utf8NoBOM
             }
             throw 'R6 isolated AppModule/Auth run failed closed.'

@@ -17,7 +17,7 @@ const egressGuard = read('r6-container-egress-guard.cjs');
 const coordinator = read('r6-container-coordinator.ps1');
 const workflow = readFileSync(join(root, '../workflows/op41-auth-r6-isolated.yml'), 'utf8');
 
-assert.match(coordinator, /\[string\]\$ExpectedSourceSha = 'c4284a759709307a5f28d0cfc820be711e7a254f'/);
+assert.match(coordinator, /\[string\]\$ExpectedSourceSha = '574347a731739f082c36ba8e09229c764d265aa0'/);
 assert.match(coordinator, /\$DockerContext = 'default'/);
 assert.match(coordinator, /\$AllowedDockerEndpoints = @\('unix:\/\/\/var\/run\/docker\.sock', 'npipe:\/\/\/\/\.\/pipe\/docker_engine'\)/);
 assert.match(coordinator, /\$name -ne 'default' -or \$endpoint -notin \$AllowedDockerEndpoints/);
@@ -73,7 +73,7 @@ try {
   assert.equal(runtimeDiagnostic.stage, 'review');
   assert.equal(runtimeDiagnostic.category, 'preflight');
   assert.equal(runtimeDiagnostic.exitCode, 1);
-  assert.equal(runtimeDiagnostic.candidateSha, 'c4284a759709307a5f28d0cfc820be711e7a254f');
+  assert.equal(runtimeDiagnostic.candidateSha, '574347a731739f082c36ba8e09229c764d265aa0');
   assert.equal(runtimeDiagnostic.lockSha256, '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC');
   assert.equal(runtimeDiagnostic.preflightResult, 'FAILED');
   assert.deepEqual(runtimeDiagnostic.evidenceSha256, {});
@@ -200,7 +200,7 @@ assert.match(coordinator, /rolinherit \|\| '\|' \|\| rolcanlogin/);
 assert.match(workflow, /workflow_dispatch:/);
 assert.match(workflow, /permissions:\n  contents: read\n  actions: read/);
 assert.match(workflow, /Reject reused single-run approval[\s\S]*?GITHUB_RUN_ATTEMPT[\s\S]*?runtimeApproval\.issuedAt[\s\S]*?created_at >= \$issued[\s\S]*?workflow_dispatch already consumed this single-run approval/);
-assert.match(workflow, /c4284a759709307a5f28d0cfc820be711e7a254f/);
+assert.match(workflow, /574347a731739f082c36ba8e09229c764d265aa0/);
 assert.match(workflow, /refs\/heads\/codex\/prod15-socket-efc2/);
 assert.match(workflow, /r6-container-gate7-review\.json/);
 assert.match(workflow, /runtimeApproved[\s\S]*?RUNTIME_R6[\s\S]*?no images will be pulled/);

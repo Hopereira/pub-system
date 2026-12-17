@@ -3,21 +3,21 @@
   "state": "RUNTIME_R6_FAILED_BEFORE_AUTH_RUNTIME_REVIEW_REQUIRED",
   "candidate": {
     "branch": "codex/prod15-socket-efc2",
-    "commit": "c4284a759709307a5f28d0cfc820be711e7a254f",
+    "commit": "574347a731739f082c36ba8e09229c764d265aa0",
     "worktreeClean": true,
     "dirtyFiles": [],
     "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
-    "tree": "a5ead07fdc84071e69cde789750e552e50eb9876"
+    "tree": "6030d39a1e62bf60a6d737b2c8fd32dda93ffe78"
   },
   "files": {
     "r6-container.Dockerfile": "7D76D32FAF9FF668A960C51787BDD30DF3E3A671558FA3CAF57C9596ACB54F49",
     "r6-container-runner.mjs": "F7890C3A5E75319326BD99EA1CCB50FC7097F0DF226E3BA4D92CB4C06E06C2AB",
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
-    "r6-container-coordinator.ps1": "CBBD9649E7A680D701901E0B192330B649BA73A597F42C51409A4FD43C4485F1",
-    "r6-container-selftest.mjs": "D3CCC482AF8DFD8A270F323A8804EE15B16348B251AEF98BDB69408FDCD58B7A",
+    "r6-container-coordinator.ps1": "3515D1A6C695771736497D26AF328157B69FDC42D17B63217395B9841392CC5E",
+    "r6-container-selftest.mjs": "E5DC4086E3D296B3F3AEBF517B4059B89EEB9301045FF6931B7FCA04282C794F",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
-    "op41-auth-r6-isolated.yml": "5F7A23B830CADDDD02186A437150A23F695A7BBDC0A7436374466C97BC07E8DE",
+    "op41-auth-r6-isolated.yml": "2C200CECEC12DE1FCD86A40E08F8885714DACB496082EC98667644BC96DE5387",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
   "pinnedImages": {
@@ -47,7 +47,7 @@
     "nodeSyntax": "PASS: container runner and private Redis relay",
     "powershellParser": "PASS: coordinator via PowerShell 7.6.11",
     "localPolicySelftest": "PASS: migration PG-only plus empty loopback; Jest PG+Redis plus exact relay ports; rejected mismatches without opening sockets; legacy egress guard hash preserved",
-    "candidate": "c4284a759709307a5f28d0cfc820be711e7a254f clean; tree a5ead07fdc84071e69cde789750e552e50eb9876",
+    "candidate": "574347a731739f082c36ba8e09229c764d265aa0 clean; tree 6030d39a1e62bf60a6d737b2c8fd32dda93ffe78",
     "lock": "matches expected SHA256",
     "postgresAuth": "static: SCRAM, NOINHERIT role flags, exact table and column ACL matrix with extra grants denied, role memberships denied, and postgres invalid-password control; not runtime executed",
     "actionsWorkflow": "Run 49954976063 passed approval/hash/resource/Docker/selftest/image build stages, then failed in coordinator before Auth runtime evidence handoff; no runtime result. One-run scope is consumed and closed.",
