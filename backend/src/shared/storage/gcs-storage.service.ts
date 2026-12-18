@@ -1,9 +1,15 @@
 // Caminho: backend/src/shared/storage/gcs-storage.service.ts
 import { Injectable, Logger, Scope, Inject, Optional } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
 import { Storage } from '@google-cloud/storage';
 import { ConfigService } from '@nestjs/config';
 import { Express } from 'express';
+import { DataSource } from 'typeorm';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
+import {
+  acquireTenantStorageWriteFence,
+  assertTenantStorageWriteAllowed,
+} from './tenant-storage-write-fence';
 
 /**
  * Módulos suportados para organização de arquivos por tenant
@@ -45,6 +51,7 @@ export class GcsStorageService {
 
   constructor(
     private configService: ConfigService,
+    @InjectDataSource() private readonly dataSource: DataSource,
     @Optional() @Inject(TenantContextService) 
     private tenantContext?: TenantContextService,
   ) {
@@ -69,8 +76,31 @@ export class GcsStorageService {
     module: StorageModule = 'geral',
     tenantId?: string,
   ): Promise<string> {
-    const bucket = this.storage.bucket(this.bucket);
     const targetTenantId = tenantId || this.getTenantIdFromContext();
+    if (!targetTenantId) {
+      return this.writeTenantObject(file, null, module);
+    }
+
+    let uploadedUrl: string | undefined;
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        await acquireTenantStorageWriteFence(manager, targetTenantId);
+        uploadedUrl = await this.writeTenantObject(file, targetTenantId, module);
+        await assertTenantStorageWriteAllowed(manager, targetTenantId);
+        return uploadedUrl;
+      });
+    } catch (error) {
+      await this.compensateFailedTenantUpload(uploadedUrl);
+      throw error;
+    }
+  }
+
+  private async writeTenantObject(
+    file: Express.Multer.File,
+    targetTenantId: string | null,
+    module: StorageModule,
+  ): Promise<string> {
+    const bucket = this.storage.bucket(this.bucket);
 
     // Gera nome único para o arquivo
     const uniqueFileName = this.generateUniqueFileName(file.originalname);
@@ -117,29 +147,59 @@ export class GcsStorageService {
   async uploadFileWithKey(
     file: Express.Multer.File,
     storageKey: string,
+    tenantId: string,
   ): Promise<string> {
-    const bucket = this.storage.bucket(this.bucket);
-    const blob = bucket.file(storageKey);
+    if (!storageKey.startsWith(`tenants/${tenantId}/`)) {
+      throw new Error('Chave de storage não pertence ao tenant informado.');
+    }
 
-    return new Promise((resolve, reject) => {
-      const blobStream = blob.createWriteStream({
-        resumable: false,
-        contentType: file.mimetype,
+    let uploadedUrl: string | undefined;
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        await acquireTenantStorageWriteFence(manager, tenantId);
+        const bucket = this.storage.bucket(this.bucket);
+        const blob = bucket.file(storageKey);
+
+        uploadedUrl = await new Promise((resolve, reject) => {
+          const blobStream = blob.createWriteStream({
+            resumable: false,
+            contentType: file.mimetype,
+          });
+
+          blobStream.on('error', (err) => {
+            this.logger.error(`GCS uploadFileWithKey error [${storageKey}]:`, err);
+            reject(err);
+          });
+
+          blobStream.on('finish', () => {
+            const publicUrl = `https://storage.googleapis.com/${this.bucket}/${storageKey}`;
+            this.logger.log(`Upload com chave bem-sucedido: ${storageKey}`);
+            resolve(publicUrl);
+          });
+
+          blobStream.end(file.buffer);
+        });
+        await assertTenantStorageWriteAllowed(manager, tenantId);
+        return uploadedUrl;
       });
+    } catch (error) {
+      await this.compensateFailedTenantUpload(uploadedUrl);
+      throw error;
+    }
+  }
 
-      blobStream.on('error', (err) => {
-        this.logger.error(`GCS uploadFileWithKey error [${storageKey}]:`, err);
-        reject(err);
-      });
+  private async compensateFailedTenantUpload(publicUrl?: string): Promise<void> {
+    if (!publicUrl) return;
+    const prefix = `https://storage.googleapis.com/${this.bucket}/`;
+    const storageKey = publicUrl.startsWith(prefix) ? publicUrl.slice(prefix.length) : '';
+    if (!storageKey.startsWith('tenants/')) return;
 
-      blobStream.on('finish', () => {
-        const publicUrl = `https://storage.googleapis.com/${this.bucket}/${storageKey}`;
-        this.logger.log(`Upload com chave bem-sucedido: ${storageKey}`);
-        resolve(publicUrl);
-      });
-
-      blobStream.end(file.buffer);
-    });
+    try {
+      await this.storage.bucket(this.bucket).file(storageKey).delete({ ignoreNotFound: true });
+    } catch {
+      this.logger.error('Tenant storage upload failed after its database fence; compensating object cleanup also failed.');
+      throw new Error('Tenant storage upload outcome is uncertain because compensating cleanup failed.');
+    }
   }
 
   /**
@@ -163,6 +223,36 @@ export class GcsStorageService {
   async uploadFileLegacy(
     file: Express.Multer.File,
     folderPath: string = '',
+  ): Promise<string> {
+    if (folderPath.includes('..') || folderPath.startsWith('/') || folderPath.includes('\\')) {
+      throw new Error('Caminho legado de storage inválido.');
+    }
+    if (folderPath.startsWith('tenants/')) {
+      const tenantMatch = /^tenants\/([^/]+)(?:\/|$)/.exec(folderPath);
+      const tenantId = this.getTenantIdFromContext();
+      if (!tenantMatch || !tenantId || tenantMatch[1] !== tenantId) {
+        throw new Error('Upload legado tenant-scoped exige contexto do tenant correspondente.');
+      }
+
+      let uploadedUrl: string | undefined;
+      try {
+        return await this.dataSource.transaction(async (manager) => {
+          await acquireTenantStorageWriteFence(manager, tenantId);
+          uploadedUrl = await this.writeLegacyObject(file, folderPath);
+          await assertTenantStorageWriteAllowed(manager, tenantId);
+          return uploadedUrl;
+        });
+      } catch (error) {
+        await this.compensateFailedTenantUpload(uploadedUrl);
+        throw error;
+      }
+    }
+    return this.writeLegacyObject(file, folderPath);
+  }
+
+  private async writeLegacyObject(
+    file: Express.Multer.File,
+    folderPath: string,
   ): Promise<string> {
     const bucket = this.storage.bucket(this.bucket);
     const uniqueFileName = this.generateUniqueFileName(file.originalname);

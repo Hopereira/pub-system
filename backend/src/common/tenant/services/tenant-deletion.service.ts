@@ -1,6 +1,6 @@
 import { Injectable, Logger, ForbiddenException, BadRequestException, ConflictException, HttpException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, EntityManager } from 'typeorm';
 import { Tenant, TenantStatus, LifecycleType } from '../entities/tenant.entity';
 import { Funcionario } from '../../../modulos/funcionario/entities/funcionario.entity';
 import { Subscription, SubscriptionStatus } from '../../../modulos/payment/entities/subscription.entity';
@@ -8,6 +8,7 @@ import { AuditService } from '../../../modulos/audit/audit.service';
 import { AuditAction } from '../../../modulos/audit/entities/audit-log.entity';
 import { TenantTimelineService } from '../../../modulos/tenant-timeline/tenant-timeline.service';
 import { GcsStorageService, TenantStorageReport } from '../../../shared/storage/gcs-storage.service';
+import { acquireTenantStorageWriteFence } from '../../../shared/storage/tenant-storage-write-fence';
 import { TenantHardDeleteAuthorizationService } from './tenant-hard-delete-authorization.service';
 
 export interface DeletionReportItem {
@@ -74,11 +75,6 @@ export class TenantDeletionService {
       throw new BadRequestException(`Tenant ${tenantId} não encontrado`);
     }
 
-    const blockResult = await this.checkDeletionBlockers(tenant);
-
-    const items: DeletionReportItem[] = [];
-    let totalRows = 0;
-
     const tables: Array<{ table: string; column: string; indirect?: { via: string; joinColumn: string } }> = [
       { table: 'refresh_tokens', column: 'tenant_id' },
       { table: 'password_resets', column: 'funcionario_id', indirect: { via: 'funcionarios', joinColumn: 'tenant_id' } },
@@ -110,26 +106,43 @@ export class TenantDeletionService {
       { table: 'support_tickets', column: 'tenant_id' },
     ];
 
-    for (const { table, column, indirect } of tables) {
-      try {
-        const result = indirect
-          ? await this.dataSource.query(
-              `SELECT COUNT(*)::int AS count FROM "${table}" WHERE ${column} IN (SELECT id FROM "${indirect.via}" WHERE ${indirect.joinColumn} = $1)`,
-              [tenantId],
-            )
-          : await this.dataSource.query(
-              `SELECT COUNT(*)::int AS count FROM "${table}" WHERE ${column} = $1`,
-              [tenantId],
-            );
-        const count = result[0]?.count ?? 0;
-        items.push({ table, count });
-        totalRows += count;
-      } catch {
-        items.push({ table, count: -1, sample: ['tabela não encontrada ou sem acesso'] });
-      }
-    }
+    const reportSnapshot = await this.dataSource.transaction(async (manager) => {
+      await manager.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      await this.setTenantContext(manager, tenantId, 'deletion report');
 
-    const storage = await this.generateStorageDeletionReport(tenantId);
+      const blockResult = await this.checkDeletionBlockers(tenant, manager);
+      const items: DeletionReportItem[] = [];
+      let totalRows = 0;
+      for (const { table, column, indirect } of tables) {
+        await manager.query('SAVEPOINT deletion_report_table');
+        try {
+          const result = indirect
+            ? await manager.query(
+                `SELECT COUNT(*)::int AS count FROM "${table}" WHERE ${column} IN (SELECT id FROM "${indirect.via}" WHERE ${indirect.joinColumn} = $1)`,
+                [tenantId],
+              )
+            : await manager.query(
+                `SELECT COUNT(*)::int AS count FROM "${table}" WHERE ${column} = $1`,
+                [tenantId],
+              );
+          await manager.query('RELEASE SAVEPOINT deletion_report_table');
+          const count = result[0]?.count ?? 0;
+          items.push({ table, count });
+          totalRows += count;
+        } catch (error) {
+          await manager.query('ROLLBACK TO SAVEPOINT deletion_report_table');
+          await manager.query('RELEASE SAVEPOINT deletion_report_table');
+          if (!this.isOptionalTableDeleteError(error)) throw error;
+          items.push({ table, count: -1, sample: ['tabela não encontrada ou sem acesso'] });
+        }
+      }
+
+      const blockedUnsafeObjects = await this.findUnsafeStorageReferences(tenantId, this.buildTenantPrefix(tenantId), manager);
+      return { blockResult, items, totalRows, blockedUnsafeObjects };
+    });
+
+    // Network storage access happens after the database snapshot transaction closes.
+    const storage = await this.generateStorageDeletionReport(tenantId, reportSnapshot.blockedUnsafeObjects);
 
     return {
       tenantId,
@@ -138,10 +151,10 @@ export class TenantDeletionService {
       scheduledDeletionAt: tenant.scheduledDeletionAt,
       suspendedAt: tenant.suspendedAt,
       dryRun,
-      blocked: blockResult.blocked,
-      blockReason: blockResult.reason,
-      items,
-      totalRows,
+      blocked: reportSnapshot.blockResult.blocked,
+      blockReason: reportSnapshot.blockResult.reason,
+      items: reportSnapshot.items,
+      totalRows: reportSnapshot.totalRows,
       storage,
       generatedAt: new Date(),
     };
@@ -276,33 +289,73 @@ export class TenantDeletionService {
 
     this.logger.warn(`🔴 Iniciando hard delete do tenant ${tenant.slug} (${tenantId}) por ${actor.email}`);
 
-    const storageCleanup = await this.cleanupTenantStorageOrFail(tenantId, tenant.slug, safeReason, actor, tenantSnapshot);
+    // GCS and PostgreSQL cannot share a commit. Hold the tenant/subscription/
+    // authorization fences while purging the tenant prefix and deleting rows.
+    // A failure after GCS may leave the tenant row with files already removed;
+    // retries re-enumerate the prefix and never claim a compensating restore.
+    let storageCleanup: Awaited<ReturnType<GcsStorageService['deleteAllTenantFiles']>> | undefined;
+    let storageCleanupState: 'not_started' | 'in_progress_or_partial' | 'completed' = 'not_started';
+    let transactionCallbackCompleted = false;
+    let authorizationUsedAt: Date | undefined;
 
-    this.timeline.recordEvent({
-      tenantId,
-      type: 'tenant_hard_delete_requested',
-      severity: 'critical',
-      title: 'Storage do tenant removido',
-      description: `${storageCleanup.deleted} objetos removidos do storage antes do hard delete do banco.`,
-      actorType: 'super_admin',
-      actorId: actor.id,
-      actorEmail: actor.email,
-      metadata: {
-        phase: 'storage_cleanup',
-        prefix: storageCleanup.prefix,
-        objectCount: storageCleanup.objectCount,
-        totalBytes: storageCleanup.totalBytes,
-        deleted: storageCleanup.deleted,
-      },
-    });
-
-    // 9. Execução da deleção
+    // 9. Lock, revalidate, clean storage and execute the database deletion.
     try {
       await this.dataSource.transaction(async (manager) => {
-        const lockedTenant = await manager.query('SELECT id FROM tenants WHERE id = $1 FOR UPDATE', [tenantId]);
-        if (!lockedTenant[0]) {
+        // Tenant uploads take this same transaction-scoped advisory lock while
+        // writing GCS. Acquire it first to drain in-flight uploads and prevent
+        // new objects after the cleanup scan, including after tenant removal.
+        await acquireTenantStorageWriteFence(manager, tenantId, false);
+        const lockedTenantRows = await manager.query(
+          'SELECT id, slug, status, lifecycle_type AS "lifecycleType", scheduled_deletion_at AS "scheduledDeletionAt" FROM tenants WHERE id = $1 FOR UPDATE',
+          [tenantId],
+        );
+        const lockedTenant = lockedTenantRows[0];
+        if (!lockedTenant) {
           throw new ConflictException('Tenant não encontrado durante hard delete.');
         }
+        if (lockedTenant.slug !== confirmationToken) {
+          throw new ForbiddenException('Slug do tenant mudou desde a confirmação do hard delete.');
+        }
+
+        // Bind the authorized target tenant to this exact transaction before
+        // deleting its RLS-protected medal rows. SUPER_ADMIN has no global RLS bypass.
+        await this.setTenantContext(manager, tenantId, 'hard delete');
+
+        // Lock existing subscriptions in stable order. The tenants row lock also
+        // fences new rows through the subscriptions.tenantId FK key-share lock.
+        await manager.query(
+          'SELECT id FROM "subscriptions" WHERE "tenantId" = $1 ORDER BY id FOR UPDATE',
+          [tenantId],
+        );
+        const tenantAtLock = {
+          ...tenant,
+          status: lockedTenant.status,
+          lifecycleType: lockedTenant.lifecycleType,
+          scheduledDeletionAt: lockedTenant.scheduledDeletionAt,
+        } as Tenant;
+        const liveBlockResult = await this.checkDeletionBlockers(tenantAtLock, manager);
+        if (liveBlockResult.blocked) {
+          throw new ConflictException(`Hard delete revalidation failed: ${liveBlockResult.reason}`);
+        }
+
+        // Re-read and lock the latest authorization after tenant and subscription
+        // fences; concurrent revocation waits, while prior revocation is observed.
+        await this.hardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete(tenantId, manager);
+        // Consume exactly one still-valid authorization before touching external
+        // storage. A zero/multiple-row result aborts before any irreversible GCS work.
+        authorizationUsedAt = await this.hardDeleteAuthorizationService.markAuthorizationUsedForHardDelete(
+          tenantId,
+          actor,
+          manager,
+          { deferAudit: true },
+        );
+
+        storageCleanupState = 'in_progress_or_partial';
+        storageCleanup = await this.cleanupTenantStorageOrFail(
+          tenantId,
+          tenant.slug,
+        );
+        storageCleanupState = 'completed';
 
         // These records are derived from a tenant, but have no tenant FK.
         // Keep the global incident itself and remove only its tenant relation.
@@ -406,11 +459,7 @@ export class TenantDeletionService {
           [tenantId],
         );
 
-        await this.hardDeleteAuthorizationService.markAuthorizationUsedForHardDelete(
-          tenantId,
-          actor,
-          manager,
-        );
+        transactionCallbackCompleted = true;
       });
     } catch (err) {
       const errorMsg = (err as Error).message ?? 'Erro desconhecido';
@@ -419,6 +468,9 @@ export class TenantDeletionService {
       const errorCode = typeof response === 'object' && response !== null && 'errorCode' in response
         ? (response as { errorCode?: string }).errorCode
         : undefined;
+      const databaseOutcome = transactionCallbackCompleted ? 'unknown' : 'not_committed';
+      const databaseErrorCode = this.databaseErrorCode(err);
+      const retryable = databaseOutcome === 'not_committed' && ['40001', '40P01'].includes(databaseErrorCode ?? '');
 
       // Audit de falha (best-effort)
       // tenantId mantido pois o tenant NÃO foi removido — CASCADE não afeta
@@ -430,8 +482,18 @@ export class TenantDeletionService {
         newData: {
           errorCode,
           errorMessage: errorMsg,
+          phase: 'hard_delete_transaction',
+          databaseOutcome,
+          databaseErrorCode,
+          storageCleanupState,
+          storagePrefix: storageCleanup?.prefix ?? this.buildTenantPrefix(tenantId),
+          storageObjectsDeleted: storageCleanup?.deleted ?? null,
+          storageObjectCount: storageCleanup?.objectCount ?? null,
+          retryable,
+          retryRequiresFullRevalidation: true,
+          authorizationOutcome: databaseOutcome === 'unknown' ? 'unknown' : 'not_consumed',
         },
-        description: `Hard delete FALHOU para tenant ${tenant.slug}. Erro: ${errorCode || errorMsg}. Transação de banco revertida.`,
+        description: `Hard delete FALHOU para tenant ${tenant.slug}. Resultado do banco: ${databaseOutcome}; estado do cleanup: ${storageCleanupState}; retryable=${retryable}. Erro: ${errorCode || errorMsg}.`,
         reason: safeReason,
         severity: 'error',
         source: 'super_admin',
@@ -447,6 +509,34 @@ export class TenantDeletionService {
       }
 
       throw new Error('Falha durante a exclusão do tenant. Verifique o log de auditoria e o estado do banco.');
+    }
+
+    if (authorizationUsedAt) {
+      await this.hardDeleteAuthorizationService
+        .recordAuthorizationUsedForHardDelete(tenantId, actor, authorizationUsedAt)
+        .catch((error) => this.logger.error('Falha ao registrar auditoria pós-commit da autorização de hard delete.', error));
+    }
+
+    try {
+      this.timeline.recordEvent({
+        tenantId,
+        type: 'tenant_hard_delete_requested',
+        severity: 'critical',
+        title: 'Storage do tenant removido',
+        description: `${storageCleanup?.deleted ?? 0} objetos removidos do storage antes do hard delete do banco.`,
+        actorType: 'super_admin',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        metadata: {
+          phase: 'storage_cleanup',
+          prefix: storageCleanup?.prefix,
+          objectCount: storageCleanup?.objectCount,
+          totalBytes: storageCleanup?.totalBytes,
+          deleted: storageCleanup?.deleted,
+        },
+      });
+    } catch (error) {
+      this.logger.error('Falha ao registrar evento de timeline pós-commit do cleanup GCS.', error);
     }
 
     this.logger.warn(`✅ Hard delete CONCLUÍDO para tenant ${tenant.slug} (${tenantId})`);
@@ -498,7 +588,10 @@ export class TenantDeletionService {
    * Verifica todos os bloqueadores de exclusão.
    * Retorna { blocked: true, reason } se algum bloqueio estiver ativo.
    */
-  private async checkDeletionBlockers(tenant: Tenant): Promise<{ blocked: boolean; reason?: string }> {
+  private async checkDeletionBlockers(
+    tenant: Tenant,
+    manager?: EntityManager,
+  ): Promise<{ blocked: boolean; reason?: string }> {
     if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
       return { blocked: true, reason: 'Tenant é DEMO_INTERNAL — protegido contra exclusão automática e manual.' };
     }
@@ -511,7 +604,11 @@ export class TenantDeletionService {
       return { blocked: true, reason: 'Tenant está em TRIAL. Encerre o trial antes de excluir.' };
     }
 
-    const activeSubscription = await this.subscriptionRepository.findOne({
+    const activeSubscription = manager?.getRepository
+      ? await manager.getRepository(Subscription).findOne({
+          where: { tenantId: tenant.id, status: SubscriptionStatus.ACTIVE },
+        })
+      : await this.subscriptionRepository.findOne({
       where: { tenantId: tenant.id, status: SubscriptionStatus.ACTIVE },
     });
     if (activeSubscription) {
@@ -588,10 +685,10 @@ export class TenantDeletionService {
 
   private async generateStorageDeletionReport(
     tenantId: string,
+    blockedUnsafeObjects: string[],
   ): Promise<TenantStorageReport & { blockedUnsafeObjects: string[] }> {
     const prefix = this.buildTenantPrefix(tenantId);
     const storageReport = await this.gcsStorage.generateTenantStorageReport(tenantId, 10);
-    const blockedUnsafeObjects = await this.findUnsafeStorageReferences(tenantId, prefix);
 
     return {
       ...storageReport,
@@ -600,7 +697,11 @@ export class TenantDeletionService {
     };
   }
 
-  private async findUnsafeStorageReferences(tenantId: string, prefix: string): Promise<string[]> {
+  private async findUnsafeStorageReferences(
+    tenantId: string,
+    prefix: string,
+    manager: EntityManager,
+  ): Promise<string[]> {
     const queries: Array<{ table: string; column: string; select: string; where: string }> = [
       { table: 'produtos', column: 'urlImagem', select: '"urlImagem"', where: 'tenant_id = $1 AND "urlImagem" IS NOT NULL' },
       { table: 'eventos', column: 'urlImagem', select: '"urlImagem"', where: 'tenant_id = $1 AND "urlImagem" IS NOT NULL' },
@@ -611,11 +712,13 @@ export class TenantDeletionService {
 
     const blocked = new Set<string>();
     for (const query of queries) {
+      await manager.query('SAVEPOINT deletion_report_storage_reference');
       try {
-        const rows = await this.dataSource.query(
+        const rows = await manager.query(
           `SELECT ${query.select} AS value FROM "${query.table}" WHERE ${query.where}`,
           [tenantId],
         );
+        await manager.query('RELEASE SAVEPOINT deletion_report_storage_reference');
 
         for (const row of rows) {
           const value = row?.value;
@@ -627,8 +730,10 @@ export class TenantDeletionService {
             blocked.add(`${query.table}.${query.column}: ${value}`);
           }
         }
-      } catch {
-        // Tabela ausente não deve bloquear o relatório; o report de tabelas já marca esse caso.
+      } catch (error) {
+        await manager.query('ROLLBACK TO SAVEPOINT deletion_report_storage_reference');
+        await manager.query('RELEASE SAVEPOINT deletion_report_storage_reference');
+        if (!this.isOptionalTableDeleteError(error)) throw error;
       }
     }
 
@@ -643,9 +748,6 @@ export class TenantDeletionService {
   private async cleanupTenantStorageOrFail(
     tenantId: string,
     tenantSlug: string,
-    safeReason: string,
-    actor: HardDeleteParams['actor'],
-    tenantSnapshot: Record<string, any>,
   ): Promise<Awaited<ReturnType<GcsStorageService['deleteAllTenantFiles']>>> {
     try {
       const cleanup = await this.gcsStorage.deleteAllTenantFiles(tenantId);
@@ -659,34 +761,6 @@ export class TenantDeletionService {
       const errorMsg = (err as Error).message ?? 'Erro desconhecido';
       this.logger.error(`❌ Storage cleanup FALHOU para tenant ${tenantSlug}: ${errorMsg}`);
 
-      this.auditService.log({
-        action: AuditAction.TENANT_HARD_DELETE_FAILED,
-        entityName: 'Tenant',
-        entityId: tenantId,
-        oldData: tenantSnapshot,
-        description: `Hard delete FALHOU antes da transação: storage cleanup falhou para tenant ${tenantSlug}.`,
-        reason: safeReason,
-        severity: 'error',
-        source: 'super_admin',
-        tenantId,
-        actorId: actor.id,
-        funcionarioEmail: actor.email,
-        ipAddress: actor.ip,
-        userAgent: actor.userAgent,
-      }).catch(() => {});
-
-      this.timeline.recordEvent({
-        tenantId,
-        type: 'tenant_hard_delete_requested',
-        severity: 'error',
-        title: 'Storage cleanup falhou',
-        description: 'Hard delete abortado antes da transação de banco porque o cleanup de storage falhou.',
-        actorType: 'super_admin',
-        actorId: actor.id,
-        actorEmail: actor.email,
-        metadata: { phase: 'storage_cleanup_failed', error: errorMsg },
-      });
-
       throw new Error('Falha durante a limpeza de storage do tenant. Hard delete de banco abortado.');
     }
   }
@@ -694,6 +768,36 @@ export class TenantDeletionService {
   private isOptionalTableDeleteError(err: unknown): boolean {
     const code = (err as { code?: string })?.code;
     return code === '42P01';
+  }
+
+  private databaseErrorCode(err: unknown): string | undefined {
+    if (err instanceof HttpException) {
+      const response = err.getResponse();
+      if (typeof response === 'object' && response !== null && 'sqlState' in response) {
+        const sqlState = (response as { sqlState?: unknown }).sqlState;
+        if (typeof sqlState === 'string') return sqlState;
+      }
+    }
+    const dbError = err as {
+      code?: string;
+      driverError?: { code?: string };
+      original?: { code?: string };
+    };
+    return dbError?.code ?? dbError?.driverError?.code ?? dbError?.original?.code;
+  }
+
+  private async setTenantContext(
+    manager: EntityManager,
+    tenantId: string,
+    operation: 'deletion report' | 'hard delete',
+  ): Promise<void> {
+    const result = await manager.query(
+      "SELECT set_config('app.current_tenant_id', $1, true) AS current_tenant_id",
+      [tenantId],
+    );
+    if (result?.[0]?.current_tenant_id !== tenantId) {
+      throw new Error(`Unable to establish tenant context for ${operation}.`);
+    }
   }
 
   private describeDatabaseError(err: unknown): {
