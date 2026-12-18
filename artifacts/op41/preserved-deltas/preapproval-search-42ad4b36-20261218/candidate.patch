@@ -1,0 +1,457 @@
+diff --git a/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts b/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
+index feea3c09..81de62c3 100644
+--- a/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
++++ b/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
+@@ -1,4 +1,10 @@
+-import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
++import {
++  BadGatewayException,
++  BadRequestException,
++  Injectable,
++  Logger,
++  ServiceUnavailableException,
++} from '@nestjs/common';
+ import { createHmac } from 'crypto';
+ import { PaymentGateway } from '../entities/payment-config.entity';
+ import { TransactionStatus } from '../entities/payment-transaction.entity';
+@@ -51,6 +57,23 @@ export interface MercadoPagoIdentityResult {
+   };
+ }
+ 
++export interface MercadoPagoPreapprovalSearchItem {
++  id: string;
++  status: string;
++  applicationId: string | null;
++  collectorId: string | null;
++  externalReference: string | null;
++  amount: number | null;
++  frequency: number | null;
++  frequencyType: string | null;
++  currencyId: string | null;
++}
++
++export interface MercadoPagoPreapprovalSearchResult {
++  total: number;
++  results: MercadoPagoPreapprovalSearchItem[];
++}
++
+ const SAFE_PROVIDER_ERROR_CODES = new Set([
+   'bad_request',
+   'forbidden',
+@@ -167,6 +190,11 @@ export class MercadoPagoGateway implements IPaymentGateway {
+   private sandbox: boolean;
+   private baseUrl: string;
+ 
++  private static readonly preapprovalSearchPageSize = 50;
++  private static readonly preapprovalSearchMaxPages = 40;
++  private static readonly preapprovalSearchMaxResults =
++    MercadoPagoGateway.preapprovalSearchPageSize * MercadoPagoGateway.preapprovalSearchMaxPages;
++
+   initialize(config: {
+     publicKey?: string;
+     accessToken?: string;
+@@ -384,6 +412,145 @@ export class MercadoPagoGateway implements IPaymentGateway {
+     }
+   }
+ 
++  /**
++   * Searches the current seller's preapprovals by payer email. The result is
++   * deliberately allowlisted because provider records can contain personal or
++   * credential-adjacent fields that must never reach callers or logs.
++   */
++  async searchPreapprovalsByPayerEmail(email: string): Promise<MercadoPagoPreapprovalSearchResult> {
++    const payerEmail = typeof email === 'string' ? email.trim() : '';
++    if (!this.accessToken || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail) || payerEmail.length > 254) {
++      throw new BadRequestException('Informe um payer email válido para pesquisar assinaturas.');
++    }
++
++    const results: MercadoPagoPreapprovalSearchItem[] = [];
++    let total: number | null = null;
++    let offset = 0;
++
++    for (let page = 0; page < MercadoPagoGateway.preapprovalSearchMaxPages; page += 1) {
++      const url = new URL(`${this.baseUrl}/preapproval/search`);
++      url.searchParams.set('payer_email', payerEmail);
++      url.searchParams.set('offset', String(offset));
++      url.searchParams.set('limit', String(MercadoPagoGateway.preapprovalSearchPageSize));
++
++      let response: Response;
++      try {
++        response = await fetch(url.toString(), {
++          method: 'GET',
++          headers: { Authorization: `Bearer ${this.accessToken}` },
++        });
++      } catch {
++        throw new ServiceUnavailableException('Não foi possível consultar as assinaturas no Mercado Pago.');
++      }
++
++      if (!response.ok) {
++        throw new BadGatewayException(
++          `Mercado Pago respondeu HTTP ${response.status} ao pesquisar assinaturas.`,
++        );
++      }
++
++      let body: unknown;
++      try {
++        body = await response.json();
++      } catch {
++        throw new BadGatewayException('Mercado Pago retornou uma resposta inválida na busca de assinaturas.');
++      }
++
++      if (!body || typeof body !== 'object' || Array.isArray(body)) {
++        throw new BadGatewayException('Mercado Pago retornou uma resposta inválida na busca de assinaturas.');
++      }
++      const record = body as Record<string, unknown>;
++      const paging = record.paging;
++      if (!paging || typeof paging !== 'object' || Array.isArray(paging) || !Array.isArray(record.results)) {
++        throw new BadGatewayException('Mercado Pago retornou uma resposta inválida na busca de assinaturas.');
++      }
++      const pageInfo = paging as Record<string, unknown>;
++      if (!Number.isInteger(pageInfo.total) || (pageInfo.total as number) < 0
++        || !Number.isInteger(pageInfo.offset) || pageInfo.offset !== offset
++        || !Number.isInteger(pageInfo.limit) || (pageInfo.limit as number) < 1
++        || record.results.length > (pageInfo.limit as number)) {
++        throw new BadGatewayException('Mercado Pago retornou paginação inválida na busca de assinaturas.');
++      }
++      if (total === null) total = pageInfo.total as number;
++      if (pageInfo.total !== total || results.length + record.results.length > MercadoPagoGateway.preapprovalSearchMaxResults) {
++        throw new BadGatewayException('A busca de assinaturas excede o limite seguro de resultados.');
++      }
++
++      const pageResults = record.results.map((item) => this.sanitizePreapprovalSearchItem(item));
++      results.push(...pageResults);
++      offset += record.results.length;
++
++      if (offset >= total) {
++        if (offset !== total) {
++          throw new BadGatewayException('Mercado Pago retornou paginação inconsistente na busca de assinaturas.');
++        }
++        return { total, results };
++      }
++      if (record.results.length === 0) {
++        throw new BadGatewayException('Mercado Pago retornou uma página vazia antes do fim da busca.');
++      }
++    }
++
++    throw new BadGatewayException('A busca de assinaturas excedeu o limite seguro de páginas.');
++  }
++
++  private sanitizePreapprovalSearchItem(item: unknown): MercadoPagoPreapprovalSearchItem {
++    if (!item || typeof item !== 'object' || Array.isArray(item)) {
++      throw new BadGatewayException('Mercado Pago retornou uma assinatura inválida na busca.');
++    }
++    const record = item as Record<string, unknown>;
++    const identifier = (value: unknown): string | null => {
++      if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
++      if (typeof value === 'string' && /^\d+$/.test(value) && value.length <= 40) return value;
++      return null;
++    };
++    const id = identifier(record.id);
++    const applicationId = identifier(record.application_id);
++    const collectorId = identifier(record.collector_id);
++    const status = typeof record.status === 'string' && /^[a-z][a-z0-9_-]{0,39}$/i.test(record.status)
++      ? record.status
++      : null;
++    if (!id || !applicationId || !collectorId || !status) {
++      throw new BadGatewayException('Mercado Pago retornou uma assinatura incompleta na busca.');
++    }
++
++    const recurring = record.auto_recurring && typeof record.auto_recurring === 'object'
++      && !Array.isArray(record.auto_recurring)
++      ? record.auto_recurring as Record<string, unknown>
++      : {};
++    const amountValue = recurring.transaction_amount;
++    const amount = typeof amountValue === 'number'
++      ? amountValue
++      : typeof amountValue === 'string' && amountValue.trim() !== ''
++        ? Number(amountValue)
++        : null;
++    const frequency = recurring.frequency;
++    const frequencyType = recurring.frequency_type;
++    const currencyId = recurring.currency_id;
++    const externalReference = record.external_reference;
++
++    if ((amount !== null && (!Number.isFinite(amount) || amount < 0))
++      || (frequency !== undefined && (!Number.isInteger(frequency) || (frequency as number) < 1))
++      || (frequencyType !== undefined && (typeof frequencyType !== 'string' || !/^[a-z_]{1,20}$/.test(frequencyType)))
++      || (currencyId !== undefined && (typeof currencyId !== 'string' || !/^[A-Z]{3}$/.test(currencyId)))
++      || (externalReference !== undefined && externalReference !== null
++        && (typeof externalReference !== 'string' || externalReference.length > 256))) {
++      throw new BadGatewayException('Mercado Pago retornou campos inválidos na busca de assinaturas.');
++    }
++
++    return {
++      id,
++      status,
++      applicationId,
++      collectorId,
++      externalReference: typeof externalReference === 'string' ? externalReference : null,
++      amount,
++      frequency: typeof frequency === 'number' ? frequency : null,
++      frequencyType: typeof frequencyType === 'string' ? frequencyType : null,
++      currencyId: typeof currencyId === 'string' ? currencyId : null,
++    };
++  }
++
+   async createPayment(data: CreatePaymentData): Promise<PaymentResult> {
+     try {
+       const preference = {
+diff --git a/backend/src/modulos/payment/payment.service.ts b/backend/src/modulos/payment/payment.service.ts
+index 6e19c13e..9a2fd9d5 100644
+--- a/backend/src/modulos/payment/payment.service.ts
++++ b/backend/src/modulos/payment/payment.service.ts
+@@ -20,7 +20,11 @@ import {
+   TransactionType,
+ } from './entities/payment-transaction.entity';
+ import { LifecycleType, Tenant, TenantPlano, TenantStatus } from '../../common/tenant/entities/tenant.entity';
+-import { MercadoPagoGateway, MercadoPagoIdentityResult } from './gateways/mercado-pago.gateway';
++import {
++  MercadoPagoGateway,
++  MercadoPagoIdentityResult,
++  MercadoPagoPreapprovalSearchResult,
++} from './gateways/mercado-pago.gateway';
+ import { PagSeguroGateway } from './gateways/pagseguro.gateway';
+ import { PicPayGateway } from './gateways/picpay.gateway';
+ import {
+@@ -202,6 +206,26 @@ export class PaymentService {
+     };
+   }
+ 
++  /**
++   * Read-only duplicate check using the stored disabled sandbox credential.
++   * The credential never leaves this service and the ephemeral gateway is not
++   * installed into the application's active gateway registry.
++   */
++  async searchMercadoPagoPreapprovalsByPayerEmail(email: string): Promise<MercadoPagoPreapprovalSearchResult> {
++    const config = await this.configRepository.findOne({
++      where: { gateway: PaymentGateway.MERCADO_PAGO },
++    });
++    if (!config?.accessToken || !config.sandbox || config.enabled) {
++      throw new BadRequestException(
++        'A busca de duplicidade exige uma credencial salva em sandbox e gateway desabilitado.',
++      );
++    }
++
++    const verifier = new MercadoPagoGateway();
++    verifier.initialize({ accessToken: config.accessToken, sandbox: true });
++    return verifier.searchPreapprovalsByPayerEmail(email);
++  }
++
+   /**
+    * Mascara campos sensíveis de uma configuração de gateway.
+    * Retorna objeto com secrets substituídos por '••••••••xxxx'.
+diff --git a/backend/src/modulos/payment/tests/payment-preapproval-search.spec.ts b/backend/src/modulos/payment/tests/payment-preapproval-search.spec.ts
+new file mode 100644
+index 00000000..b806acfc
+--- /dev/null
++++ b/backend/src/modulos/payment/tests/payment-preapproval-search.spec.ts
+@@ -0,0 +1,209 @@
++import { BadGatewayException, BadRequestException } from '@nestjs/common';
++import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
++import { PaymentGateway } from '../entities/payment-config.entity';
++import { PaymentService } from '../payment.service';
++
++const STORED_TOKEN_FIXTURE = 'synthetic-op41-search-token-not-a-credential';
++const PAYER_EMAIL = 'op41-search-payer@example.test';
++
++function providerResponse(body: unknown, status = 200): Response {
++  return {
++    ok: status >= 200 && status < 300,
++    status,
++    json: jest.fn().mockResolvedValue(body),
++  } as unknown as Response;
++}
++
++function result(id: string, overrides: Record<string, unknown> = {}) {
++  return {
++    id,
++    status: 'pending',
++    application_id: 2222,
++    collector_id: 1111,
++    external_reference: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
++    auto_recurring: {
++      transaction_amount: 59,
++      frequency: 1,
++      frequency_type: 'months',
++      currency_id: 'BRL',
++    },
++    payer_email: PAYER_EMAIL,
++    access_token: STORED_TOKEN_FIXTURE,
++    authorization: `Bearer ${STORED_TOKEN_FIXTURE}`,
++    ...overrides,
++  };
++}
++
++function paymentService(config: Record<string, unknown>) {
++  const configRepository = { findOne: jest.fn().mockResolvedValue(config) };
++  const activeGateway = { initialize: jest.fn() };
++  const service = new PaymentService(
++    configRepository as any,
++    {} as any,
++    {} as any,
++    {} as any,
++    {} as any,
++    activeGateway as any,
++    {} as any,
++    {} as any,
++  );
++  return { service, configRepository, activeGateway };
++}
++
++describe('Mercado Pago read-only preapproval search', () => {
++  afterEach(() => jest.restoreAllMocks());
++
++  it('returns zero results and queries the official endpoint with payer email and pagination', async () => {
++    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce(providerResponse({
++      paging: { total: 0, offset: 0, limit: 50 },
++      results: [],
++    }));
++    const gateway = new MercadoPagoGateway();
++    gateway.initialize({ accessToken: STORED_TOKEN_FIXTURE, sandbox: true });
++
++    await expect(gateway.searchPreapprovalsByPayerEmail(PAYER_EMAIL)).resolves.toEqual({
++      total: 0,
++      results: [],
++    });
++    expect(fetchSpy).toHaveBeenCalledWith(
++      `https://api.mercadopago.com/preapproval/search?payer_email=${encodeURIComponent(PAYER_EMAIL)}&offset=0&limit=50`,
++      expect.objectContaining({
++        method: 'GET',
++        headers: { Authorization: `Bearer ${STORED_TOKEN_FIXTURE}` },
++      }),
++    );
++  });
++
++  it('paginates and returns only allowlisted preapproval fields', async () => {
++    const fetchSpy = jest.spyOn(global, 'fetch')
++      .mockResolvedValueOnce(providerResponse({
++        paging: { total: 2, offset: 0, limit: 50 },
++        results: [result('90001')],
++      }))
++      .mockResolvedValueOnce(providerResponse({
++        paging: { total: 2, offset: 1, limit: 50 },
++        results: [result('90002', { status: 'authorized' })],
++      }));
++    const gateway = new MercadoPagoGateway();
++    gateway.initialize({ accessToken: STORED_TOKEN_FIXTURE, sandbox: true });
++
++    const searched = await gateway.searchPreapprovalsByPayerEmail(PAYER_EMAIL);
++    expect(searched).toEqual({
++      total: 2,
++      results: [
++        {
++          id: '90001',
++          status: 'pending',
++          applicationId: '2222',
++          collectorId: '1111',
++          externalReference: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
++          amount: 59,
++          frequency: 1,
++          frequencyType: 'months',
++          currencyId: 'BRL',
++        },
++        {
++          id: '90002',
++          status: 'authorized',
++          applicationId: '2222',
++          collectorId: '1111',
++          externalReference: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
++          amount: 59,
++          frequency: 1,
++          frequencyType: 'months',
++          currencyId: 'BRL',
++        },
++      ],
++    });
++    expect(fetchSpy).toHaveBeenCalledTimes(2);
++    expect(fetchSpy.mock.calls[1][0]).toContain('offset=1');
++    expect(JSON.stringify(searched)).not.toContain(PAYER_EMAIL);
++    expect(JSON.stringify(searched)).not.toContain(STORED_TOKEN_FIXTURE);
++    expect(JSON.stringify(searched)).not.toContain('authorization');
++  });
++
++  it('rejects malformed paging or provider records without returning provider body data', async () => {
++    const gateway = new MercadoPagoGateway();
++    gateway.initialize({ accessToken: STORED_TOKEN_FIXTURE, sandbox: true });
++    jest.spyOn(global, 'fetch').mockResolvedValueOnce(providerResponse({
++      message: `sensitive payload ${STORED_TOKEN_FIXTURE}`,
++      paging: { offset: 0, limit: 50 },
++      results: [],
++    }));
++
++    const error = await gateway.searchPreapprovalsByPayerEmail(PAYER_EMAIL).catch((caught) => caught);
++    expect(error).toBeInstanceOf(BadGatewayException);
++    expect(error.message).not.toContain(STORED_TOKEN_FIXTURE);
++    expect(error.message).not.toContain('sensitive payload');
++
++    jest.spyOn(global, 'fetch').mockResolvedValueOnce(providerResponse({
++      paging: { total: 1, offset: 0, limit: 50 },
++      results: [{ ...result('90003'), collector_id: 'not-an-id' }],
++    }));
++    const malformedRecord = await gateway.searchPreapprovalsByPayerEmail(PAYER_EMAIL).catch((caught) => caught);
++    expect(malformedRecord).toBeInstanceOf(BadGatewayException);
++  });
++
++  it('sanitizes provider HTTP failures', async () => {
++    const gateway = new MercadoPagoGateway();
++    gateway.initialize({ accessToken: STORED_TOKEN_FIXTURE, sandbox: true });
++    jest.spyOn(global, 'fetch').mockResolvedValueOnce(providerResponse({
++      message: `rejected ${STORED_TOKEN_FIXTURE}`,
++      access_token: STORED_TOKEN_FIXTURE,
++    }, 401));
++
++    const error = await gateway.searchPreapprovalsByPayerEmail(PAYER_EMAIL).catch((caught) => caught);
++    expect(error).toBeInstanceOf(BadGatewayException);
++    expect(error.message).toContain('HTTP 401');
++    expect(error.message).not.toContain(STORED_TOKEN_FIXTURE);
++    expect(JSON.stringify(error)).not.toContain('rejected');
++  });
++
++  it('uses the stored credential internally only for a disabled sandbox config', async () => {
++    const { service, configRepository, activeGateway } = paymentService({
++      gateway: PaymentGateway.MERCADO_PAGO,
++      accessToken: STORED_TOKEN_FIXTURE,
++      sandbox: true,
++      enabled: false,
++    });
++    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce(providerResponse({
++      paging: { total: 0, offset: 0, limit: 50 },
++      results: [],
++    }));
++
++    await expect(service.searchMercadoPagoPreapprovalsByPayerEmail(PAYER_EMAIL)).resolves.toEqual({
++      total: 0,
++      results: [],
++    });
++    expect(configRepository.findOne).toHaveBeenCalledWith({
++      where: { gateway: PaymentGateway.MERCADO_PAGO },
++    });
++    expect(fetchSpy.mock.calls[0][1]).toMatchObject({
++      headers: { Authorization: `Bearer ${STORED_TOKEN_FIXTURE}` },
++    });
++    expect(activeGateway.initialize).not.toHaveBeenCalled();
++  });
++
++  it.each([
++    { gateway: PaymentGateway.MERCADO_PAGO, accessToken: STORED_TOKEN_FIXTURE, sandbox: false, enabled: false },
++    { gateway: PaymentGateway.MERCADO_PAGO, accessToken: STORED_TOKEN_FIXTURE, sandbox: true, enabled: true },
++    { gateway: PaymentGateway.MERCADO_PAGO, accessToken: '', sandbox: true, enabled: false },
++  ])('fails closed unless a stored credential is disabled and sandboxed', async (config) => {
++    const { service } = paymentService(config);
++    const fetchSpy = jest.spyOn(global, 'fetch');
++
++    await expect(service.searchMercadoPagoPreapprovalsByPayerEmail(PAYER_EMAIL))
++      .rejects.toBeInstanceOf(BadRequestException);
++    expect(fetchSpy).not.toHaveBeenCalled();
++  });
++
++  it('rejects invalid payer email before any provider request', async () => {
++    const gateway = new MercadoPagoGateway();
++    gateway.initialize({ accessToken: STORED_TOKEN_FIXTURE, sandbox: true });
++    const fetchSpy = jest.spyOn(global, 'fetch');
++
++    await expect(gateway.searchPreapprovalsByPayerEmail('not-an-email'))
++      .rejects.toBeInstanceOf(BadRequestException);
++    expect(fetchSpy).not.toHaveBeenCalled();
++  });
++});
