@@ -2,7 +2,7 @@
 
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { PlusCircle } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -36,7 +36,6 @@ export default function FuncionarioPageClient() {
   const { getLimit, loading: planLoading } = usePlanFeatures();
   const { token } = useAuth();
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
-  const fetchGeneration = useRef(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isFormDialogOpen, setIsFormDialogOpen] = useState(false);
@@ -53,18 +52,15 @@ export default function FuncionarioPageClient() {
   const [funcionarioToView, setFuncionarioToView] = useState<Funcionario | null>(null);
 
   const fetchFuncionarios = useCallback(async () => {
-    const generation = ++fetchGeneration.current;
     try {
       setIsLoading(true);
       const data = await getFuncionarios();
-      if (generation !== fetchGeneration.current) return;
       setFuncionarios(data);
       setError(null);
     } catch (err) {
-      if (generation !== fetchGeneration.current) return;
       setError('Não foi possível carregar a lista de funcionários. Tente novamente mais tarde.');
     } finally {
-      if (generation === fetchGeneration.current) setIsLoading(false);
+      setIsLoading(false);
     }
   }, []);
 
@@ -246,7 +242,7 @@ export default function FuncionarioPageClient() {
 
   return (
     <div className="container mx-auto p-4">
-      <div className="mb-6 flex flex-col items-start gap-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mb-6 flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Gestão de Funcionários</h1>
           <p className="text-muted-foreground">
