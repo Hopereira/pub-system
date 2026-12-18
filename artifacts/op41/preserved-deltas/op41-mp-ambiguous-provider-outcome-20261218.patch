@@ -1,0 +1,136 @@
+diff --git a/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts b/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
+index 74ecea14..83fcf50d 100644
+--- a/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
++++ b/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
+@@ -617,0 +618,6 @@ export class MercadoPagoGateway implements IPaymentGateway {
++        // A server-side failure (or an HTTP request timeout) can arrive after
++        // the provider accepted the preference. Preserve the reservation as
++        // UNCERTAIN instead of recording a definitive rejection.
++        if (response.status === 408 || response.status >= 500) {
++          throw new Error(`Mercado Pago checkout outcome is ambiguous (HTTP ${response.status}).`);
++        }
+@@ -625,0 +632,6 @@ export class MercadoPagoGateway implements IPaymentGateway {
++      const checkoutUrl = this.sandbox ? result.sandbox_init_point : result.init_point;
++      if (typeof result.id !== 'string' || !result.id.trim()
++        || typeof checkoutUrl !== 'string' || !checkoutUrl.trim()) {
++        throw new Error('Mercado Pago checkout response is incomplete; outcome is ambiguous.');
++      }
++
+@@ -632 +644 @@ export class MercadoPagoGateway implements IPaymentGateway {
+-        checkoutUrl: this.sandbox ? result.sandbox_init_point : result.init_point,
++        checkoutUrl,
+@@ -637,5 +649,3 @@ export class MercadoPagoGateway implements IPaymentGateway {
+-      return {
+-        success: false,
+-        status: 'error',
+-        error: error.message,
+-      };
++      // Transport and response parsing errors do not prove the provider
++      // rejected the request; PaymentService persists the UNCERTAIN state.
++      throw error;
+diff --git a/backend/src/modulos/payment/tests/payment-checkout-idempotency.spec.ts b/backend/src/modulos/payment/tests/payment-checkout-idempotency.spec.ts
+index 889fc7f2..eb108c1c 100644
+--- a/backend/src/modulos/payment/tests/payment-checkout-idempotency.spec.ts
++++ b/backend/src/modulos/payment/tests/payment-checkout-idempotency.spec.ts
+@@ -1155,0 +1156,101 @@ describe('Payment checkout idempotency', () => {
++  it('classifies real Mercado Pago responses and preserves UNCERTAIN without retrying', async () => {
++    const scenarios: Array<{
++      key: string;
++      expectedState: 'uncertain' | 'failed' | 'created';
++      mockFetch: (fetchMock: jest.SpyInstance) => void;
++    }> = [
++      {
++        key: 'mp-transport-uncertain',
++        expectedState: 'uncertain',
++        mockFetch: (fetchMock) => fetchMock.mockRejectedValue(new Error('synthetic socket reset')),
++      },
++      {
++        key: 'mp-server-uncertain',
++        expectedState: 'uncertain',
++        mockFetch: (fetchMock) => fetchMock.mockResolvedValue({
++          ok: false,
++          status: 503,
++          json: async () => ({ message: 'synthetic upstream failure' }),
++        } as Response),
++      },
++      {
++        key: 'mp-incomplete-uncertain',
++        expectedState: 'uncertain',
++        mockFetch: (fetchMock) => fetchMock.mockResolvedValue({
++          ok: true,
++          status: 200,
++          json: async () => ({ id: 'synthetic-preference-without-checkout-url' }),
++        } as Response),
++      },
++      {
++        key: 'mp-definitive-rejection',
++        expectedState: 'failed',
++        mockFetch: (fetchMock) => fetchMock.mockResolvedValue({
++          ok: false,
++          status: 422,
++          json: async () => ({ message: 'synthetic validation rejection' }),
++        } as Response),
++      },
++      {
++        key: 'mp-valid-created',
++        expectedState: 'created',
++        mockFetch: (fetchMock) => fetchMock.mockResolvedValue({
++          ok: true,
++          status: 201,
++          json: async () => ({
++            id: 'fixture-preference-id',
++            sandbox_init_point: 'https://checkout.example.test/fixture-preference-id',
++          }),
++        } as Response),
++      },
++    ];
++
++    for (const scenario of scenarios) {
++      const gateway = new MercadoPagoGateway();
++      const transactionRepo = makeTransactionRepo();
++      transactionRepo.save.mockImplementation(async (value: PaymentTransaction) => {
++        const existingIndex = transactionRepo.rows.findIndex((row: PaymentTransaction) => row.id === value.id);
++        if (existingIndex >= 0) transactionRepo.rows[existingIndex] = value;
++        else transactionRepo.rows.push(value);
++        return value;
++      });
++      const { service } = await buildService({ gateway, transactionRepo });
++      const fetchMock = jest.spyOn(global, 'fetch');
++      scenario.mockFetch(fetchMock);
++      try {
++        const createCheckout = () => service.createPlanCheckout(
++          request.tenantId,
++          request.targetPlan,
++          request.billingCycle,
++          request.gateway,
++          request.customer,
++          request.urls,
++          scenario.key,
++        );
++        if (scenario.expectedState === 'uncertain') {
++          await expect(createCheckout()).rejects.toBeInstanceOf(ServiceUnavailableException);
++          expect(transactionRepo.rows).toHaveLength(1);
++          expect(transactionRepo.rows[0].checkoutCreationState).toBe('uncertain');
++          await expect(createCheckout()).rejects.toMatchObject({
++            response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
++          });
++        } else if (scenario.expectedState === 'failed') {
++          const firstResult = await createCheckout();
++          expect(transactionRepo.rows).toHaveLength(1);
++          expect(transactionRepo.rows[0].checkoutCreationState).toBe('failed');
++          expect(firstResult).toMatchObject({ success: false, status: 'rejected' });
++          await expect(createCheckout()).resolves.toMatchObject({ success: false, status: 'rejected' });
++        } else {
++          const firstResult = await createCheckout();
++          expect(transactionRepo.rows).toHaveLength(1);
++          expect(transactionRepo.rows[0].checkoutCreationState).toBe('created');
++          expect(firstResult).toMatchObject({ success: true, checkoutUrl: 'https://checkout.example.test/fixture-preference-id' });
++          await expect(createCheckout()).resolves.toMatchObject({ success: true, checkoutUrl: firstResult.checkoutUrl });
++        }
++        expect(fetchMock).toHaveBeenCalledTimes(1);
++      } finally {
++        fetchMock.mockRestore();
++      }
++    }
++  });
++
