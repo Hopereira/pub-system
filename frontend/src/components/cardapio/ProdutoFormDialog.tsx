@@ -47,7 +47,6 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
   const [imageError, setImageError] = useState<string | null>(null);
   const isEditMode = !!produtoToEdit;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as any,
     // --- CORREÇÃO APLICADA AQUI ---
@@ -60,6 +59,7 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
       ambienteId: ambientesDePreparo[0]?.id || undefined, // Usa o primeiro ambiente como padrão
     },
   });
+  const { getValues, reset, setValue } = form;
 
   useEffect(() => {
     if (open) {
@@ -68,7 +68,7 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
       setImageError(null);
       // Reseta o formulário com os valores corretos ao abrir
       if (isEditMode && produtoToEdit) {
-        form.reset({
+        reset({
             nome: produtoToEdit.nome,
             descricao: produtoToEdit.descricao || '',
             preco: produtoToEdit.preco,
@@ -76,16 +76,21 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
             ambienteId: produtoToEdit.ambiente?.id,
         });
       } else {
-        form.reset({
+        reset({
             nome: '',
             descricao: '',
             preco: 0,
             categoria: '',
-            ambienteId: ambientesDePreparo[0]?.id || undefined,
+            ambienteId: '',
         });
       }
     }
-  }, [open, isEditMode, produtoToEdit, form, ambientesDePreparo]);
+  }, [open, isEditMode, produtoToEdit, reset]);
+
+  useEffect(() => {
+    if (!open || isEditMode || ambientesDePreparo.length === 0 || getValues('ambienteId')) return;
+    setValue('ambienteId', ambientesDePreparo[0].id, { shouldDirty: false, shouldValidate: false });
+  }, [open, isEditMode, ambientesDePreparo, getValues, setValue]);
 
   const onSubmit = async (values: FormValues) => {
     if (imageError) return;
@@ -176,7 +181,7 @@ export default function ProdutoFormDialog({ open, onOpenChange, onSuccess, produ
                 </FormItem>
                 <FormField control={form.control} name="categoria" render={({ field }) => ( <FormItem><FormLabel>Categoria</FormLabel><FormControl><Input placeholder="Ex: Bebidas, Petiscos" {...field} /></FormControl><FormMessage /></FormItem> )}/>
                 <FormField control={form.control} name="preco" render={({ field }) => ( <FormItem><FormLabel>Preço (R$)</FormLabel><FormControl><Input type="text" {...field} /></FormControl><FormMessage /></FormItem> )}/>
-                <FormField control={form.control} name="ambienteId" render={({ field }) => ( <FormItem><FormLabel>Ambiente de Preparo</FormLabel><Select onValueChange={field.onChange} value={field.value}><FormControl><SelectTrigger><SelectValue placeholder="Selecione um ambiente" /></SelectTrigger></FormControl><SelectContent>{ambientesDePreparo.map(ambiente => <SelectItem key={ambiente.id} value={ambiente.id}>{ambiente.nome}</SelectItem>)}</SelectContent></Select><FormMessage /></FormItem> )}/>
+                <FormField control={form.control} name="ambienteId" render={({ field }) => ( <FormItem><FormLabel>Ambiente de Preparo</FormLabel><Select onValueChange={field.onChange} value={field.value ?? ''}><FormControl><SelectTrigger><SelectValue placeholder="Selecione um ambiente" /></SelectTrigger></FormControl><SelectContent>{ambientesDePreparo.map(ambiente => <SelectItem key={ambiente.id} value={ambiente.id}>{ambiente.nome}</SelectItem>)}</SelectContent></Select><FormMessage /></FormItem> )}/>
                 <DialogFooter>
                     <Button type="submit" disabled={form.formState.isSubmitting}>{form.formState.isSubmitting ? 'Salvando...' : 'Salvar'}</Button>
                 </DialogFooter>
