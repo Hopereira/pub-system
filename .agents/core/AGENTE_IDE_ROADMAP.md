@@ -6,6 +6,12 @@ Este arquivo não substitui a documentação existente. Ele resume prioridades e
 
 ---
 
+## OP41 P0 — preservação pré-formatação (#554)
+
+Em 2026-12-18, a issue [#554](https://github.com/Hopereira/pub-system/issues/554) permanece aberta e `GO_FORMATACAO=NO_GO`. O inventário canônico completo do saldo exclusivo de C: não existe, então a reconciliação incremental das branches/worktrees conhecidas não prova completude nem zero trabalho local. Candidate code, harness, labs e evidências sanitizadas foram preservados em PRs isolados; candidatos não certificados permanecem drafts. A decisão de formatação é independente de `GO_RELEASE`; produção, Auth R6 e deploy não fazem parte deste gate.
+
+Fontes operacionais: [STATUS_PROJETO](../../docs/current/STATUS_PROJETO.md), [relatório contínuo](../../docs/current/RELATORIO_OPERACIONAL_CONTINUO.md), [handoff](../../docs/current/RETOMADA_PROXIMA_SESSAO.md), [relatório de fechamento](../../docs/sessions/2026-12-18/operacao-41/FECHAMENTO_PRESERVACAO_PRE_FORMATACAO.md) e issue #554. Os itens D: sem path/hash/tamanho conhecidos devem permanecer pendentes; não substituir sua prova por cópia integral do projeto.
+
 # VISÃO DO PRODUTO
 
 O PubSystem é um SaaS multi-tenant para gestão de restaurantes, bares e operações de atendimento com comandas, pedidos, mesas, caixa, equipe, cardápio, eventos, suporte, planos e painel de plataforma.

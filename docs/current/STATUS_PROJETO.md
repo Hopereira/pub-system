@@ -1,5 +1,17 @@
 # STATUS DO PUBSYSTEM
 
+## OP41 P0 — preservação pré-formatação, issue #554 — 2026-12-18
+
+**Estado atual: `NO_GO_FORMATACAO`; issue #554 permanece aberta.** Este bloco é a atualização executiva desta data e supersede somente declarações históricas sobre a preservação; não certifica release nem altera os gates de produto. `GO_FORMATACAO` é independente de `GO_RELEASE`.
+
+- Baseline GitHub consultada para este fechamento: `main@73433a65186826448fc8031218da5a6c1022ae4e`.
+- Reconciliação incremental das 12 branches/worktrees OP41 listadas no checkout: 10 unidades distintas correspondem aos PRs #510, #511, #512, #513, #515, #516, #518, #536, #547 e #556; nenhuma unidade nova foi encontrada nesse escopo. Duas heads eram duplicadas/substituídas. Duas worktrees dirty continham apenas whitespace já coberto por #547 e diretório locator associado a #556.
+- Ledger remoto de #554: PRs #555–#654 foram enumerados; #555 é o checkpoint documental. O relatório de fechamento discrimina PRs de código/laboratório, substituições e sobreposições para não somar documentos ou duplicatas como melhorias independentes.
+- Entregas não certificadas permanecem em drafts e não devem ser merged sem a certificação aplicável. #654 é a versão sanitizada de recuperação da candidata #644; #644 permanece intacto, com pendência de segurança em seu histórico remoto.
+- O saldo total de C: **não está demonstrado**: a reconciliação disponível não tem denominador canônico e não abrange todos os clones, arquivos untracked, dados persistentes ou conteúdo exclusivo de volumes. Não afirmar zero trabalho local.
+- Não houve acesso/escrita autorizada no D:. Tamanhos, SDDL, paths exatos e recuperação de credenciais cifradas permanecem desconhecidos; os bundles de seletores têm hashes de commits registrados, mas fetch independente falhou por objetos Git ausentes. Ver [fechamento OP41](../sessions/2026-12-18/operacao-41/FECHAMENTO_PRESERVACAO_PRE_FORMATACAO.md) e [handoff](./RETOMADA_PROXIMA_SESSAO.md).
+- `RELEASE=NO_GO`, Gate Zero `NOT_CERTIFIED`, Gate 7 `PARCIAL/OPEN` e Op41 `PARCIAL` não são alterados por estas publicações de preservação.
+
 > NOTA DE GOVERNANÇA — 2026-08-10
 >
 > Este documento deve ser lido como visão executiva e hipótese inicial, não como prova isolada de funcionamento. A auditoria aceita em 2026-08-10 identificou que o estado real deve ser confirmado por evidência cruzada: documentação, código atual de `origin/main`, testes, CI, runtime e produção.
