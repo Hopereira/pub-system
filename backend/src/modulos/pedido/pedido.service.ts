@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -10,6 +11,8 @@ import {
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { REQUEST } from '@nestjs/core';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 import { Pedido } from './entities/pedido.entity';
 import { ComandaStatus } from '../comanda/entities/comanda.entity';
@@ -17,6 +20,7 @@ import { CreatePedidoDto } from './dto/create-pedido.dto';
 import { CreatePedidoGarcomDto } from './dto/create-pedido-garcom.dto';
 import { UpdatePedidoDto } from './dto/update-pedido.dto';
 import { ItemPedido } from './entities/item-pedido.entity';
+import { RetiradaItem } from './entities/retirada-item.entity';
 import { UpdateItemPedidoStatusDto } from './dto/update-item-pedido-status.dto';
 import { DeixarNoAmbienteDto } from './dto/deixar-no-ambiente.dto';
 import { MarcarEntregueDto } from './dto/marcar-entregue.dto';
@@ -35,9 +39,9 @@ import { ProdutoRepository } from '../produto/produto.repository';
 import { AmbienteRepository } from '../ambiente/ambiente.repository';
 import { FuncionarioRepository } from '../funcionario/funcionario.repository';
 import { TurnoRepository } from '../turno/turno.repository';
-import { In, IsNull } from 'typeorm';
 import { isEmployeeSessionExpired } from '../../auth/helpers/employee-session.helper';
 import { Cargo } from '../funcionario/enums/cargo.enum';
+import { TenantRecoveryMaintenanceCoordinator } from '../tenant-recovery/tenant-recovery-maintenance-coordinator';
 
 const DEBUG_ITEM_PRESO_ID = '49d6dab0-0264-4a1f-aa81-53e96c834df0';
 
@@ -66,6 +70,8 @@ export class PedidoService {
     @Inject(CACHE_MANAGER)
     private cacheManager: Cache,
     private readonly cacheInvalidationService: CacheInvalidationService,
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly maintenanceCoordinator: TenantRecoveryMaintenanceCoordinator,
     @Optional() private readonly tenantContext?: TenantContextService,
     @Optional() @Inject(REQUEST) private readonly request?: any,
   ) {}
@@ -86,6 +92,24 @@ export class PedidoService {
     const userTenantId = this.request?.user?.tenantId;
     if (userTenantId) return userTenantId;
     return this.request?.headers?.['x-tenant-id'] || null;
+  }
+
+  private async withTenantWriteAdmission<T>(
+    tenantId: string | null | undefined,
+    operation: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    if (typeof tenantId !== 'string' || !tenantId.trim()) {
+      throw new ForbiddenException('Tenant context is required for retirada writes.');
+    }
+    const admission = await this.maintenanceCoordinator.acquireWriteAdmission(tenantId);
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+        return operation(manager);
+      });
+    } finally {
+      await admission.release();
+    }
   }
 
   private createRetirarItemBadRequest(
@@ -1184,28 +1208,31 @@ export class PedidoService {
     item.status = PedidoStatus.DEIXADO_NO_AMBIENTE;
     item.deixadoPorGarcomId = executorId;
     item.deixadoNoAmbienteEm = agora;
-
-    await this.itemPedidoRepository.save(item);
+    const tenantId = this.getTenantId() || item.tenantId;
+    if (tenantId && item.tenantId && tenantId.toLowerCase() !== item.tenantId.toLowerCase()) {
+      throw new ForbiddenException('Tenant context mismatch for item delivery update.');
+    }
+    await this.withTenantWriteAdmission(tenantId, async (manager) => {
+      item.tenantId = item.tenantId || tenantId;
+      await manager.getRepository(ItemPedido).save(item);
+      await manager.getRepository(RetiradaItem).save({
+        tenantId,
+        itemPedidoId: item.id,
+        garcomId: executorId,
+        ambienteId: ambienteRetirada.id,
+        retiradoEm: agora,
+        tempoReacaoMinutos,
+        observacao: `CLIENTE_NAO_ENCONTRADO: ${dto.motivo || 'Cliente não estava no local'}`,
+      });
+    });
 
     await this.invalidarCachePedidos(item.tenantId);
-
-    // Registra em retiradas_itens para histórico de auditoria completo
-    const retirada = this.retiradaItemRepository.create({
-      itemPedidoId: item.id,
-      garcomId: executorId,
-      ambienteId: ambienteRetirada.id,
-      retiradoEm: agora,
-      tempoReacaoMinutos,
-      observacao: `CLIENTE_NAO_ENCONTRADO: ${dto.motivo || 'Cliente não estava no local'}`,
-    });
-    await this.retiradaItemRepository.save(retirada);
 
     this.logger.log(
       `📦 Item deixado no ambiente | Garçom: ${garcom.nome} | Produto: ${item.produto?.nome || 'Item'} | Motivo: ${dto.motivo || 'Cliente não encontrado'}`,
     );
 
     // Notifica via WebSocket para rooms corretas
-    const tenantId = this.getTenantId() || item.tenantId;
     if (tenantId) {
       const comanda = item.pedido?.comanda;
       const payload = {
@@ -1586,21 +1613,34 @@ export class PedidoService {
       retirarSetValues.tenantId = item.tenantId;
     }
 
-    const retirarUpdate = await this.itemPedidoRepository.rawRepository
-      .createQueryBuilder()
-      .update(ItemPedido)
-      .set(retirarSetValues)
-      .where(
-        requestTenantId
-          ? 'id = :id AND status = :status AND retirado_por_garcom_id IS NULL AND (tenant_id = :tenantId OR tenant_id IS NULL)'
-          : 'id = :id AND status = :status AND retirado_por_garcom_id IS NULL AND tenant_id IS NULL',
-        {
-          id: itemPedidoId,
-          status: PedidoStatus.PRONTO,
-          tenantId: requestTenantId,
-        },
-      )
-      .execute();
+    const tenantId = requestTenantId || item.tenantId;
+    const retirarUpdate = await this.withTenantWriteAdmission(tenantId, async (manager) => {
+      const update = await manager.getRepository(ItemPedido)
+        .createQueryBuilder()
+        .update(ItemPedido)
+        .set(retirarSetValues)
+        .where(
+          'id = :id AND status = :status AND retirado_por_garcom_id IS NULL AND tenant_id = :tenantId',
+          {
+            id: itemPedidoId,
+            status: PedidoStatus.PRONTO,
+            tenantId,
+          },
+        )
+        .execute();
+      if ((update.affected || 0) > 0 && ambientePreparo) {
+        await manager.getRepository(RetiradaItem).save({
+          tenantId,
+          itemPedidoId: item.id,
+          garcomId: executorId,
+          ambienteId: ambientePreparo.id,
+          retiradoEm: agora,
+          tempoReacaoMinutos,
+          observacao: `Retirada do ambiente ${ambientePreparo.nome}`,
+        });
+      }
+      return update;
+    });
 
     this.logRetirarItemAudit('post_atomic_update', {
       itemPedidoId,
@@ -1671,22 +1711,10 @@ export class PedidoService {
 
     await this.invalidarCachePedidos(item.tenantId);
 
-    // ✅ SOLUÇÃO 3: Registra na tabela de histórico de retiradas
+    // The audit row was committed atomically with the item status update above.
     if (ambientePreparo) {
-      const retirada = this.retiradaItemRepository.create({
-        itemPedidoId: item.id,
-        garcomId: executorId,
-        ambienteId: ambientePreparo.id,
-        retiradoEm: agora,
-        tempoReacaoMinutos,
-        observacao: `Retirada do ambiente ${ambientePreparo.nome}`,
-      });
-
-      await this.retiradaItemRepository.save(retirada);
-
       this.logger.debug(
-        `📝 Retirada registrada no histórico | ID: ${retirada.id} | ` +
-          `Item: ${item.id} | Ambiente: ${ambientePreparo.nome}`,
+        `📝 Retirada registrada no histórico | Item: ${item.id} | Ambiente: ${ambientePreparo.nome}`,
       );
     }
 
