@@ -1,0 +1,187 @@
+diff --git a/backend/src/modulos/payment/payment-reconciliation.service.ts b/backend/src/modulos/payment/payment-reconciliation.service.ts
+index 220e4ca4..088e9b5c 100644
+--- a/backend/src/modulos/payment/payment-reconciliation.service.ts
++++ b/backend/src/modulos/payment/payment-reconciliation.service.ts
+@@ -5 +5 @@ import { Subscription, SubscriptionStatus, BillingCycle } from './entities/subsc
+-import { PaymentTransaction, TransactionStatus } from './entities/payment-transaction.entity';
++import { CheckoutCreationState, PaymentTransaction, TransactionStatus } from './entities/payment-transaction.entity';
+@@ -82,0 +83,20 @@ export interface ListTenantPaymentStatusesResult {
++export interface UncertainCheckoutReview {
++  transactionId: string;
++  tenantId: string;
++  gateway: string;
++  amount: number;
++  currency: string;
++  transactionStatus: TransactionStatus;
++  checkoutStartedAt: Date | null;
++  createdAt: Date;
++  reviewStatus: 'manual_review_required';
++  reason: 'preference_creation_cannot_be_recovered_from_payment_search';
++}
++
++export interface UncertainCheckoutReviewPage {
++  items: UncertainCheckoutReview[];
++  total: number;
++  page: number;
++  limit: number;
++}
++
+@@ -124,0 +145,46 @@ export class PaymentReconciliationService {
++  /**
++   * Durable manual-review queue for ambiguous one-time checkout creation.
++   * The payment search API cannot recover a Checkout Preference/init_point;
++   * therefore this endpoint never changes the transaction state or retries a POST.
++   */
++  async listUncertainCheckoutReviews(page = 1, limit = 20): Promise<UncertainCheckoutReviewPage> {
++    const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1;
++    const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 20;
++    const [rows, total] = await this.subscriptionRlsContext.withSuperAdmin((manager) =>
++      manager.getRepository(PaymentTransaction).findAndCount({
++        where: { checkoutCreationState: CheckoutCreationState.UNCERTAIN },
++        select: [
++          'id',
++          'tenantId',
++          'gateway',
++          'amount',
++          'currency',
++          'status',
++          'checkoutCreationStartedAt',
++          'createdAt',
++        ],
++        order: { checkoutCreationStartedAt: 'ASC', createdAt: 'ASC' },
++        skip: (safePage - 1) * safeLimit,
++        take: safeLimit,
++      }),
++    );
++
++    return {
++      items: rows.map((row) => ({
++        transactionId: row.id,
++        tenantId: row.tenantId,
++        gateway: row.gateway,
++        amount: Number(row.amount),
++        currency: row.currency,
++        transactionStatus: row.status,
++        checkoutStartedAt: row.checkoutCreationStartedAt ?? null,
++        createdAt: row.createdAt,
++        reviewStatus: 'manual_review_required',
++        reason: 'preference_creation_cannot_be_recovered_from_payment_search',
++      })),
++      total,
++      page: safePage,
++      limit: safeLimit,
++    };
++  }
++
+diff --git a/backend/src/modulos/payment/payment.controller.ts b/backend/src/modulos/payment/payment.controller.ts
+index 558eb2c9..cc3ab594 100644
+--- a/backend/src/modulos/payment/payment.controller.ts
++++ b/backend/src/modulos/payment/payment.controller.ts
+@@ -316,0 +317,16 @@ export class PaymentController {
++  @Get('admin/checkout-uncertain')
++  @UseGuards(JwtAuthGuard, RolesGuard)
++  @Roles('SUPER_ADMIN' as any)
++  @ApiBearerAuth()
++  @ApiOperation({ summary: '[Super Admin] Fila durável de checkouts ambíguos para revisão manual' })
++  @ApiResponse({ status: 200, description: 'Transações UNCERTAIN sem tentativa automática de novo checkout' })
++  async listUncertainCheckoutReviews(
++    @Query('page') page?: string,
++    @Query('limit') limit?: string,
++  ) {
++    return this.reconciliationService.listUncertainCheckoutReviews(
++      page ? Number(page) : 1,
++      limit ? Number(limit) : 20,
++    );
++  }
++
+diff --git a/backend/src/modulos/payment/tests/payment-reconciliation.spec.ts b/backend/src/modulos/payment/tests/payment-reconciliation.spec.ts
+index 1fb25dde..762b1597 100644
+--- a/backend/src/modulos/payment/tests/payment-reconciliation.spec.ts
++++ b/backend/src/modulos/payment/tests/payment-reconciliation.spec.ts
+@@ -34,0 +35 @@ const mockTransactionRepo = () => ({
++  findAndCount: jest.fn().mockResolvedValue([[], 0]),
+@@ -65,2 +66,4 @@ describe('PaymentReconciliationService', () => {
+-          useFactory: (repository: any) => ({
+-            withSuperAdmin: (work: (manager: any) => Promise<any>) => work({ getRepository: () => repository }),
++          useFactory: (subscriptionRepository: any, paymentRepository: any) => ({
++            withSuperAdmin: (work: (manager: any) => Promise<any>) => work({
++              getRepository: (entity: any) => entity === PaymentTransaction ? paymentRepository : subscriptionRepository,
++            }),
+@@ -68 +71 @@ describe('PaymentReconciliationService', () => {
+-          inject: [getRepositoryToken(Subscription)],
++          inject: [getRepositoryToken(Subscription), getRepositoryToken(PaymentTransaction)],
+@@ -81,0 +85,43 @@ describe('PaymentReconciliationService', () => {
++  describe('uncertain checkout manual review queue', () => {
++    it('returns only sanitized durable UNCERTAIN rows and never claims automatic recovery', async () => {
++      const startedAt = new Date('2026-12-06T12:00:00.000Z');
++      const createdAt = new Date('2026-12-06T11:59:00.000Z');
++      transactionRepo.findAndCount.mockResolvedValue([[
++        {
++          id: 'transaction-synthetic',
++          tenantId: 'tenant-synthetic',
++          gateway: PaymentGateway.MERCADO_PAGO,
++          amount: '59.00',
++          currency: 'BRL',
++          status: 'pending',
++          checkoutCreationStartedAt: startedAt,
++          createdAt,
++          gatewayResponse: { accessToken: 'must-not-return' },
++          metadata: { payerEmail: 'must-not-return@example.invalid' },
++        },
++      ], 1]);
++
++      const result = await service.listUncertainCheckoutReviews(0, 1000);
++
++      expect(transactionRepo.findAndCount).toHaveBeenCalledWith(expect.objectContaining({
++        where: { checkoutCreationState: 'uncertain' },
++        skip: 0,
++        take: 100,
++      }));
++      expect(result).toMatchObject({
++        total: 1,
++        page: 1,
++        limit: 100,
++        items: [{
++          transactionId: 'transaction-synthetic',
++          tenantId: 'tenant-synthetic',
++          amount: 59,
++          reviewStatus: 'manual_review_required',
++          reason: 'preference_creation_cannot_be_recovered_from_payment_search',
++        }],
++      });
++      expect(JSON.stringify(result)).not.toContain('must-not-return');
++      expect(JSON.stringify(result)).not.toContain('example.invalid');
++    });
++  });
++
+diff --git a/backend/src/modulos/payment/tests/payment-uncertain-checkout-review-controller.spec.ts b/backend/src/modulos/payment/tests/payment-uncertain-checkout-review-controller.spec.ts
+new file mode 100644
+index 00000000..46a788d2
+--- /dev/null
++++ b/backend/src/modulos/payment/tests/payment-uncertain-checkout-review-controller.spec.ts
+@@ -0,0 +1,25 @@
++import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
++import { ROLES_KEY } from '../../../auth/decorators/roles.decorator';
++import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
++import { RolesGuard } from '../../../auth/guards/roles.guard';
++import { PaymentController } from '../payment.controller';
++
++describe('SUPER_ADMIN uncertain checkout review route', () => {
++  it('is a GET protected by JWT and SUPER_ADMIN role', () => {
++    const handler = PaymentController.prototype.listUncertainCheckoutReviews;
++    expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe('admin/checkout-uncertain');
++    expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(0);
++    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([JwtAuthGuard, RolesGuard]);
++    expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual(['SUPER_ADMIN']);
++  });
++
++  it('delegates bounded paging to the durable manual review queue', async () => {
++    const reconciliationService = {
++      listUncertainCheckoutReviews: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, limit: 100 }),
++    };
++    const controller = new PaymentController({} as any, reconciliationService as any, {} as any);
++
++    await controller.listUncertainCheckoutReviews('1', '100');
++    expect(reconciliationService.listUncertainCheckoutReviews).toHaveBeenCalledWith(1, 100);
++  });
++});
