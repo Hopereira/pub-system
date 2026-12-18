@@ -1,5 +1,20 @@
 # STATUS DO PUBSYSTEM
 
+## Atualização pós-backup complementar — 2026-12-18
+
+Estado executivo: `GO_FORMATACAO=NO_GO`; issue #554 permanece aberta. O proprietário autorizou backup local sem criptografia adicional, mantendo acesso restrito.
+
+- Diretório novo em D: `D:\PubSystem-Preservacao-OP41-20261218`; não alterou o projeto original em D:.
+- Backup verificado: 2.182 arquivos residuais do checkout (9.595.229.050 bytes) mais 8 itens externos de continuidade (643.089 bytes), total de 2.190 itens / 9.595.872.139 bytes.
+- SHA-256 fonte/destino conferido item a item; 2.190/2.190 correspondências, zero divergências. Manifesto e ledger permanecem privados no D:.
+- Comparação por mesmo caminho no projeto original D:: zero duplicatas idênticas; 17 caminhos diferiam, 2.165 estavam ausentes. Nenhuma equivalência completa com caminhos alternativos no D: foi alegada.
+- Recuperação focal de 8 checkpoints, readiness e arquivos de memória para uma raiz C: nova passou com hashes idênticos (643.089 bytes).
+- A ACL da nova raiz está protegida contra herança, somente proprietário e SYSTEM. Vinte e oito arquivos com nomes indicativos de credenciais/configuração local foram incluídos sem ler valores e têm cópias byte-idênticas; não houve publicação de valores.
+- A equivalência GitHub por arquivo não está mapeada para os 2.182 resíduos; todos foram mantidos no backup por incerteza. O manifesto é residual e não representa inventário completo do C:. 168 nós de diretório não estão no conjunto de arquivos selecionado.
+- Nenhum dump PostgreSQL consistente foi identificado. O serviço PostgreSQL 17 está ativo; consultas somente leitura a `pg_stat_activity` exigiram autenticação indisponível ao executor. Não se copiou volume ativo nem se interrompeu serviço. A confirmação de transações e a consistência de dados únicos do laboratório seguem pendentes.
+
+Esta atualização supersede apenas a situação anterior de “backup D: não executado”. RELEASE continua independente e NO_GO.
+
 ## OP41 P0 — preservação pré-formatação, issue #554 — 2026-12-18
 
 **Estado atual: `NO_GO_FORMATACAO`; issue #554 permanece aberta.** Este bloco é a atualização executiva desta data e supersede somente declarações históricas sobre a preservação; não certifica release nem altera os gates de produto. `GO_FORMATACAO` é independente de `GO_RELEASE`.

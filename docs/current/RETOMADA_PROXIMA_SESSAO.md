@@ -1,3 +1,12 @@
+## Atualização de continuidade pós-backup — 2026-12-18
+
+- Restore focal: 8 arquivos de checkpoint/readiness/memória copiados do D: para uma raiz C: nova; hashes iguais, 643.089 bytes.
+- Backup residual: `D:\PubSystem-Preservacao-OP41-20261218`, 2.190 itens / 9.595.872.139 bytes, 2.190 hashes validados, ACL só proprietário/SYSTEM. O projeto original D: ficou intacto.
+- Os arquivos do manifesto selecionado não tiveram duplicata exata no mesmo caminho do projeto original D:. Equivalência em outros caminhos não foi pesquisada. Arquivos com recuperação GitHub não demonstrada foram mantidos.
+- Próxima recuperação após formatação: usar clone GitHub e PR #655, restaurar checkpoints e memória deste backup e confrontar os artefatos residuais com o projeto original no D:. Confirmar o backup privado pelo manifesto/ledger em D: sem publicar seus caminhos.
+- Pendência crítica: PostgreSQL 17 está ativo. Consulta agregada a transações solicitou autenticação não disponível; nenhum dump consistente foi criado e nenhum volume ativo foi copiado. Manter `NO_GO_FORMATACAO` até o proprietário confirmar a consulta/backup seguro.
+- O saldo selecionado não é inventário completo: 168 nós de diretório ficaram fora dos 2.182 arquivos e a equivalência com GitHub não foi mapeada arquivo a arquivo. Não afirmar zero conteúdo exclusivo em C:.
+
 # Handoff OP41 — issue #554 — 2026-12-18
 
 ## Estado remoto

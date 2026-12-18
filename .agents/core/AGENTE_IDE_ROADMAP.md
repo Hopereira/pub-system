@@ -1,5 +1,12 @@
 # Roadmap Oficial — PubSystem
 
+## OP41 — preservação complementar pós-backup (#554) — 2026-12-18
+
+Backup residual em D: concluído no diretório novo `D:\PubSystem-Preservacao-OP41-20261218`: 2.190 itens, 9.595.872.139 bytes; hashes verificados item a item, ACL restrita ao proprietário e SYSTEM. O projeto original não foi alterado. O ledger completo e o manifesto permanecem apenas no D:, sem nomes de credenciais ou dados sensíveis publicados.
+
+`GO_FORMATACAO=NO_GO`: o conjunto de 2.182 arquivos é um residual selecionado, não inventário completo do C:; 168 nós de diretório ficaram fora da lista de arquivos. A recuperação remota por arquivo não foi mapeada para esse saldo. Recuperação focal de checkpoints/memória passou. PostgreSQL 17 permanece ativo, transações não verificadas por autenticação indisponível e nenhum dump consistente de laboratório foi produzido. Não copiar volume ativo. Solicitar apenas consulta agregada/backup seguro do proprietário se necessário. A formatação continua a cargo do proprietário; `GO_RELEASE` segue independente.
+
+
 Documento permanente para orientar qualquer IA ou agente de IDE sobre o estado estratégico do PubSystem.
 
 Este arquivo não substitui a documentação existente. Ele resume prioridades e aponta para as fontes oficiais. Em caso de dúvida, consultar primeiro [.agents/core/Agents.md](./Agents.md), depois a documentação referenciada aqui e, por fim, o código.

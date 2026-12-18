@@ -133,3 +133,27 @@ O manifesto atual não está completo; o preflight deve interromper sem escrever
 ## Conclusão
 
 Preservação remota das unidades enumeradas avançou, mas o saldo exclusivo total do C: e a recuperação do D: não estão provados. Manter #554 aberta e `GO_FORMATACAO=NO_GO`. Não executar formatação, merge de candidatos, R6, build completo, runtime, deploy ou operação destrutiva.
+
+
+## Atualização de execução D: — 2026-12-18
+
+### Resultado do backup residual
+
+- Destino: `D:\PubSystem-Preservacao-OP41-20261218` (novo, sem sobrescrever o projeto original).
+- 2.182 arquivos do conjunto residual do checkout: 9.595.229.050 bytes.
+- Mais 8 checkpoints, readiness e arquivos de memória: 643.089 bytes.
+- Total: 2.190 itens, 9.595.872.139 bytes. O espaço D: antes da escrita era 252.852.789.248 bytes livres.
+- Cópia e verificação SHA-256 concluídas item a item: 2.190/2.190 aprovados, zero divergências. Manifesto e ledger de hashes estão no próprio D:, sob ACL protegida contra herança, somente proprietário e SYSTEM.
+- Comparação por caminho relativo contra o projeto original D:: zero duplicatas idênticas; 17 caminhos existentes diferiam e 2.165 não existiam. Comparações de mesmo conteúdo em outros caminhos não foram feitas; por isso os resíduos incertos foram mantidos.
+- Os dois RARs previamente testados permaneceram inalterados; SHA da cópia está na lista privada do backup. Testes de integridade não foram repetidos.
+- Restore focal para C: nova: 8 de 8 arquivos, 643.089 bytes, hash igual ao original e ao backup.
+- Nenhum valor de credencial foi lido/publicado. 28 arquivos com nomes indicativos de credencial/configuração foram incluídos no backup restrito; cópia verificada por hash.
+
+### Limites e critérios pendentes
+
+- O conjunto de 2.182 arquivos é um residual selecionado, não o inventário completo do C:. 168 nós de diretório não estavam representados como arquivos e não foram copiados. A correspondência GitHub por caminho para esses resíduos não está demonstrada; o conteúdo incerto enumerado foi mantido no D:.
+- Nenhum dump PostgreSQL consistente foi identificado. Serviço PostgreSQL 17 está ativo; consultas agregadas read-only a `pg_stat_activity` falharam por autenticação. Nenhum volume ativo foi copiado ou interrompido. Atividade de transação e recuperação consistente dos dados exclusivos de laboratório não estão comprovadas.
+- Um processo Playwright de outro contexto sem caminho PubSystem foi observado ocioso durante a amostra; não foi interrompido. Nenhuma operação Git, cópia, RAR, pg_dump ou build do PubSystem permaneceu ativa após a cópia.
+- Decisão atual: `GO_FORMATACAO=NO_GO`. Pendentes apenas: confirmar atividade/transações PostgreSQL e se dados únicos precisam de dump consistente; classificar se os 168 nós fora do manifesto contêm estado local exclusivo; confirmar equivalência GitHub por arquivo somente onde for necessário. Não exigir GO_RELEASE nem certificação de capabilities.
+
+A formatação cabe exclusivamente ao proprietário. Depois dela, usar GitHub como fonte central, D: como referência original e produção online apenas para comportamento já implantado.
