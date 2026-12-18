@@ -342,9 +342,15 @@ export class GcsStorageService {
             includedPrefixes.add(`${prefix}${modulePrefix}/`);
           }
 
-          await file.delete();
+          await file.delete({ ignoreNotFound: true });
           deleted++;
         } catch (err) {
+          if (Number((err as { code?: unknown })?.code) === 404) {
+            // Another idempotent cleanup may remove the object after
+            // getFiles() returns it or while its metadata is being read.
+            deleted++;
+            continue;
+          }
           errors++;
           this.logger.error(`Erro ao deletar ${file.name}:`, err);
         }
