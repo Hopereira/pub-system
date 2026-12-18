@@ -1,0 +1,1823 @@
+diff --git a/backend/src/modulos/payment/dto/create-checkout.dto.ts b/backend/src/modulos/payment/dto/create-checkout.dto.ts
+new file mode 100644
+index 00000000..2bcf8e03
+--- /dev/null
++++ b/backend/src/modulos/payment/dto/create-checkout.dto.ts
+@@ -0,0 +1,57 @@
++import { Type } from 'class-transformer';
++import {
++  IsDefined,
++  IsEmail,
++  IsEnum,
++  IsOptional,
++  IsString,
++  Matches,
++  MaxLength,
++  MinLength,
++  ValidateNested,
++} from 'class-validator';
++import { TenantPlano } from '../../../common/tenant/entities/tenant.entity';
++import { PaymentGateway } from '../entities/payment-config.entity';
++import { BillingCycle } from '../entities/subscription.entity';
++
++export class CheckoutCustomerDto {
++  @IsDefined()
++  @IsEmail()
++  @MaxLength(254)
++  email: string;
++
++  @IsDefined()
++  @IsString()
++  @MinLength(1)
++  @MaxLength(120)
++  @Matches(/\S/, { message: 'customer.name deve conter ao menos um caractere não branco.' })
++  name: string;
++
++  @IsOptional()
++  @IsString()
++  @MaxLength(18)
++  @Matches(
++    /^(?:\d{11}|\d{14}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})$/,
++    { message: 'customer.document deve ser um CPF ou CNPJ válido em formato numérico.' },
++  )
++  document?: string;
++}
++
++export class CreateCheckoutDto {
++  @IsDefined()
++  @IsEnum(TenantPlano)
++  targetPlan: TenantPlano;
++
++  @IsDefined()
++  @IsEnum(BillingCycle)
++  billingCycle: BillingCycle;
++
++  @IsDefined()
++  @IsEnum(PaymentGateway)
++  gateway: PaymentGateway;
++
++  @IsDefined()
++  @ValidateNested()
++  @Type(() => CheckoutCustomerDto)
++  customer: CheckoutCustomerDto;
++}
+diff --git a/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts b/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
+index 81de62c3..827f0e6c 100644
+--- a/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
++++ b/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
+@@ -67,6 +67,7 @@ export interface MercadoPagoPreapprovalSearchItem {
+   frequency: number | null;
+   frequencyType: string | null;
+   currencyId: string | null;
++  checkoutUrl: string | null;
+ }
+ 
+ export interface MercadoPagoPreapprovalSearchResult {
+@@ -163,6 +164,22 @@ export class MercadoPagoGateway implements IPaymentGateway {
+     cancelled: TransactionStatus.CANCELLED,
+   };
+ 
++  static isValidPreapprovalCheckoutUrl(value: unknown): value is string {
++    if (typeof value !== 'string' || value.length > 2048) return false;
++    try {
++      const parsed = new URL(value);
++      return parsed.protocol === 'https:'
++        && parsed.port === ''
++        && !parsed.username
++        && !parsed.password
++        && ['/subscriptions/checkout'].includes(parsed.pathname)
++        && ['www.mercadopago.com.br', 'www.mercadopago.com.ar', 'www.mercadopago.com']
++          .includes(parsed.hostname.toLowerCase());
++    } catch {
++      return false;
++    }
++  }
++
+   private static readonly officialUnsupportedPaymentStatuses = new Set([
+     'authorized',
+     'charged_back',
+@@ -504,7 +521,9 @@ export class MercadoPagoGateway implements IPaymentGateway {
+       if (typeof value === 'string' && /^\d+$/.test(value) && value.length <= 40) return value;
+       return null;
+     };
+-    const id = identifier(record.id);
++    const id = typeof record.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(record.id)
++      ? record.id
++      : identifier(record.id);
+     const applicationId = identifier(record.application_id);
+     const collectorId = identifier(record.collector_id);
+     const status = typeof record.status === 'string' && /^[a-z][a-z0-9_-]{0,39}$/i.test(record.status)
+@@ -528,13 +547,16 @@ export class MercadoPagoGateway implements IPaymentGateway {
+     const frequencyType = recurring.frequency_type;
+     const currencyId = recurring.currency_id;
+     const externalReference = record.external_reference;
++    const checkoutUrl = record.init_point;
+ 
+     if ((amount !== null && (!Number.isFinite(amount) || amount < 0))
+       || (frequency !== undefined && (!Number.isInteger(frequency) || (frequency as number) < 1))
+       || (frequencyType !== undefined && (typeof frequencyType !== 'string' || !/^[a-z_]{1,20}$/.test(frequencyType)))
+       || (currencyId !== undefined && (typeof currencyId !== 'string' || !/^[A-Z]{3}$/.test(currencyId)))
+       || (externalReference !== undefined && externalReference !== null
+-        && (typeof externalReference !== 'string' || externalReference.length > 256))) {
++        && (typeof externalReference !== 'string' || externalReference.length > 256))
++      || (checkoutUrl !== undefined && checkoutUrl !== null
++        && !MercadoPagoGateway.isValidPreapprovalCheckoutUrl(checkoutUrl))) {
+       throw new BadGatewayException('Mercado Pago retornou campos inválidos na busca de assinaturas.');
+     }
+ 
+@@ -548,6 +570,7 @@ export class MercadoPagoGateway implements IPaymentGateway {
+       frequency: typeof frequency === 'number' ? frequency : null,
+       frequencyType: typeof frequencyType === 'string' ? frequencyType : null,
+       currencyId: typeof currencyId === 'string' ? currencyId : null,
++      checkoutUrl: typeof checkoutUrl === 'string' ? checkoutUrl : null,
+     };
+   }
+ 
+@@ -648,7 +671,7 @@ export class MercadoPagoGateway implements IPaymentGateway {
+       }
+ 
+       // Mercado Pago usa "preapproval" para assinaturas
+-      const preapproval = {
++      const preapprovalRequest = {
+         reason: data.planName,
+         auto_recurring: {
+           frequency: data.billingCycle === 'monthly' ? 1 : 12,
+@@ -668,36 +691,53 @@ export class MercadoPagoGateway implements IPaymentGateway {
+           'Content-Type': 'application/json',
+           Authorization: `Bearer ${this.accessToken}`,
+         },
+-        body: JSON.stringify(preapproval),
++        body: JSON.stringify(preapprovalRequest),
+       });
+ 
+       const result = await response.json();
+ 
+       if (!response.ok) {
+-        this.logger.error('Erro ao criar assinatura MP:', result);
++        const providerCode = safeProviderErrorCode(result);
++        this.logger.warn(
++          `Mercado Pago recusou a criação da assinatura (HTTP ${response.status}${providerCode ? `, code=${providerCode}` : ''}).`,
++        );
+         return {
+           success: false,
+           status: 'error',
+-          error: result.message || 'Erro ao criar assinatura',
+-          rawResponse: result,
++          error: `Mercado Pago recusou a criação da assinatura (HTTP ${response.status}${providerCode ? `, code=${providerCode}` : ''}).`,
+         };
+       }
+ 
+-      this.logger.log(`✅ Assinatura MP criada: ${result.id}`);
++      const createdPreapproval = this.sanitizePreapprovalSearchItem(result);
++      if (createdPreapproval.externalReference !== externalReference || !createdPreapproval.checkoutUrl) {
++        return {
++          success: false,
++          status: 'error',
++          error: 'Mercado Pago retornou uma preapproval sem correlação ou init_point válido.',
++        };
++      }
++
++      this.logger.log('Preapproval Mercado Pago criada; campos mínimos validados.');
+ 
+       return {
+         success: true,
+-        subscriptionId: result.id,
+-        status: result.status,
+-        checkoutUrl: result.init_point,
+-        rawResponse: result,
++        subscriptionId: createdPreapproval.id,
++        status: createdPreapproval.status,
++        checkoutUrl: createdPreapproval.checkoutUrl,
++        applicationId: createdPreapproval.applicationId,
++        collectorId: createdPreapproval.collectorId,
++        externalReference: createdPreapproval.externalReference || undefined,
++        amount: createdPreapproval.amount ?? undefined,
++        currency: createdPreapproval.currencyId || undefined,
++        frequency: createdPreapproval.frequency ?? undefined,
++        frequencyType: createdPreapproval.frequencyType || undefined,
+       };
+     } catch (error) {
+-      this.logger.error('Erro ao criar assinatura MP:', error);
++      this.logger.warn(`Falha de rede ao criar assinatura Mercado Pago (${safeNetworkErrorCode(error)}).`);
+       return {
+         success: false,
+         status: 'error',
+-        error: error.message,
++        error: 'Não foi possível confirmar o resultado da criação da assinatura.',
+       };
+     }
+   }
+diff --git a/backend/src/modulos/payment/interfaces/payment-gateway.interface.ts b/backend/src/modulos/payment/interfaces/payment-gateway.interface.ts
+index 763b9b06..8bc54b1a 100644
+--- a/backend/src/modulos/payment/interfaces/payment-gateway.interface.ts
++++ b/backend/src/modulos/payment/interfaces/payment-gateway.interface.ts
+@@ -68,6 +68,14 @@ export interface SubscriptionResult {
+   customerId?: string;
+   status: string;
+   checkoutUrl?: string;
++  /** Sanitized provider fields needed to correlate a Mercado Pago preapproval. */
++  applicationId?: string;
++  collectorId?: string;
++  externalReference?: string;
++  amount?: number;
++  currency?: string;
++  frequency?: number;
++  frequencyType?: string;
+   error?: string;
+   rawResponse?: any;
+ }
+diff --git a/backend/src/modulos/payment/payment.controller.ts b/backend/src/modulos/payment/payment.controller.ts
+index 16c045a7..558eb2c9 100644
+--- a/backend/src/modulos/payment/payment.controller.ts
++++ b/backend/src/modulos/payment/payment.controller.ts
+@@ -27,29 +27,15 @@ import { Cargo } from '../funcionario/enums/cargo.enum';
+ import { PaymentService } from './payment.service';
+ import { PaymentReconciliationService } from './payment-reconciliation.service';
+ import { PaymentGateway } from './entities/payment-config.entity';
+-import { BillingCycle } from './entities/subscription.entity';
+-import { TenantPlano, TenantStatus } from '../../common/tenant/entities/tenant.entity';
++import { TenantStatus } from '../../common/tenant/entities/tenant.entity';
+ import { TenantContextService } from '../../common/tenant/tenant-context.service';
+ import { TenantPaymentStatusCode } from './payment-reconciliation.service';
+ import { Public } from '../../auth/decorators/public.decorator';
+ import { resolveSubscriptionReturnUrl } from './subscription-return-url';
++import { CreateCheckoutDto } from './dto/create-checkout.dto';
+ import { SearchMercadoPagoPreapprovalsDto } from './dto/search-mercado-pago-preapprovals.dto';
+ import { UpdateGatewayConfigDto } from './dto/update-gateway-config.dto';
+ 
+-/**
+- * DTO para criar checkout
+- */
+-class CreateCheckoutDto {
+-  targetPlan: TenantPlano;
+-  billingCycle: BillingCycle;
+-  gateway: PaymentGateway;
+-  customer: {
+-    email: string;
+-    name: string;
+-    document?: string;
+-  };
+-}
+-
+ @ApiTags('Pagamentos')
+ @Controller('payments')
+ export class PaymentController {
+@@ -170,12 +156,21 @@ export class PaymentController {
+   async createSubscription(
+     @Body() dto: CreateCheckoutDto,
+     @Req() req: any,
++    @Headers('idempotency-key') idempotencyKeyHeader?: string,
+   ) {
+     const tenantId = this.tenantContext.getTenantId();
+     if (!tenantId) {
+       throw new Error('Tenant não identificado');
+     }
+ 
++    const idempotencyKey = this.normalizeIdempotencyKey(idempotencyKeyHeader);
++    if (!idempotencyKey) {
++      throw new BadRequestException({
++        code: 'INVALID_IDEMPOTENCY_KEY',
++        message: 'Uma chave de idempotência é obrigatória para criar assinatura.',
++      });
++    }
++
+     const baseUrl = `${req.protocol}://${req.get('host')}`;
+     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+ 
+@@ -185,6 +180,7 @@ export class PaymentController {
+       dto.billingCycle,
+       dto.gateway,
+       dto.customer,
++      idempotencyKey,
+       {
+         back: resolveSubscriptionReturnUrl(
+           frontendUrl,
+diff --git a/backend/src/modulos/payment/payment.service.ts b/backend/src/modulos/payment/payment.service.ts
+index d50d3a99..aade6e96 100644
+--- a/backend/src/modulos/payment/payment.service.ts
++++ b/backend/src/modulos/payment/payment.service.ts
+@@ -852,8 +852,16 @@ export class PaymentService {
+     billingCycle: BillingCycle,
+     gateway: PaymentGateway,
+     customerData: { email: string; name: string; document?: string },
++    clientIdempotencyKey: string | null,
+     urls: { back: string; webhook: string },
+   ): Promise<SubscriptionResult> {
++    if (!clientIdempotencyKey || clientIdempotencyKey.length > 128
++      || !/^[A-Za-z0-9._:-]+$/.test(clientIdempotencyKey)) {
++      throw new BadRequestException({
++        code: 'INVALID_IDEMPOTENCY_KEY',
++        message: 'Uma chave de idempotência válida é obrigatória para criar assinatura.',
++      });
++    }
+     const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+     if (!tenant) {
+       throw new NotFoundException('Tenant não encontrado');
+@@ -893,9 +901,69 @@ export class PaymentService {
+       throw new BadRequestException('Plano FREE não requer assinatura');
+     }
+ 
+-    // Criar registro de assinatura
+-    const subscription = await this.subscriptionContext().withTenant(tenantId, async (manager) => {
++    const gatewayInstance = this.gateways.get(gateway);
++    if (!gatewayInstance) {
++      throw new BadRequestException('Gateway não configurado');
++    }
++
++    gatewayInstance.initialize({
++      publicKey: config.publicKey,
++      accessToken: config.accessToken,
++      secretKey: config.secretKey ?? undefined,
++      webhookSecret: config.webhookSecret,
++      sandbox: config.sandbox,
++    });
++
++    const keyHash = createHash('sha256').update(clientIdempotencyKey).digest('hex');
++    const requestHash = createHash('sha256').update(JSON.stringify({
++      tenantId,
++      targetPlan,
++      billingCycle,
++      gateway,
++      price,
++      currency,
++      customerEmail: customerData.email.trim().toLowerCase(),
++      customerName: customerData.name.trim(),
++      customerDocument: customerData.document?.replace(/\D/g, '') || null,
++      backUrl: urls.back,
++      webhookUrl: urls.webhook,
++    })).digest('hex');
++
++    // A tenant-row lock serializes reservation attempts across processes. The
++    // reservation commits before the provider POST so a restart never repeats
++    // a request whose external outcome may be ambiguous.
++    const reservation = await this.subscriptionContext().withTenant(tenantId, async (manager) => {
++      await manager.query('SELECT id FROM tenants WHERE id = $1 FOR UPDATE', [tenantId]);
+       const repository = manager.getRepository(Subscription);
++      const existingSubscriptions = await repository.find({
++        where: { tenantId },
++        order: { createdAt: 'DESC' },
++      });
++      const existing = existingSubscriptions.find((item) =>
++        item.metadata?.preapprovalCreation?.keyHash === keyHash,
++      );
++      if (existing) {
++        if (existing.metadata?.preapprovalCreation?.requestHash !== requestHash) {
++          throw new ConflictException({
++            code: IDEMPOTENCY_KEY_REUSED,
++            message: 'Idempotency-Key já foi usada com outros dados.',
++          });
++        }
++        return { subscription: existing, isNew: false };
++      }
++
++      const blocking = existingSubscriptions.find((item) => [
++        SubscriptionStatus.PENDING,
++        SubscriptionStatus.ACTIVE,
++        SubscriptionStatus.TRIAL,
++      ].includes(item.status));
++      if (blocking) {
++        throw new ConflictException({
++          code: 'SUBSCRIPTION_ALREADY_IN_PROGRESS',
++          message: 'Já existe uma assinatura ativa ou em processamento para este tenant.',
++        });
++      }
++
+       const pending = repository.create({
+         tenantId,
+         plano: targetPlan,
+@@ -904,24 +972,39 @@ export class PaymentService {
+         gateway,
+         price,
+         ...planSnapshot,
++        metadata: {
++          preapprovalCreation: {
++            keyHash,
++            requestHash,
++            state: 'creating',
++            createdAt: new Date().toISOString(),
++          },
++        },
+       });
+-      return repository.save(pending);
++      return { subscription: await repository.save(pending), isNew: true };
+     });
+ 
+-    // Criar assinatura no gateway
+-    const gatewayInstance = this.gateways.get(gateway);
+-    if (!gatewayInstance) {
+-      throw new BadRequestException('Gateway não configurado');
++    const subscription = reservation.subscription;
++    const creation = subscription.metadata?.preapprovalCreation;
++    if (!reservation.isNew) {
++      if (creation?.state === 'created' && creation.checkoutUrl && subscription.externalSubscriptionId) {
++        return {
++          success: true,
++          subscriptionId: subscription.externalSubscriptionId,
++          customerId: subscription.externalCustomerId || undefined,
++          status: creation.providerStatus || 'pending',
++          checkoutUrl: creation.checkoutUrl,
++        };
++      }
++      return this.reconcilePreapprovalCreation(
++        tenantId,
++        subscription,
++        customerData.email,
++        price,
++        billingCycle,
++      );
+     }
+ 
+-    gatewayInstance.initialize({
+-      publicKey: config.publicKey,
+-      accessToken: config.accessToken,
+-      secretKey: config.secretKey ?? undefined,
+-      webhookSecret: config.webhookSecret,
+-      sandbox: config.sandbox,
+-    });
+-
+     const subscriptionData: CreateSubscriptionData = {
+       customer: customerData,
+       planId: targetPlan,
+@@ -939,17 +1022,141 @@ export class PaymentService {
+       },
+     };
+ 
+-    const result = await gatewayInstance.createSubscription(subscriptionData);
++    let result: SubscriptionResult;
++    try {
++      result = await gatewayInstance.createSubscription(subscriptionData);
++    } catch {
++      await this.markPreapprovalUncertain(tenantId, subscription);
++      return this.reconcilePreapprovalCreation(tenantId, subscription, customerData.email, price, billingCycle);
++    }
++
++    const expectedSellerId = process.env.MERCADO_PAGO_TEST_SELLER_ID;
++    const expectedApplicationId = process.env.MERCADO_PAGO_TEST_APPLICATION_ID;
++    const expectedFrequency = billingCycle === BillingCycle.MONTHLY ? 1 : 12;
++    const isMercadoPago = gateway === PaymentGateway.MERCADO_PAGO;
++    const mercadoPagoResponseMatches = !isMercadoPago || (
++      Boolean(result.applicationId && result.collectorId && result.externalReference === subscription.id)
++      && (!config.sandbox || Boolean(expectedSellerId && expectedApplicationId
++        && result.collectorId === expectedSellerId && result.applicationId === expectedApplicationId))
++      && (!expectedSellerId || result.collectorId === expectedSellerId)
++      && (!expectedApplicationId || result.applicationId === expectedApplicationId)
++      && result.amount === price
++      && result.currency === currency
++      && result.frequency === expectedFrequency
++      && result.frequencyType === 'months'
++    );
++    const checkoutUrlIsSecure = isMercadoPago
++      ? MercadoPagoGateway.isValidPreapprovalCheckoutUrl(result.checkoutUrl)
++      : typeof result.checkoutUrl === 'string' && /^https:\/\//i.test(result.checkoutUrl);
++    if (!result.success || !result.subscriptionId || result.status?.toLowerCase() !== 'pending' || !result.checkoutUrl
++      || !checkoutUrlIsSecure || !mercadoPagoResponseMatches) {
++      await this.markPreapprovalUncertain(tenantId, subscription);
++      return this.reconcilePreapprovalCreation(tenantId, subscription, customerData.email, price, billingCycle);
++    }
++
++    return this.persistCreatedPreapproval(tenantId, subscription, {
++      subscriptionId: result.subscriptionId,
++      customerId: result.customerId,
++      status: result.status || 'pending',
++      checkoutUrl: result.checkoutUrl,
++    });
++  }
++
++  private async markPreapprovalUncertain(tenantId: string, subscription: Subscription): Promise<void> {
++    await this.updatePreapprovalCreation(tenantId, subscription, { state: 'uncertain' });
++  }
++
++  private async updatePreapprovalCreation(
++    tenantId: string,
++    subscription: Subscription,
++    patch: Record<string, unknown>,
++  ): Promise<Subscription> {
++    return this.subscriptionContext().withTenant(tenantId, async (manager) => {
++      const repository = manager.getRepository(Subscription);
++      const current = await repository.findOne({ where: { id: subscription.id, tenantId } });
++      if (!current) throw new NotFoundException('Reserva de assinatura não encontrada.');
++      current.metadata = {
++        ...(current.metadata || {}),
++        preapprovalCreation: {
++          ...(current.metadata?.preapprovalCreation || {}),
++          ...patch,
++        },
++      };
++      if (patch.externalSubscriptionId) current.externalSubscriptionId = String(patch.externalSubscriptionId);
++      if (patch.externalCustomerId) current.externalCustomerId = String(patch.externalCustomerId);
++      return repository.save(current);
++    });
++  }
++
++  private async persistCreatedPreapproval(
++    tenantId: string,
++    subscription: Subscription,
++    result: { subscriptionId: string; customerId?: string; status: string; checkoutUrl: string },
++  ): Promise<SubscriptionResult> {
++    await this.updatePreapprovalCreation(tenantId, subscription, {
++      state: 'created',
++      externalSubscriptionId: result.subscriptionId,
++      externalCustomerId: result.customerId || null,
++      providerStatus: result.status,
++      checkoutUrl: result.checkoutUrl,
++      completedAt: new Date().toISOString(),
++    });
++    return {
++      success: true,
++      subscriptionId: result.subscriptionId,
++      customerId: result.customerId,
++      status: result.status,
++      checkoutUrl: result.checkoutUrl,
++    };
++  }
+ 
+-    if (result.success && result.subscriptionId) {
+-      subscription.externalSubscriptionId = result.subscriptionId;
+-      subscription.externalCustomerId = result.customerId;
+-      await this.subscriptionContext().withTenant(tenantId, async (manager) => {
+-        await manager.getRepository(Subscription).save(subscription);
++  private async reconcilePreapprovalCreation(
++    tenantId: string,
++    subscription: Subscription,
++    payerEmail: string,
++    price: number,
++    billingCycle: BillingCycle,
++  ): Promise<SubscriptionResult> {
++    if (subscription.gateway !== PaymentGateway.MERCADO_PAGO) {
++      throw new ServiceUnavailableException({
++        code: 'SUBSCRIPTION_CREATION_UNCERTAIN',
++        message: 'O resultado da criação está incerto. A operação foi bloqueada para evitar duplicidade.',
+       });
+     }
+-
+-    return result;
++    const expectedSellerId = process.env.MERCADO_PAGO_TEST_SELLER_ID;
++    const expectedApplicationId = process.env.MERCADO_PAGO_TEST_APPLICATION_ID;
++    const gatewayConfig = await this.configRepository.findOne({
++      where: { gateway: PaymentGateway.MERCADO_PAGO, enabled: true },
++    });
++    if (!gatewayConfig?.sandbox || !expectedSellerId || !expectedApplicationId) {
++      throw new ServiceUnavailableException({
++        code: 'SUBSCRIPTION_CREATION_UNCERTAIN',
++        message: 'A reconciliação da assinatura não está configurada para confirmar a identidade esperada.',
++      });
++    }
++    const search = await this.mercadoPagoGateway.searchPreapprovalsByPayerEmail(payerEmail);
++    const matches = search.results.filter((item) => item.externalReference === subscription.id);
++    if (matches.length !== 1) {
++      throw new ServiceUnavailableException({
++        code: 'SUBSCRIPTION_CREATION_UNCERTAIN',
++        message: 'A criação da assinatura segue em reconciliação. Nenhum novo envio foi realizado.',
++      });
++    }
++    const match = matches[0];
++    const expectedFrequency = billingCycle === BillingCycle.MONTHLY ? 1 : 12;
++    if (match.status !== 'pending' || match.collectorId !== expectedSellerId || match.applicationId !== expectedApplicationId
++      || match.amount !== price || match.currencyId !== 'BRL' || match.frequency !== expectedFrequency
++      || match.frequencyType !== 'months' || !match.checkoutUrl) {
++      throw new ServiceUnavailableException({
++        code: 'SUBSCRIPTION_CREATION_UNCERTAIN',
++        message: 'A resposta encontrada não corresponde integralmente à reserva local; nenhuma nova tentativa foi enviada.',
++      });
++    }
++    return this.persistCreatedPreapproval(tenantId, subscription, {
++      subscriptionId: match.id,
++      status: match.status,
++      checkoutUrl: match.checkoutUrl,
++    });
+   }
+ 
+   private canTransitionPaymentStatus(
+diff --git a/backend/src/modulos/payment/tests/payment-checkout-dto.validation.spec.ts b/backend/src/modulos/payment/tests/payment-checkout-dto.validation.spec.ts
+new file mode 100644
+index 00000000..14e399f0
+--- /dev/null
++++ b/backend/src/modulos/payment/tests/payment-checkout-dto.validation.spec.ts
+@@ -0,0 +1,62 @@
++import { ArgumentMetadata, BadRequestException, ValidationPipe } from '@nestjs/common';
++import { BillingCycle } from '../entities/subscription.entity';
++import { PaymentGateway } from '../entities/payment-config.entity';
++import { TenantPlano } from '../../../common/tenant/entities/tenant.entity';
++import { CheckoutCustomerDto, CreateCheckoutDto } from '../dto/create-checkout.dto';
++
++const productionValidationPipeOptions = {
++  transform: true,
++  whitelist: true,
++  forbidNonWhitelisted: true,
++  forbidUnknownValues: true,
++  disableErrorMessages: true,
++};
++
++const bodyMetadata: ArgumentMetadata = {
++  type: 'body',
++  metatype: CreateCheckoutDto,
++  data: undefined,
++};
++
++const validPayload = {
++  targetPlan: TenantPlano.BASIC,
++  billingCycle: BillingCycle.MONTHLY,
++  gateway: PaymentGateway.MERCADO_PAGO,
++  customer: {
++    email: 'op41-fixture-01@example.test',
++    name: 'Synthetic Admin',
++  },
++};
++
++describe('CreateCheckoutDto with production ValidationPipe protections', () => {
++  const pipe = new ValidationPipe(productionValidationPipeOptions);
++
++  it('accepts and transforms a valid subscription/checkout payload with optional document omitted', async () => {
++    const transformed = await pipe.transform(validPayload, bodyMetadata);
++
++    expect(transformed).toBeInstanceOf(CreateCheckoutDto);
++    expect(transformed.customer).toBeInstanceOf(CheckoutCustomerDto);
++    expect(transformed).toMatchObject(validPayload);
++  });
++
++  it.each([
++    ['invalid target plan', { ...validPayload, targetPlan: 'ULTIMATE' }],
++    ['invalid billing cycle', { ...validPayload, billingCycle: 'weekly' }],
++    ['invalid gateway', { ...validPayload, gateway: 'unknown' }],
++    ['invalid email', { ...validPayload, customer: { ...validPayload.customer, email: 'not-an-email' } }],
++    ['missing customer', { ...validPayload, customer: undefined }],
++    ['missing customer email', { ...validPayload, customer: { name: 'Synthetic Admin' } }],
++    ['unexpected top-level property', { ...validPayload, admin: true }],
++    ['unexpected nested property', { ...validPayload, customer: { ...validPayload.customer, accessToken: 'unexpected' } }],
++    ['invalid optional document', { ...validPayload, customer: { ...validPayload.customer, document: '123' } }],
++  ])('rejects %s', async (_description, payload) => {
++    await expect(pipe.transform(payload, bodyMetadata)).rejects.toBeInstanceOf(BadRequestException);
++  });
++
++  it('accepts an optional CPF or CNPJ in supported numeric formats', async () => {
++    await expect(pipe.transform({
++      ...validPayload,
++      customer: { ...validPayload.customer, document: '000.000.000-00' },
++    }, bodyMetadata)).resolves.toMatchObject({ customer: { document: '000.000.000-00' } });
++  });
++});
+diff --git a/backend/src/modulos/payment/tests/payment-checkout-idempotency.spec.ts b/backend/src/modulos/payment/tests/payment-checkout-idempotency.spec.ts
+index effa3843..ab968bd4 100644
+--- a/backend/src/modulos/payment/tests/payment-checkout-idempotency.spec.ts
++++ b/backend/src/modulos/payment/tests/payment-checkout-idempotency.spec.ts
+@@ -59,12 +59,29 @@ const makeGateway = () => ({
+     checkoutUrl: 'https://checkout.example/pref-1',
+   }),
+   createSubscription: jest.fn(),
++  searchPreapprovalsByPayerEmail: jest.fn().mockResolvedValue({ total: 0, results: [] }),
+   cancelSubscription: jest.fn(),
+   getPaymentStatus: jest.fn(),
+   processWebhook: jest.fn(),
+   validateWebhookSignature: jest.fn(),
+ });
+ 
++function syntheticPreapprovalResponse(data: any, subscriptionId: string, checkoutUrl: string) {
++  return {
++    success: true,
++    subscriptionId,
++    status: 'pending',
++    checkoutUrl,
++    applicationId: process.env.MERCADO_PAGO_TEST_APPLICATION_ID,
++    collectorId: process.env.MERCADO_PAGO_TEST_SELLER_ID,
++    externalReference: data.metadata.externalReference,
++    amount: data.price,
++    currency: 'BRL',
++    frequency: data.billingCycle === 'monthly' ? 1 : 12,
++    frequencyType: 'months',
++  };
++}
++
+ const makeTransactionRepo = () => {
+   const repo: any = {
+     rows: [] as PaymentTransaction[],
+@@ -101,6 +118,15 @@ const makeSubscriptionRepo = () => ({
+     }
+     return value;
+   }),
++  find: jest.fn(async function (this: any, options: any) {
++    return this.rows.filter((row: Subscription) => row.tenantId === options.where.tenantId)
++      .sort((a: Subscription, b: Subscription) => b.createdAt?.getTime?.() - a.createdAt?.getTime?.());
++  }),
++  findOne: jest.fn(async function (this: any, options: any) {
++    return this.rows.find((row: Subscription) => Object.entries(options.where).every(([key, value]) =>
++      (row as any)[key] === value,
++    )) || null;
++  }),
+ });
+ 
+ async function buildService(
+@@ -118,9 +144,14 @@ async function buildService(
+       {
+         provide: SubscriptionRlsContextService,
+         useFactory: (repository: any) => {
+-          const manager = { getRepository: () => repository };
++          const manager = { getRepository: () => repository, query: jest.fn().mockResolvedValue([]) };
++          let tenantTransaction = Promise.resolve();
+           return {
+-            withTenant: (_tenantId: string, work: (manager: any) => Promise<any>) => work(manager),
++            withTenant: (_tenantId: string, work: (manager: any) => Promise<any>) => {
++              const current = tenantTransaction.then(() => work(manager));
++              tenantTransaction = current.then(() => undefined, () => undefined);
++              return current;
++            },
+             withWebhookSubscription: (_externalId: string, work: (manager: any) => Promise<any>) => work(manager),
+             withSuperAdmin: (work: (manager: any) => Promise<any>) => work(manager),
+             withTenantManager: (transactionManager: any, _tenantId: string, work: (manager: any) => Promise<any>) => work(transactionManager),
+@@ -141,6 +172,19 @@ async function buildService(
+ }
+ 
+ describe('Payment checkout idempotency', () => {
++  const previousSellerId = process.env.MERCADO_PAGO_TEST_SELLER_ID;
++  const previousApplicationId = process.env.MERCADO_PAGO_TEST_APPLICATION_ID;
++  beforeAll(() => {
++    process.env.MERCADO_PAGO_TEST_SELLER_ID = '5151';
++    process.env.MERCADO_PAGO_TEST_APPLICATION_ID = '6262';
++  });
++  afterAll(() => {
++    if (previousSellerId === undefined) delete process.env.MERCADO_PAGO_TEST_SELLER_ID;
++    else process.env.MERCADO_PAGO_TEST_SELLER_ID = previousSellerId;
++    if (previousApplicationId === undefined) delete process.env.MERCADO_PAGO_TEST_APPLICATION_ID;
++    else process.env.MERCADO_PAGO_TEST_APPLICATION_ID = previousApplicationId;
++  });
++
+   const request = {
+     tenantId: 'tenant-1',
+     targetPlan: TenantPlano.PRO,
+@@ -187,6 +231,31 @@ describe('Payment checkout idempotency', () => {
+       .rejects.toBeInstanceOf(BadRequestException);
+   });
+ 
++  it('exige Idempotency-Key no endpoint de assinatura e repassa a chave normalizada', async () => {
++    const paymentService = { createSubscription: jest.fn().mockResolvedValue({ success: true }) };
++    const controller = new PaymentController(
++      paymentService as any,
++      {} as PaymentReconciliationService,
++      { getTenantId: () => 'tenant-1' } as TenantContextService,
++    );
++    const dto = {
++      targetPlan: TenantPlano.BASIC,
++      billingCycle: BillingCycle.MONTHLY,
++      gateway: PaymentGateway.MERCADO_PAGO,
++      customer: { email: 'op41-fixture-02@example.test', name: 'Admin' },
++    };
++    const req = { protocol: 'https', get: () => 'localhost' };
++    await controller.createSubscription(dto as any, req, ' recurring-key ');
++    expect(paymentService.createSubscription).toHaveBeenCalledWith(
++      'tenant-1', TenantPlano.BASIC, BillingCycle.MONTHLY, PaymentGateway.MERCADO_PAGO,
++      dto.customer, 'recurring-key', expect.objectContaining({
++        back: expect.any(String), webhook: 'https://localhost/payments/webhooks/mercado_pago',
++      }),
++    );
++    await expect(controller.createSubscription(dto as any, req, undefined))
++      .rejects.toBeInstanceOf(BadRequestException);
++  });
++
+   it('mesma chave e mesmo payload reutiliza o checkout criado', async () => {
+     const { service, gateway } = await buildService();
+ 
+@@ -359,11 +428,8 @@ describe('Payment checkout idempotency', () => {
+ 
+   it('usa Plan.priceMonthly e Plan.priceYearly na assinatura BASIC', async () => {
+     const monthlyGateway = makeGateway();
+-    monthlyGateway.createSubscription.mockResolvedValue({
+-      success: true,
+-      subscriptionId: 'sub-gateway-monthly',
+-      status: 'pending',
+-    });
++    monthlyGateway.createSubscription.mockImplementation(async (data) =>
++      syntheticPreapprovalResponse(data, 'sub-gateway-monthly', 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=monthly'));
+     const monthly = await buildService({ gateway: monthlyGateway });
+ 
+     await monthly.service.createSubscription(
+@@ -372,6 +438,7 @@ describe('Payment checkout idempotency', () => {
+       BillingCycle.MONTHLY,
+       request.gateway,
+       request.customer,
++      'monthly-key',
+       { back: '/', webhook: '/webhook' },
+     );
+ 
+@@ -383,11 +450,8 @@ describe('Payment checkout idempotency', () => {
+     );
+ 
+     const yearlyGateway = makeGateway();
+-    yearlyGateway.createSubscription.mockResolvedValue({
+-      success: true,
+-      subscriptionId: 'sub-gateway-yearly',
+-      status: 'pending',
+-    });
++    yearlyGateway.createSubscription.mockImplementation(async (data) =>
++      syntheticPreapprovalResponse(data, 'sub-gateway-yearly', 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=yearly'));
+     const yearly = await buildService({ gateway: yearlyGateway });
+ 
+     await yearly.service.createSubscription(
+@@ -396,6 +460,7 @@ describe('Payment checkout idempotency', () => {
+       BillingCycle.YEARLY,
+       request.gateway,
+       request.customer,
++      'yearly-key',
+       { back: '/', webhook: '/webhook' },
+     );
+ 
+@@ -407,14 +472,119 @@ describe('Payment checkout idempotency', () => {
+     );
+   });
+ 
++  it('replay da assinatura retorna o mesmo checkout sem repetir o POST', async () => {
++    const gateway = makeGateway();
++    gateway.createSubscription.mockImplementation(async (data) =>
++      syntheticPreapprovalResponse(data, 'preapproval-1', 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=fixture-1'));
++    const { service, subscriptionRepo } = await buildService({ gateway });
++    const args = [
++      request.tenantId,
++      TenantPlano.BASIC,
++      BillingCycle.MONTHLY,
++      request.gateway,
++      request.customer,
++      'durable-subscription-key',
++      { back: 'https://localhost/return', webhook: '/webhook' },
++    ] as const;
++
++    const first = await service.createSubscription(...args);
++    const replay = await service.createSubscription(...args);
++
++    expect(gateway.createSubscription).toHaveBeenCalledTimes(1);
++    expect(replay).toEqual(first);
++    expect(subscriptionRepo.rows[0].metadata.preapprovalCreation.keyHash).not.toContain('durable-subscription-key');
++    expect(subscriptionRepo.rows[0].metadata.preapprovalCreation.state).toBe('created');
++  });
++
++  it('mesma chave de assinatura com payload diferente é rejeitada antes de novo POST', async () => {
++    const gateway = makeGateway();
++    gateway.createSubscription.mockImplementation(async (data) =>
++      syntheticPreapprovalResponse(data, 'preapproval-2', 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=fixture-2'));
++    const { service } = await buildService({ gateway });
++    const urls = { back: 'https://localhost/return', webhook: '/webhook' };
++    await service.createSubscription(
++      request.tenantId, TenantPlano.BASIC, BillingCycle.MONTHLY, request.gateway,
++      request.customer, 'same-subscription-key', urls,
++    );
++
++    await expect(service.createSubscription(
++      request.tenantId, TenantPlano.PRO, BillingCycle.MONTHLY, request.gateway,
++      request.customer, 'same-subscription-key', urls,
++    )).rejects.toMatchObject({ response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }) });
++    expect(gateway.createSubscription).toHaveBeenCalledTimes(1);
++  });
++
++  it('duas chaves concorrentes para o mesmo tenant não criam duas assinaturas', async () => {
++    const gateway = makeGateway();
++    gateway.createSubscription.mockImplementation(async (data) =>
++      syntheticPreapprovalResponse(data, 'preapproval-one-winner', 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=winner'));
++    const { service } = await buildService({ gateway });
++    const create = (key: string) => service.createSubscription(
++      request.tenantId, TenantPlano.BASIC, BillingCycle.MONTHLY, request.gateway,
++      request.customer, key, { back: 'https://localhost/return', webhook: '/webhook' },
++    );
++    const outcomes = await Promise.allSettled([create('concurrent-a'), create('concurrent-b')]);
++
++    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
++    expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toHaveLength(1);
++    expect(gateway.createSubscription).toHaveBeenCalledTimes(1);
++  });
++
++  it('timeout ambíguo permanece fail-closed após restart e reconcilia sem novo POST', async () => {
++    const originalSellerId = process.env.MERCADO_PAGO_TEST_SELLER_ID;
++    const originalApplicationId = process.env.MERCADO_PAGO_TEST_APPLICATION_ID;
++    process.env.MERCADO_PAGO_TEST_SELLER_ID = 'seller-test';
++    process.env.MERCADO_PAGO_TEST_APPLICATION_ID = 'application-test';
++    try {
++      const gateway = makeGateway();
++      gateway.createSubscription.mockRejectedValueOnce(new Error('synthetic timeout'));
++      const subscriptionRepo = makeSubscriptionRepo();
++      const firstRuntime = await buildService({ gateway, subscriptionRepo });
++      const args = [
++        request.tenantId,
++        TenantPlano.BASIC,
++        BillingCycle.MONTHLY,
++        request.gateway,
++        request.customer,
++        'timeout-subscription-key',
++        { back: 'https://localhost/return', webhook: '/webhook' },
++      ] as const;
++      await expect(firstRuntime.service.createSubscription(...args)).rejects.toMatchObject({
++        response: expect.objectContaining({ code: 'SUBSCRIPTION_CREATION_UNCERTAIN' }),
++      });
++      expect(subscriptionRepo.rows[0].metadata.preapprovalCreation.state).toBe('uncertain');
++
++      const restartedGateway = makeGateway();
++      restartedGateway.searchPreapprovalsByPayerEmail.mockResolvedValue({
++        total: 1,
++        results: [{
++          id: 'preapproval-reconciled', status: 'pending', applicationId: 'application-test',
++          collectorId: 'seller-test', externalReference: subscriptionRepo.rows[0].id,
++          amount: 49, frequency: 1, frequencyType: 'months', currencyId: 'BRL',
++          checkoutUrl: 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=reconciled',
++        }],
++      });
++      const restartedRuntime = await buildService({ gateway: restartedGateway, subscriptionRepo });
++      const recovered = await restartedRuntime.service.createSubscription(...args);
++      expect(restartedGateway.createSubscription).not.toHaveBeenCalled();
++      expect(restartedGateway.searchPreapprovalsByPayerEmail).toHaveBeenCalledWith(request.customer.email);
++      expect(recovered).toEqual(expect.objectContaining({
++        subscriptionId: 'preapproval-reconciled',
++        checkoutUrl: 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=reconciled',
++      }));
++    } finally {
++      if (originalSellerId === undefined) delete process.env.MERCADO_PAGO_TEST_SELLER_ID;
++      else process.env.MERCADO_PAGO_TEST_SELLER_ID = originalSellerId;
++      if (originalApplicationId === undefined) delete process.env.MERCADO_PAGO_TEST_APPLICATION_ID;
++      else process.env.MERCADO_PAGO_TEST_APPLICATION_ID = originalApplicationId;
++    }
++  });
++
+   it('assinatura mensal persiste snapshot e mantém price igual ao valor contratado', async () => {
+     const catalogUpdatedAt = new Date('2026-03-01T10:00:00.000Z');
+     const gateway = makeGateway();
+-    gateway.createSubscription.mockResolvedValue({
+-      success: true,
+-      subscriptionId: 'sub-gateway-monthly',
+-      status: 'pending',
+-    });
++    gateway.createSubscription.mockImplementation(async (data) =>
++      syntheticPreapprovalResponse(data, 'sub-gateway-monthly', 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=snapshot-monthly'));
+     const { service, subscriptionRepo } = await buildService({
+       gateway,
+       planRepo: makePlanRepo({
+@@ -436,6 +606,7 @@ describe('Payment checkout idempotency', () => {
+       BillingCycle.MONTHLY,
+       request.gateway,
+       request.customer,
++      'snapshot-monthly',
+       { back: '/', webhook: '/webhook' },
+     );
+ 
+@@ -454,11 +625,8 @@ describe('Payment checkout idempotency', () => {
+   it('assinatura anual persiste snapshot e mantém price igual ao valor contratado', async () => {
+     const catalogUpdatedAt = new Date('2026-03-02T10:00:00.000Z');
+     const gateway = makeGateway();
+-    gateway.createSubscription.mockResolvedValue({
+-      success: true,
+-      subscriptionId: 'sub-gateway-yearly',
+-      status: 'pending',
+-    });
++    gateway.createSubscription.mockImplementation(async (data) =>
++      syntheticPreapprovalResponse(data, 'sub-gateway-yearly', 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=snapshot-yearly'));
+     const { service, subscriptionRepo } = await buildService({
+       gateway,
+       planRepo: makePlanRepo({
+@@ -480,6 +648,7 @@ describe('Payment checkout idempotency', () => {
+       BillingCycle.YEARLY,
+       request.gateway,
+       request.customer,
++      'snapshot-yearly',
+       { back: '/', webhook: '/webhook' },
+     );
+ 
+@@ -503,6 +672,7 @@ describe('Payment checkout idempotency', () => {
+         BillingCycle.MONTHLY,
+         request.gateway,
+         request.customer,
++        'missing-plan-key',
+         { back: '/', webhook: '/webhook' },
+       ),
+     ).rejects.toMatchObject({
+@@ -520,6 +690,7 @@ describe('Payment checkout idempotency', () => {
+         BillingCycle.MONTHLY,
+         request.gateway,
+         request.customer,
++        'inactive-plan-key',
+         { back: '/', webhook: '/webhook' },
+       ),
+     ).rejects.toMatchObject({
+diff --git a/backend/src/modulos/payment/tests/payment-preapproval-search.spec.ts b/backend/src/modulos/payment/tests/payment-preapproval-search.spec.ts
+index b806acfc..b3e54765 100644
+--- a/backend/src/modulos/payment/tests/payment-preapproval-search.spec.ts
++++ b/backend/src/modulos/payment/tests/payment-preapproval-search.spec.ts
+@@ -101,6 +101,7 @@ describe('Mercado Pago read-only preapproval search', () => {
+           frequency: 1,
+           frequencyType: 'months',
+           currencyId: 'BRL',
++          checkoutUrl: null,
+         },
+         {
+           id: '90002',
+@@ -112,6 +113,7 @@ describe('Mercado Pago read-only preapproval search', () => {
+           frequency: 1,
+           frequencyType: 'months',
+           currencyId: 'BRL',
++          checkoutUrl: null,
+         },
+       ],
+     });
+diff --git a/backend/src/modulos/payment/tests/payment-webhook.spec.ts b/backend/src/modulos/payment/tests/payment-webhook.spec.ts
+index 433a57a4..3da94f40 100644
+--- a/backend/src/modulos/payment/tests/payment-webhook.spec.ts
++++ b/backend/src/modulos/payment/tests/payment-webhook.spec.ts
+@@ -1184,6 +1184,25 @@ describe('MercadoPagoGateway — createSubscription', () => {
+     },
+   };
+ 
++  it('allows only an HTTPS Mercado Pago subscription checkout URL', () => {
++    expect(MercadoPagoGateway.isValidPreapprovalCheckoutUrl(
++      'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=fixture',
++    )).toBe(true);
++    expect(MercadoPagoGateway.isValidPreapprovalCheckoutUrl(
++      'https://www.mercadopago.com.ar/subscriptions/checkout?preapproval_id=fixture',
++    )).toBe(true);
++    for (const value of [
++      'https://evil.example/subscriptions/checkout',
++      'https://www.mercadopago.com.br.attacker.example/subscriptions/checkout',
++      'https://op41-fixture-03@example.test/subscriptions/checkout',
++      'https://www.mercadopago.com.br:444/subscriptions/checkout',
++      'https://www.mercadopago.com.br/',
++      'https://',
++    ]) {
++      expect(MercadoPagoGateway.isValidPreapprovalCheckoutUrl(value)).toBe(false);
++    }
++  });
++
+   it('envia preapproval pendente com correlação local e retorno HTTPS', async () => {
+     const gateway = new MercadoPagoGateway();
+     gateway.initialize({ accessToken: 'test-token' });
+@@ -1192,6 +1211,15 @@ describe('MercadoPagoGateway — createSubscription', () => {
+       json: jest.fn().mockResolvedValue({
+         id: 'preapproval-456',
+         status: 'pending',
++        application_id: 6262,
++        collector_id: 5151,
++        external_reference: subscriptionRequest.metadata.externalReference,
++        auto_recurring: {
++          transaction_amount: 49,
++          frequency: 1,
++          frequency_type: 'months',
++          currency_id: 'BRL',
++        },
+         init_point: 'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=preapproval-456',
+       }),
+     } as unknown as Response);
+@@ -1227,6 +1255,33 @@ describe('MercadoPagoGateway — createSubscription', () => {
+     );
+   });
+ 
++  it('sanitiza rejeição HTTP do provedor e não devolve nem registra body sensível', async () => {
++    const gateway = new MercadoPagoGateway();
++    gateway.initialize({ accessToken: 'synthetic-token-fixture' });
++    const warnSpy = jest.spyOn((gateway as any).logger, 'warn').mockImplementation(() => undefined);
++    const errorSpy = jest.spyOn((gateway as any).logger, 'error').mockImplementation(() => undefined);
++    jest.spyOn(global, 'fetch').mockResolvedValue({
++      ok: false,
++      status: 400,
++      json: jest.fn().mockResolvedValue({
++        error: 'bad_request',
++        message: 'synthetic-token-fixture op41-fixture-04@example.test sensitive provider body',
++      }),
++    } as unknown as Response);
++
++    const result = await gateway.createSubscription(subscriptionRequest);
++
++    expect(result).toEqual({
++      success: false,
++      status: 'error',
++      error: 'Mercado Pago recusou a criação da assinatura (HTTP 400, code=bad_request).',
++    });
++    expect(JSON.stringify(result)).not.toContain('synthetic-token-fixture');
++    expect(JSON.stringify(result)).not.toContain('op41-fixture-04@example.test');
++    expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('synthetic-token-fixture');
++    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('op41-fixture-04@example.test');
++  });
++
+   it.each([
+     ['external reference', { metadata: { ...subscriptionRequest.metadata, externalReference: ' ' } }],
+     [
+diff --git a/backend/test/integration/preapproval-idempotency.postgres.spec.ts b/backend/test/integration/preapproval-idempotency.postgres.spec.ts
+new file mode 100644
+index 00000000..5490ad29
+--- /dev/null
++++ b/backend/test/integration/preapproval-idempotency.postgres.spec.ts
+@@ -0,0 +1,520 @@
++import { createHash, randomUUID } from 'crypto';
++import { DataSource } from 'typeorm';
++import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
++import { assertSafeTestDatabase } from '../helpers/assert-safe-test-database';
++import { createPostgresIntegrationDataSourceOptions } from '../helpers/postgres-integration-context';
++import { Tenant, TenantPlano, TenantStatus } from '../../src/common/tenant/entities/tenant.entity';
++import { SubscriptionRlsContextService } from '../../src/common/tenant/subscription-rls-context.service';
++import { PaymentConfig, PaymentGateway } from '../../src/modulos/payment/entities/payment-config.entity';
++import { BillingCycle, Subscription, SubscriptionStatus } from '../../src/modulos/payment/entities/subscription.entity';
++import { PaymentTransaction } from '../../src/modulos/payment/entities/payment-transaction.entity';
++import { MercadoPagoGateway } from '../../src/modulos/payment/gateways/mercado-pago.gateway';
++import { PaymentService } from '../../src/modulos/payment/payment.service';
++import { Plan } from '../../src/modulos/plan/entities/plan.entity';
++
++const DATABASE = 'op41_restore_expand_exact_test';
++const HOST = '127.0.0.1';
++const PORT = 55679;
++const EXPECTED_SELLER_ID = '5151';
++const EXPECTED_APPLICATION_ID = '6262';
++const SYNTHETIC_EMAIL = 'op41-fixture-05@example.test';
++const BACK_URL = 'https://localhost:3443/dashboard/configuracoes/plano';
++const WEBHOOK_URL = 'https://localhost:3443/payments/webhooks/mercado_pago';
++
++type ConnectionEnvironment = {
++  host: string;
++  port: number;
++  user: string;
++  password: string;
++  database: string;
++};
++
++type FakePreapproval = {
++  id: string;
++  status: 'pending';
++  applicationId: string;
++  collectorId: string;
++  externalReference: string;
++  amount: number;
++  currencyId: 'BRL';
++  frequency: number;
++  frequencyType: 'months';
++  checkoutUrl: string;
++  payerEmail: string;
++};
++
++function connectionFrom(prefix: 'APP_DB' | 'OBSERVER_DB' | 'OP41_MIGRATION_DB'): ConnectionEnvironment {
++  const required = (suffix: string): string => {
++    const value = process.env[`${prefix}_${suffix}`]?.trim();
++    if (!value) throw new Error(`Missing isolated PostgreSQL test variable ${prefix}_${suffix}.`);
++    return value;
++  };
++  return {
++    host: required('HOST'),
++    port: Number.parseInt(required('PORT'), 10),
++    user: required('USER'),
++    password: required('PASSWORD'),
++    database: required('DATABASE'),
++  };
++}
++
++function quoteIdentifier(value: string): string {
++  if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(value)) {
++    throw new Error('Unexpected database role identifier in isolated integration test.');
++  }
++  return `"${value.replace(/"/g, '""')}"`;
++}
++
++function openTestDataSource(connection: ConnectionEnvironment): DataSource {
++  const environment = {
++    ...process.env,
++    DB_HOST: connection.host,
++    DB_PORT: String(connection.port),
++    DB_USER: connection.user,
++    DB_PASSWORD: connection.password,
++    DB_DATABASE: connection.database,
++  };
++  assertSafeTestDatabase({
++    nodeEnv: process.env.NODE_ENV,
++    host: connection.host,
++    database: connection.database,
++    databaseUrl: process.env.DATABASE_URL,
++    allowedHosts: [HOST],
++  });
++  if (connection.host !== HOST || connection.port !== PORT || connection.database !== DATABASE) {
++    throw new Error('Preapproval PostgreSQL integration requires the dedicated loopback/tmpfs Op41 database.');
++  }
++  const options = createPostgresIntegrationDataSourceOptions(environment);
++  const configuredEntities = Array.isArray(options.entities)
++    ? options.entities
++    : Object.values(options.entities ?? {});
++  return new DataSource({ ...options, entities: [...configuredEntities, Plan] });
++}
++
++function makeProviderState() {
++  const records = new Map<string, FakePreapproval>();
++  let nextId = 0;
++  let visibleToSearch = true;
++  let postCount = 0;
++  const addRecord = (data: any): FakePreapproval => {
++    const record: FakePreapproval = {
++      id: `fixture-preapproval-${++nextId}`,
++      status: 'pending',
++      applicationId: EXPECTED_APPLICATION_ID,
++      collectorId: EXPECTED_SELLER_ID,
++      externalReference: data.metadata.externalReference,
++      amount: data.price,
++      currencyId: 'BRL',
++      frequency: data.billingCycle === 'monthly' ? 1 : 12,
++      frequencyType: 'months',
++      checkoutUrl: `https://www.mercadopago.com.br/subscriptions/checkout?preapproval_id=fixture-${nextId}`,
++      payerEmail: data.customer.email,
++    };
++    records.set(record.externalReference, record);
++    return record;
++  };
++  const gateway = () => {
++    const instance = new MercadoPagoGateway();
++    jest.spyOn(instance, 'initialize').mockImplementation(() => undefined);
++    jest.spyOn(instance, 'createSubscription').mockImplementation(async (data) => {
++      postCount += 1;
++      const record = addRecord(data);
++      return {
++        success: true,
++        subscriptionId: record.id,
++        status: record.status,
++        checkoutUrl: record.checkoutUrl,
++        applicationId: record.applicationId,
++        collectorId: record.collectorId,
++        externalReference: record.externalReference,
++        amount: record.amount,
++        currency: record.currencyId,
++        frequency: record.frequency,
++        frequencyType: record.frequencyType,
++      };
++    });
++    jest.spyOn(instance, 'searchPreapprovalsByPayerEmail').mockImplementation(async (payerEmail) => {
++      const results = visibleToSearch
++        ? [...records.values()].filter((record) => record.payerEmail === payerEmail).map((record) => ({
++          id: record.id,
++          status: record.status,
++          applicationId: record.applicationId,
++          collectorId: record.collectorId,
++          externalReference: record.externalReference,
++          amount: record.amount,
++          frequency: record.frequency,
++          frequencyType: record.frequencyType,
++          currencyId: record.currencyId,
++          checkoutUrl: record.checkoutUrl,
++        }))
++        : [];
++      return { total: results.length, results };
++    });
++    return instance;
++  };
++  return {
++    gateway,
++    addRecord,
++    recordPost() { postCount += 1; },
++    setSearchVisible(value: boolean) { visibleToSearch = value; },
++    postCount() { return postCount; },
++  };
++}
++
++describe('durable Mercado Pago preapproval reservation (PostgreSQL)', () => {
++  let appA: DataSource;
++  let appB: DataSource;
++  let observer: DataSource;
++  let migration: DataSource;
++  let tenantA: Tenant;
++  let tenantB: Tenant;
++  let basicPlan: Plan;
++  let createdBasicPlan = false;
++  const addedAppSubscriptionPrivileges: Array<'SELECT' | 'INSERT' | 'UPDATE'> = [];
++  let provider: ReturnType<typeof makeProviderState>;
++  let serviceA: PaymentService;
++  let serviceB: PaymentService;
++  const originalSellerId = process.env.MERCADO_PAGO_TEST_SELLER_ID;
++  const originalApplicationId = process.env.MERCADO_PAGO_TEST_APPLICATION_ID;
++
++  beforeAll(async () => {
++    if (process.env.DATABASE_URL) {
++      throw new Error('DATABASE_URL is forbidden for the isolated preapproval PostgreSQL test.');
++    }
++    const appConnection = connectionFrom('APP_DB');
++    const observerConnection = connectionFrom('OBSERVER_DB');
++    const migrationConnection = connectionFrom('OP41_MIGRATION_DB');
++    if (appConnection.database !== observerConnection.database
++      || appConnection.host !== observerConnection.host || appConnection.port !== observerConnection.port
++      || appConnection.database !== migrationConnection.database
++      || appConnection.host !== migrationConnection.host || appConnection.port !== migrationConnection.port) {
++      throw new Error('App, observer, and migration test connections must target the same dedicated Op41 database.');
++    }
++
++    appA = openTestDataSource(appConnection);
++    appB = openTestDataSource(appConnection);
++    observer = openTestDataSource(observerConnection);
++    migration = openTestDataSource(migrationConnection);
++    await Promise.all([appA.initialize(), appB.initialize(), observer.initialize(), migration.initialize()]);
++
++    const roleChecks = await Promise.all([appA, observer, migration].map(async (source) => {
++      const [role] = await source.query(`
++        SELECT role.rolsuper AS is_superuser, role.rolbypassrls AS bypasses_rls
++        FROM pg_roles AS role WHERE role.rolname = current_user
++      `);
++      return role;
++    }));
++    if (roleChecks.some((role) => role?.is_superuser || role?.bypasses_rls)) {
++      throw new Error('Application, observer, and migration roles must be NOBYPASSRLS and non-superuser.');
++    }
++    if (new Set([appConnection.user, observerConnection.user, migrationConnection.user]).size !== 3) {
++      throw new Error('Application, observer, and migration roles must be distinct.');
++    }
++    const [appSubscriptionAcl] = await migration.query(`
++      SELECT
++        has_table_privilege($1, 'public.subscriptions', 'SELECT') AS can_select,
++        has_table_privilege($1, 'public.subscriptions', 'INSERT') AS can_insert,
++        has_table_privilege($1, 'public.subscriptions', 'UPDATE') AS can_update
++    `, [appConnection.user]);
++    const preexistingPrivileges = (['SELECT', 'INSERT', 'UPDATE'] as const)
++      .filter((privilege) => appSubscriptionAcl[`can_${privilege.toLowerCase()}`]);
++    const missingPrivileges = (['SELECT', 'INSERT', 'UPDATE'] as const)
++      .filter((privilege) => !appSubscriptionAcl[`can_${privilege.toLowerCase()}`]);
++    if (preexistingPrivileges.length) {
++      console.log(`Preexisting app subscriptions privileges: ${preexistingPrivileges.join(', ')}`);
++    }
++    if (missingPrivileges.length) {
++      await migration.query(
++        `GRANT ${missingPrivileges.join(', ')} ON TABLE public.subscriptions TO ${quoteIdentifier(appConnection.user)}`,
++      );
++      addedAppSubscriptionPrivileges.push(...missingPrivileges);
++      console.log(`Temporarily granted app subscriptions privileges: ${missingPrivileges.join(', ')}`);
++    }
++    const [table] = await observer.query(`
++      SELECT relrowsecurity AS rls_enabled, relforcerowsecurity AS rls_forced
++      FROM pg_class WHERE oid = 'public.subscriptions'::regclass
++    `);
++    if (!table?.rls_enabled || !table?.rls_forced) {
++      throw new Error('The test runner must apply the existing subscriptions FORCE RLS migration before this spec.');
++    }
++    const [policy] = await observer.query(`
++      SELECT 1 FROM pg_policies
++      WHERE schemaname = 'public' AND tablename = 'subscriptions'
++        AND policyname = 'subscription_tenant_context_select'
++    `);
++    if (!policy) throw new Error('The existing subscription tenant policy is missing.');
++
++    process.env.MERCADO_PAGO_TEST_SELLER_ID = EXPECTED_SELLER_ID;
++    process.env.MERCADO_PAGO_TEST_APPLICATION_ID = EXPECTED_APPLICATION_ID;
++
++    // Read the catalog as the app role; use migration only to seed/clean a
++    // missing fixture. Observer is used only for read queries in this spec.
++    const plans = appA.getRepository(Plan);
++    basicPlan = await plans.findOne({ where: { code: TenantPlano.BASIC } });
++    if (!basicPlan) {
++      const migrationPlans = migration.getRepository(Plan);
++      basicPlan = await migrationPlans.save(migrationPlans.create({
++        code: TenantPlano.BASIC,
++        name: 'Op41 synthetic BASIC fixture',
++        priceMonthly: 7.25,
++        priceYearly: 72.5,
++        isActive: true,
++      }));
++      createdBasicPlan = true;
++    }
++    if (!basicPlan.isActive || Number(basicPlan.priceMonthly) <= 0) {
++      throw new Error('BASIC test catalog fixture must be active and have a positive monthly price.');
++    }
++  });
++
++  beforeEach(async () => {
++    const suffix = randomUUID().replace(/-/g, '').slice(0, 16);
++    const tenantRepository = migration.getRepository(Tenant);
++    tenantA = await tenantRepository.save(tenantRepository.create({
++      nome: `Op41 preapproval A ${suffix}`,
++      slug: `op41-preapproval-a-${suffix}`,
++      status: TenantStatus.ATIVO,
++      plano: TenantPlano.FREE,
++    }));
++    tenantB = await tenantRepository.save(tenantRepository.create({
++      nome: `Op41 preapproval B ${suffix}`,
++      slug: `op41-preapproval-b-${suffix}`,
++      status: TenantStatus.ATIVO,
++      plano: TenantPlano.FREE,
++    }));
++
++    provider = makeProviderState();
++    serviceA = buildPaymentService(appA, provider.gateway());
++    serviceB = buildPaymentService(appB, provider.gateway());
++  });
++
++  afterEach(async () => {
++    const ids = [tenantA?.id, tenantB?.id].filter((id): id is string => Boolean(id));
++    if (ids.length) {
++      await new SubscriptionRlsContextService(migration).withSuperAdmin(async (manager) => {
++        await manager.getRepository(Subscription).delete(ids.map((tenantId) => ({ tenantId })));
++      });
++      await migration.getRepository(Tenant).delete(ids.map((id) => ({ id })));
++    }
++  });
++
++  afterAll(async () => {
++    try {
++      const remainingTenantIds = [tenantA?.id, tenantB?.id].filter((id): id is string => Boolean(id));
++      if (remainingTenantIds.length && migration?.isInitialized) {
++        await new SubscriptionRlsContextService(migration).withSuperAdmin(async (manager) => {
++          await manager.getRepository(Subscription).delete(remainingTenantIds.map((tenantId) => ({ tenantId })));
++        });
++        await migration.getRepository(Tenant).delete(remainingTenantIds.map((id) => ({ id })));
++      }
++      if (createdBasicPlan && basicPlan?.id && migration?.isInitialized) {
++        await migration.getRepository(Plan).delete({ id: basicPlan.id });
++      }
++    } finally {
++      try {
++        if (migration?.isInitialized && addedAppSubscriptionPrivileges.length) {
++          await migration.query(
++            `REVOKE ${addedAppSubscriptionPrivileges.join(', ')} ON TABLE public.subscriptions FROM ${quoteIdentifier(connectionFrom('APP_DB').user)}`,
++          );
++          console.log(`Revoked temporary app subscriptions privileges: ${addedAppSubscriptionPrivileges.join(', ')}`);
++          addedAppSubscriptionPrivileges.length = 0;
++        }
++      } finally {
++        if (originalSellerId === undefined) delete process.env.MERCADO_PAGO_TEST_SELLER_ID;
++        else process.env.MERCADO_PAGO_TEST_SELLER_ID = originalSellerId;
++        if (originalApplicationId === undefined) delete process.env.MERCADO_PAGO_TEST_APPLICATION_ID;
++        else process.env.MERCADO_PAGO_TEST_APPLICATION_ID = originalApplicationId;
++        await Promise.all([appA, appB, observer, migration].filter(Boolean).map(async (source) => {
++          if (source.isInitialized) await source.destroy();
++        }));
++      }
++    }
++  });
++
++  it('serializes two different keys under the tenant row lock and keeps FORCE RLS A/B isolation', async () => {
++    const outcomes = await Promise.allSettled([
++      createSyntheticSubscription(serviceA, tenantA.id, 'concurrent-key-a'),
++      createSyntheticSubscription(serviceB, tenantA.id, 'concurrent-key-b'),
++    ]);
++    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
++    expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toHaveLength(1);
++    expect(outcomes.find((outcome) => outcome.status === 'rejected')).toMatchObject({
++      reason: expect.any(ConflictException),
++    });
++    expect(provider.postCount()).toBe(1);
++
++    const rowsA = await new SubscriptionRlsContextService(appA).withTenant(tenantA.id, (manager) =>
++      manager.getRepository(Subscription).find(),
++    );
++    const rowsB = await new SubscriptionRlsContextService(appB).withTenant(tenantB.id, (manager) =>
++      manager.getRepository(Subscription).find(),
++    );
++    expect(rowsA).toHaveLength(1);
++    expect(rowsB).toEqual([]);
++    await expect(new SubscriptionRlsContextService(appB).withTenant(tenantB.id, (manager) =>
++      manager.getRepository(Subscription).find({ where: { tenantId: tenantA.id } }),
++    )).resolves.toEqual([]);
++  });
++
++  it('recovers a persisted creating reservation in a new service instance with GET only', async () => {
++    const reservation = await createPersistedReservation(tenantA.id, 'restart-key');
++    expect(reservation.metadata?.preapprovalCreation?.state).toBe('creating');
++
++    const restartedGateway = provider.gateway();
++    serviceB = buildPaymentService(appB, restartedGateway);
++    provider.setSearchVisible(false);
++    await expect(createSyntheticSubscription(serviceB, tenantA.id, 'restart-key'))
++      .rejects.toBeInstanceOf(ServiceUnavailableException);
++    expect(provider.postCount()).toBe(0);
++
++    provider.addRecord({
++      customer: { email: SYNTHETIC_EMAIL },
++      price: Number(basicPlan.priceMonthly),
++      billingCycle: 'monthly',
++      metadata: { externalReference: reservation.id },
++    });
++    provider.setSearchVisible(true);
++    const recovered = await createSyntheticSubscription(serviceB, tenantA.id, 'restart-key');
++    expect(recovered).toMatchObject({ success: true, status: 'pending' });
++    expect(restartedGateway.createSubscription).not.toHaveBeenCalled();
++    expect(restartedGateway.searchPreapprovalsByPayerEmail).toHaveBeenCalledWith(SYNTHETIC_EMAIL);
++    expect(provider.postCount()).toBe(0);
++
++    expect(await createSyntheticSubscription(serviceB, tenantA.id, 'restart-key')).toEqual(recovered);
++    await expect(createSyntheticSubscription(serviceB, tenantA.id, 'restart-key', {
++      name: 'Changed synthetic owner',
++    })).rejects.toBeInstanceOf(ConflictException);
++    expect(provider.postCount()).toBe(0);
++  });
++
++  it('reconciles provider accepted/local response lost after a new service instance without a second POST', async () => {
++    const acceptedGateway = provider.gateway();
++    jest.spyOn(acceptedGateway, 'createSubscription').mockImplementation(async (data) => {
++      provider.recordPost();
++      provider.addRecord(data);
++      provider.setSearchVisible(false);
++      throw new Error('synthetic response lost after provider acceptance');
++    });
++    serviceA = buildPaymentService(appA, acceptedGateway);
++
++    await expect(createSyntheticSubscription(serviceA, tenantA.id, 'ambiguous-post-key'))
++      .rejects.toBeInstanceOf(ServiceUnavailableException);
++    const uncertain = await new SubscriptionRlsContextService(observer).withSuperAdmin((manager) =>
++      manager.getRepository(Subscription).findOne({ where: { tenantId: tenantA.id } }),
++    );
++    expect(uncertain?.metadata?.preapprovalCreation?.state).toBe('uncertain');
++    expect(provider.postCount()).toBe(1);
++
++    provider.setSearchVisible(true);
++    const restartedGateway = provider.gateway();
++    const restartedService = buildPaymentService(appB, restartedGateway);
++    const recovered = await createSyntheticSubscription(restartedService, tenantA.id, 'ambiguous-post-key');
++    expect(recovered).toMatchObject({ success: true, status: 'pending' });
++    expect(restartedGateway.createSubscription).not.toHaveBeenCalled();
++    expect(restartedGateway.searchPreapprovalsByPayerEmail).toHaveBeenCalledWith(SYNTHETIC_EMAIL);
++    expect(provider.postCount()).toBe(1);
++  });
++
++  it('rejects queries without tenant context and keeps independent tenant subscriptions separate', async () => {
++    await createSyntheticSubscription(serviceA, tenantA.id, 'tenant-a-key');
++    await createSyntheticSubscription(serviceB, tenantB.id, 'tenant-b-key');
++
++    await expect(appA.getRepository(Subscription).find()).resolves.toEqual([]);
++    const scopedA = await new SubscriptionRlsContextService(appA).withTenant(tenantA.id, (manager) =>
++      manager.getRepository(Subscription).find(),
++    );
++    const scopedB = await new SubscriptionRlsContextService(appB).withTenant(tenantB.id, (manager) =>
++      manager.getRepository(Subscription).find(),
++    );
++    expect(scopedA).toHaveLength(1);
++    expect(scopedB).toHaveLength(1);
++    expect(scopedA[0].tenantId).toBe(tenantA.id);
++    expect(scopedB[0].tenantId).toBe(tenantB.id);
++  });
++
++  function buildPaymentService(dataSource: DataSource, gateway: MercadoPagoGateway): PaymentService {
++    const config = {
++      gateway: PaymentGateway.MERCADO_PAGO,
++      enabled: true,
++      sandbox: true,
++      publicKey: 'synthetic-public-key-fixture',
++      accessToken: 'synthetic-access-token-fixture',
++    } as PaymentConfig;
++    const configRepository = { findOne: jest.fn().mockResolvedValue(config) };
++    return new PaymentService(
++      configRepository as any,
++      dataSource.getRepository(Subscription),
++      dataSource.getRepository(PaymentTransaction),
++      dataSource.getRepository(Tenant),
++      dataSource.getRepository(Plan),
++      gateway,
++      {} as any,
++      {} as any,
++      undefined,
++      undefined,
++      new SubscriptionRlsContextService(dataSource),
++    );
++  }
++
++  async function createSyntheticSubscription(
++    service: PaymentService,
++    tenantId: string,
++    key: string,
++    customer: { email?: string; name?: string } = {},
++  ) {
++    return service.createSubscription(
++      tenantId,
++      TenantPlano.BASIC,
++      BillingCycle.MONTHLY,
++      PaymentGateway.MERCADO_PAGO,
++      { email: customer.email || SYNTHETIC_EMAIL, name: customer.name || 'Synthetic Owner' },
++      key,
++      { back: BACK_URL, webhook: WEBHOOK_URL },
++    );
++  }
++
++  async function createPersistedReservation(tenantId: string, key: string): Promise<Subscription> {
++    const customerName = 'Synthetic Owner';
++    const amount = Number(basicPlan.priceMonthly);
++    const keyHash = createHash('sha256').update(key).digest('hex');
++    const requestHash = createHash('sha256').update(JSON.stringify({
++      tenantId,
++      targetPlan: TenantPlano.BASIC,
++      billingCycle: BillingCycle.MONTHLY,
++      gateway: PaymentGateway.MERCADO_PAGO,
++      price: amount,
++      currency: 'BRL',
++      customerEmail: SYNTHETIC_EMAIL.toLowerCase(),
++      customerName,
++      customerDocument: null,
++      backUrl: BACK_URL,
++      webhookUrl: WEBHOOK_URL,
++    })).digest('hex');
++    return new SubscriptionRlsContextService(appA).withTenant(tenantId, async (manager) => {
++      const repository = manager.getRepository(Subscription);
++      return repository.save(repository.create({
++        tenantId,
++        plano: TenantPlano.BASIC,
++        status: SubscriptionStatus.PENDING,
++        billingCycle: BillingCycle.MONTHLY,
++        gateway: PaymentGateway.MERCADO_PAGO,
++        price: amount,
++        planIdSnapshot: basicPlan.id,
++        planCodeSnapshot: basicPlan.code,
++        planNameSnapshot: basicPlan.name,
++        billingCycleSnapshot: BillingCycle.MONTHLY,
++        unitAmountSnapshot: amount,
++        currencySnapshot: 'BRL',
++        catalogUpdatedAtSnapshot: basicPlan.updatedAt,
++        metadata: {
++          preapprovalCreation: {
++            keyHash,
++            requestHash,
++            state: 'creating',
++            createdAt: new Date().toISOString(),
++          },
++        },
++      }));
++    });
++  }
++});
+diff --git a/frontend/src/app/(protected)/dashboard/configuracoes/plano/page.test.tsx b/frontend/src/app/(protected)/dashboard/configuracoes/plano/page.test.tsx
+index ab3b8298..41a647aa 100644
+--- a/frontend/src/app/(protected)/dashboard/configuracoes/plano/page.test.tsx
++++ b/frontend/src/app/(protected)/dashboard/configuracoes/plano/page.test.tsx
+@@ -47,7 +47,18 @@ jest.mock('@/services/planService', () => ({
+ }));
+ 
+ jest.mock('@/services/paymentCheckoutIdempotency', () => ({
+-  getCheckoutIdempotencyKey: jest.fn(() => ({ key: 'checkout-key' })),
++  getCheckoutIdempotencyKey: jest.fn((currentIntent, nextIntent, keyFactory) => {
++    if (
++      currentIntent &&
++      currentIntent.plan === nextIntent.plan &&
++      currentIntent.billingCycle === nextIntent.billingCycle &&
++      currentIntent.gateway === nextIntent.gateway
++    ) {
++      return currentIntent;
++    }
++    return { ...nextIntent, key: keyFactory() };
++  }),
++  createCheckoutIdempotencyKey: jest.fn(() => `checkout-key-${Math.random().toString(36).slice(2)}`),
+ }));
+ 
+ jest.mock('@/services/paymentService', () => ({
+@@ -55,16 +66,20 @@ jest.mock('@/services/paymentService', () => ({
+   GatewayHomologationStatus: {
+     SANDBOX_ONLY: 'SANDBOX_ONLY',
+   },
++  PaymentGateway: {
++    MERCADO_PAGO: 'mercado_pago',
++  },
+   default: {
+     getAvailableGateways: jest.fn().mockResolvedValue([
+       {
+-        gateway: 'mercadopago',
++        gateway: 'mercado_pago',
+         displayName: 'Mercado Pago',
+         sandbox: false,
+         homologationStatus: 'PRODUCTION',
+       },
+     ]),
+     createCheckout: jest.fn().mockResolvedValue({ success: false, error: 'checkout bloqueado no teste' }),
++    createSubscription: jest.fn().mockResolvedValue({ success: false, error: 'assinatura bloqueada no teste' }),
+   },
+ }));
+ 
+@@ -106,6 +121,7 @@ function mockCompare(value: unknown) {
+ describe('PlanUpgradePage current plan state', () => {
+   beforeEach(() => {
+     jest.clearAllMocks();
++    window.sessionStorage.clear();
+     window.alert = jest.fn();
+     mockCompare(compareResponse('FREE'));
+   });
+@@ -171,7 +187,7 @@ describe('PlanUpgradePage current plan state', () => {
+     expect(mockedPaymentService.createCheckout).not.toHaveBeenCalled();
+   });
+ 
+-  it('upgrade para plano superior continua chamando checkout apos selecionar gateway', async () => {
++  it('upgrade para Mercado Pago usa a jornada de assinatura recorrente', async () => {
+     mockCompare(compareResponse('PRO'));
+ 
+     const { container } = render(<PlanUpgradePage />);
+@@ -183,10 +199,40 @@ describe('PlanUpgradePage current plan state', () => {
+     fireEvent.click(await screen.findByRole('button', { name: /mercado pago/i }));
+ 
+     await waitFor(() => {
+-      expect(mockedPaymentService.createCheckout).toHaveBeenCalledWith(
++      expect(mockedPaymentService.createSubscription).toHaveBeenCalledWith(
+         expect.objectContaining({ targetPlan: 'ENTERPRISE' }),
+-        'checkout-key',
++        expect.stringMatching(/^checkout-key-/),
+       );
+     });
+   });
++
++  it('remove a intent conflitante do sessionStorage e gera uma nova chave ao tentar novamente', async () => {
++    mockCompare(compareResponse('PRO'));
++    const intentStorageKey = 'pubsystem:subscription-intent:user-1:ENTERPRISE:monthly:mercado_pago';
++    window.sessionStorage.setItem(intentStorageKey, 'stale-checkout-key');
++    mockedPaymentService.createSubscription
++      .mockRejectedValueOnce({ response: { data: { code: 'IDEMPOTENCY_KEY_REUSED' } } })
++      .mockResolvedValueOnce({ success: false, status: 'failed', error: 'retry stopped by test' });
++
++    const { container } = render(<PlanUpgradePage />);
++    await waitFor(() => expect(container.querySelector('[data-help-id="plano-card-enterprise"]')).toBeInTheDocument());
++    const enterpriseCard = container.querySelector('[data-help-id="plano-card-enterprise"]') as HTMLElement;
++
++    fireEvent.click(within(enterpriseCard).getByRole('button', { name: /fazer upgrade/i }));
++    fireEvent.click(await screen.findByRole('button', { name: /mercado pago/i }));
++
++    await waitFor(() => expect(mockedPaymentService.createSubscription).toHaveBeenCalledTimes(1));
++    const firstKey = mockedPaymentService.createSubscription.mock.calls[0][1];
++    expect(firstKey).toBe('stale-checkout-key');
++    expect(window.sessionStorage.getItem(intentStorageKey)).toBeNull();
++
++    fireEvent.click(within(enterpriseCard).getByRole('button', { name: /fazer upgrade/i }));
++    fireEvent.click(await screen.findByRole('button', { name: /mercado pago/i }));
++
++    await waitFor(() => expect(mockedPaymentService.createSubscription).toHaveBeenCalledTimes(2));
++    const secondKey = mockedPaymentService.createSubscription.mock.calls[1][1];
++    expect(secondKey).toMatch(/^checkout-key-/);
++    expect(secondKey).not.toBe(firstKey);
++    expect(window.sessionStorage.getItem(intentStorageKey)).toBe(secondKey);
++  });
+ });
+diff --git a/frontend/src/app/(protected)/dashboard/configuracoes/plano/page.tsx b/frontend/src/app/(protected)/dashboard/configuracoes/plano/page.tsx
+index d7aed9d2..44527289 100644
+--- a/frontend/src/app/(protected)/dashboard/configuracoes/plano/page.tsx
++++ b/frontend/src/app/(protected)/dashboard/configuracoes/plano/page.tsx
+@@ -7,7 +7,7 @@ import { usePlanFeatures, invalidatePlanFeaturesCache } from '@/hooks/usePlanFea
+ import api from '@/services/api';
+ import planService, { Plan } from '@/services/planService';
+ import paymentService, { PaymentGateway, PaymentConfig, GatewayHomologationStatus } from '@/services/paymentService';
+-import { CheckoutIntentKey, getCheckoutIdempotencyKey } from '@/services/paymentCheckoutIdempotency';
++import { CheckoutIntentKey, createCheckoutIdempotencyKey, getCheckoutIdempotencyKey } from '@/services/paymentCheckoutIdempotency';
+ import { normalizeTenantPlan, TenantPlan } from '@/utils/tenantPlan';
+ import {
+   Crown,
+@@ -211,15 +211,26 @@ export default function PlanUpgradePage() {
+     setUpgrading(true);
+     setShowGatewayModal(false);
+ 
++    const intentStorageKey = `pubsystem:subscription-intent:${user.id}:${selectedPlan}:${billingCycle}:${gateway}`;
+     const checkoutIntent = getCheckoutIdempotencyKey(checkoutIntentRef.current, {
+       plan: selectedPlan,
+       billingCycle,
+       gateway,
++    }, () => {
++      try {
++        const savedKey = window.sessionStorage.getItem(intentStorageKey);
++        if (savedKey) return savedKey;
++        const newKey = createCheckoutIdempotencyKey();
++        window.sessionStorage.setItem(intentStorageKey, newKey);
++        return newKey;
++      } catch {
++        return createCheckoutIdempotencyKey();
++      }
+     });
+     checkoutIntentRef.current = checkoutIntent;
+     
+     try {
+-      const result = await paymentService.createCheckout({
++      const paymentRequest = {
+         targetPlan: selectedPlan,
+         billingCycle,
+         gateway,
+@@ -227,7 +238,10 @@ export default function PlanUpgradePage() {
+           email: user.email,
+           name: user.nome,
+         },
+-      }, checkoutIntent.key);
++      };
++      const result = gateway === PaymentGateway.MERCADO_PAGO
++        ? await paymentService.createSubscription(paymentRequest, checkoutIntent.key)
++        : await paymentService.createCheckout(paymentRequest, checkoutIntent.key);
+ 
+       if (result.success && result.checkoutUrl) {
+         // Redirecionar para o checkout do gateway
+@@ -243,9 +257,16 @@ export default function PlanUpgradePage() {
+         IDEMPOTENCY_KEY_REUSED: 'Esta tentativa de checkout já foi usada com outros dados. Selecione o plano novamente.',
+         CHECKOUT_ALREADY_IN_PROGRESS: 'Já existe um checkout em criação para este tenant. Tente novamente em instantes.',
+         CHECKOUT_CREATION_UNCERTAIN: 'A criação do checkout está em reconciliação. Aguarde antes de tentar novamente.',
++        SUBSCRIPTION_ALREADY_IN_PROGRESS: 'Já existe uma assinatura ativa ou em processamento para este tenant.',
++        SUBSCRIPTION_CREATION_UNCERTAIN: 'A criação está em reconciliação segura. Aguarde antes de tentar novamente.',
+       };
+       if (code === 'IDEMPOTENCY_KEY_REUSED') {
+         checkoutIntentRef.current = null;
++        try {
++          window.sessionStorage.removeItem(intentStorageKey);
++        } catch {
++          // Clearing the in-memory ref still lets this tab create a fresh key.
++        }
+       }
+       alert(messages[code] || error.response?.data?.message || 'Erro ao processar pagamento');
+       setUpgrading(false);
+@@ -699,6 +720,11 @@ export default function PlanUpgradePage() {
+                   )}
+                   <div className="text-left flex-1">
+                     <p className="font-medium text-gray-900">{gateway.displayName || gateway.gateway}</p>
++                    <p className="text-xs text-gray-500">
++                      {gateway.gateway === 'mercado_pago'
++                        ? 'Assinatura recorrente com autorização no checkout'
++                        : 'Checkout de pagamento do plano'}
++                    </p>
+                     {gateway.sandbox && (
+                       <p className="text-xs text-yellow-600">Modo teste</p>
+                     )}
+diff --git a/frontend/src/services/paymentService.ts b/frontend/src/services/paymentService.ts
+index f0d5e750..f0f360ee 100644
+--- a/frontend/src/services/paymentService.ts
++++ b/frontend/src/services/paymentService.ts
+@@ -271,8 +271,10 @@ const paymentService = {
+   /**
+    * Cria assinatura recorrente
+    */
+-  async createSubscription(data: CreateCheckoutDto): Promise<CheckoutResult> {
+-    const response = await api.post('/payments/subscription', data);
++  async createSubscription(data: CreateCheckoutDto, idempotencyKey: string): Promise<CheckoutResult> {
++    const response = await api.post('/payments/subscription', data, {
++      headers: { 'Idempotency-Key': idempotencyKey },
++    });
+     return response.data;
+   },
+ 
