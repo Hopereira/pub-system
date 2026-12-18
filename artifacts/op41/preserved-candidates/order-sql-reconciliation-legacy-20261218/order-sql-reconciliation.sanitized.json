@@ -1,0 +1,82 @@
+{
+  "schema": "op41-order-uncertain-readonly-db-reconciliation-v1",
+  "observedAtUtc": "2026-12-09T11:34:07Z",
+  "candidate": "56ce70679506259b313520ccce47b8aaa33e6102",
+  "branch": "op41/product-form-integrated-20261208",
+  "lab": "lab_redacted",
+  "database": {
+    "container": "lab_redacted_postgres",
+    "image": "postgres:17",
+    "databaseName": "pubsystem_op41_lab_v2",
+    "roleUsedForRows": "pubsys_app",
+    "roleAttributes": {
+      "superuser": false,
+      "bypassRls": false,
+      "memberOfTableOwnerRole": false
+    },
+    "tables": {
+      "pedidos": { "rlsEnabled": true, "owner": "pubsys_migrator" },
+      "comandas": { "rlsEnabled": true, "owner": "pubsys_migrator" },
+      "itens_pedido": { "rlsEnabled": true, "owner": "pubsys_migrator" },
+      "produtos": { "rlsEnabled": true, "owner": "pubsys_migrator" }
+    },
+    "transaction": "BEGIN READ ONLY; SET LOCAL ROLE pubsys_app; set app.current_tenant_id explicitly; SELECT only; ROLLBACK",
+    "containerStateAfterCheck": "exited; only PostgreSQL was restarted for the read-only check and stopped afterward; named volume retained"
+  },
+  "candidateTargetTenant": {
+    "id": "tenant_a",
+    "slug": "synthetic_tenant_redacted",
+    "status": "TRIAL",
+    "plan": "PRO"
+  },
+  "targetProduct": {
+    "id": "product_a",
+    "name": "synthetic_product_redacted",
+    "price": "12.50"
+  },
+  "correlation": "The tenant was inferred from the unique Item Op41 product found in the PRO tenant. The prior runner evidence does not preserve its tenant slug or product suffix, so the link to the exact timed-out request is not conclusive.",
+  "queries": {
+    "targetTenantPedidosCount": 0,
+    "targetTenantComandasCount": 0,
+    "itemsReferencingTargetProductCount": 0,
+    "basicTenantCanSeeProductCount": 0,
+    "basicTenantItemsReferencingProductCount": 0,
+    "otherProTenantCanSeeProductCount": 0,
+    "otherProTenantItemsReferencingProductCount": 0
+  },
+  "backendLogReview": {
+    "rawLogsRetainedOrPrinted": false,
+    "rangeStartedAtUtc": "2026-12-08T00:00:00Z",
+    "linesScanned": 19249,
+    "pedidosRouteLines": 102,
+    "postPedidosLines": 3,
+    "postLineTimestampsUtc": [
+      "2026-12-09T00:17:22.598278866Z",
+      "2026-12-09T00:17:22.598478755Z",
+      "2026-12-09T00:17:22.598773825Z"
+    ],
+    "responseStatusCorrelated": false,
+    "requestIdCorrelated": false
+  },
+  "api": {
+    "backendWasActive": false,
+    "newBusinessGetRequests": 0,
+    "getOnlyEvidencePreviouslyRecorded": "pro-tenant-product-order-diagnostic-reconciliation.json",
+    "previousGets": {
+      "pedidos": { "httpStatus": 200, "count": 0 },
+      "comandas": { "httpStatus": 200, "count": 0 }
+    }
+  },
+  "result": "UNCERTAIN_RETAINED",
+  "reason": "Read-only SQL on PostgreSQL 17 found no pedido, comanda, or item referencing the uniquely named Item Op41 product in the inferred PRO tenant at the reconciliation snapshot, and no matching product or items in the two other named synthetic tenants. The product/tenant cannot be linked conclusively to the exact timed-out request because its slug/suffix were not preserved; backend POST log entries also have no correlated status/request ID. This does not justify replaying the original POST.",
+  "retry": "NOT_PERFORMED",
+  "externalRequests": 0,
+  "financialRequests": 0,
+  "gates": {
+    "gateZero": "NOT_CERTIFIED",
+    "gate7": "PARTIAL/OPEN",
+    "release": "NO_GO",
+    "op41": "PARTIAL",
+    "op42": "NOT_STARTED"
+  }
+}
