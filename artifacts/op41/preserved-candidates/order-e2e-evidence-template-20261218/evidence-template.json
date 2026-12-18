@@ -1,0 +1,88 @@
+{
+  "schema": "op41-order-e2e-sanitized-capture-v1",
+  "state": "PREPARED_NOT_EXECUTED",
+  "candidate_sha": "4b3f0a8b9dc38ba3b0fd412648e4b635014845a1",
+  "playwright_spec_path": "frontend/e2e/op41-order-idempotency.spec.ts",
+  "playwright_spec_git_blob": "59a43d9c0c0837cdd8b0aa0ca54bae39141f74dd",
+  "fixture_provenance": null,
+  "auth_runtime_certification": null,
+  "run_id": null,
+  "runtime": {
+    "base_url_host_only": null,
+    "environment_class": null,
+    "auth_rc02_gate": null,
+    "candidate_sha_served": null
+  },
+  "historic_uncertain_order": "NOT_ACCESSED_NOT_REPLAYED",
+  "synthetic_intent": {
+    "observation_digest_sha256": null,
+    "tenant_a_id_sha256": null,
+    "actor_a_id_sha256": null,
+    "client_id_sha256": null,
+    "mesa_id_sha256": null,
+    "product_id_sha256": null,
+    "preparo_environment_id_sha256": null,
+    "quantity": 1,
+    "expected_unit_price_minor": null
+  },
+  "requests": [
+    {
+      "attempt": 1,
+      "purpose": "new_synthetic_order_first_attempt",
+      "method": "POST",
+      "path": "/api/proxy/pedidos/garcom",
+      "payload_sha256": null,
+      "idempotency_key_sha256": null,
+      "request_id": null,
+      "duration_ms": null,
+      "observer_timeout_ms": 70000,
+      "sla_ms": null,
+      "upstream_status": null,
+      "browser_received_response": null,
+      "browser_response_loss_observed_after_upstream_201": null,
+      "returned_order_id_sha256": null
+    },
+    {
+      "attempt": 2,
+      "purpose": "same_intent_idempotent_retry_after_reload",
+      "method": "POST",
+      "path": "/api/proxy/pedidos/garcom",
+      "payload_sha256": null,
+      "idempotency_key_sha256": null,
+      "request_id": null,
+      "duration_ms": null,
+      "observer_timeout_ms": 70000,
+      "sla_ms": null,
+      "upstream_status": null,
+      "browser_received_response": null,
+      "browser_response_loss_observed_after_upstream_201": null,
+      "returned_order_id_sha256": null
+    }
+  ],
+  "assertions": {
+    "exactly_two_transport_attempts": null,
+    "same_payload_digest": null,
+    "same_idempotency_key_digest": null,
+    "same_returned_order_id_digest": null,
+    "first_response_lost_only_after_upstream_201": null,
+    "end_to_end_latency_within_sla": null,
+    "tenant_a_get_status": null,
+    "tenant_a_positive_control_visible": null,
+    "tenant_a_client_orders_count": null,
+    "tenant_a_matching_order_count": null,
+    "tenant_b_get_status": null,
+    "tenant_b_positive_control_visible": null,
+    "tenant_b_contains_tenant_a_order": null,
+    "kitchen_websocket": {
+      "status": "NOT_OBSERVED",
+      "matching_order_event_count": null
+    },
+    "cashier_closing_payment": "NOT_TESTED_BY_THIS_SPEC"
+  },
+  "limitations": [
+    "No request evidence has been captured yet.",
+    "The GET assertions cover the API response visible to the test and do not replace direct database reconciliation if pagination or cache scope is uncertain.",
+    "The optional kitchen observer is not standalone WebSocket security certification.",
+    "Cashier, settlement, closing, and payment remain outside this spec."
+  ]
+}
