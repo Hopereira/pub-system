@@ -1,3 +1,19 @@
+
+
+## Encerramento operacional — 18/12/2026; retomada 19/12/2026
+
+Baselines previamente comprovadas permanecem: main `73433a65186826448fc8031218da5a6c1022ae4e`; 43 PRs OP41 integrados; 100 unidades lógicas, 100/100 refs e 188/188 blobs recuperados. Não repetir essas verificações sem alteração relevante. #554 permanece OPEN; PR #655 OPEN/DRAFT. O backup D: do escopo selecionado continua íntegro: 2.190 arquivos / 9.595.872.139 bytes, SHA-256 verificado, restore focal 8/8, ACL somente proprietário/SYSTEM, projeto original intacto. Criptografia adicional foi dispensada pelo proprietário.
+
+- `GO_PRESERVACAO_GITHUB=COMPROVADO_NO_ESCOPO_ENUMERADO`; não prova 100% do C:.
+- `GO_BACKUP_COMPLEMENTAR=COMPROVADO_NO_ESCOPO_2190`.
+- `GO_DESLIGAMENTO=NAO_CONFIRMADO`: PostgreSQL 17 está Running e a ausência de transações não foi verificada; não interromper o serviço nem declarar desligamento seguro.
+- `GO_FORMATACAO=NO_GO`: pendem (A) classificação dos 168 nós de diretório fora do manifesto — 111 em `.worktrees`, 57 fora — e (B) confirmar se há dados únicos de laboratório no PostgreSQL. A resposta do proprietário sobre dados únicos é `NÃO SEI`; não há autenticação para consulta agregada nem dump consistente identificado.
+- `GO_RELEASE=NO_GO`, independente do gate de formatação.
+
+### Retomada em 19/12/2026
+
+Usar três slots somente para resolver esses dois saldos: Slot 1 classifica os 168 nós pela necessidade de preservação, sem auditoria funcional; Slot 2 consulta documentação/seeds/backups e verifica estado/transações do PostgreSQL, produzindo backup consistente apenas se houver dado único; Slot 3 valida apenas novos materiais preservados. Coordenador atualiza #554 e decide. Não repetir 100 unidades, refs/blobs ou hashes/restores dos 2.190 arquivos já comprovados. Não iniciar microsprint, testes, build, R6, merge ou deploy hoje.
+
 # Roadmap Oficial — PubSystem
 
 ## OP41 — preservação complementar pós-backup (#554) — 2026-12-18
