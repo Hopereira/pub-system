@@ -500,6 +500,14 @@ export class MercadoPagoGateway implements IPaymentGateway {
             typeof authorizedPayment.last_modified === 'string'
               ? authorizedPayment.last_modified
               : undefined,
+          amount:
+            Number.isFinite(Number(authorizedPayment.transaction_amount))
+              ? Number(authorizedPayment.transaction_amount)
+              : undefined,
+          currency:
+            typeof authorizedPayment.currency_id === 'string'
+              ? authorizedPayment.currency_id
+              : undefined,
           paymentId:
             typeof payment?.id === 'string' || typeof payment?.id === 'number'
               ? String(payment.id)

@@ -74,6 +74,29 @@ cancelled       — assinatura CANCELLED ou EXPIRED
 no_subscription — nenhuma assinatura encontrada
 ```
 
+## Renovações por cobrança autorizada Mercado Pago
+
+O webhook `subscription_authorized_payment` é consultado em
+`GET /authorized_payments/{id}`. Uma cobrança só estende o período local quando
+`summarized = done` e `payment.status = approved`. Os estados da cobrança e do
+pagamento não são usados como estado da assinatura. O valor deve corresponder,
+centavo a centavo, a `unitAmountSnapshot` (ou `Subscription.price` quando não há
+snapshot), e a moeda deve corresponder a `currencySnapshot` (ou `BRL` quando
+ausente). Uma divergência não renova o período.
+
+- Tentativas pendentes ou recusadas não estendem o período nem alteram o status
+  local. O acesso permanece sujeito ao `currentPeriodEnd` já gravado.
+- Com `currentPeriodEnd` futuro, o novo período começa no fim atual e usa o
+  `billingCycle` local para calcular o próximo fim.
+- Com período ausente ou vencido, a data inicial vem de `date_approved` em
+  `GET /v1/payments/{payment_id}`. O ID e o status aprovado da resposta são
+  validados. `debit_date` não é usado porque representa a tentativa de cobrança.
+- Cada renovação registra uma transação `RENEWAL`, vinculada à assinatura e à
+  cobrança autorizada. Um índice único por gateway e ID da cobrança garante
+  idempotência. Reembolsos e chargebacks pertencem a um fluxo separado.
+- A renovação não altera `Subscription.status`. Eventos
+  `subscription_preapproval` continuam controlando o ciclo de vida da assinatura.
+
 ---
 
 ## Segurança implementada

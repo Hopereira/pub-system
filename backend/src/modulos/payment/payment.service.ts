@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
 import {
+  BadGatewayException,
   Injectable,
   Logger,
   NotFoundException,
@@ -62,6 +63,8 @@ type BillingPlanSnapshot = {
   currencySnapshot: string;
   catalogUpdatedAtSnapshot: Date | null;
 };
+
+class RenewalApprovalDateRequiredError extends Error {}
 
 @Injectable()
 export class PaymentService {
@@ -1066,27 +1069,8 @@ export class PaymentService {
     }
     this.logger.log(`📥 Webhook ${gateway}: ${webhookData.event} - ${webhookData.status}`);
 
-    // An authorized recurring charge is read from the provider's current resource
-    // and correlated to its preapproval. Charge status does not define our local
-    // subscription status or period, so this boundary intentionally performs no
-    // financial state transition. Repeated and out-of-order notifications remain
-    // safe because the lookup is read-only and each delivery reads current state.
-    // Renewal policy still needs a product rule for which summarized/payment
-    // status combination extends a period, how that period is calculated, and
-    // how pending, rejected, or recycling attempts affect access and retries.
     if (webhookData.authorizedPayment) {
-      const subscription = webhookData.subscriptionId
-        ? await this.subscriptionRepository.findOne({
-            where: {
-              externalSubscriptionId: webhookData.subscriptionId,
-              gateway,
-            },
-          })
-        : null;
-
-      if (!subscription) {
-        this.logger.warn(`Webhook ${gateway}: authorized payment sem assinatura local correspondente`);
-      }
+      await this.processAuthorizedPaymentRenewal(gateway, webhookData);
       return;
     }
 
@@ -1228,6 +1212,208 @@ export class PaymentService {
       } else if (subscription) {
         this.logger.warn(`Webhook ${gateway} ignorado: assinatura de gateway divergente`);
       }
+    }
+  }
+
+  private async processAuthorizedPaymentRenewal(
+    gateway: PaymentGateway,
+    webhookData: WebhookData,
+  ): Promise<void> {
+    // Only a fully summarized approved charge extends the paid period. Pending
+    // and rejected attempts leave the subscription period and access unchanged.
+    // Lifecycle status remains controlled by subscription_preapproval events.
+    const authorizedPayment = webhookData.authorizedPayment;
+    if (
+      !authorizedPayment ||
+      authorizedPayment.summarized !== 'done' ||
+      authorizedPayment.paymentStatus !== 'approved' ||
+      !authorizedPayment.id ||
+      !authorizedPayment.paymentId ||
+      !webhookData.subscriptionId
+    ) {
+      return;
+    }
+
+    const subscription = await this.subscriptionRepository.findOne({
+      where: {
+        externalSubscriptionId: webhookData.subscriptionId,
+        gateway,
+      },
+    });
+    if (!subscription) {
+      this.logger.warn(`Webhook ${gateway}: authorized payment sem assinatura local correspondente`);
+      return;
+    }
+
+    // Both Subscription.price snapshots and Mercado Pago transaction_amount are
+    // major currency units; compare exact integer cents before applying renewal.
+    const toCents = (value: unknown): number | null => {
+      const amount = Number(value);
+      const cents = amount * 100;
+      if (
+        !Number.isFinite(amount) ||
+        amount <= 0 ||
+        !Number.isFinite(cents) ||
+        Math.abs(cents - Math.round(cents)) > 1e-6
+      ) {
+        return null;
+      }
+      return Math.round(cents);
+    };
+    const chargeAmountCents = toCents(authorizedPayment.amount);
+    const expectedAmountCents = toCents(
+      subscription.unitAmountSnapshot ?? subscription.price,
+    );
+    const chargeCurrency = authorizedPayment.currency?.trim().toUpperCase();
+    const expectedCurrency = (subscription.currencySnapshot || BILLING_CURRENCY).trim().toUpperCase();
+    if (
+      chargeAmountCents === null ||
+      expectedAmountCents === null ||
+      chargeAmountCents !== expectedAmountCents ||
+      !chargeCurrency ||
+      chargeCurrency !== expectedCurrency
+    ) {
+      this.logger.warn(`Webhook ${gateway}: cobrança autorizada diverge do preço/moeda esperados`);
+      return;
+    }
+
+    const existingRenewal = await this.transactionRepository.findOne({
+      where: {
+        gateway,
+        externalTransactionId: authorizedPayment.id,
+        type: TransactionType.RENEWAL,
+      },
+    });
+    if (existingRenewal) return;
+
+    const currentPeriodEnd = parseProviderDate(subscription.currentPeriodEnd);
+    let effectiveChargeDate: Date | null = null;
+    const getApprovedChargeDate = async (): Promise<Date | null> => {
+      // debit_date is the attempted charge date, so use date_approved from the
+      // payment resource only when the stored period has already expired.
+      const gatewayInstance = this.gateways.get(gateway);
+      if (!gatewayInstance) {
+        throw new BadRequestException('Gateway não encontrado');
+      }
+
+      const payment = await gatewayInstance.getPaymentStatus(authorizedPayment.paymentId);
+      const providerPaymentId =
+        typeof payment.rawResponse?.id === 'string' || typeof payment.rawResponse?.id === 'number'
+          ? String(payment.rawResponse.id)
+          : '';
+      if (providerPaymentId !== authorizedPayment.paymentId) {
+        throw new BadGatewayException('Resposta inválida do Mercado Pago ao confirmar pagamento da renovação');
+      }
+      if (payment.status !== 'approved') {
+        return null;
+      }
+
+      const paymentApprovedAt = parseProviderDate(payment.rawResponse?.date_approved);
+      if (!paymentApprovedAt) {
+        throw new BadGatewayException('Data de aprovação ausente no pagamento da renovação');
+      }
+      return paymentApprovedAt;
+    };
+    if (!currentPeriodEnd || currentPeriodEnd <= new Date()) {
+      effectiveChargeDate = await getApprovedChargeDate();
+      if (!effectiveChargeDate) return;
+    }
+
+    const applyRenewal = async (
+      subscriptionRepository: Repository<Subscription>,
+      transactionRepository: Repository<PaymentTransaction>,
+      transactionManager?: EntityManager,
+    ): Promise<boolean> => {
+      const findExistingRenewal = () => transactionRepository.findOne({
+        where: {
+          gateway,
+          externalTransactionId: authorizedPayment.id,
+          type: TransactionType.RENEWAL,
+        },
+      });
+      if (await findExistingRenewal()) return false;
+
+      const currentSubscription = transactionManager
+        ? await subscriptionRepository.findOne({
+            where: { id: subscription.id },
+            lock: { mode: 'pessimistic_write' },
+          })
+        : subscription;
+      if (!currentSubscription) return false;
+      if (await findExistingRenewal()) return false;
+
+      const currentEnd = parseProviderDate(currentSubscription.currentPeriodEnd);
+      const anchor = currentEnd && currentEnd > new Date() ? currentEnd : effectiveChargeDate;
+      if (!anchor) {
+        throw new RenewalApprovalDateRequiredError();
+      }
+
+      const nextPeriod = calculateSubscriptionPeriod(anchor, currentSubscription.billingCycle);
+      const renewal = transactionRepository.create({
+        subscriptionId: currentSubscription.id,
+        tenantId: currentSubscription.tenantId,
+        gateway,
+        type: TransactionType.RENEWAL,
+        status: TransactionStatus.APPROVED,
+        amount: authorizedPayment.amount,
+        currency: authorizedPayment.currency,
+        planIdSnapshot: currentSubscription.planIdSnapshot,
+        planCodeSnapshot: currentSubscription.planCodeSnapshot,
+        planNameSnapshot: currentSubscription.planNameSnapshot,
+        billingCycleSnapshot: currentSubscription.billingCycleSnapshot || currentSubscription.billingCycle,
+        unitAmountSnapshot: authorizedPayment.amount,
+        currencySnapshot: authorizedPayment.currency,
+        externalTransactionId: authorizedPayment.id,
+        externalPaymentId: authorizedPayment.paymentId,
+        gatewayResponse: {
+          chargeStatus: authorizedPayment.status,
+          summarized: authorizedPayment.summarized,
+          paymentStatus: authorizedPayment.paymentStatus,
+          paymentApprovedAt: effectiveChargeDate?.toISOString() || null,
+        },
+      });
+      await transactionRepository.save(renewal);
+
+      currentSubscription.currentPeriodStart = anchor;
+      currentSubscription.currentPeriodEnd = nextPeriod.currentPeriodEnd;
+      await subscriptionRepository.save(currentSubscription);
+      return true;
+    };
+
+    const manager = (this.transactionRepository as any).manager;
+    const dataSource = manager?.connection || manager?.dataSource;
+    const runRenewal = async (): Promise<'done' | 'needs_approval_date'> => {
+      try {
+        if (dataSource?.options?.type === 'postgres') {
+          await dataSource.transaction(async (transactionManager: EntityManager) =>
+            applyRenewal(
+              transactionManager.getRepository(Subscription),
+              transactionManager.getRepository(PaymentTransaction),
+              transactionManager,
+            ),
+          );
+        } else {
+          await applyRenewal(this.subscriptionRepository, this.transactionRepository);
+        }
+        return 'done';
+      } catch (error) {
+        if (error instanceof RenewalApprovalDateRequiredError) return 'needs_approval_date';
+        const databaseError = (error as any)?.driverError || error;
+        if (
+          databaseError?.code === '23505' &&
+          databaseError?.constraint === 'ux_payment_transactions_gateway_renewal_charge'
+        ) {
+          this.logger.log(`Webhook ${gateway}: cobrança de renovação duplicada ignorada`);
+          return 'done';
+        }
+        throw error;
+      }
+    };
+
+    if (await runRenewal() === 'needs_approval_date') {
+      effectiveChargeDate = await getApprovedChargeDate();
+      if (!effectiveChargeDate) return;
+      await runRenewal();
     }
   }
 

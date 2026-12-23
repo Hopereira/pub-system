@@ -308,29 +308,36 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
     } as PaymentTransaction;
   }
 
-  it('correlaciona cobrança autorizada com assinatura do mesmo gateway sem alterar estado', async () => {
+  it('renova a partir do fim do período atual apenas para cobrança concluída e aprovada', async () => {
     const { service, subscriptionRepo, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
     const subscription = {
       id: 'subscription-local-1',
+      tenantId: 'tenant-1',
       gateway: PaymentGateway.MERCADO_PAGO,
       externalSubscriptionId: 'preapproval-456',
       status: SubscriptionStatus.ACTIVE,
-      currentPeriodEnd: new Date('2026-02-01T00:00:00.000Z'),
+      billingCycle: BillingCycle.MONTHLY,
+      price: 199,
+      unitAmountSnapshot: 199,
+      currencySnapshot: 'BRL',
+      currentPeriodEnd: new Date('2027-02-01T00:00:00.000Z'),
     } as Subscription;
     subscriptionRepo.findOne.mockResolvedValue(subscription);
+    transactionRepo.create.mockImplementation((transaction) => transaction);
     mercadoPagoGateway.processWebhook.mockResolvedValue({
       gateway: PaymentGateway.MERCADO_PAGO,
       event: 'created',
       providerEventId: 'authorized-payment-456',
       subscriptionId: 'preapproval-456',
       status: 'processed',
-      statusResolution: { kind: 'unknown', rawStatus: 'processed' },
       authorizedPayment: {
         id: 'authorized-payment-456',
         status: 'processed',
         summarized: 'done',
         paymentId: 'payment-789',
         paymentStatus: 'approved',
+        amount: 199,
+        currency: 'BRL',
       },
     });
 
@@ -339,16 +346,23 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
       data: { id: 'authorized-payment-456' },
     });
 
-    expect(subscriptionRepo.findOne).toHaveBeenCalledWith({
-      where: {
-        externalSubscriptionId: 'preapproval-456',
-        gateway: PaymentGateway.MERCADO_PAGO,
-      },
-    });
-    expect(subscriptionRepo.save).not.toHaveBeenCalled();
+    expect(mercadoPagoGateway.getPaymentStatus).not.toHaveBeenCalled();
+    expect(transactionRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+      subscriptionId: 'subscription-local-1',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      type: TransactionType.RENEWAL,
+      status: TransactionStatus.APPROVED,
+      externalTransactionId: 'authorized-payment-456',
+      externalPaymentId: 'payment-789',
+      amount: 199,
+      currency: 'BRL',
+    }));
+    expect(transactionRepo.save).toHaveBeenCalledTimes(1);
+    expect(subscriptionRepo.save).toHaveBeenCalledTimes(1);
     expect(subscription.status).toBe(SubscriptionStatus.ACTIVE);
-    expect(subscription.currentPeriodEnd).toEqual(new Date('2026-02-01T00:00:00.000Z'));
-    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(subscription.currentPeriodStart).toEqual(new Date('2027-02-01T00:00:00.000Z'));
+    expect(subscription.currentPeriodEnd).toEqual(new Date('2027-03-01T00:00:00.000Z'));
     expect(tenantRepo.save).not.toHaveBeenCalled();
   });
 
@@ -365,6 +379,10 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
         id: 'authorized-payment-456',
         status: 'processed',
         summarized: 'done',
+        paymentId: 'payment-789',
+        paymentStatus: 'approved',
+        amount: 199,
+        currency: 'BRL',
       },
     });
 
@@ -386,16 +404,324 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
     expect(tenantRepo.save).not.toHaveBeenCalled();
   });
 
-  it('mantém cobranças duplicadas e notificações fora de ordem sem reprocessar estado local', async () => {
-    const { service, subscriptionRepo, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+  it.each([
+    { amount: 198, currency: 'BRL' },
+    { amount: 199, currency: 'USD' },
+  ])('não renova com valor/moeda divergente $amount/$currency', async ({ amount, currency }) => {
+    const { service, subscriptionRepo, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
     const subscription = {
       id: 'subscription-local-1',
       gateway: PaymentGateway.MERCADO_PAGO,
       externalSubscriptionId: 'preapproval-456',
       status: SubscriptionStatus.ACTIVE,
-      currentPeriodEnd: new Date('2026-02-01T00:00:00.000Z'),
+      billingCycle: BillingCycle.MONTHLY,
+      price: 199,
+      unitAmountSnapshot: 199,
+      currencySnapshot: 'BRL',
+      currentPeriodEnd: new Date('2027-02-01T00:00:00.000Z'),
     } as Subscription;
     subscriptionRepo.findOne.mockResolvedValue(subscription);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'updated',
+      subscriptionId: 'preapproval-456',
+      status: 'processed',
+      authorizedPayment: {
+        id: 'authorized-payment-456',
+        status: 'processed',
+        summarized: 'done',
+        paymentId: 'payment-789',
+        paymentStatus: 'approved',
+        amount,
+        currency,
+      },
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, {
+      type: 'subscription_authorized_payment',
+      data: { id: 'authorized-payment-456' },
+    });
+
+    expect(mercadoPagoGateway.getPaymentStatus).not.toHaveBeenCalled();
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(subscriptionRepo.save).not.toHaveBeenCalled();
+    expect(subscription.currentPeriodEnd).toEqual(new Date('2027-02-01T00:00:00.000Z'));
+  });
+
+  it.each([
+    { summarized: 'pending', paymentStatus: 'approved' },
+    { summarized: 'done', paymentStatus: 'rejected' },
+    { summarized: 'done', paymentStatus: 'refunded' },
+    { summarized: 'done', paymentStatus: 'charged_back' },
+    { summarized: 'pending', paymentStatus: 'rejected' },
+  ])('preserva o período para tentativa $summarized/$paymentStatus', async ({ summarized, paymentStatus }) => {
+    const { service, subscriptionRepo, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription = {
+      id: 'subscription-local-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'preapproval-456',
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: BillingCycle.MONTHLY,
+      currentPeriodEnd: new Date('2027-02-01T00:00:00.000Z'),
+    } as Subscription;
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'updated',
+      subscriptionId: 'preapproval-456',
+      status: 'recycling',
+      authorizedPayment: {
+        id: 'authorized-payment-456',
+        status: 'recycling',
+        summarized,
+        paymentId: 'payment-789',
+        paymentStatus,
+        amount: 199,
+        currency: 'BRL',
+      },
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, {
+      type: 'subscription_authorized_payment',
+      data: { id: 'authorized-payment-456' },
+    });
+
+    expect(mercadoPagoGateway.getPaymentStatus).not.toHaveBeenCalled();
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(subscriptionRepo.save).not.toHaveBeenCalled();
+    expect(subscription.currentPeriodEnd).toEqual(new Date('2027-02-01T00:00:00.000Z'));
+  });
+
+  it('ancora pagamento atrasado em date_approved e renova a partir dessa data', async () => {
+    const { service, subscriptionRepo, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription = {
+      id: 'subscription-local-1',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'preapproval-456',
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: BillingCycle.MONTHLY,
+      price: 199,
+      unitAmountSnapshot: 199,
+      currencySnapshot: 'BRL',
+      currentPeriodEnd: new Date('2026-10-31T00:00:00.000Z'),
+    } as Subscription;
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    transactionRepo.create.mockImplementation((transaction) => transaction);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'updated',
+      subscriptionId: 'preapproval-456',
+      status: 'processed',
+      authorizedPayment: {
+        id: 'authorized-payment-456',
+        status: 'processed',
+        summarized: 'done',
+        paymentId: 'payment-789',
+        paymentStatus: 'approved',
+        amount: 199,
+        currency: 'BRL',
+      },
+    });
+    mercadoPagoGateway.getPaymentStatus.mockResolvedValue({
+      status: 'approved',
+      rawResponse: {
+        id: 'payment-789',
+        status: 'approved',
+        date_approved: '2026-12-15T10:15:00.000Z',
+      },
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, {
+      type: 'subscription_authorized_payment',
+      data: { id: 'authorized-payment-456' },
+    });
+
+    expect(mercadoPagoGateway.getPaymentStatus).toHaveBeenCalledWith('payment-789');
+    expect(subscription.currentPeriodStart).toEqual(new Date('2026-12-15T10:15:00.000Z'));
+    expect(subscription.currentPeriodEnd).toEqual(new Date('2027-01-15T10:15:00.000Z'));
+    expect(transactionRepo.save).toHaveBeenCalledTimes(1);
+    expect(subscriptionRepo.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('reconsulta date_approved se o período vence entre a leitura e o lock', async () => {
+    const { service, subscriptionRepo, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription = {
+      id: 'subscription-local-1',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'preapproval-456',
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: BillingCycle.MONTHLY,
+      price: 199,
+      unitAmountSnapshot: 199,
+      currencySnapshot: 'BRL',
+      currentPeriodEnd: new Date('2027-01-01T00:00:00.000Z'),
+    } as Subscription;
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    transactionRepo.create.mockImplementation((transaction) => transaction);
+    let renewalLookupCount = 0;
+    transactionRepo.findOne.mockImplementation(() => {
+      renewalLookupCount += 1;
+      if (renewalLookupCount === 2) {
+        subscription.currentPeriodEnd = new Date('2026-10-31T00:00:00.000Z');
+      }
+      return null;
+    });
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'updated',
+      subscriptionId: 'preapproval-456',
+      status: 'processed',
+      authorizedPayment: {
+        id: 'authorized-payment-456',
+        status: 'processed',
+        summarized: 'done',
+        paymentId: 'payment-789',
+        paymentStatus: 'approved',
+        amount: 199,
+        currency: 'BRL',
+      },
+    });
+    mercadoPagoGateway.getPaymentStatus.mockResolvedValue({
+      status: 'approved',
+      rawResponse: {
+        id: 'payment-789',
+        status: 'approved',
+        date_approved: '2026-12-15T10:15:00.000Z',
+      },
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, {
+      type: 'subscription_authorized_payment',
+      data: { id: 'authorized-payment-456' },
+    });
+
+    expect(mercadoPagoGateway.getPaymentStatus).toHaveBeenCalledWith('payment-789');
+    expect(subscription.currentPeriodStart).toEqual(new Date('2026-12-15T10:15:00.000Z'));
+    expect(subscription.currentPeriodEnd).toEqual(new Date('2027-01-15T10:15:00.000Z'));
+    expect(transactionRepo.save).toHaveBeenCalledTimes(1);
+    expect(subscriptionRepo.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejeita o resultado de pagamento atrasado quando o ID consultado diverge', async () => {
+    const { service, subscriptionRepo, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription = {
+      id: 'subscription-local-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'preapproval-456',
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: BillingCycle.MONTHLY,
+      price: 199,
+      unitAmountSnapshot: 199,
+      currencySnapshot: 'BRL',
+      currentPeriodEnd: new Date('2026-10-31T00:00:00.000Z'),
+    } as Subscription;
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'updated',
+      subscriptionId: 'preapproval-456',
+      status: 'processed',
+      authorizedPayment: {
+        id: 'authorized-payment-456',
+        status: 'processed',
+        summarized: 'done',
+        paymentId: 'payment-789',
+        paymentStatus: 'approved',
+        amount: 199,
+        currency: 'BRL',
+      },
+    });
+    mercadoPagoGateway.getPaymentStatus.mockResolvedValue({
+      status: 'approved',
+      rawResponse: {
+        id: 'another-payment',
+        status: 'approved',
+        date_approved: '2026-12-15T10:15:00.000Z',
+      },
+    });
+
+    await expect(
+      service.processWebhook(PaymentGateway.MERCADO_PAGO, {
+        type: 'subscription_authorized_payment',
+        data: { id: 'authorized-payment-456' },
+      }),
+    ).rejects.toThrow('Resposta inválida do Mercado Pago ao confirmar pagamento da renovação');
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(subscriptionRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('não renova período vencido se o pagamento consultado deixou de estar aprovado', async () => {
+    const { service, subscriptionRepo, transactionRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription = {
+      id: 'subscription-local-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'preapproval-456',
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: BillingCycle.MONTHLY,
+      currentPeriodEnd: new Date('2026-10-31T00:00:00.000Z'),
+    } as Subscription;
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    mercadoPagoGateway.processWebhook.mockResolvedValue({
+      gateway: PaymentGateway.MERCADO_PAGO,
+      event: 'updated',
+      subscriptionId: 'preapproval-456',
+      status: 'processed',
+      authorizedPayment: {
+        id: 'authorized-payment-456',
+        status: 'processed',
+        summarized: 'done',
+        paymentId: 'payment-789',
+        paymentStatus: 'approved',
+        amount: 199,
+        currency: 'BRL',
+      },
+    });
+    mercadoPagoGateway.getPaymentStatus.mockResolvedValue({
+      status: 'rejected',
+      rawResponse: { id: 'payment-789', status: 'rejected' },
+    });
+
+    await service.processWebhook(PaymentGateway.MERCADO_PAGO, {
+      type: 'subscription_authorized_payment',
+      data: { id: 'authorized-payment-456' },
+    });
+
+    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(subscriptionRepo.save).not.toHaveBeenCalled();
+    expect(subscription.currentPeriodEnd).toEqual(new Date('2026-10-31T00:00:00.000Z'));
+  });
+
+  it('deduplica cobranças repetidas e fora de ordem pela identidade gateway + charge ID', async () => {
+    const { service, subscriptionRepo, transactionRepo, tenantRepo, mercadoPagoGateway } = await buildCorrelationModule();
+    const subscription = {
+      id: 'subscription-local-1',
+      tenantId: 'tenant-1',
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'preapproval-456',
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: BillingCycle.MONTHLY,
+      price: 199,
+      unitAmountSnapshot: 199,
+      currencySnapshot: 'BRL',
+      currentPeriodEnd: new Date('2027-02-01T00:00:00.000Z'),
+    } as Subscription;
+    subscriptionRepo.findOne.mockResolvedValue(subscription);
+    const savedRenewals: PaymentTransaction[] = [];
+    transactionRepo.findOne.mockImplementation((options) => {
+      if (options?.where?.type !== TransactionType.RENEWAL) return null;
+      return savedRenewals.find(
+        (renewal) => renewal.gateway === options.where.gateway &&
+          renewal.externalTransactionId === options.where.externalTransactionId,
+      ) || null;
+    });
+    transactionRepo.create.mockImplementation((transaction) => transaction);
+    transactionRepo.save.mockImplementation(async (renewal) => {
+      savedRenewals.push(renewal);
+      return renewal;
+    });
+    subscriptionRepo.save.mockImplementation(async (saved) => saved);
     mercadoPagoGateway.processWebhook.mockResolvedValue({
       gateway: PaymentGateway.MERCADO_PAGO,
       event: 'created',
@@ -409,6 +735,8 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
         lastModified: '2026-01-31T10:15:00.000Z',
         paymentId: 'payment-789',
         paymentStatus: 'approved',
+        amount: 199,
+        currency: 'BRL',
       },
     });
 
@@ -423,12 +751,12 @@ describe('PaymentService — processWebhook — correlação Mercado Pago e tran
       data: { id: 'authorized-payment-456' },
     });
 
-    expect(subscriptionRepo.findOne).toHaveBeenCalledTimes(2);
-    expect(subscriptionRepo.save).not.toHaveBeenCalled();
-    expect(transactionRepo.save).not.toHaveBeenCalled();
+    expect(transactionRepo.save).toHaveBeenCalledTimes(1);
+    expect(subscriptionRepo.save).toHaveBeenCalledTimes(1);
     expect(tenantRepo.save).not.toHaveBeenCalled();
     expect(subscription.status).toBe(SubscriptionStatus.ACTIVE);
-    expect(subscription.currentPeriodEnd).toEqual(new Date('2026-02-01T00:00:00.000Z'));
+    expect(subscription.currentPeriodStart).toEqual(new Date('2027-02-01T00:00:00.000Z'));
+    expect(subscription.currentPeriodEnd).toEqual(new Date('2027-03-01T00:00:00.000Z'));
   });
 
   it('correlaciona pelo externalReference, preserva preference ID e salva payment ID real', async () => {
@@ -1365,6 +1693,8 @@ describe('MercadoPagoGateway — processWebhook', () => {
         status: 'processed',
         summarized: 'done',
         last_modified: '2026-01-31T10:15:00.000Z',
+        transaction_amount: '199.00',
+        currency_id: 'BRL',
         payment: { id: 19951521071, status: 'approved' },
       }),
     } as unknown as Response);
@@ -1399,6 +1729,8 @@ describe('MercadoPagoGateway — processWebhook', () => {
         status: 'processed',
         summarized: 'done',
         lastModified: '2026-01-31T10:15:00.000Z',
+        amount: 199,
+        currency: 'BRL',
         paymentId: '19951521071',
         paymentStatus: 'approved',
       },
@@ -1460,6 +1792,8 @@ describe('MercadoPagoGateway — processWebhook', () => {
         status: 'processed',
         summarized: 'done',
         last_modified: '2026-01-31T10:15:00.000Z',
+        transaction_amount: '199.00',
+        currency_id: 'BRL',
         payment: { id: 19951521071, status: 'approved' },
       }),
     } as unknown as Response);

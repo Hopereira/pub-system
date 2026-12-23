@@ -105,6 +105,8 @@ export interface WebhookData {
     status: string;
     summarized?: string;
     lastModified?: string;
+    amount?: number;
+    currency?: string;
     paymentId?: string;
     paymentStatus?: string;
   };
