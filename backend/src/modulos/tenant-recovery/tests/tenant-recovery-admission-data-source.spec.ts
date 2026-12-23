@@ -91,7 +91,7 @@ describe('TenantRecoveryAdmissionDataSource', () => {
   it('does not expose or destroy an uninitialized pool', async () => {
     const service = new TenantRecoveryAdmissionDataSource(applicationDataSource());
 
-    expect(() => service.getDataSource()).toThrow('Tenant recovery pool is not ready');
+    expect(() => service.getDataSource()).toThrow('Tenant recovery admission pool is not ready');
     await service.onModuleDestroy();
     expect(destroy).not.toHaveBeenCalled();
   });
@@ -104,6 +104,6 @@ describe('TenantRecoveryAdmissionDataSource', () => {
     await service.onModuleDestroy();
 
     expect(destroy).toHaveBeenCalledTimes(1);
-    expect(() => service.getDataSource()).toThrow('Tenant recovery pool is not ready');
+    expect(() => service.getDataSource()).toThrow('Tenant recovery admission pool is not ready');
   });
 });
