@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
+import api from '@/services/api';
 import { X, Settings, Cookie } from 'lucide-react';
 
 const CONSENT_KEY = 'pub_cookie_consent_v1';
@@ -32,7 +33,7 @@ function loadConsentFromStorage(): CookiePreferences | null {
   }
 }
 
-function saveConsentToStorage(prefs: Omit<CookiePreferences, 'essential' | 'timestamp' | 'version'>) {
+export function saveConsentToStorage(prefs: Omit<CookiePreferences, 'essential' | 'timestamp' | 'version'>) {
   if (typeof window === 'undefined') return;
   const consent: CookiePreferences = {
     version: CONSENT_VERSION,
@@ -44,6 +45,20 @@ function saveConsentToStorage(prefs: Omit<CookiePreferences, 'essential' | 'time
   };
   localStorage.setItem(CONSENT_KEY, JSON.stringify(consent));
   window.dispatchEvent(new CustomEvent('cookieConsentUpdated', { detail: consent }));
+
+  // Keep anonymous visitors entirely client-side. Authenticated API calls use
+  // the existing same-origin proxy and session token interceptor.
+  if (sessionStorage.getItem('access_token')) {
+    void api.post('/legal/cookie-consent', {
+      essential: consent.essential,
+      functional: consent.functional,
+      analytics: consent.analytics,
+      marketing: consent.marketing,
+      consentVersion: consent.version,
+    }).catch(() => {
+      // Local persistence remains available if the account sync is temporarily unavailable.
+    });
+  }
 }
 
 export function CookieBanner() {
