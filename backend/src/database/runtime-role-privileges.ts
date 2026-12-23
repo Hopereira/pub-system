@@ -31,6 +31,7 @@ export const RUNTIME_TABLE_PRIVILEGES: ReadonlyArray<{
   { table: 'backup_records', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
   { table: 'backup_validation_events', privileges: ['INSERT'] },
   { table: 'client_error_reports', privileges: ['SELECT', 'INSERT'] },
+  { table: 'cookie_preferences', privileges: ['SELECT', 'INSERT'] },
   { table: 'clientes', privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
   { table: 'comanda_agregados', privileges: ['INSERT', 'DELETE'] },
   { table: 'comandas', privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },

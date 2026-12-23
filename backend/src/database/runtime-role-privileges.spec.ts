@@ -56,8 +56,12 @@ describe('runtime migration-history privileges', () => {
     expect(query).toHaveBeenCalledWith(
       'GRANT SELECT, INSERT ON TABLE public."backup_coverage_memberships" TO "runtime""app"',
     );
+    expect(query).toHaveBeenCalledWith(
+      'GRANT SELECT, INSERT ON TABLE public."cookie_preferences" TO "runtime""app"',
+    );
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('GRANT UPDATE, DELETE ON TABLE public."cookie_preferences"'))).toBe(false);
     expect(query.mock.calls.some(([sql]) => String(sql).includes('GRANT UPDATE, DELETE ON TABLE public."backup_coverage_memberships"'))).toBe(false);
-    for (const ungranted of ['cookie_preferences', 'layouts_estabelecimento', 'migrations', 'pubsystem_schema_baseline']) {
+    for (const ungranted of ['layouts_estabelecimento', 'migrations', 'pubsystem_schema_baseline']) {
       expect(query.mock.calls.some(([sql]) => String(sql).includes(`GRANT `) && String(sql).includes(`public."${ungranted}"`))).toBe(false);
     }
     expect(query).toHaveBeenCalledWith(expect.stringContaining("to_regclass('public.migrations')"));
