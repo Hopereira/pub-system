@@ -51,6 +51,7 @@ export class CreateTenantRecoveryPoints1795140000000 implements MigrationInterfa
       ON tenant_recovery_points
       USING (tenant_id::text = NULLIF(current_setting('app.current_tenant_id', true), ''))
       WITH CHECK (tenant_id::text = NULLIF(current_setting('app.current_tenant_id', true), ''))`);
+    await queryRunner.query(`GRANT USAGE ON SCHEMA public TO ${applicationRole}`);
     await queryRunner.query('REVOKE ALL ON TABLE tenant_recovery_points FROM PUBLIC');
     await queryRunner.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE tenant_recovery_points TO ${applicationRole}`);
   }

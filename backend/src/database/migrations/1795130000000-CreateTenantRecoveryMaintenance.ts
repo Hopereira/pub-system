@@ -40,6 +40,7 @@ export class CreateTenantRecoveryMaintenance1795130000000 implements MigrationIn
       ON tenant_recovery_maintenance
       USING (tenant_id::text = NULLIF(current_setting('app.current_tenant_id', true), ''))
       WITH CHECK (tenant_id::text = NULLIF(current_setting('app.current_tenant_id', true), ''))`);
+    await queryRunner.query(`GRANT USAGE ON SCHEMA public TO ${applicationRole}`);
     await queryRunner.query('REVOKE ALL ON TABLE tenant_recovery_maintenance FROM PUBLIC');
     await queryRunner.query(`GRANT SELECT, INSERT, UPDATE ON TABLE tenant_recovery_maintenance TO ${applicationRole}`);
   }

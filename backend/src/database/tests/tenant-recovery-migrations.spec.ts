@@ -59,6 +59,7 @@ describe('tenant recovery migration role and RLS guards', () => {
         expect(sql).toContain(`ALTER TABLE ${migration.table} ENABLE ROW LEVEL SECURITY`);
         expect(sql).toContain(`ALTER TABLE ${migration.table} FORCE ROW LEVEL SECURITY`);
         expect(sql).toContain(`tenant_id::text = NULLIF(current_setting('app.current_tenant_id', true), '')`);
+        expect(sql).toContain('GRANT USAGE ON SCHEMA public TO "pubsys_app"');
         expect(sql).toContain(`REVOKE ALL ON TABLE ${migration.table} FROM PUBLIC`);
         expect(sql).toContain(migration.grant);
         expect(sql).not.toMatch(/GRANT\s+ALL|GRANT\s+.*TRUNCATE/i);
