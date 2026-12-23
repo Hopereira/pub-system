@@ -1,4 +1,4 @@
-import { AddAuthorizedPaymentRenewalIdempotency1797984000000 } from './1797984000000-AddAuthorizedPaymentRenewalIdempotency';
+import { AddAuthorizedPaymentRenewalIdempotency1797984000000 } from '../../../database/migrations/1797984000000-AddAuthorizedPaymentRenewalIdempotency';
 
 describe('AddAuthorizedPaymentRenewalIdempotency1797984000000', () => {
   it('creates a partial unique index for renewal charge IDs per gateway', async () => {
