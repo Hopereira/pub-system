@@ -1,6 +1,7 @@
 import {
   RUNTIME_TABLE_PRIVILEGES,
   assertRuntimePrivilegeBootstrapMarker,
+  grantRuntimeApplicationTablePrivileges,
   revokeRuntimeMigrationHistoryPrivileges,
   runMigrationsWithRuntimeHistoryRestriction,
 } from './runtime-role-privileges';
@@ -56,6 +57,17 @@ describe('runtime migration-history privileges', () => {
     expect(query).toHaveBeenCalledWith(
       'GRANT SELECT, INSERT ON TABLE public."backup_coverage_memberships" TO "runtime""app"',
     );
+    expect(query).toHaveBeenCalledWith(
+      'GRANT SELECT, INSERT, UPDATE ON TABLE public."tenant_recovery_maintenance" TO "runtime""app"',
+    );
+    expect(query).toHaveBeenCalledWith(
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."tenant_recovery_points" TO "runtime""app"',
+    );
+    expect(
+      query.mock.calls.some(
+        ([sql]) => String(sql).includes('TRUNCATE') && String(sql).includes('tenant_recovery_'),
+      ),
+    ).toBe(false);
     expect(query.mock.calls.some(([sql]) => String(sql).includes('GRANT UPDATE, DELETE ON TABLE public."backup_coverage_memberships"'))).toBe(false);
     for (const ungranted of ['cookie_preferences', 'layouts_estabelecimento', 'migrations', 'pubsystem_schema_baseline']) {
       expect(query.mock.calls.some(([sql]) => String(sql).includes(`GRANT `) && String(sql).includes(`public."${ungranted}"`))).toBe(false);
@@ -67,6 +79,26 @@ describe('runtime migration-history privileges', () => {
     expect(query).toHaveBeenCalledWith(
       'REVOKE ALL PRIVILEGES ON SEQUENCE public.migrations_id_seq FROM "runtime""app"',
     );
+  });
+
+  it('does not assume recovery tables exist when applying the optional runtime allowlist', async () => {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('information_schema.tables')) {
+        return [{ table_name: 'tenant_recovery_packages' }];
+      }
+      return [];
+    });
+    const dataSource = {
+      transaction: jest.fn(async (callback: (manager: { query: typeof query }) => Promise<void>) => callback({ query })),
+    };
+
+    await expect(grantRuntimeApplicationTablePrivileges(dataSource as any, 'runtime_app')).resolves.toBeUndefined();
+
+    expect(query).toHaveBeenCalledWith(
+      'GRANT SELECT, INSERT, UPDATE ON TABLE public."tenant_recovery_packages" TO "runtime_app"',
+    );
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('tenant_recovery_maintenance'))).toBe(false);
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('tenant_recovery_points'))).toBe(false);
   });
 
   it('keeps table grants and migration-history revokes in one transaction', async () => {
