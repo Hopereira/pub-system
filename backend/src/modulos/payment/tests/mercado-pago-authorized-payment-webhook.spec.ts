@@ -1,27 +1,20 @@
+import { BadRequestException } from '@nestjs/common';
 import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
-import { PaymentGateway } from '../entities/payment-config.entity';
 
 describe('MercadoPagoGateway — subscription_authorized_payment webhook', () => {
-  it('records the event as unsupported without contacting the provider', async () => {
+  it('rejects a non-numeric charge ID without contacting the provider', async () => {
     const gateway = new MercadoPagoGateway();
-    const fetchSpy = jest.spyOn(global, 'fetch');
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({}),
+    } as unknown as Response);
 
     try {
-      const result = await gateway.processWebhook({
+      await expect(gateway.processWebhook({
         type: 'subscription_authorized_payment',
         action: 'created',
         data: { id: 'synthetic-authorized-payment-01' },
-      });
-
-      expect(result).toEqual({
-        gateway: PaymentGateway.MERCADO_PAGO,
-        event: 'created',
-        status: 'unknown',
-        statusResolution: {
-          kind: 'unknown',
-          rawStatus: 'unknown',
-        },
-      });
+      })).rejects.toBeInstanceOf(BadRequestException);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();
