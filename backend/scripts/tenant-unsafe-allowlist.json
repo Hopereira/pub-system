@@ -639,23 +639,45 @@
       "file": "src/modulos/legal/legal.service.ts",
       "exactFile": true,
       "pattern": "manager.query",
-      "line": 142,
-      "source": "const documents = await manager.query(",
-      "reason": "PLATFORM_GLOBAL_CATALOG",
-      "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. SELECT lê apenas legal_documents, catálogo global; não lê dados de tenant. O controller valida o tenant do contexto contra o JWT.",
+      "line": 166,
+      "source": "await manager.query(",
+      "reason": "TENANT_INFRASTRUCTURE",
+      "justification": "Callsite exato que configura app.current_tenant_id com bind parameter e escopo local da transação de consentimento; não lê nem altera tabelas de domínio.",
       "owner": "backend",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-23"
     },
     {
       "file": "src/modulos/legal/legal.service.ts",
       "exactFile": true,
       "pattern": "manager.query",
-      "line": 161,
+      "line": 170,
+      "source": "const [record] = await manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite exato do INSERT em cookie_preferences; versão e flags são validadas antes da transação e tenant_id/user_id obrigatórios vêm da identidade autenticada via bind parameters.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 204,
+      "source": "const documents = await manager.query(",
+      "reason": "PLATFORM_GLOBAL_CATALOG",
+      "justification": "Callsite exato de SELECT somente no catálogo global legal_documents para localizar as versões ativas de termos e privacidade; não lê dados de tenant.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 223,
       "source": "await manager.query(",
       "reason": "SAFE_TENANT_SCOPED",
-      "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. INSERT usa parâmetros bind e tenant_id/user_id explícitos derivados do contexto autenticado, via o mesmo EntityManager da transação que contém o SELECT e ambos os aceites.",
+      "justification": "Callsite exato do INSERT em legal_acceptances; tenant_id/user_id vêm do contexto autenticado, document_id/version vêm do SELECT global validado e todos os valores usam bind parameters na mesma transação.",
       "owner": "backend",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-23"
     }
   ]
 }
