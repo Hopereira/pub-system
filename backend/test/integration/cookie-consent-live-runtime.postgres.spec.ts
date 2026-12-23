@@ -65,7 +65,7 @@ describe('cookie consent HTTP route with the restricted runtime role', () => {
   let tableCreated = false;
 
   beforeAll(async () => {
-    sourceDataSource = createDataSource(process.env.DB_USER!, undefined, process.env.DB_DATABASE!);
+    sourceDataSource = createDataSource(process.env.DB_USER!, process.env.DB_PASSWORD, process.env.DB_DATABASE!);
     await sourceDataSource.initialize();
     const [roleState] = await sourceDataSource.query(
       'SELECT rolsuper FROM pg_roles WHERE rolname = current_user',
@@ -74,7 +74,7 @@ describe('cookie consent HTTP route with the restricted runtime role', () => {
 
     await sourceDataSource.query(`CREATE DATABASE ${quotedIdentifier(isolatedDatabase)}`);
     isolatedDatabaseCreated = true;
-    setupDataSource = createDataSource(process.env.DB_USER!, undefined, isolatedDatabase);
+    setupDataSource = createDataSource(process.env.DB_USER!, process.env.DB_PASSWORD, isolatedDatabase);
     await setupDataSource.initialize();
     await setupDataSource.query(`
       CREATE TABLE public.cookie_preferences (
