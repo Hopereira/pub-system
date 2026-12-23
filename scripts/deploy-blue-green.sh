@@ -9,10 +9,10 @@
 # O Nginx aponta para apenas um ativo (via ~/pub-system/deploy/active-color)
 #
 # Uso:
-#   bash scripts/deploy-blue-green.sh <IMAGE_TAG> [ENV_FILE]
+#   bash scripts/deploy-blue-green.sh <IMAGE_TAG> [ENV_FILE] [MIGRATION_ENV_FILE]
 #
 # Exemplo:
-#   bash scripts/deploy-blue-green.sh abc123 ~/pub-system/.env
+#   bash scripts/deploy-blue-green.sh <full-sha> ~/pub-system/.env ~/pub-system/.env.migration
 #
 
 set -euo pipefail
@@ -34,7 +34,9 @@ GREEN_NAME="pub-backend-green"
 # Argumentos
 IMAGE_TAG="${1:-latest}"
 ENV_FILE="${2:-${HOME}/pub-system/.env}"
+MIGRATION_ENV_FILE="${3:-${HOME}/pub-system/.env.migration}"
 DOCKER_ENV_FILE=""
+DOCKER_MIGRATION_ENV_FILE=""
 EXPECTED_REVISION="${EXPECTED_IMAGE_REVISION:-}"
 EXPECTED_IMAGE_ID="${EXPECTED_IMAGE_ID:-}"
 EXPECTED_ARCHIVE_SHA256="${EXPECTED_ARCHIVE_SHA256:-}"
@@ -99,6 +101,10 @@ cleanup_docker_env_projection() {
     if [[ -n "${DOCKER_ENV_FILE}" && -f "${DOCKER_ENV_FILE}" ]]; then
         rm -f -- "${DOCKER_ENV_FILE}" || true
         DOCKER_ENV_FILE=""
+    fi
+    if [[ -n "${DOCKER_MIGRATION_ENV_FILE}" && -f "${DOCKER_MIGRATION_ENV_FILE}" ]]; then
+        rm -f -- "${DOCKER_MIGRATION_ENV_FILE}" || true
+        DOCKER_MIGRATION_ENV_FILE=""
     fi
 }
 
@@ -596,11 +602,23 @@ main() {
     DOCKER_ENV_FILE=$(mktemp "${DEPLOY_DIR}/.docker-runtime-env.XXXXXX")
     if ! python3 "${SCRIPT_DIR}/update-env-safe.py" render-docker-env \
         --env-file "${ENV_FILE}" \
-        --output "${DOCKER_ENV_FILE}"; then
+        --output "${DOCKER_ENV_FILE}" \
+        --role runtime; then
         error "Falha ao renderizar projeção Docker do .env"
         exit 1
     fi
     success "Projeção Docker do .env renderizada com segurança"
+
+    DOCKER_MIGRATION_ENV_FILE=$(mktemp "${DEPLOY_DIR}/.docker-migration-env.XXXXXX")
+    if ! python3 "${SCRIPT_DIR}/update-env-safe.py" render-docker-env \
+        --env-file "${MIGRATION_ENV_FILE}" \
+        --output "${DOCKER_MIGRATION_ENV_FILE}" \
+        --role migration \
+        --runtime-env-file "${ENV_FILE}"; then
+        error "Credenciais dedicadas de migration ausentes ou inválidas"
+        exit 1
+    fi
+    success "Projeção Docker da role de migration renderizada separadamente"
 
     # Verificar arquivo de credenciais GCS (obrigatório para uploads de imagem)
     if [[ ! -f "${GCS_CREDENTIALS_HOST_PATH}" ]]; then
@@ -648,6 +666,18 @@ main() {
     log "Verificando candidate inativo anterior antes da substituição..."
     remove_stale_inactive_container "${ACTIVE_COLOR}" "${INACTIVE_COLOR}"
 
+    # Run schema changes with the dedicated migration role before starting the
+    # candidate. Runtime secrets are excluded from this projection.
+    log "Executando migrations com role dedicada antes do candidato..."
+    if ! docker run --rm \
+        --name "pub-migrations-${INACTIVE_COLOR}-$$" \
+        --env-file "${DOCKER_MIGRATION_ENV_FILE}" \
+        --network pub-network \
+        "pub-backend:${IMAGE_TAG}" migrate; then
+        error "Migrations falharam; candidato não será iniciado"
+        exit 1
+    fi
+
     # 2. Subir nova versão na cor inativa
     log "Subindo nova versão na cor ${INACTIVE_COLOR}..."
 
@@ -666,7 +696,7 @@ main() {
         -e OPERATIONS_DEPLOY_DIR=/app/deploy \
         --network pub-network \
         --restart unless-stopped \
-        "pub-backend:${IMAGE_TAG}"
+        "pub-backend:${IMAGE_TAG}" app
 
     success "Container ${INACTIVE_NAME} iniciado na porta ${INACTIVE_PORT}"
 

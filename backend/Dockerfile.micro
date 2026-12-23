@@ -65,4 +65,7 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:3000/health || exit 1
 
-CMD ["sh", "-c", "node dist/src/run-migrations.js && node dist/src/main.js"]
+COPY --chmod=0555 container-entrypoint.sh /usr/local/bin/pubsystem-container-entrypoint
+
+ENTRYPOINT ["/usr/local/bin/pubsystem-container-entrypoint"]
+CMD ["start"]
