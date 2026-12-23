@@ -1066,6 +1066,30 @@ export class PaymentService {
     }
     this.logger.log(`📥 Webhook ${gateway}: ${webhookData.event} - ${webhookData.status}`);
 
+    // An authorized recurring charge is read from the provider's current resource
+    // and correlated to its preapproval. Charge status does not define our local
+    // subscription status or period, so this boundary intentionally performs no
+    // financial state transition. Repeated and out-of-order notifications remain
+    // safe because the lookup is read-only and each delivery reads current state.
+    // Renewal policy still needs a product rule for which summarized/payment
+    // status combination extends a period, how that period is calculated, and
+    // how pending, rejected, or recycling attempts affect access and retries.
+    if (webhookData.authorizedPayment) {
+      const subscription = webhookData.subscriptionId
+        ? await this.subscriptionRepository.findOne({
+            where: {
+              externalSubscriptionId: webhookData.subscriptionId,
+              gateway,
+            },
+          })
+        : null;
+
+      if (!subscription) {
+        this.logger.warn(`Webhook ${gateway}: authorized payment sem assinatura local correspondente`);
+      }
+      return;
+    }
+
     // Atualizar transação se existir
     if (webhookData.paymentId) {
       const transaction = await this.findTransactionForWebhook(gateway, webhookData);

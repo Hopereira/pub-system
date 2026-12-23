@@ -1,4 +1,10 @@
-import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { createHmac } from 'crypto';
 import { PaymentGateway } from '../entities/payment-config.entity';
 import { TransactionStatus } from '../entities/payment-transaction.entity';
@@ -356,6 +362,42 @@ export class MercadoPagoGateway implements IPaymentGateway {
     }
   }
 
+  private normalizeAuthorizedPaymentId(value: unknown): string | null {
+    if (typeof value === 'number') {
+      return Number.isSafeInteger(value) && value > 0 ? String(value) : null;
+    }
+
+    if (typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value)) {
+      return value;
+    }
+
+    return null;
+  }
+
+  private async getAuthorizedPayment(authorizedPaymentId: string): Promise<any> {
+    const response = await this.fetchProviderJson(
+      `${this.baseUrl}/authorized_payments/${encodeURIComponent(authorizedPaymentId)}`,
+      'authorized payment',
+    );
+
+    const responseId =
+      typeof response?.id === 'string' || typeof response?.id === 'number'
+        ? String(response.id)
+        : '';
+    const preapprovalId =
+      typeof response?.preapproval_id === 'string' || typeof response?.preapproval_id === 'number'
+        ? String(response.preapproval_id)
+        : '';
+
+    if (responseId !== authorizedPaymentId || !preapprovalId.trim()) {
+      throw new BadGatewayException(
+        'Resposta inválida do Mercado Pago ao consultar authorized payment',
+      );
+    }
+
+    return response;
+  }
+
   async processWebhook(payload: any): Promise<WebhookData> {
     const { type, data, action } = payload;
     const event = action || type || 'unknown';
@@ -420,6 +462,50 @@ export class MercadoPagoGateway implements IPaymentGateway {
         periodEnd: nextBillingDate,
         nextBillingDate,
         rawData: providerSubscription,
+      };
+    }
+
+    if (type === 'subscription_authorized_payment') {
+      const authorizedPaymentId = this.normalizeAuthorizedPaymentId(data?.id);
+      if (!authorizedPaymentId) {
+        throw new BadRequestException('Identificador de cobrança recorrente inválido');
+      }
+
+      const authorizedPayment = await this.getAuthorizedPayment(authorizedPaymentId);
+      const payment = authorizedPayment?.payment;
+      return {
+        gateway: PaymentGateway.MERCADO_PAGO,
+        event,
+        providerEventId: authorizedPaymentId,
+        subscriptionId: String(authorizedPayment.preapproval_id),
+        status:
+          typeof authorizedPayment.status === 'string'
+            ? authorizedPayment.status
+            : 'unknown',
+        statusResolution: {
+          kind: 'unknown',
+          rawStatus:
+            typeof authorizedPayment.status === 'string'
+              ? authorizedPayment.status
+              : 'unknown',
+        },
+        authorizedPayment: {
+          id: authorizedPaymentId,
+          status: typeof authorizedPayment.status === 'string' ? authorizedPayment.status : 'unknown',
+          summarized:
+            typeof authorizedPayment.summarized === 'string'
+              ? authorizedPayment.summarized
+              : undefined,
+          lastModified:
+            typeof authorizedPayment.last_modified === 'string'
+              ? authorizedPayment.last_modified
+              : undefined,
+          paymentId:
+            typeof payment?.id === 'string' || typeof payment?.id === 'number'
+              ? String(payment.id)
+              : undefined,
+          paymentStatus: typeof payment?.status === 'string' ? payment.status : undefined,
+        },
       };
     }
 
