@@ -1286,11 +1286,11 @@ export class PaymentService {
     });
     if (existingRenewal) return;
 
-    const currentPeriodEnd = parseProviderDate(subscription.currentPeriodEnd);
     let effectiveChargeDate: Date | null = null;
     const getApprovedChargeDate = async (): Promise<Date | null> => {
-      // debit_date is the attempted charge date, so use date_approved from the
-      // payment resource only when the stored period has already expired.
+      // debit_date is the attempted charge date. Use date_approved to reject
+      // delayed notifications for charges that predate the current period; it
+      // anchors the next period only when the stored period has expired.
       const gatewayInstance = this.gateways.get(gateway);
       if (!gatewayInstance) {
         throw new BadRequestException('Gateway não encontrado');
@@ -1314,9 +1314,12 @@ export class PaymentService {
       }
       return paymentApprovedAt;
     };
-    if (!currentPeriodEnd || currentPeriodEnd <= new Date()) {
-      effectiveChargeDate = await getApprovedChargeDate();
-      if (!effectiveChargeDate) return;
+    effectiveChargeDate = await getApprovedChargeDate();
+    if (!effectiveChargeDate) return;
+    const currentPeriodStart = parseProviderDate(subscription.currentPeriodStart);
+    if (currentPeriodStart && effectiveChargeDate < currentPeriodStart) {
+      this.logger.warn(`Webhook ${gateway}: cobrança aprovada anterior ao período atual ignorada`);
+      return;
     }
 
     const applyRenewal = async (
@@ -1343,6 +1346,10 @@ export class PaymentService {
       if (await findExistingRenewal()) return false;
 
       const currentEnd = parseProviderDate(currentSubscription.currentPeriodEnd);
+      const lockedPeriodStart = parseProviderDate(currentSubscription.currentPeriodStart);
+      if (lockedPeriodStart && effectiveChargeDate && effectiveChargeDate < lockedPeriodStart) {
+        return false;
+      }
       const anchor = currentEnd && currentEnd > new Date() ? currentEnd : effectiveChargeDate;
       if (!anchor) {
         throw new RenewalApprovalDateRequiredError();
