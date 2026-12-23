@@ -1,5 +1,5 @@
-import { CreateTenantRecoveryMaintenance1795130000000 } from '../1795130000000-CreateTenantRecoveryMaintenance';
-import { CreateTenantRecoveryPoints1795140000000 } from '../1795140000000-CreateTenantRecoveryPoints';
+import { CreateTenantRecoveryMaintenance1795130000000 } from '../migrations/1795130000000-CreateTenantRecoveryMaintenance';
+import { CreateTenantRecoveryPoints1795140000000 } from '../migrations/1795140000000-CreateTenantRecoveryPoints';
 
 const migrations = [
   {
