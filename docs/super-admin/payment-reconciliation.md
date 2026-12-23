@@ -93,7 +93,9 @@ ausente). Uma divergência não renova o período.
   validados. `debit_date` não é usado porque representa a tentativa de cobrança.
 - Cada renovação registra uma transação `RENEWAL`, vinculada à assinatura e à
   cobrança autorizada. Um índice único por gateway e ID da cobrança garante
-  idempotência. Reembolsos e chargebacks pertencem a um fluxo separado.
+  idempotência. A migration verifica chaves duplicadas existentes e aborta
+  antes de criar o índice se for necessário reconciliá-las. Reembolsos e
+  chargebacks pertencem a um fluxo separado.
 - A renovação não altera `Subscription.status`. Eventos
   `subscription_preapproval` continuam controlando o ciclo de vida da assinatura.
 
