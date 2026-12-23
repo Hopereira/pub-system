@@ -1,0 +1,228 @@
+import { randomUUID } from 'crypto';
+import { Client } from 'pg';
+import { DataSource, EntitySchema } from 'typeorm';
+import { PaymentService } from '../../src/modulos/payment/payment.service';
+import { PaymentGateway } from '../../src/modulos/payment/entities/payment-config.entity';
+import {
+  BillingCycle,
+  Subscription,
+  SubscriptionStatus,
+} from '../../src/modulos/payment/entities/subscription.entity';
+import {
+  PaymentTransaction,
+  TransactionStatus,
+  TransactionType,
+} from '../../src/modulos/payment/entities/payment-transaction.entity';
+import { AddAuthorizedPaymentRenewalIdempotency1797984000000 } from '../../src/database/migrations/1797984000000-AddAuthorizedPaymentRenewalIdempotency';
+import { assertSafeTestDatabase } from '../helpers/assert-safe-test-database';
+
+const enabled = process.env.RUN_OP44_AUTHORIZED_RENEWAL_PG === 'true';
+const describePostgres = enabled ? describe : describe.skip;
+
+describePostgres('authorized payment renewal concurrency (synthetic PostgreSQL)', () => {
+  jest.setTimeout(30_000);
+
+  const schemaName = `op44_renewal_${randomUUID().replace(/-/g, '')}`;
+  let dataSource: DataSource | undefined;
+  let cleanupClient: Client | undefined;
+  let previousSignatureRequirement: string | undefined;
+
+  beforeAll(async () => {
+    assertSafeTestDatabase({
+      nodeEnv: process.env.NODE_ENV,
+      host: process.env.DB_HOST,
+      database: process.env.DB_DATABASE,
+      databaseUrl: process.env.DATABASE_URL,
+    });
+    previousSignatureRequirement = process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE;
+    process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE = 'false';
+
+    const connection = {
+      host: process.env.DB_HOST,
+      port: Number.parseInt(process.env.DB_PORT ?? '5432', 10),
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+      database: process.env.DB_DATABASE,
+      ssl: false as const,
+    };
+
+    cleanupClient = new Client(connection);
+    await cleanupClient.connect();
+    await cleanupClient.query(`CREATE SCHEMA "${schemaName}"`);
+
+    const entities = [
+      new EntitySchema<Subscription>({
+        name: 'Subscription',
+        target: Subscription,
+        schema: schemaName,
+        tableName: 'subscriptions',
+        columns: {
+          id: { type: 'uuid', primary: true },
+          tenantId: { type: 'uuid' },
+          gateway: { type: 'varchar' },
+          externalSubscriptionId: { type: 'varchar', nullable: true },
+          status: { type: 'varchar' },
+          billingCycle: { type: 'varchar' },
+          price: { type: 'decimal', precision: 10, scale: 2 },
+          planIdSnapshot: { type: 'uuid', nullable: true },
+          planCodeSnapshot: { type: 'varchar', length: 50, nullable: true },
+          planNameSnapshot: { type: 'varchar', length: 100, nullable: true },
+          billingCycleSnapshot: { type: 'varchar', length: 16, nullable: true },
+          unitAmountSnapshot: { type: 'decimal', precision: 10, scale: 2, nullable: true },
+          currencySnapshot: { type: 'varchar', nullable: true },
+          catalogUpdatedAtSnapshot: { type: 'timestamp', nullable: true },
+          currentPeriodStart: { type: 'timestamp', nullable: true },
+          currentPeriodEnd: { type: 'timestamp', nullable: true },
+          metadata: { type: 'jsonb', nullable: true },
+          cancelledAt: { type: 'timestamp', nullable: true },
+          cancellationReason: { type: 'varchar', nullable: true },
+          createdAt: { type: 'timestamp', default: () => 'now()' },
+          updatedAt: { type: 'timestamp', default: () => 'now()' },
+        },
+      }),
+      new EntitySchema<PaymentTransaction>({
+        name: 'PaymentTransaction',
+        target: PaymentTransaction,
+        schema: schemaName,
+        tableName: 'payment_transactions',
+        columns: {
+          id: { type: 'uuid', primary: true, default: () => 'gen_random_uuid()' },
+          subscriptionId: { type: 'uuid', nullable: true },
+          tenantId: { type: 'uuid' },
+          gateway: { type: 'varchar' },
+          type: { type: 'varchar' },
+          status: { type: 'varchar' },
+          amount: { type: 'decimal', precision: 10, scale: 2 },
+          currency: { type: 'varchar', default: 'BRL' },
+          planIdSnapshot: { type: 'uuid', nullable: true },
+          planCodeSnapshot: { type: 'varchar', length: 50, nullable: true },
+          planNameSnapshot: { type: 'varchar', length: 100, nullable: true },
+          billingCycleSnapshot: { type: 'varchar', length: 16, nullable: true },
+          unitAmountSnapshot: { type: 'decimal', precision: 10, scale: 2, nullable: true },
+          currencySnapshot: { type: 'varchar', nullable: true },
+          externalPaymentId: { type: 'varchar', nullable: true },
+          externalTransactionId: { type: 'varchar', nullable: true },
+          gatewayResponse: { type: 'jsonb', nullable: true },
+          metadata: { type: 'jsonb', nullable: true },
+          createdAt: { type: 'timestamp', default: () => 'now()' },
+          updatedAt: { type: 'timestamp', default: () => 'now()' },
+        },
+      }),
+    ];
+
+    dataSource = new DataSource({
+      type: 'postgres',
+      host: connection.host,
+      port: connection.port,
+      username: connection.user,
+      password: connection.password,
+      database: connection.database,
+      entities,
+      synchronize: true,
+      logging: false,
+    });
+    await dataSource.initialize();
+
+    const migrationRunner = dataSource.createQueryRunner();
+    try {
+      await migrationRunner.connect();
+      await migrationRunner.query(`SET search_path TO "${schemaName}"`);
+      await new AddAuthorizedPaymentRenewalIdempotency1797984000000().up(migrationRunner);
+    } finally {
+      await migrationRunner.release();
+    }
+  });
+
+  afterAll(async () => {
+    if (previousSignatureRequirement === undefined) delete process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE;
+    else process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE = previousSignatureRequirement;
+    if (dataSource?.isInitialized) await dataSource.destroy();
+    if (cleanupClient) {
+      try {
+        await cleanupClient.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
+      } finally {
+        await cleanupClient.end();
+      }
+    }
+  });
+
+  it('serializes two identical approved webhook handlers into one renewal and one period extension', async () => {
+    if (!dataSource) throw new Error('Synthetic PostgreSQL test context was not initialized');
+
+    const tenantId = '11111111-1111-4111-8111-111111111111';
+    const subscriptionId = '22222222-2222-4222-8222-222222222222';
+    const subscriptions = dataSource.getRepository(Subscription);
+    const transactions = dataSource.getRepository(PaymentTransaction);
+    await subscriptions.save({
+      id: subscriptionId,
+      tenantId,
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId: 'synthetic-preapproval-concurrency',
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: BillingCycle.MONTHLY,
+      price: 199,
+      unitAmountSnapshot: 199,
+      currencySnapshot: 'BRL',
+      currentPeriodStart: new Date('2027-01-01T00:00:00.000Z'),
+      currentPeriodEnd: new Date('2027-02-01T00:00:00.000Z'),
+    });
+
+    const gateway = {
+      initialize: jest.fn(),
+      processWebhook: jest.fn().mockResolvedValue({
+        gateway: PaymentGateway.MERCADO_PAGO,
+        event: 'updated',
+        subscriptionId: 'synthetic-preapproval-concurrency',
+        status: 'processed',
+        authorizedPayment: {
+          id: 'synthetic-authorized-payment-concurrency',
+          status: 'processed',
+          summarized: 'done',
+          paymentId: 'synthetic-payment-concurrency',
+          paymentStatus: 'approved',
+          amount: 199,
+          currency: 'BRL',
+        },
+      }),
+      getPaymentStatus: jest.fn().mockResolvedValue({
+        status: 'approved',
+        rawResponse: {
+          id: 'synthetic-payment-concurrency',
+          date_approved: '2027-01-15T10:15:00.000Z',
+        },
+      }),
+    };
+    const service = new PaymentService(
+      { findOne: jest.fn().mockResolvedValue(null) } as any,
+      subscriptions,
+      transactions,
+      {} as any,
+      {} as any,
+      gateway as any,
+      {} as any,
+      {} as any,
+    );
+    const payload = {
+      type: 'subscription_authorized_payment',
+      data: { id: '6114264375' },
+    };
+
+    await Promise.all([
+      service.processWebhook(PaymentGateway.MERCADO_PAGO, payload),
+      service.processWebhook(PaymentGateway.MERCADO_PAGO, payload),
+    ]);
+
+    const renewals = await transactions.find({
+      where: {
+        gateway: PaymentGateway.MERCADO_PAGO,
+        type: TransactionType.RENEWAL,
+        externalTransactionId: 'synthetic-authorized-payment-concurrency',
+      },
+    });
+    const updated = await subscriptions.findOneByOrFail({ id: subscriptionId });
+
+    expect(renewals).toHaveLength(1);
+    expect(renewals[0].status).toBe(TransactionStatus.APPROVED);
+    expect(updated.currentPeriodEnd?.toISOString()).toBe('2027-03-01T00:00:00.000Z');
+  });
+});
