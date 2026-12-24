@@ -152,6 +152,7 @@ jobs:
       - name: Deploy control-plane regression tests
         working-directory: .
         run: |
+          bash scripts/tests/test-micro-container-entrypoint.sh
           python3 scripts/tests/test_update_env_safe.py
           python3 scripts/tests/test_control_plane.py
           python3 scripts/tests/test_runtime_identity_workflow.py

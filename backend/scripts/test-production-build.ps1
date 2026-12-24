@@ -113,7 +113,7 @@ if ($failed -eq 0) {
     Write-Host "BUILD DE PRODUCAO VALIDADO!" -ForegroundColor Green
     Write-Host ""
     Write-Host "Para iniciar em producao:" -ForegroundColor Yellow
-    Write-Host "  cd backend && npm run start:prod" -ForegroundColor Cyan
+    Write-Host "  docker compose --env-file .env.runtime -f docker-compose.micro.yml up -d" -ForegroundColor Cyan
     exit 0
 } else {
     Write-Host "ALGUNS TESTES FALHARAM!" -ForegroundColor Red

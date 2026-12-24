@@ -17,6 +17,12 @@ export const MIGRATION_TABLE = 'migrations';
 export const TENANT_BACKFILL_MIGRATION =
   'MultiTenantFKsAndConstraints1709766000000';
 
+const INITIALIZER_SENTINEL_OBJECTS = [
+  'relation:i:op41_runtime_privilege_state_pkey',
+  'relation:r:op41_runtime_privilege_state',
+  'type:op41_runtime_privilege_state',
+] as const;
+
 const BASELINE_RELATIVE_PATH = path.join(
   'bootstrap',
   'v1-entity-snapshot-08e204.sql',
@@ -304,9 +310,17 @@ export async function prepareDatabaseBaseline(
     }
 
     const existingObjects = await publicSchemaObjects(queryRunner);
-    if (existingObjects.length > 0) {
+    const existingObjectSet = new Set(existingObjects);
+    const initializerSentinelObjectSet = new Set<string>(INITIALIZER_SENTINEL_OBJECTS);
+    const hasCompleteInitializerSentinel = INITIALIZER_SENTINEL_OBJECTS.every((object) =>
+      existingObjectSet.has(object),
+    );
+    const unexpectedObjects = hasCompleteInitializerSentinel
+      ? existingObjects.filter((object) => !initializerSentinelObjectSet.has(object))
+      : existingObjects;
+    if (unexpectedObjects.length > 0) {
       throw new Error(
-        `Schema público contém objetos sem histórico ou baseline reconhecido (${existingObjects.join(', ')}); bootstrap recusado.`,
+        `Schema público contém objetos sem histórico ou baseline reconhecido (${unexpectedObjects.join(', ')}); bootstrap recusado.`,
       );
     }
 
