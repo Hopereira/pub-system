@@ -142,8 +142,12 @@ const paymentService = {
   /**
    * Cancela assinatura
    */
-  async cancelSubscription(reason?: string): Promise<void> {
-    await api.post('/payments/subscription/cancel', { reason });
+  async cancelSubscription(reason?: string): Promise<{ success: boolean; status: 'confirmed' | 'pending'; message?: string }> {
+    const response = await api.post<{ success: boolean; status: 'confirmed' | 'pending'; message?: string }>(
+      '/payments/subscription/cancel',
+      { reason },
+    );
+    return response.data;
   },
 
   /**

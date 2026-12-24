@@ -207,25 +207,31 @@ export class PagSeguroGateway implements IPaymentGateway {
   }
 
   async cancelSubscription(subscriptionId: string): Promise<{ success: boolean; error?: string }> {
-    try {
-      const response = await fetch(`${this.baseUrl}/subscriptions/${subscriptionId}/cancel`, {
-        method: 'POST',
+  try {
+    const subscriptionsBaseUrl = this.sandbox
+      ? 'https://sandbox.api.assinaturas.pagseguro.com'
+      : 'https://api.assinaturas.pagseguro.com';
+    const response = await fetch(
+      `${subscriptionsBaseUrl}/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`,
+      {
+        method: 'PUT',
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
+          Accept: 'application/json',
         },
-      });
+      },
+    );
 
-      if (!response.ok) {
-        const result = await response.json();
-        return { success: false, error: result.error_messages?.[0]?.description };
-      }
-
-      this.logger.log(`✅ Assinatura PagSeguro cancelada: ${subscriptionId}`);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error: error.message };
+    if (response.status !== 200) {
+      return { success: false, error: `PagSeguro did not confirm cancellation (HTTP ${response.status})` };
     }
+
+    this.logger.log(`✅ Assinatura PagSeguro cancelada: ${subscriptionId}`);
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: error.message };
   }
+}
 
   async getPaymentStatus(paymentId: string): Promise<{ status: string; rawResponse?: any }> {
     try {

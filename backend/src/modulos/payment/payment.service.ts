@@ -1683,7 +1683,7 @@ export class PaymentService {
   /**
    * Cancela assinatura
    */
-  async cancelSubscription(tenantId: string, reason?: string): Promise<void> {
+  async cancelSubscription(tenantId: string, reason?: string): Promise<'confirmed' | 'pending'> {
     const subscription = await this.getActiveSubscription(tenantId);
     if (!subscription) {
       throw new NotFoundException('Nenhuma assinatura ativa encontrada');
@@ -1693,7 +1693,7 @@ export class PaymentService {
     if (subscription.externalSubscriptionId) {
       if (!subscription.gateway) {
         await this.persistPendingSubscriptionCancellation(subscription, reason);
-        return;
+        return 'pending';
       }
       const gatewayInstance = this.gateways.get(subscription.gateway);
       if (gatewayInstance) {
@@ -1716,16 +1716,16 @@ export class PaymentService {
           }
           if (!result?.success) {
             await this.persistPendingSubscriptionCancellation(subscription, reason);
-            return;
+            return 'pending';
           }
           confirmationSource = 'provider';
         } else {
           await this.persistPendingSubscriptionCancellation(subscription, reason);
-          return;
+          return 'pending';
         }
       } else {
         await this.persistPendingSubscriptionCancellation(subscription, reason);
-        return;
+        return 'pending';
       }
     }
 
@@ -1752,7 +1752,9 @@ export class PaymentService {
     });
     if (changed) {
       this.logger.log(`✅ Assinatura cancelada localmente para tenant ${tenantId} (${confirmationSource})`);
+      return 'confirmed';
     }
+    return 'pending';
   }
 
   private async persistPendingSubscriptionCancellation(
