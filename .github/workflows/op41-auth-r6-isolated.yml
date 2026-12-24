@@ -8,13 +8,13 @@ on:
         required: true
         type: choice
         options:
-          - 574347a731739f082c36ba8e09229c764d265aa0
+          - 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9
       candidate_ref:
         description: Exact immutable candidate commit SHA; changes require a reviewed workflow update
         required: true
         type: choice
         options:
-          - 574347a731739f082c36ba8e09229c764d265aa0
+          - 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9
       gate7_reviewed:
         description: Gate 7 review manifest is merged on main and matches all frozen hashes
         required: true
@@ -79,8 +79,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
-          test "$INPUT_CANDIDATE_SHA" = 574347a731739f082c36ba8e09229c764d265aa0
-          test "$INPUT_CANDIDATE_REF" = 574347a731739f082c36ba8e09229c764d265aa0
+          test "$INPUT_CANDIDATE_SHA" = 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9
+          test "$INPUT_CANDIDATE_REF" = 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9
           test "$INPUT_GATE7_REVIEWED" = true
           test "$INPUT_EXECUTE" = true
           if [[ ! -f .github/op41-auth-r6/r6-container-gate7-review.json ]]; then
@@ -95,7 +95,7 @@ jobs:
           root = Path('.github/op41-auth-r6')
           review = json.loads((root / 'r6-container-gate7-review.json').read_text(encoding='utf-8'))
           freeze = json.loads((root / 'r6-container-freeze-manifest.json').read_text(encoding='utf-8'))
-          if review.get('status') != 'APPROVED' or review.get('candidateSha') != '574347a731739f082c36ba8e09229c764d265aa0':
+          if review.get('status') != 'APPROVED' or review.get('candidateSha') != '066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9':
               raise SystemExit('R6 static review does not approve the fixed candidate.')
           if review.get('lockSha256') != '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC':
               raise SystemExit('R6 static review lockfile identity does not match the fixed lock.')
@@ -195,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           candidate="$GITHUB_WORKSPACE/op41-auth-r6-candidate"
-          test "$CANDIDATE_REF" = 574347a731739f082c36ba8e09229c764d265aa0
+          test "$CANDIDATE_REF" = 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9
           test "$(git -C "$candidate" rev-parse HEAD)" = "$CANDIDATE_SHA"
           test -z "$(git -C "$candidate" status --porcelain)"
           test "$(sha256sum "$candidate/backend/package-lock.json" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')" = 5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC
@@ -242,14 +242,14 @@ jobs:
             if ($null -eq $coordinatorExitCode) { $coordinatorExitCode = 1 }
             if ($coordinatorExitCode -ne 0) {
               if (-not (Get-ChildItem -LiteralPath $diagnosticDirectory -Filter 'r6-runtime-diagnostic-*.json' -File -ErrorAction SilentlyContinue)) {
-                $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_exit'; category = 'workflow_boundary'; exitCode = [int]$coordinatorExitCode; candidateSha = '574347a731739f082c36ba8e09229c764d265aa0'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
+                $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_exit'; category = 'workflow_boundary'; exitCode = [int]$coordinatorExitCode; candidateSha = '066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
                 $diagnostic | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $diagnosticDirectory 'r6-runtime-diagnostic-workflow.json') -Encoding utf8NoBOM
               }
               throw 'R6 isolated AppModule/Auth run failed closed.'
             }
           } catch {
             if (-not (Get-ChildItem -LiteralPath $diagnosticDirectory -Filter 'r6-runtime-diagnostic-*.json' -File -ErrorAction SilentlyContinue)) {
-              $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_launch'; category = 'workflow_boundary'; exitCode = 1; candidateSha = '574347a731739f082c36ba8e09229c764d265aa0'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
+              $diagnostic = [ordered]@{ mode = 'run'; stage = 'coordinator_launch'; category = 'workflow_boundary'; exitCode = 1; candidateSha = '066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9'; lockSha256 = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'; preflightResult = 'UNKNOWN'; evidenceSha256 = @{}; recordedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
               $diagnostic | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $diagnosticDirectory 'r6-runtime-diagnostic-workflow.json') -Encoding utf8NoBOM
             }
             throw 'R6 isolated AppModule/Auth run failed closed.'
