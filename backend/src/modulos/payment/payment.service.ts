@@ -1466,75 +1466,76 @@ export class PaymentService {
   /**
    * Cancela assinatura
    */
-  async cancelSubscription(tenantId: string, reason?: string): Promise<void> {
-    const subscription = await this.getActiveSubscription(tenantId);
-    if (!subscription) {
-      throw new NotFoundException('Nenhuma assinatura ativa encontrada');
-    }
+  async cancelSubscription(tenantId: string, reason?: string): Promise<'confirmed' | 'pending'> {
+  const subscription = await this.getActiveSubscription(tenantId);
+  if (!subscription) {
+    throw new NotFoundException('Nenhuma assinatura ativa encontrada');
+  }
 
-    let confirmationSource: 'provider' | 'local' = 'local';
-    if (subscription.externalSubscriptionId) {
-      if (!subscription.gateway) {
-        await this.persistPendingSubscriptionCancellation(subscription, reason);
-        return;
-      }
-      const gatewayInstance = this.gateways.get(subscription.gateway);
-      if (gatewayInstance) {
-        const config = await this.configRepository.findOne({
-          where: { gateway: subscription.gateway },
+  let confirmationSource: 'provider' | 'local' = 'local';
+  if (subscription.externalSubscriptionId) {
+    if (!subscription.gateway) {
+      await this.persistPendingSubscriptionCancellation(subscription, reason);
+      return 'pending';
+    }
+    const gatewayInstance = this.gateways.get(subscription.gateway);
+    if (gatewayInstance) {
+      const config = await this.configRepository.findOne({
+        where: { gateway: subscription.gateway },
+      });
+      if (config) {
+        gatewayInstance.initialize({
+          publicKey: config.publicKey,
+          accessToken: config.accessToken,
+          secretKey: config.secretKey,
+          webhookSecret: config.webhookSecret,
+          sandbox: config.sandbox,
         });
-        if (config) {
-          gatewayInstance.initialize({
-            publicKey: config.publicKey,
-            accessToken: config.accessToken,
-            secretKey: config.secretKey,
-            webhookSecret: config.webhookSecret,
-            sandbox: config.sandbox,
-          });
-          let result: { success: boolean; error?: string } | null = null;
-          try {
-            result = await gatewayInstance.cancelSubscription(subscription.externalSubscriptionId);
-          } catch {
-            result = null;
-          }
-          if (!result?.success) {
-            await this.persistPendingSubscriptionCancellation(subscription, reason);
-            return;
-          }
-          confirmationSource = 'provider';
-        } else {
-          await this.persistPendingSubscriptionCancellation(subscription, reason);
-          return;
+        let result: { success: boolean; error?: string } | null = null;
+        try {
+          result = await gatewayInstance.cancelSubscription(subscription.externalSubscriptionId);
+        } catch {
+          result = null;
         }
+        if (!result?.success) {
+          await this.persistPendingSubscriptionCancellation(subscription, reason);
+          return 'pending';
+        }
+        confirmationSource = 'provider';
       } else {
         await this.persistPendingSubscriptionCancellation(subscription, reason);
-        return;
+        return 'pending';
       }
+    } else {
+      await this.persistPendingSubscriptionCancellation(subscription, reason);
+      return 'pending';
     }
-
-    const now = new Date();
-    const previous = subscription.metadata?.cancellation || {};
-    subscription.status = SubscriptionStatus.CANCELLED;
-    subscription.cancelledAt = now;
-    subscription.cancellationReason = reason;
-    subscription.metadata = {
-      ...(subscription.metadata || {}),
-      cancellation: {
-        ...previous,
-        status: 'confirmed',
-        confirmationSource,
-        requestedAt: previous.requestedAt || now.toISOString(),
-        confirmedAt: now.toISOString(),
-        attemptCount: Number(previous.attemptCount) || (confirmationSource === 'provider' ? 1 : 0),
-        nextAttemptAt: null,
-        leaseUntil: null,
-        lastError: null,
-      },
-    };
-    await this.subscriptionRepository.save(subscription);
-
-    this.logger.log(`✅ Assinatura cancelada localmente para tenant ${tenantId} (${confirmationSource})`);
   }
+
+  const now = new Date();
+  const previous = subscription.metadata?.cancellation || {};
+  subscription.status = SubscriptionStatus.CANCELLED;
+  subscription.cancelledAt = now;
+  subscription.cancellationReason = reason;
+  subscription.metadata = {
+    ...(subscription.metadata || {}),
+    cancellation: {
+      ...previous,
+      status: 'confirmed',
+      confirmationSource,
+      requestedAt: previous.requestedAt || now.toISOString(),
+      confirmedAt: now.toISOString(),
+      attemptCount: Number(previous.attemptCount) || (confirmationSource === 'provider' ? 1 : 0),
+      nextAttemptAt: null,
+      leaseUntil: null,
+      lastError: null,
+    },
+  };
+  await this.subscriptionRepository.save(subscription);
+
+  this.logger.log(`✅ Assinatura cancelada localmente para tenant ${tenantId} (${confirmationSource})`);
+  return 'confirmed';
+}
 
   private async persistPendingSubscriptionCancellation(
     subscription: Subscription,

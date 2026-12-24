@@ -1,7 +1,9 @@
 import { PaymentService } from '../payment.service';
+import { PaymentController } from '../payment.controller';
 import { PaymentGateway } from '../entities/payment-config.entity';
 import { Subscription, SubscriptionStatus } from '../entities/subscription.entity';
 import { MercadoPagoGateway } from '../gateways/mercado-pago.gateway';
+import { PagSeguroGateway } from '../gateways/pagseguro.gateway';
 
 describe('PaymentService subscription cancellation confirmation', () => {
   const baseSubscription = () => ({
@@ -49,7 +51,7 @@ describe('PaymentService subscription cancellation confirmation', () => {
       fixture.gateway.cancelSubscription.mockResolvedValue(result);
     }
 
-    await fixture.service.cancelSubscription(fixture.subscription.tenantId, 'owner requested');
+    await expect(fixture.service.cancelSubscription(fixture.subscription.tenantId, 'owner requested')).resolves.toBe('pending');
 
     expect(fixture.subscription.status).toBe(SubscriptionStatus.ACTIVE);
     expect(fixture.subscription.cancelledAt).toBeFalsy();
@@ -72,7 +74,7 @@ describe('PaymentService subscription cancellation confirmation', () => {
     const fixture = buildService();
     fixture.gateway.cancelSubscription.mockResolvedValue({ success: true });
 
-    await fixture.service.cancelSubscription(fixture.subscription.tenantId, 'owner requested');
+    await expect(fixture.service.cancelSubscription(fixture.subscription.tenantId, 'owner requested')).resolves.toBe('confirmed');
 
     expect(fixture.subscription.status).toBe(SubscriptionStatus.CANCELLED);
     expect(fixture.subscription.metadata.cancellation).toMatchObject({
@@ -88,7 +90,7 @@ describe('PaymentService subscription cancellation confirmation', () => {
     const localSubscription = { ...baseSubscription(), gateway: null, externalSubscriptionId: null } as Subscription;
     const fixture = buildService(localSubscription);
 
-    await fixture.service.cancelSubscription(localSubscription.tenantId, 'owner requested');
+    await expect(fixture.service.cancelSubscription(localSubscription.tenantId, 'owner requested')).resolves.toBe('confirmed');
 
     expect(localSubscription.status).toBe(SubscriptionStatus.CANCELLED);
     expect(localSubscription.metadata.cancellation).toMatchObject({
@@ -101,7 +103,7 @@ describe('PaymentService subscription cancellation confirmation', () => {
   it('keeps cancellation pending when provider configuration is unavailable', async () => {
     const fixture = buildService(baseSubscription(), null as any);
 
-    await fixture.service.cancelSubscription(fixture.subscription.tenantId);
+    await expect(fixture.service.cancelSubscription(fixture.subscription.tenantId)).resolves.toBe('pending');
 
     expect(fixture.subscription.status).toBe(SubscriptionStatus.ACTIVE);
     expect(fixture.subscription.metadata.cancellation).toMatchObject({
@@ -119,7 +121,7 @@ describe('PaymentService subscription cancellation confirmation', () => {
     } as unknown as Subscription;
     const fixture = buildService(externalWithoutGateway);
 
-    await fixture.service.cancelSubscription(externalWithoutGateway.tenantId);
+    await expect(fixture.service.cancelSubscription(externalWithoutGateway.tenantId)).resolves.toBe('pending');
 
     expect(externalWithoutGateway.status).toBe(SubscriptionStatus.ACTIVE);
     expect(externalWithoutGateway.metadata.cancellation).toMatchObject({
@@ -128,6 +130,35 @@ describe('PaymentService subscription cancellation confirmation', () => {
       lastError: 'provider_not_confirmed',
     });
     expect(fixture.gateway.cancelSubscription).not.toHaveBeenCalled();
+  });
+});
+
+describe('PaymentController subscription cancellation response', () => {
+  function buildController(status: 'confirmed' | 'pending') {
+    const paymentService = { cancelSubscription: jest.fn().mockResolvedValue(status) };
+    const controller = new PaymentController(
+      paymentService as any,
+      {} as any,
+      { getTenantId: jest.fn().mockReturnValue('synthetic-tenant') } as any,
+    );
+    return { controller, paymentService };
+  }
+
+  it('returns pending without reporting cancellation success', async () => {
+    const { controller, paymentService } = buildController('pending');
+
+    await expect(controller.cancelSubscription('synthetic reason')).resolves.toEqual({
+      success: false,
+      status: 'pending',
+      message: 'Solicitação de cancelamento registrada; a assinatura continua ativa até confirmação do gateway.',
+    });
+    expect(paymentService.cancelSubscription).toHaveBeenCalledWith('synthetic-tenant', 'synthetic reason');
+  });
+
+  it('reports success only after cancellation is confirmed', async () => {
+    const { controller } = buildController('confirmed');
+
+    await expect(controller.cancelSubscription()).resolves.toEqual({ success: true, status: 'confirmed' });
   });
 });
 
@@ -160,4 +191,31 @@ describe('MercadoPagoGateway cancellation confirmation', () => {
       });
     },
   );
+});
+
+describe('PagSeguroGateway cancellation confirmation', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    [true, 'https://sandbox.api.assinaturas.pagseguro.com'],
+    [false, 'https://api.assinaturas.pagseguro.com'],
+  ] as const)('uses the documented recurring API endpoint in sandbox=%s', async (sandbox, baseUrl) => {
+    const gateway = new PagSeguroGateway();
+    gateway.initialize({ accessToken: 'synthetic-test-token', sandbox });
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({ status: 200 } as Response);
+
+    await expect(gateway.cancelSubscription('synthetic-subscription')).resolves.toEqual({ success: true });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${baseUrl}/subscriptions/synthetic-subscription/cancel`,
+      expect.objectContaining({ method: 'PUT' }),
+    );
+  });
+
+  it.each([201, 202, 204])('keeps cancellation pending for undocumented HTTP %i response', async (status) => {
+    const gateway = new PagSeguroGateway();
+    gateway.initialize({ accessToken: 'synthetic-test-token' });
+    jest.spyOn(global, 'fetch').mockResolvedValue({ status } as Response);
+
+    await expect(gateway.cancelSubscription('synthetic-subscription')).resolves.toMatchObject({ success: false });
+  });
 });
