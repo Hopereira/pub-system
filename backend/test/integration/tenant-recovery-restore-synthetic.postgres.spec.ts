@@ -394,16 +394,45 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       await expect(context.observer.getRepository(Mesa).findOneBy({ id: tableA.id })).resolves.toBeNull();
 
       const tenantBSnapshot = await snapshotTenantRows(context.observer, tenantB.id);
-      const result = await executor.execute({
-        tenantId: tenantA.id,
-        recoveryPointId: sourcePoint.id,
-        expectedSchemaVersion: schemaVersion,
-        confirmation: `RESTORE ${tenantA.id} ${sourcePoint.id}`,
-        reason: 'Synthetic restore executor verification',
-        actor: { id: randomUUID(), email: 'synthetic-superadmin@example.invalid', cargo: 'SUPER_ADMIN' },
-        applicationVersion: 'op34-synthetic-app-1',
-        migrationVersion: 'schema-sync-plus-recovery-migrations',
+      const originalCreateQueryRunner = context.dataSourceA.createQueryRunner.bind(context.dataSourceA);
+      const observedRunners: Array<{ events: string[]; releaseSpy: jest.SpyInstance }> = [];
+      const createQueryRunnerSpy = jest.spyOn(context.dataSourceA, 'createQueryRunner').mockImplementation((mode) => {
+        const runner = originalCreateQueryRunner(mode);
+        const events: string[] = [];
+        const originalCommit = runner.commitTransaction.bind(runner);
+        jest.spyOn(runner, 'commitTransaction').mockImplementation(async () => {
+          await originalCommit();
+          events.push('commit');
+        });
+        const originalRelease = runner.release.bind(runner);
+        const releaseSpy = jest.spyOn(runner, 'release').mockImplementation(async () => {
+          events.push('release');
+          await originalRelease();
+        });
+        observedRunners.push({ events, releaseSpy });
+        return runner;
       });
+      let result: Awaited<ReturnType<TenantRecoveryRestoreExecutor['execute']>>;
+      try {
+        result = await executor.execute({
+          tenantId: tenantA.id,
+          recoveryPointId: sourcePoint.id,
+          expectedSchemaVersion: schemaVersion,
+          confirmation: `RESTORE ${tenantA.id} ${sourcePoint.id}`,
+          reason: 'Synthetic restore executor verification',
+          actor: { id: randomUUID(), email: 'synthetic-superadmin@example.invalid', cargo: 'SUPER_ADMIN' },
+          applicationVersion: 'op34-synthetic-app-1',
+          migrationVersion: 'schema-sync-plus-recovery-migrations',
+        });
+      } finally {
+        createQueryRunnerSpy.mockRestore();
+      }
+      const successfulTransactions = observedRunners.filter(({ events }) => events.includes('commit'));
+      expect(successfulTransactions.length).toBeGreaterThan(0);
+      for (const { events, releaseSpy } of successfulTransactions) {
+        expect(releaseSpy).toHaveBeenCalledTimes(1);
+        expect(events.indexOf('release')).toBeGreaterThan(events.indexOf('commit'));
+      }
       await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantA.id }))
         .resolves.toMatchObject({ nome: 'Executor A snapshot', ...accessState });
       await expect(context.observer.getRepository(Cliente).findOneByOrFail({ id: customerA.id }))
