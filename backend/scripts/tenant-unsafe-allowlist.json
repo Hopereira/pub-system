@@ -678,6 +678,61 @@
       "justification": "SELECT parametrizado por tenant_id normalizado e FOR UPDATE na tabela de fence, após configurar o contexto RLS na mesma transação; valida operação, token e estado até o commit do caller.",
       "owner": "backend",
       "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
+      "exactFile": true,
+      "pattern": "dataSource.query",
+      "line": 152,
+      "source": "const rows = returnedRows(await this.dataSource.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite fixado por arquivo, linha e texto. A leitura do ponto usa parâmetros bind para pointId e tenantId e exige ambos no WHERE; nenhum registro de outro tenant é retornado.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
+      "exactFile": true,
+      "pattern": "dataSource.query",
+      "line": 354,
+      "source": "const result = await this.dataSource.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite fixado por arquivo, linha e texto. INSERT parametrizado grava tenant_id, operation_id e pointId normalizados; o estado inicial WRITING é protegido pela policy RLS da tabela.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
+      "exactFile": true,
+      "pattern": "dataSource.query",
+      "line": 417,
+      "source": "const updated = await this.dataSource.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite fixado por arquivo, linha e texto. A transição WRITING para READY exige pointId, tenantId, operationId e estado atual por parâmetros bind; a policy RLS também restringe a linha ao tenant ativo.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
+      "exactFile": true,
+      "pattern": "dataSource.query",
+      "line": 449,
+      "source": "await this.dataSource.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite fixado por arquivo, linha e texto. A atualização de falha de cleanup recebe pointId e tenantId por parâmetros bind e só altera a linha ainda em WRITING daquele tenant.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
+      "exactFile": true,
+      "pattern": "dataSource.query",
+      "line": 460,
+      "source": "await this.dataSource.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite fixado por arquivo, linha e texto. DELETE de compensação usa pointId e tenantId por parâmetros bind e limita a exclusão a registros ainda em WRITING; a limpeza de objetos já ocorreu sob prefixo do tenant normalizado.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
     }
   ]
 }
