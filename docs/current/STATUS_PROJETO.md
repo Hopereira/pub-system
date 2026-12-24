@@ -1,4 +1,47 @@
+
+
+## Encerramento operacional — 18/12/2026; retomada 19/12/2026
+
+Baselines previamente comprovadas permanecem: main `73433a65186826448fc8031218da5a6c1022ae4e`; 43 PRs OP41 integrados; 100 unidades lógicas, 100/100 refs e 188/188 blobs recuperados. Não repetir essas verificações sem alteração relevante. #554 permanece OPEN; PR #655 OPEN/DRAFT. O backup D: do escopo selecionado continua íntegro: 2.190 arquivos / 9.595.872.139 bytes, SHA-256 verificado, restore focal 8/8, ACL somente proprietário/SYSTEM, projeto original intacto. Criptografia adicional foi dispensada pelo proprietário.
+
+- `GO_PRESERVACAO_GITHUB=COMPROVADO_NO_ESCOPO_ENUMERADO`; não prova 100% do C:.
+- `GO_BACKUP_COMPLEMENTAR=COMPROVADO_NO_ESCOPO_2190`.
+- `GO_DESLIGAMENTO=NAO_CONFIRMADO`: PostgreSQL 17 está Running e a ausência de transações não foi verificada; não interromper o serviço nem declarar desligamento seguro.
+- `GO_FORMATACAO=NO_GO`: pendem (A) classificação dos 168 nós de diretório fora do manifesto — 111 em `.worktrees`, 57 fora — e (B) confirmar se há dados únicos de laboratório no PostgreSQL. A resposta do proprietário sobre dados únicos é `NÃO SEI`; não há autenticação para consulta agregada nem dump consistente identificado.
+- `GO_RELEASE=NO_GO`, independente do gate de formatação.
+
+### Retomada em 19/12/2026
+
+Usar três slots somente para resolver esses dois saldos: Slot 1 classifica os 168 nós pela necessidade de preservação, sem auditoria funcional; Slot 2 consulta documentação/seeds/backups e verifica estado/transações do PostgreSQL, produzindo backup consistente apenas se houver dado único; Slot 3 valida apenas novos materiais preservados. Coordenador atualiza #554 e decide. Não repetir 100 unidades, refs/blobs ou hashes/restores dos 2.190 arquivos já comprovados. Não iniciar microsprint, testes, build, R6, merge ou deploy hoje.
+
 # STATUS DO PUBSYSTEM
+
+## Atualização pós-backup complementar — 2026-12-18
+
+Estado executivo: `GO_FORMATACAO=NO_GO`; issue #554 permanece aberta. O proprietário autorizou backup local sem criptografia adicional, mantendo acesso restrito.
+
+- Diretório novo em D: `D:\PubSystem-Preservacao-OP41-20261218`; não alterou o projeto original em D:.
+- Backup verificado: 2.182 arquivos residuais do checkout (9.595.229.050 bytes) mais 8 itens externos de continuidade (643.089 bytes), total de 2.190 itens / 9.595.872.139 bytes.
+- SHA-256 fonte/destino conferido item a item; 2.190/2.190 correspondências, zero divergências. Manifesto e ledger permanecem privados no D:.
+- Comparação por mesmo caminho no projeto original D:: zero duplicatas idênticas; 17 caminhos diferiam, 2.165 estavam ausentes. Nenhuma equivalência completa com caminhos alternativos no D: foi alegada.
+- Recuperação focal de 8 checkpoints, readiness e arquivos de memória para uma raiz C: nova passou com hashes idênticos (643.089 bytes).
+- A ACL da nova raiz está protegida contra herança, somente proprietário e SYSTEM. Vinte e oito arquivos com nomes indicativos de credenciais/configuração local foram incluídos sem ler valores e têm cópias byte-idênticas; não houve publicação de valores.
+- A equivalência GitHub por arquivo não está mapeada para os 2.182 resíduos; todos foram mantidos no backup por incerteza. O manifesto é residual e não representa inventário completo do C:. 168 nós de diretório não estão no conjunto de arquivos selecionado.
+- Nenhum dump PostgreSQL consistente foi identificado. O serviço PostgreSQL 17 está ativo; consultas somente leitura a `pg_stat_activity` exigiram autenticação indisponível ao executor. Não se copiou volume ativo nem se interrompeu serviço. A confirmação de transações e a consistência de dados únicos do laboratório seguem pendentes.
+
+Esta atualização supersede apenas a situação anterior de “backup D: não executado”. RELEASE continua independente e NO_GO.
+
+## OP41 P0 — preservação pré-formatação, issue #554 — 2026-12-18
+
+**Estado atual: `NO_GO_FORMATACAO`; issue #554 permanece aberta.** Este bloco é a atualização executiva desta data e supersede somente declarações históricas sobre a preservação; não certifica release nem altera os gates de produto. `GO_FORMATACAO` é independente de `GO_RELEASE`.
+
+- Baseline GitHub consultada para este fechamento: `main@73433a65186826448fc8031218da5a6c1022ae4e`.
+- Reconciliação incremental das 12 branches/worktrees OP41 listadas no checkout: 10 unidades distintas correspondem aos PRs #510, #511, #512, #513, #515, #516, #518, #536, #547 e #556; nenhuma unidade nova foi encontrada nesse escopo. Duas heads eram duplicadas/substituídas. Duas worktrees dirty continham apenas whitespace já coberto por #547 e diretório locator associado a #556.
+- Ledger remoto de #554: PRs #555–#654 foram enumerados; #555 é o checkpoint documental. O relatório de fechamento discrimina PRs de código/laboratório, substituições e sobreposições para não somar documentos ou duplicatas como melhorias independentes.
+- Entregas não certificadas permanecem em drafts e não devem ser merged sem a certificação aplicável. #654 é a versão sanitizada de recuperação da candidata #644; #644 permanece intacto, com pendência de segurança em seu histórico remoto.
+- O saldo total de C: **não está demonstrado**: a reconciliação disponível não tem denominador canônico e não abrange todos os clones, arquivos untracked, dados persistentes ou conteúdo exclusivo de volumes. Não afirmar zero trabalho local.
+- Não houve acesso/escrita autorizada no D:. Tamanhos, SDDL, paths exatos e recuperação de credenciais cifradas permanecem desconhecidos; os bundles de seletores têm hashes de commits registrados, mas fetch independente falhou por objetos Git ausentes. Ver [fechamento OP41](../sessions/2026-12-18/operacao-41/FECHAMENTO_PRESERVACAO_PRE_FORMATACAO.md) e [handoff](./RETOMADA_PROXIMA_SESSAO.md).
+- `RELEASE=NO_GO`, Gate Zero `NOT_CERTIFIED`, Gate 7 `PARCIAL/OPEN` e Op41 `PARCIAL` não são alterados por estas publicações de preservação.
 
 > NOTA DE GOVERNANÇA — 2026-08-10
 >

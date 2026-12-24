@@ -1,10 +1,39 @@
+
+
+## Encerramento operacional — 18/12/2026; retomada 19/12/2026
+
+Baselines previamente comprovadas permanecem: main `73433a65186826448fc8031218da5a6c1022ae4e`; 43 PRs OP41 integrados; 100 unidades lógicas, 100/100 refs e 188/188 blobs recuperados. Não repetir essas verificações sem alteração relevante. #554 permanece OPEN; PR #655 OPEN/DRAFT. O backup D: do escopo selecionado continua íntegro: 2.190 arquivos / 9.595.872.139 bytes, SHA-256 verificado, restore focal 8/8, ACL somente proprietário/SYSTEM, projeto original intacto. Criptografia adicional foi dispensada pelo proprietário.
+
+- `GO_PRESERVACAO_GITHUB=COMPROVADO_NO_ESCOPO_ENUMERADO`; não prova 100% do C:.
+- `GO_BACKUP_COMPLEMENTAR=COMPROVADO_NO_ESCOPO_2190`.
+- `GO_DESLIGAMENTO=NAO_CONFIRMADO`: PostgreSQL 17 está Running e a ausência de transações não foi verificada; não interromper o serviço nem declarar desligamento seguro.
+- `GO_FORMATACAO=NO_GO`: pendem (A) classificação dos 168 nós de diretório fora do manifesto — 111 em `.worktrees`, 57 fora — e (B) confirmar se há dados únicos de laboratório no PostgreSQL. A resposta do proprietário sobre dados únicos é `NÃO SEI`; não há autenticação para consulta agregada nem dump consistente identificado.
+- `GO_RELEASE=NO_GO`, independente do gate de formatação.
+
+### Retomada em 19/12/2026
+
+Usar três slots somente para resolver esses dois saldos: Slot 1 classifica os 168 nós pela necessidade de preservação, sem auditoria funcional; Slot 2 consulta documentação/seeds/backups e verifica estado/transações do PostgreSQL, produzindo backup consistente apenas se houver dado único; Slot 3 valida apenas novos materiais preservados. Coordenador atualiza #554 e decide. Não repetir 100 unidades, refs/blobs ou hashes/restores dos 2.190 arquivos já comprovados. Não iniciar microsprint, testes, build, R6, merge ou deploy hoje.
+
 # Roadmap Oficial — PubSystem
+
+## OP41 — preservação complementar pós-backup (#554) — 2026-12-18
+
+Backup residual em D: concluído no diretório novo `D:\PubSystem-Preservacao-OP41-20261218`: 2.190 itens, 9.595.872.139 bytes; hashes verificados item a item, ACL restrita ao proprietário e SYSTEM. O projeto original não foi alterado. O ledger completo e o manifesto permanecem apenas no D:, sem nomes de credenciais ou dados sensíveis publicados.
+
+`GO_FORMATACAO=NO_GO`: o conjunto de 2.182 arquivos é um residual selecionado, não inventário completo do C:; 168 nós de diretório ficaram fora da lista de arquivos. A recuperação remota por arquivo não foi mapeada para esse saldo. Recuperação focal de checkpoints/memória passou. PostgreSQL 17 permanece ativo, transações não verificadas por autenticação indisponível e nenhum dump consistente de laboratório foi produzido. Não copiar volume ativo. Solicitar apenas consulta agregada/backup seguro do proprietário se necessário. A formatação continua a cargo do proprietário; `GO_RELEASE` segue independente.
+
 
 Documento permanente para orientar qualquer IA ou agente de IDE sobre o estado estratégico do PubSystem.
 
 Este arquivo não substitui a documentação existente. Ele resume prioridades e aponta para as fontes oficiais. Em caso de dúvida, consultar primeiro [.agents/core/Agents.md](./Agents.md), depois a documentação referenciada aqui e, por fim, o código.
 
 ---
+
+## OP41 P0 — preservação pré-formatação (#554)
+
+Em 2026-12-18, a issue [#554](https://github.com/Hopereira/pub-system/issues/554) permanece aberta e `GO_FORMATACAO=NO_GO`. O inventário canônico completo do saldo exclusivo de C: não existe, então a reconciliação incremental das branches/worktrees conhecidas não prova completude nem zero trabalho local. Candidate code, harness, labs e evidências sanitizadas foram preservados em PRs isolados; candidatos não certificados permanecem drafts. A decisão de formatação é independente de `GO_RELEASE`; produção, Auth R6 e deploy não fazem parte deste gate.
+
+Fontes operacionais: [STATUS_PROJETO](../../docs/current/STATUS_PROJETO.md), [relatório contínuo](../../docs/current/RELATORIO_OPERACIONAL_CONTINUO.md), [handoff](../../docs/current/RETOMADA_PROXIMA_SESSAO.md), [relatório de fechamento](../../docs/sessions/2026-12-18/operacao-41/FECHAMENTO_PRESERVACAO_PRE_FORMATACAO.md) e issue #554. Os itens D: sem path/hash/tamanho conhecidos devem permanecer pendentes; não substituir sua prova por cópia integral do projeto.
 
 # VISÃO DO PRODUTO
 
