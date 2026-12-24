@@ -10,6 +10,7 @@ import { X, Settings, Cookie } from 'lucide-react';
 
 const ANONYMOUS_CONSENT_KEY = 'pub_cookie_consent_anon_v1';
 const ACCOUNT_CONSENT_KEY = 'pub_cookie_consent_account_v1';
+const LEGACY_CONSENT_KEY = 'pub_cookie_consent_v1';
 const CONSENT_VERSION = '1.0';
 
 interface CookiePreferences {
@@ -24,11 +25,18 @@ interface CookiePreferences {
 function loadConsentFromStorage(): CookiePreferences | null {
   if (typeof window === 'undefined') return null;
   try {
-    const key = sessionStorage.getItem('access_token') ? ACCOUNT_CONSENT_KEY : ANONYMOUS_CONSENT_KEY;
-    const raw = localStorage.getItem(key);
+    const authenticated = Boolean(sessionStorage.getItem('access_token'));
+    const key = authenticated ? ACCOUNT_CONSENT_KEY : ANONYMOUS_CONSENT_KEY;
+    let raw = localStorage.getItem(key);
+    if (!raw && !authenticated) raw = localStorage.getItem(LEGACY_CONSENT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CookiePreferences;
     if (parsed.version !== CONSENT_VERSION) return null;
+    if (!authenticated && localStorage.getItem(ANONYMOUS_CONSENT_KEY) === null) {
+      localStorage.setItem(ANONYMOUS_CONSENT_KEY, JSON.stringify(parsed));
+      localStorage.removeItem(LEGACY_CONSENT_KEY);
+      window.dispatchEvent(new CustomEvent('cookieConsentUpdated', { detail: parsed }));
+    }
     return parsed;
   } catch {
     return null;

@@ -44,6 +44,19 @@ describe('CookieBanner account consent journey', () => {
     expect(localStorage.getItem('pub_cookie_consent_anon_v1')).toBeNull();
   });
 
+  it('migrates legacy anonymous consent without changing the visitor choice', async () => {
+    const legacy = {
+      version: '1.0', timestamp: '2026-12-23T12:00:00.000Z', essential: true,
+      functional: false, analytics: true, marketing: false,
+    };
+    localStorage.setItem('pub_cookie_consent_v1', JSON.stringify(legacy));
+
+    render(<CookieBanner />);
+
+    await waitFor(() => expect(localStorage.getItem('pub_cookie_consent_anon_v1')).toBe(JSON.stringify(legacy)));
+    expect(localStorage.getItem('pub_cookie_consent_v1')).toBeNull();
+  });
+
   it('hydrates on authTokenChanged and keeps anonymous choice separate', async () => {
     localStorage.setItem('pub_cookie_consent_anon_v1', JSON.stringify({
       version: '1.0', timestamp: '2026-12-23T12:00:00.000Z', essential: true,
