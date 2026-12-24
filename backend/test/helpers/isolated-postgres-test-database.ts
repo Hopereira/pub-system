@@ -6,7 +6,7 @@ function quoteIdentifier(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
 
-function optionsForDatabase(database: string): ConstructorParameters<typeof DataSource>[0] {
+function optionsForDatabase(database: string) {
   assertSafeTestDatabase({
     nodeEnv: process.env.NODE_ENV,
     host: process.env.DB_HOST,
@@ -14,7 +14,7 @@ function optionsForDatabase(database: string): ConstructorParameters<typeof Data
     databaseUrl: process.env.DATABASE_URL,
   });
   return {
-    type: 'postgres',
+    type: 'postgres' as const,
     host: process.env.DB_HOST,
     port: Number.parseInt(process.env.DB_PORT ?? '5432', 10),
     username: process.env.DB_USER,
