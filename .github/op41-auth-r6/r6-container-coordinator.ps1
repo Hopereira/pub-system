@@ -3,7 +3,7 @@ param(
   [string]$Mode = 'selftest',
   [string]$RunId,
   [string]$CandidateRoot = $env:OP41_R6_CANDIDATE_ROOT,
-  [string]$ExpectedSourceSha = '574347a731739f082c36ba8e09229c764d265aa0',
+  [string]$ExpectedSourceSha = '066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9',
   [string]$SimulateRuntimeFailureStage,
   [switch]$Gate7Reviewed,
   [switch]$BuildAuthorized,
