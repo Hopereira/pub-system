@@ -185,7 +185,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       packageId: `restore-rollback-${randomUUID()}`,
       schemaVersion,
       applicationVersion: 'synthetic-app-1',
-      migrationVersion: 'canonical-migrations',
+      migrationVersion: 'schema-sync-plus-recovery-migrations',
     });
     const point = await points.createPreRestorePoint({
       tenantId: tenantA.id,
@@ -279,7 +279,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       packageId: `executor-${randomUUID()}`,
       schemaVersion,
       applicationVersion: 'op34-synthetic-app-1',
-      migrationVersion: 'canonical-db-install',
+      migrationVersion: 'schema-sync-plus-recovery-migrations',
     });
     const sourcePoint = await points.createPreRestorePoint({
       tenantId: tenantA.id,
@@ -395,7 +395,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
         reason: 'Synthetic restore executor verification',
         actor: { id: randomUUID(), email: 'synthetic-superadmin@example.invalid', cargo: 'SUPER_ADMIN' },
         applicationVersion: 'op34-synthetic-app-1',
-        migrationVersion: 'canonical-db-install',
+        migrationVersion: 'schema-sync-plus-recovery-migrations',
       });
       await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantA.id }))
         .resolves.toMatchObject({ nome: 'Executor A snapshot', ...accessState });
@@ -510,7 +510,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       packageId: `restart-inspection-${randomUUID()}`,
       schemaVersion: await points.getCurrentSchemaVersion(),
       applicationVersion: 'synthetic',
-      migrationVersion: 'canonical-db-install',
+      migrationVersion: 'schema-sync-plus-recovery-migrations',
     });
     try {
       const point = await points.createPreRestorePoint({
@@ -560,7 +560,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
         packageId: `executor-reject-${randomUUID()}`,
         schemaVersion,
         applicationVersion: 'op34-synthetic-app-1',
-        migrationVersion: 'canonical-db-install',
+        migrationVersion: 'schema-sync-plus-recovery-migrations',
       });
       const point = await points.createPreRestorePoint({ tenantId, operationId: randomUUID(), handle: capture.handle, expectedManifestSha256: capture.manifestChecksumSha256, expectedSchemaVersion: schemaVersion });
       return { capture, point };
@@ -662,7 +662,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     }
   });
 
-  it('derives restore schema compatibility from complete canonical migration history and rejects partial or unknown history', async () => {
+  it('derives restore compatibility from the configured recovery migrations and rejects partial or unknown history', async () => {
     const points = new TenantRecoveryPointService(context.observer, pointStorage, new TenantRecoveryIntegrityVerifier());
     const version = await points.getCurrentSchemaVersion();
     expect(version).toMatch(/^typeorm:1:[a-f0-9]{64}$/);

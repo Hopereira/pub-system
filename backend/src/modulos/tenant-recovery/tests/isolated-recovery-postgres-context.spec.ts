@@ -1,5 +1,5 @@
 import {
-  assertCanonicalMigrationHistory,
+  assertConfiguredMigrationHistory,
   assertSafeRecoveryDatabaseEnvironment,
   makeRecoveryTestApplicationRole,
   makeRecoveryTestDatabaseName,
@@ -39,23 +39,23 @@ describe('isolated recovery PostgreSQL proof guards', () => {
     expect(() => makeRecoveryTestDatabaseName('unsafe-token')).toThrow('Invalid synthetic recovery database token.');
   });
 
-  it('rejects incomplete, unknown, duplicate, and out-of-order canonical migration history', () => {
+  it('rejects incomplete, unknown, duplicate, and out-of-order configured recovery migration history', () => {
     const configured = [
       { name: 'FirstSyntheticMigration1795130000000' },
       { name: 'SecondSyntheticMigration1795140000000' },
     ];
-    expect(() => assertCanonicalMigrationHistory(configured, [
+    expect(() => assertConfiguredMigrationHistory(configured, [
       { id: 1, timestamp: 1795130000000, name: 'FirstSyntheticMigration1795130000000' },
       { id: 2, timestamp: 1795140000000, name: 'SecondSyntheticMigration1795140000000' },
     ])).not.toThrow();
-    expect(() => assertCanonicalMigrationHistory(configured, [
+    expect(() => assertConfiguredMigrationHistory(configured, [
       { id: 1, timestamp: 1795130000000, name: 'FirstSyntheticMigration1795130000000' },
     ])).toThrow('migration history is incomplete');
-    expect(() => assertCanonicalMigrationHistory(configured, [
+    expect(() => assertConfiguredMigrationHistory(configured, [
       { id: 1, timestamp: 1795130000000, name: 'UnknownMigration1795130000000' },
       { id: 2, timestamp: 1795140000000, name: 'SecondSyntheticMigration1795140000000' },
     ])).toThrow('migration history is not canonical');
-    expect(() => assertCanonicalMigrationHistory(configured, [
+    expect(() => assertConfiguredMigrationHistory(configured, [
       { id: 1, timestamp: 1795140000000, name: 'SecondSyntheticMigration1795140000000' },
       { id: 1, timestamp: 1795130000000, name: 'FirstSyntheticMigration1795130000000' },
     ])).toThrow('migration history is not canonical');

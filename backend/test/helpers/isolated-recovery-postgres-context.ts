@@ -41,7 +41,7 @@ export function makeRecoveryTestApplicationRole(uuid: string = randomUUID()): st
   return `op44_restore_app_${token}`;
 }
 
-export function assertCanonicalMigrationHistory(
+export function assertConfiguredMigrationHistory(
   configured: ReadonlyArray<{ name?: string; constructor?: { name: string } }>,
   applied: ReadonlyArray<{ id: number | string; timestamp: number | string; name: string }>,
 ): void {
@@ -73,8 +73,11 @@ function quoteIdentifier(identifier: string): string {
   return `"${identifier.replace(/"/g, '""')}"`;
 }
 
-function migrationsGlob(): string {
-  return join(__dirname, '../../src/database/migrations/**/*.{ts,js}');
+function recoveryMigrationsGlobs(): string[] {
+  return [
+    join(__dirname, '../../src/database/migrations/1795130000000-CreateTenantRecoveryMaintenance.{ts,js}'),
+    join(__dirname, '../../src/database/migrations/1795140000000-CreateTenantRecoveryPoints.{ts,js}'),
+  ];
 }
 
 /**
@@ -145,9 +148,30 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
 
     const targetOptions = {
       ...createPostgresIntegrationDataSourceOptions({ ...environment, DB_DATABASE: databaseName }),
-      migrations: [migrationsGlob()],
+      // Reuse the integration harness's concrete entity list. The path glob
+      // resolved differently in CI's Jest runtime and omitted Tenant, so the
+      // first real recovery migration saw no `tenants` baseline table.
+      entities: baseOptions.entities,
+      migrations: recoveryMigrationsGlobs(),
       extra: { max: 4 },
     };
+    const schemaSource = new DataSource({ ...targetOptions, migrations: [], synchronize: true });
+    await schemaSource.initialize();
+    const schemaIdentity = await schemaSource.query(
+      'SELECT current_database() AS database, current_user AS role, current_setting(\'server_version_num\') AS version',
+    ) as Array<{ database: string; role: string; version: string }>;
+    if (schemaIdentity.length !== 1 || schemaIdentity[0].database !== databaseName || schemaIdentity[0].role !== environment.DB_USER) {
+      throw new Error('Recovery schema-sync identity did not match the generated disposable database.');
+    }
+    const recoveryTablesBeforeMigration = await schemaSource.query(
+      `SELECT to_regclass('public.tenant_recovery_maintenance') AS maintenance,
+              to_regclass('public.tenant_recovery_points') AS points`,
+    ) as Array<{ maintenance: string | null; points: string | null }>;
+    if (recoveryTablesBeforeMigration[0]?.maintenance || recoveryTablesBeforeMigration[0]?.points) {
+      throw new Error('Recovery tables must be created by their real migrations, not schema synchronization.');
+    }
+    await schemaSource.destroy();
+
     migrationSource = new DataSource(targetOptions);
     await migrationSource.initialize();
     const targetIdentity = await migrationSource.query(
@@ -174,7 +198,7 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
     const history = await migrationSource.query(
       'SELECT id, timestamp, name FROM public."migrations" ORDER BY id',
     ) as Array<{ id: number | string; timestamp: number | string; name: string }>;
-    assertCanonicalMigrationHistory(migrationSource.migrations, history);
+    assertConfiguredMigrationHistory(migrationSource.migrations, history);
     await admin.query(`GRANT CONNECT ON DATABASE ${quoteIdentifier(databaseName)} TO ${quoteIdentifier(applicationRole)}`);
     await migrationSource.query(`GRANT USAGE ON SCHEMA public TO ${quoteIdentifier(applicationRole)}`);
     await migrationSource.query(`GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO ${quoteIdentifier(applicationRole)}`);
