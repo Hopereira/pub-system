@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-15",
+  "updatedAt": "2026-12-24",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -721,7 +721,73 @@
       "reason": "TENANT_DATA_REPAIR",
       "justification": "Check-in: usa rawRepository para detectar funcionários órfãos (tenantId=null) e corrigir o tenantId. É o único ponto de auto-reparo de dados e é necessário porque o funcionário ainda não está scoped corretamente.",
       "owner": "backend",
-      "reviewedAt": "2026-05-24"
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 161,
+      "source": "await manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. INSERT usa parâmetros bind e tenant_id/user_id explícitos derivados do contexto autenticado, via o mesmo EntityManager da transação que contém o SELECT e ambos os aceites.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-maintenance-coordinator.ts",
+      "exactFile": true,
+      "pattern": "queryRunner.query",
+      "line": 383,
+      "source": "await queryRunner.query(",
+      "reason": "TENANT_RECOVERY_MAINTENANCE_FENCE",
+      "justification": "Define app.current_tenant_id com parâmetro bind e escopo local à transação do caller, antes da leitura protegida por RLS da linha de fence de manutenção. Não lê nem altera linhas de domínio.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-maintenance-coordinator.ts",
+      "exactFile": true,
+      "pattern": "queryRunner.query",
+      "line": 387,
+      "source": "const rows = returnedRows(await queryRunner.query(",
+      "reason": "TENANT_RECOVERY_MAINTENANCE_FENCE",
+      "justification": "SELECT parametrizado por tenant_id normalizado e FOR UPDATE na tabela de fence, após configurar o contexto RLS na mesma transação; valida operação, token e estado até o commit do caller.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/payment/payment.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1831,
+      "source": "await manager.query(\"SELECT set_config('app.current_tenant_id', $1, true)\", [subscription.tenantId]);",
+      "reason": "RLS_INFRASTRUCTURE",
+      "justification": "Callsite pinado por arquivo, linha e texto. Define o tenant local à transação PostgreSQL com bind parameter antes da leitura com row lock e das mutações tenant-scoped pelo repositório; não consulta nem altera dados de domínio por SQL direto. A configuração expira ao encerrar a transação.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-24"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 94,
+      "source": "await manager.query(\"SELECT set_config('app.current_tenant_id', $1, true)\", [tenantId]);",
+      "reason": "RLS_INFRASTRUCTURE",
+      "justification": "Callsite fixado por arquivo, linha e texto. Define o tenant normalizado no escopo da transação antes de qualquer operação sujeita a FORCE RLS; a configuração expira ao encerrar a transação.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-24"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 95,
+      "source": "return manager.query(query, parameters);",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite fixado por arquivo, linha e texto. O helper executa SQL parametrizado com tenantId normalizado e contexto RLS definido na mesma transação; cada caller restringe as linhas ao tenant e aos identificadores informados.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-24"
     }
   ]
 }

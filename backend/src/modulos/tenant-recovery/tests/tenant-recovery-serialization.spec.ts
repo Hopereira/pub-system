@@ -43,11 +43,19 @@ describe('tenant recovery serialization', () => {
     await workspace.dispose(); await workspace.dispose(); expect(await workspace.list()).toEqual([]);
   });
   it('rejects an altered or undeclared artifact', async () => {
-    const verifier = new TenantRecoveryIntegrityVerifier();
-    const file = Buffer.from('artifact'); const checksum = require('crypto').createHash('sha256').update(file).digest('hex');
-    const handle = { read: async (path: string) => ({ 'manifest.json': Buffer.from(JSON.stringify({ formatVersion: '1', packageId: 'package', sourceTenantId: 'tenant', createdAt: '2025-01-01T00:00:00.000Z', registryVersion: '1', redactionPolicyVersion: '1', schemaVersion: null, applicationVersion: null, migrationVersion: null, packageArtifactStorage: { stored: false }, tenantBusinessFiles: { included: false }, capabilities: { productionRestore: false, isolatedRestoreTest: false }, checksums: { algorithm: 'sha256' }, dataClassifications: [], exclusions: [], entities: [{ entityName: 'Tenant', tableName: 'tenants', classification: 'TENANT_ROOT', path: 'database/a.jsonl.gz', count: 1, sizeBytes: file.length, checksumSha256: checksum, futureCaptureOrder: 0, excludedFields: [], scopeStrategy: 'SOURCE_TENANT', dependencies: [], dataClassification: [], columnPolicies: [] }] })), 'checksums.sha256': Buffer.from(`${checksum}  database/a.jsonl.gz\n`), 'database/a.jsonl.gz': file } as Record<string, Buffer>)[path], list: async () => ['manifest.json', 'checksums.sha256', 'database/a.jsonl.gz'] };
-    const result = await verifier.verifyHandle({ ...handle, read: async (path: string) => path === 'database/a.jsonl.gz' ? Buffer.from('changed') : handle.read(path) });
-    expect(result).toMatchObject({ valid: false, code: TenantRecoveryIntegrityErrorCode.ARTIFACT_SIZE_MISMATCH, stage: TenantRecoveryIntegrityStage.INTEGRITY });
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const tenantRoot = original.find((entry) => entry.entityName === 'Tenant');
+    if (!tenantRoot) throw new Error('Tenant recovery root registry entry is required');
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, tenantRoot);
+      const verifier = new TenantRecoveryIntegrityVerifier();
+      const file = Buffer.from('artifact'); const checksum = require('crypto').createHash('sha256').update(file).digest('hex');
+      const handle = { read: async (path: string) => ({ 'manifest.json': Buffer.from(JSON.stringify({ formatVersion: '1', packageId: 'package', sourceTenantId: 'tenant', createdAt: '2025-01-01T00:00:00.000Z', registryVersion: '1', redactionPolicyVersion: '1', schemaVersion: null, applicationVersion: null, migrationVersion: null, packageArtifactStorage: { stored: false }, tenantBusinessFiles: { included: false }, capabilities: { productionRestore: false, isolatedRestoreTest: false }, checksums: { algorithm: 'sha256' }, dataClassifications: [], exclusions: [], entities: [{ entityName: 'Tenant', tableName: 'tenants', classification: 'TENANT_ROOT', path: 'database/a.jsonl.gz', count: 1, sizeBytes: file.length, checksumSha256: checksum, futureCaptureOrder: 0, excludedFields: [], scopeStrategy: 'SOURCE_TENANT', dependencies: [], dataClassification: [], columnPolicies: [] }] })), 'checksums.sha256': Buffer.from(`${checksum}  database/a.jsonl.gz\n`), 'database/a.jsonl.gz': file } as Record<string, Buffer>)[path], list: async () => ['manifest.json', 'checksums.sha256', 'database/a.jsonl.gz'] };
+      const result = await verifier.verifyHandle({ ...handle, read: async (path: string) => path === 'database/a.jsonl.gz' ? Buffer.from('changed') : handle.read(path) });
+      expect(result).toMatchObject({ valid: false, code: TenantRecoveryIntegrityErrorCode.ARTIFACT_SIZE_MISMATCH, stage: TenantRecoveryIntegrityStage.INTEGRITY });
+    } finally {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original);
+    }
   });
   it('starts a dedicated repeatable-read transaction as read-only before capture', async () => {
     const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
