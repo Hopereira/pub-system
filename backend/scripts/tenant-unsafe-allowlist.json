@@ -667,6 +667,17 @@
       "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. INSERT usa parâmetros bind e tenant_id/user_id explícitos derivados do contexto autenticado, via o mesmo EntityManager da transação que contém o SELECT e ambos os aceites.",
       "owner": "backend",
       "reviewedAt": "2026-12-14"
+    },
+    {
+      "file": "src/modulos/payment/payment.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1831,
+      "source": "await manager.query(\"SELECT set_config('app.current_tenant_id', $1, true)\", [subscription.tenantId]);",
+      "reason": "RLS_INFRASTRUCTURE",
+      "justification": "Callsite pinado por arquivo, linha e texto. Define o tenant local à transação PostgreSQL com bind parameter antes da leitura com row lock e das mutações tenant-scoped pelo repositório; não consulta nem altera dados de domínio por SQL direto. A configuração expira ao encerrar a transação.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-24"
     }
   ]
 }
