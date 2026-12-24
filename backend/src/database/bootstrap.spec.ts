@@ -82,6 +82,44 @@ describe('database bootstrap safety', () => {
     ).toHaveLength(1);
   });
 
+  it('accepts the complete PostgreSQL initializer sentinel on a fresh schema', async () => {
+    const issuedQueries: string[] = [];
+    const dataSource = mockDataSource(async (sql) => {
+      issuedQueries.push(sql);
+      if (sql.includes('current_database')) return [{ name: 'synthetic-legacy' }];
+      if (sql.includes('SELECT object_name')) {
+        return [
+          { object_name: 'relation:i:op41_runtime_privilege_state_pkey' },
+          { object_name: 'relation:r:op41_runtime_privilege_state' },
+          { object_name: 'type:op41_runtime_privilege_state' },
+        ];
+      }
+      return [];
+    });
+
+    await expect(
+      prepareDatabaseBaseline(dataSource, '127.0.0.1:26435/synthetic-legacy'),
+    ).resolves.toBe('fresh-baseline');
+    expect(issuedQueries.some((sql) => sql.includes('CREATE TABLE "tenants"'))).toBe(true);
+  });
+
+  it('rejects an incomplete PostgreSQL initializer sentinel', async () => {
+    const dataSource = mockDataSource(async (sql) => {
+      if (sql.includes('current_database')) return [{ name: 'synthetic-legacy' }];
+      if (sql.includes('SELECT object_name')) {
+        return [
+          { object_name: 'relation:i:op41_runtime_privilege_state_pkey' },
+          { object_name: 'relation:r:op41_runtime_privilege_state' },
+        ];
+      }
+      return [];
+    });
+
+    await expect(
+      prepareDatabaseBaseline(dataSource, '127.0.0.1:26435/synthetic-legacy'),
+    ).rejects.toThrow(/op41_runtime_privilege_state/);
+  });
+
   it.each([
     ['version', 'unknown-baseline-version', BASELINE_SHA256],
     ['hash', BASELINE_VERSION, '0'.repeat(64)],
@@ -207,7 +245,12 @@ describe('database bootstrap safety', () => {
       if (sql.includes('current_database')) return [{ name: 'synthetic-legacy' }];
       if (sql.includes('information_schema.tables')) return [];
       if (sql.includes('SELECT object_name')) {
-        return [{ object_name: 'relation:v:unexpected_view' }];
+        return [
+          { object_name: 'relation:i:op41_runtime_privilege_state_pkey' },
+          { object_name: 'relation:r:op41_runtime_privilege_state' },
+          { object_name: 'type:op41_runtime_privilege_state' },
+          { object_name: 'relation:v:unexpected_view' },
+        ];
       }
       return [];
     });

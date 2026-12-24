@@ -13,7 +13,7 @@
     "migration:run": "ts-node src/run-migrations.ts",
     "migration:run:prod": "node dist/src/run-migrations.js",
     "start:debug": "nest start --debug --watch",
-    "start:prod": "node dist/src/run-migrations.js && node dist/src/main",
+    "start:prod": "sh /usr/local/bin/pubsystem-container-entrypoint start",
     "lint": "eslint src test --ext .ts",
     "test": "jest",
     "test:watch": "jest --watch",
