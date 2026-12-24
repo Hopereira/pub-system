@@ -205,6 +205,7 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         self.assertIn("DB_MIGRATION_USER=migration_role", migration)
         self.assertIn(f"DB_MIGRATION_PASSWORD={migration_marker}", migration)
         self.assertIn("DB_RUNTIME_USER=app_role", migration)
+        self.assertIn("TENANT_RECOVERY_APP_ROLE=app_role", migration)
         self.assertIn("DB_RUNTIME_PRIVILEGES_APPLY=true", migration)
         self.assertIn("DB_HOST=postgres", migration)
         self.assertNotIn("DB_USER=app_role", migration)
@@ -242,6 +243,26 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         self.assertNotIn("DB_USER=app_role", projected)
         self.assertNotIn("runtime-secret-marker", projected)
 
+        migration.write_text(
+            "DB_HOST=postgres\nDB_DATABASE=pubsystem\n"
+            "DB_MIGRATION_USER=migration_role\n"
+            "DB_MIGRATION_PASSWORD=migration-secret-marker\n"
+            "DB_RUNTIME_PRIVILEGES_APPLY=true\n"
+            "TENANT_RECOVERY_APP_ROLE=wrong_role\n",
+            encoding="utf-8",
+        )
+        runtime.write_text("DB_USER=app_role\nDB_PASSWORD=runtime-secret-marker\n", encoding="utf-8")
+        mismatch = self._render_result(migration, output, "migration", runtime)
+        self.assertNotEqual(mismatch.returncode, 0)
+
+        migration.write_text(
+            "DB_HOST=postgres\nDB_DATABASE=pubsystem\n"
+            "DB_MIGRATION_USER=migration_role\n"
+            "DB_MIGRATION_PASSWORD=migration-secret-marker\n"
+            "DB_RUNTIME_PRIVILEGES_APPLY=true\n"
+            "TENANT_RECOVERY_APP_ROLE=app_role\n",
+            encoding="utf-8",
+        )
         runtime.write_text("DB_USER=migration_role\nDB_PASSWORD=runtime-secret-marker\n", encoding="utf-8")
         failed = self._render_result(migration, output, "migration", runtime)
         self.assertNotEqual(failed.returncode, 0)
