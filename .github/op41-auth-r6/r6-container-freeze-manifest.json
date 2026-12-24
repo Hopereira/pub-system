@@ -314,7 +314,7 @@
         "auditRedis": "sha256:84b07a33a16c4584d2933128ffb28b66ee4d3284ac9dc327a5170782d5cf5b27"
       }
     },
-    "status": "Direct linux/amd64 child digests pinned in CI and R6; image gate validates RepoDigests and platform then returns Docker config ID; successful CI pull proof pending",
+    "status": "Direct linux/amd64 child digests pinned in CI and R6; image gate validates RepoDigests and platform then returns Docker config ID; exact candidate CI run 51644369164 passed the hosted image alias and inspection step; no R6 image-build or runtime evidence",
     "indexDigests": {
       "node": "sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293",
       "postgres": "sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545",
