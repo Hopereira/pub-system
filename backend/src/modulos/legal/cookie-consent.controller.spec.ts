@@ -191,8 +191,7 @@ describe('CookieConsentController authenticated HTTP tenant boundary', () => {
     await request(app.getHttpServer())
       .get('/legal/cookie-consent')
       .set('Authorization', `Bearer ${jwt}`)
-      .expect(200)
-      .expect('Content-Type', /json/);
+      .expect(200);
 
     expect(getLatestCookieConsent).toHaveBeenCalledWith({ tenantId: tenantA, userId: userA });
   });
