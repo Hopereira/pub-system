@@ -308,8 +308,7 @@ jobs:
         run: npm run rls:readiness
 
       - name: Auth + permissions E2E tests
-        run: npx jest --config ./test/jest-e2e.json --testPathPattern='(auth|gerente-permissions)' --passWithNoTests
-        continue-on-error: true
+        run: npx jest --config ./test/jest-e2e.json --testPathPattern='(auth|gerente-permissions)'
 
   # ============================================
   # JOB 2: Frontend - Lint, Build
