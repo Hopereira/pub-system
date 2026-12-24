@@ -54,12 +54,20 @@ async function main() {
   const superAdminPassword = requireEnv('E2E_SUPERADMIN_PASSWORD');
   const adminEmail = requireEnv('E2E_ADMIN_EMAIL');
   const adminPassword = requireEnv('E2E_ADMIN_PASSWORD');
+  const gerenteEmail = process.env.E2E_GERENTE_EMAIL;
+  const gerentePassword = process.env.E2E_GERENTE_PASSWORD;
   const garcomEmail = requireEnv('E2E_GARCOM_EMAIL');
   const garcomPassword = requireEnv('E2E_GARCOM_PASSWORD');
+  const bartenderEmail = process.env.E2E_BARTENDER_EMAIL;
+  const bartenderPassword = process.env.E2E_BARTENDER_PASSWORD;
   const caixaEmail = requireEnv('E2E_CAIXA_EMAIL');
   const caixaPassword = requireEnv('E2E_CAIXA_PASSWORD');
   const cozinheiroEmail = requireEnv('E2E_COZINHEIRO_EMAIL');
   const cozinheiroPassword = requireEnv('E2E_COZINHEIRO_PASSWORD');
+
+  if (!!gerenteEmail !== !!gerentePassword || !!bartenderEmail !== !!bartenderPassword) {
+    throw new Error('E2E_GERENTE and E2E_BARTENDER email/password must be set in pairs');
+  }
 
   const ds = new DataSource({
     type: 'postgres',
@@ -94,7 +102,13 @@ async function main() {
   // --- Funcionários do Tenant ---
   const funcionarios = [
     { email: adminEmail, password: adminPassword, nome: 'Admin E2E', cargo: 'ADMIN' },
+    ...(gerenteEmail && gerentePassword
+      ? [{ email: gerenteEmail, password: gerentePassword, nome: 'Gerente E2E', cargo: 'GERENTE' }]
+      : []),
     { email: garcomEmail, password: garcomPassword, nome: 'Garçom E2E', cargo: 'GARCOM' },
+    ...(bartenderEmail && bartenderPassword
+      ? [{ email: bartenderEmail, password: bartenderPassword, nome: 'Bartender E2E', cargo: 'BARTENDER' }]
+      : []),
     { email: caixaEmail, password: caixaPassword, nome: 'Caixa E2E', cargo: 'CAIXA' },
     { email: cozinheiroEmail, password: cozinheiroPassword, nome: 'Cozinheiro E2E', cargo: 'COZINHEIRO' },
   ];
