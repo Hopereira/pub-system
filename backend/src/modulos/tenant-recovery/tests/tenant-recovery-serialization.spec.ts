@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 10341)
+Total output lines: 284
+
 import { createGzip, gunzipSync } from 'zlib';
 import { pipeline } from 'stream/promises';
 import { Readable } from 'stream';
@@ -43,11 +46,19 @@ describe('tenant recovery serialization', () => {
     await workspace.dispose(); await workspace.dispose(); expect(await workspace.list()).toEqual([]);
   });
   it('rejects an altered or undeclared artifact', async () => {
-    const verifier = new TenantRecoveryIntegrityVerifier();
-    const file = Buffer.from('artifact'); const checksum = require('crypto').createHash('sha256').update(file).digest('hex');
-    const handle = { read: async (path: string) => ({ 'manifest.json': Buffer.from(JSON.stringify({ formatVersion: '1', packageId: 'package', sourceTenantId: 'tenant', createdAt: '2025-01-01T00:00:00.000Z', registryVersion: '1', redactionPolicyVersion: '1', schemaVersion: null, applicationVersion: null, migrationVersion: null, packageArtifactStorage: { stored: false }, tenantBusinessFiles: { included: false }, capabilities: { productionRestore: false, isolatedRestoreTest: false }, checksums: { algorithm: 'sha256' }, dataClassifications: [], exclusions: [], entities: [{ entityName: 'Tenant', tableName: 'tenants', classification: 'TENANT_ROOT', path: 'database/a.jsonl.gz', count: 1, sizeBytes: file.length, checksumSha256: checksum, futureCaptureOrder: 0, excludedFields: [], scopeStrategy: 'SOURCE_TENANT', dependencies: [], dataClassification: [], columnPolicies: [] }] })), 'checksums.sha256': Buffer.from(`${checksum}  database/a.jsonl.gz\n`), 'database/a.jsonl.gz': file } as Record<string, Buffer>)[path], list: async () => ['manifest.json', 'checksums.sha256', 'database/a.jsonl.gz'] };
-    const result = await verifier.verifyHandle({ ...handle, read: async (path: string) => path === 'database/a.jsonl.gz' ? Buffer.from('changed') : handle.read(path) });
-    expect(result).toMatchObject({ valid: false, code: TenantRecoveryIntegrityErrorCode.ARTIFACT_SIZE_MISMATCH, stage: TenantRecoveryIntegrityStage.INTEGRITY });
+    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
+    const tenantRoot = original.find((entry) => entry.entityName === 'Tenant');
+    if (!tenantRoot) throw new Error('Tenant recovery root registry entry is required');
+    try {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, tenantRoot);
+      const verifier = new TenantRecoveryIntegrityVerifier();
+      const file = Buffer.from('artifact'); const checksum = require('crypto').createHash('sha256').update(file).digest('hex');
+      const handle = { read: async (path: string) => ({ 'manifest.json': Buffer.from(JSON.stringify({ formatVersion: '1', packageId: 'package', sourceTenantId: 'tenant', createdAt: '2025-01-01T00:00:00.000Z', registryVersion: '1', redactionPolicyVersion: '1', schemaVersion: null, applicationVersion: null, migrationVersion: null, packageArtifactStorage: { stored: false }, tenantBusinessFiles: { included: false }, capabilities: { productionRestore: false, isolatedRestoreTest: false }, checksums: { algorithm: 'sha256' }, dataClassifications: [], exclusions: [], entities: [{ entityName: 'Tenant', tableName: 'tenants', classification: 'TENANT_ROOT', path: 'database/a.jsonl.gz', count: 1, sizeBytes: file.length, checksumSha256: checksum, futureCaptureOrder: 0, excludedFields: [], scopeStrategy: 'SOURCE_TENANT', dependencies: [], dataClassification: [], columnPolicies: [] }] })), 'checksums.sha256': Buffer.from(`${checksum}  database/a.jsonl.gz\n`), 'database/a.jsonl.gz': file } as Record<string, Buffer>)[path], list: async () => ['manifest.json', 'checksums.sha256', 'database/a.jsonl.gz'] };
+      const result = await verifier.verifyHandle({ ...handle, read: async (path: string) => path === 'database/a.jsonl.gz' ? Buffer.from('changed') : handle.read(path) });
+      expect(result).toMatchObject({ valid: false, code: TenantRecoveryIntegrityErrorCode.ARTIFACT_SIZE_MISMATCH, stage: TenantRecoveryIntegrityStage.INTEGRITY });
+    } finally {
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original);
+    }
   });
   it('starts a dedicated repeatable-read transaction as read-only before capture', async () => {
     const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
@@ -143,24 +154,7 @@ describe('tenant recovery serialization', () => {
     const builder: any = { where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getRawMany: jest.fn(async () => pages.shift()) };
     const runner: any = { isReleased: false, isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(async () => { runner.isTransactionActive = false; }), release: jest.fn(async () => { runner.isReleased = true; }), manager: { createQueryBuilder: jest.fn(() => builder) }, connection: { getMetadata: jest.fn(() => ({ columns, primaryColumns: [columns[0]], relations: [{ propertyName: 'ambiente' }], findColumnWithPropertyName: jest.fn((name) => columns.find((column) => column.propertyName === name)) })) } };
     try {
-      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class ProdutoProjection {}, entityName: 'Produto', tableName: 'produtos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['Ambiente'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dataClassification: ['TENANT_OPERATIONAL'], futureCaptureOrder: 1, justification: 'test', columnPolicies: getTenantRecoveryColumnPolicies('Produto') });
-      const result = await new TenantRecoveryCaptureService({ createQueryRunner: () => runner } as any, new LocalTenantRecoveryArtifactStore()).capture({ sourceTenantId: 'tenant-1', packageId: 'produto-ambiente-metadata', timeoutMs: 5_000 });
-      try {
-        const row = JSON.parse(gunzipSync(await result.handle.read('database/produtos.jsonl.gz')).toString('utf8').trim());
-        expect(row.ambienteId).toBe('ambiente-1');
-        expect(builder.addSelect).toHaveBeenCalledWith('recovery."ambienteId"', 'recovery_ambienteId');
-      } finally { await result.handle.dispose(); }
-    } finally { (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, ...original); }
-  });
-  it('does not serialize the Produto ambiente relation object', async () => {
-    const original = [...TENANT_RECOVERY_ENTITY_REGISTRY] as any[];
-    const columns = [
-      { databaseName: 'id', propertyName: 'id' },
-      { databaseName: 'tenant_id', propertyName: 'tenantId' },
-      { databaseName: 'nome', propertyName: 'nome' },
-      { databaseName: 'descricao', propertyName: 'descricao' },
-      { databaseName: 'preco', propertyName: 'preco' },
-      { databaseName: 'categoria', propertyName: 'categoria' },
+      (TENANT_RECOVERY_ENTITY_REGISTRY as any).splice(0, TENANT_RECOVERY_ENTITY_REGISTRY.length, { entityClass: class ProdutoProjection {}, entityName: 'Produto', tableName: 'produtos', classification: 'TENANT_DIRECT', scopeStrategy: 'TENANT_COLUMN', tenantColumn: 'tenantId', dependencies: ['Ambiente'], includePolicy: 'INCLUDE', excludedFields: [], redactionPolicy: 'ALLOW_LIST', dat…341 tokens truncated…Name: 'categoria' },
       { databaseName: 'urlImagem', propertyName: 'urlImagem' },
       { databaseName: 'ativo', propertyName: 'ativo' },
       { databaseName: 'ambienteId', databaseNameWithoutPrefixes: 'ambienteId', givenDatabaseName: 'ambienteId', propertyName: 'ambiente', relationMetadata: { propertyName: 'ambiente' }, referencedColumn: { propertyName: 'id' } },
