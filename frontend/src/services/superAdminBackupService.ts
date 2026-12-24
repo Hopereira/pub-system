@@ -150,6 +150,8 @@ export interface ValidationResult {
 
 export interface RestoreTestResult {
   status: RestoreTestStatus;
+  restoreStatus: 'unknown' | 'not_run' | 'passed' | 'failed';
+  cleanupStatus: 'unknown' | 'not_run' | 'passed' | 'failed';
   backupFileName: string | null;
   backupSizeBytes: number | null;
   startedAt: string | null;

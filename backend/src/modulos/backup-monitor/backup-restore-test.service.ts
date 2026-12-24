@@ -23,6 +23,8 @@ export enum BackupRestoreTestStatus {
 
 export interface RestoreTestResult {
   status: BackupRestoreTestStatus;
+  restoreStatus: 'unknown' | 'not_run' | 'passed' | 'failed';
+  cleanupStatus: 'unknown' | 'not_run' | 'passed' | 'failed';
   backupFileName: string | null;
   backupSizeBytes: number | null;
   startedAt: string | null;
@@ -106,8 +108,17 @@ export class BackupRestoreTestService {
 
     const meta = lastRecord.metadata as Record<string, unknown> | null;
     const currentStatus = lastRecord.restoreTestStatus as BackupRestoreTestStatus;
+    const restoreStatus = this.readPhaseStatus(meta?.restoreTestRestoreStatus);
+    const cleanupStatus = this.readPhaseStatus(meta?.restoreTestCleanupStatus);
+    const resultStatus = currentStatus === BackupRestoreTestStatus.PASSED
+      ? restoreStatus === 'failed' || cleanupStatus === 'failed'
+        ? BackupRestoreTestStatus.FAILED
+        : restoreStatus === 'passed' && cleanupStatus === 'passed'
+          ? BackupRestoreTestStatus.PASSED
+          : BackupRestoreTestStatus.NOT_TESTED
+      : currentStatus;
     return {
-      status: currentStatus,
+      status: resultStatus,
       backupFileName: lastRecord.fileName,
       backupSizeBytes: lastRecord.fileSizeBytes,
       startedAt: (meta?.restoreTestStartedAt as string) ?? null,
@@ -116,8 +127,14 @@ export class BackupRestoreTestService {
       // Nunca retornar erro antigo quando o status atual é passed — dados legados no JSONB
       // podem conter restoreTestSafeError de execução anterior à correção do persistTestResult.
       safeErrorMessage: currentStatus === BackupRestoreTestStatus.PASSED
-        ? null
+        ? resultStatus === BackupRestoreTestStatus.FAILED
+          ? 'A restauração ou a limpeza do banco temporário falhou.'
+          : null
         : (meta?.restoreTestSafeError as string) ?? null,
+      // Older records do not prove whether cleanup was verified; keep their
+      // phase status unknown instead of inferring successful cleanup.
+      restoreStatus,
+      cleanupStatus,
       sanityCounts: (meta?.restoreTestSanityCounts as Record<string, number>) ?? null,
     };
   }
@@ -170,22 +187,28 @@ export class BackupRestoreTestService {
     const { record, filePath } = backupFile;
     this.isRunning = true;
     const startedAt = new Date();
-
-    await this.recordRepo.update(record.id, { restoreTestStatus: 'running' as any });
-    await this.recordEvent(record.id, 'restore_test_started', BackupRestoreTestStatus.RUNNING,
-      `Teste de restauração iniciado por ${triggeredBy}: ${record.fileName}`);
-
     const tempDbName = `restore_test_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
+    let tempDbCreateAttempted = false;
+    let restoreStatus: 'not_run' | 'passed' | 'failed' = 'not_run';
+    let cleanupStatus: 'not_run' | 'passed' | 'failed' = 'not_run';
+    let restoreError: string | null = null;
+    let cleanupError: string | null = null;
     try {
+      await this.recordRepo.update(record.id, { restoreTestStatus: 'running' as any });
+      await this.recordEvent(record.id, 'restore_test_started', BackupRestoreTestStatus.RUNNING,
+        `Teste de restauração iniciado por ${triggeredBy}: ${record.fileName}`);
+
       // Criar banco temporário via psql (compatível com PostgreSQL 15+)
+      // The command may time out after PostgreSQL created the database, so
+      // remember the attempt and clean up its generated name on any failure.
+      tempDbCreateAttempted = true;
       await this.execWithTimeout(
         'psql', ['-d', restoreUrl, '-c', `CREATE DATABASE "${tempDbName}"`, '--quiet'],
         this.getTimeoutMs(),
       );
 
       let sanityCounts: Record<string, number> | null = null;
-      let restoreError: string | null = null;
 
       try {
         // Executar restore
@@ -193,30 +216,48 @@ export class BackupRestoreTestService {
 
         // Queries de sanidade
         sanityCounts = await this.runSanityQueries(restoreUrl, tempDbName);
+        restoreStatus = 'passed';
       } catch (err) {
+        restoreStatus = 'failed';
         restoreError = this.safeguardError(err);
-      } finally {
-        // Cleanup SEMPRE — mesmo em erro
+      }
+
+      try {
+        // Cleanup is an independent phase: a restore is not operationally
+        // successful until the disposable database is confirmed removed.
+        cleanupStatus = 'failed';
         await this.dropTempDb(restoreUrl, tempDbName);
+        tempDbCreateAttempted = false;
+        cleanupStatus = 'passed';
+      } catch (err) {
+        cleanupStatus = 'failed';
+        cleanupError = this.safeguardError(err);
       }
 
       const finishedAt = new Date();
       const durationMs = finishedAt.getTime() - startedAt.getTime();
 
-      if (restoreError) {
-        await this.persistTestResult(record, BackupRestoreTestStatus.FAILED, startedAt, finishedAt, durationMs, restoreError, null);
+      if (restoreError || cleanupError) {
+        const safeError = this.combinePhaseErrors(restoreError, cleanupError);
+        await this.persistTestResult(
+          record, BackupRestoreTestStatus.FAILED, startedAt, finishedAt, durationMs,
+          safeError, restoreError ? null : sanityCounts, restoreStatus, cleanupStatus,
+        );
         await this.recordEvent(record.id, 'restore_test_failed', BackupRestoreTestStatus.FAILED,
-          `Restore test falhou em ${durationMs}ms: ${restoreError}`,
-          { durationMs, safeError: restoreError });
-        return this.buildResult(BackupRestoreTestStatus.FAILED, record, startedAt.toISOString(), restoreError, durationMs, null);
+          `Restore test incompleto em ${durationMs}ms: ${safeError}`,
+          { durationMs, safeError, restoreStatus, cleanupStatus });
+        return this.buildResult(
+          BackupRestoreTestStatus.FAILED, record, startedAt.toISOString(), safeError,
+          durationMs, restoreError ? null : sanityCounts, restoreStatus, cleanupStatus,
+        );
       }
 
-      await this.persistTestResult(record, BackupRestoreTestStatus.PASSED, startedAt, finishedAt, durationMs, null, sanityCounts);
+      await this.persistTestResult(record, BackupRestoreTestStatus.PASSED, startedAt, finishedAt, durationMs, null, sanityCounts, restoreStatus, cleanupStatus);
       await this.recordEvent(record.id, 'restore_test_passed', BackupRestoreTestStatus.PASSED,
         `Restore test passou em ${durationMs}ms`,
         { durationMs, sanityCounts });
 
-      return this.buildResult(BackupRestoreTestStatus.PASSED, record, startedAt.toISOString(), null, durationMs, sanityCounts);
+      return this.buildResult(BackupRestoreTestStatus.PASSED, record, startedAt.toISOString(), null, durationMs, sanityCounts, restoreStatus, cleanupStatus);
 
     } catch (outerErr) {
       const safeMsg = this.safeguardError(outerErr);
@@ -224,14 +265,39 @@ export class BackupRestoreTestService {
       const durationMs = finishedAt.getTime() - startedAt.getTime();
 
       // Tentar cleanup emergencial
-      try { await this.dropTempDb(restoreUrl, tempDbName); } catch (_) { /* ignorar */ }
+      let cleanupError: string | null = null;
+      if (tempDbCreateAttempted) {
+        cleanupStatus = 'failed';
+        try {
+          await this.dropTempDb(restoreUrl, tempDbName);
+          tempDbCreateAttempted = false;
+          cleanupStatus = 'passed';
+          cleanupError = null;
+        } catch (cleanupErr) {
+          cleanupError = this.safeguardError(cleanupErr);
+        }
+      }
+      const phaseErrors = this.combinePhaseErrors(restoreError, cleanupError);
+      const safeError = phaseErrors
+        ? `${phaseErrors}; fluxo: ${safeMsg.substring(0, 150)}`.substring(0, 500)
+        : safeMsg;
 
-      await this.persistTestResult(record, BackupRestoreTestStatus.FAILED, startedAt, finishedAt, durationMs, safeMsg, null);
-      await this.recordEvent(record.id, 'restore_test_failed', BackupRestoreTestStatus.FAILED,
-        `Restore test falhou com erro inesperado em ${durationMs}ms: ${safeMsg}`,
-        { durationMs, safeError: safeMsg });
+      try {
+        await this.persistTestResult(record, BackupRestoreTestStatus.FAILED, startedAt, finishedAt, durationMs, safeError, null, restoreStatus, cleanupStatus);
+      } catch (persistErr) {
+        const safePersistError = this.safeguardError(persistErr);
+        this.logger.error(`Falha ao persistir resultado FAILED do restore test: ${safePersistError}`, 'BackupRestoreTestService');
+      }
+      try {
+        await this.recordEvent(record.id, 'restore_test_failed', BackupRestoreTestStatus.FAILED,
+          `Restore test falhou com erro inesperado em ${durationMs}ms: ${safeError}`,
+          { durationMs, safeError, restoreStatus, cleanupStatus });
+      } catch (eventErr) {
+        const safeEventError = this.safeguardError(eventErr);
+        this.logger.error(`Falha ao registrar evento FAILED do restore test: ${safeEventError}`, 'BackupRestoreTestService');
+      }
 
-      return this.buildResult(BackupRestoreTestStatus.FAILED, record, startedAt.toISOString(), safeMsg, durationMs, null);
+      return this.buildResult(BackupRestoreTestStatus.FAILED, record, startedAt.toISOString(), safeError, durationMs, null, restoreStatus, cleanupStatus);
     } finally {
       this.isRunning = false;
     }
@@ -489,8 +555,25 @@ export class BackupRestoreTestService {
       );
       this.logger.log(`Banco temporário removido: ${tempDbName}`, 'BackupRestoreTestService');
     } catch (err) {
-      this.logger.warn(`Falha ao remover banco temporário ${tempDbName}: ${this.safeguardError(err)}`, 'BackupRestoreTestService');
+      const safeError = this.safeguardError(err);
+      this.logger.warn(`Falha ao remover banco temporário ${tempDbName}: ${safeError}`, 'BackupRestoreTestService');
+      throw new Error(`Falha ao remover banco temporário: ${safeError}`);
     }
+  }
+
+  private combinePhaseErrors(
+    restoreError: string | null,
+    cleanupError: string | null,
+    primaryPhase = 'Restore',
+  ): string | null {
+    if (restoreError && cleanupError) {
+      return `${primaryPhase}: ${restoreError.substring(0, 220)}; limpeza: ${cleanupError.substring(0, 220)}`;
+    }
+    return restoreError ?? cleanupError;
+  }
+
+  private readPhaseStatus(value: unknown): 'unknown' | 'not_run' | 'passed' | 'failed' {
+    return value === 'passed' || value === 'failed' || value === 'not_run' ? value : 'unknown';
   }
 
   // ─── Helpers utilitários ──────────────────────────────────────────────────
@@ -559,6 +642,8 @@ export class BackupRestoreTestService {
     durationMs: number,
     safeError: string | null,
     sanityCounts: Record<string, number> | null,
+    restoreStatus: 'unknown' | 'not_run' | 'passed' | 'failed' = 'not_run',
+    cleanupStatus: 'unknown' | 'not_run' | 'passed' | 'failed' = 'not_run',
   ): Promise<void> {
     const prevMeta = { ...(record.metadata ?? {}) };
 
@@ -573,6 +658,8 @@ export class BackupRestoreTestService {
       restoreTestDurationMs: durationMs,
       ...(safeError ? { restoreTestSafeError: safeError } : {}),
       ...(sanityCounts ? { restoreTestSanityCounts: sanityCounts } : {}),
+      restoreTestRestoreStatus: restoreStatus,
+      restoreTestCleanupStatus: cleanupStatus,
     };
 
     await this.recordRepo.update(record.id, {
@@ -606,9 +693,13 @@ export class BackupRestoreTestService {
     safeError?: string | null,
     durationMs?: number | null,
     sanityCounts?: Record<string, number> | null,
+    restoreStatus: 'not_run' | 'passed' | 'failed' = 'not_run',
+    cleanupStatus: 'not_run' | 'passed' | 'failed' = 'not_run',
   ): RestoreTestResult {
     return {
       status,
+      restoreStatus,
+      cleanupStatus,
       backupFileName: record?.fileName ?? null,
       backupSizeBytes: record?.fileSizeBytes ?? null,
       startedAt,

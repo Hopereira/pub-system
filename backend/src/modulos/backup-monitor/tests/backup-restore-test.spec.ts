@@ -267,7 +267,7 @@ describe('BackupRestoreTestService', () => {
       expect(result.status).toBe(BackupRestoreTestStatus.NOT_TESTED);
     });
 
-    it('não retorna safeErrorMessage quando status é passed — mesmo com dado legado no JSONB', async () => {
+    it('rebaixa PASS legado sem estado de cleanup para NOT_TESTED', async () => {
       process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
       process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
       const legacyRecord = {
@@ -292,9 +292,33 @@ describe('BackupRestoreTestService', () => {
 
       const result = await service.getLastResult();
 
-      expect(result.status).toBe(BackupRestoreTestStatus.PASSED);
+      expect(result.status).toBe(BackupRestoreTestStatus.NOT_TESTED);
+      expect(result.restoreStatus).toBe('unknown');
+      expect(result.cleanupStatus).toBe('unknown');
       expect(result.safeErrorMessage).toBeNull(); // erro legado não deve aparecer
       expect(result.sanityCounts).toEqual({ migrations: 38, tenants: 2, plans: 4 });
+    });
+
+    it('mantém PASSED quando as fases foram explicitamente confirmadas', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://user:pass@other:5433/test';
+      const verifiedRecord = {
+        id: 'rec-verified-pass',
+        fileName: 'backup_verified.sql',
+        fileSizeBytes: 1024,
+        restoreTestStatus: 'passed',
+        lastRestoreTestAt: new Date('2026-05-30T03:00:00Z'),
+        metadata: { restoreTestRestoreStatus: 'passed', restoreTestCleanupStatus: 'passed' },
+      } as any;
+      const qb: any = {
+        orderBy: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(verifiedRecord),
+      };
+      (recordRepo as any).createQueryBuilder.mockReturnValue(qb);
+
+      const result = await service.getLastResult();
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.PASSED, restoreStatus: 'passed', cleanupStatus: 'passed' });
     });
 
     it('retorna safeErrorMessage quando status é failed', async () => {
@@ -587,6 +611,140 @@ describe('BackupRestoreTestService', () => {
           restoreTestStatus: BackupRestoreTestStatus.FAILED,
         }),
       );
+    });
+  });
+
+  describe('runRestoreTest() — resultados independentes de restore e cleanup', () => {
+    const prepareRun = (recordId: string) => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL = 'postgresql://test:secret@localhost:5433/restore_test';
+      const record = { id: recordId, fileName: 'backup.sql', fileSizeBytes: 1024, metadata: {} } as any;
+
+      jest.spyOn(service as any, 'checkPsqlAvailable').mockResolvedValue(true);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({ record, filePath: '/tmp/backup.sql' });
+      jest.spyOn(service as any, 'execWithTimeout').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'execRestoreCommand').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'runSanityQueries').mockResolvedValue({ migrations: 1, tenants: 1, plans: 1 });
+      jest.spyOn(service as any, 'dropTempDb').mockResolvedValue(undefined);
+      return record;
+    };
+
+    it('passa somente quando restore, sanity e cleanup passam e persiste as fases', async () => {
+      const record = prepareRun('rec-all-pass');
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.PASSED, restoreStatus: 'passed', cleanupStatus: 'passed' });
+      expect(recordRepo.update).toHaveBeenLastCalledWith('rec-all-pass', expect.objectContaining({
+        restoreTestStatus: BackupRestoreTestStatus.PASSED,
+        metadata: expect.objectContaining({ restoreTestRestoreStatus: 'passed', restoreTestCleanupStatus: 'passed' }),
+      }));
+      expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_passed' }));
+    });
+
+    it('mantém falha do restore quando cleanup passa', async () => {
+      prepareRun('rec-restore-fail');
+      jest.spyOn(service as any, 'execRestoreCommand').mockRejectedValue(new Error('restore interno falhou'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.FAILED, restoreStatus: 'failed', cleanupStatus: 'passed' });
+      expect(result.safeErrorMessage).toContain('restore interno falhou');
+      expect(recordRepo.update).toHaveBeenLastCalledWith('rec-restore-fail', expect.objectContaining({
+        restoreTestStatus: BackupRestoreTestStatus.FAILED,
+        metadata: expect.objectContaining({ restoreTestRestoreStatus: 'failed', restoreTestCleanupStatus: 'passed' }),
+      }));
+      expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_failed', status: BackupRestoreTestStatus.FAILED }));
+      expect(eventRepo.save).not.toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_passed' }));
+    });
+
+    it('reprova o resultado se cleanup falhar após restore bem-sucedido', async () => {
+      prepareRun('rec-cleanup-fail');
+      jest.spyOn(service as any, 'dropTempDb').mockRejectedValue(new Error('DROP falhou postgres://test:secret@db:5432/db password=hidden'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.FAILED, restoreStatus: 'passed', cleanupStatus: 'failed' });
+      expect(result.safeErrorMessage).toContain('DB_URL_MASKED');
+      expect(result.safeErrorMessage).toContain('PASSWORD_MASKED');
+      expect(result.safeErrorMessage).not.toContain('secret');
+      expect(recordRepo.update).toHaveBeenLastCalledWith('rec-cleanup-fail', expect.objectContaining({
+        restoreTestStatus: BackupRestoreTestStatus.FAILED,
+        metadata: expect.objectContaining({ restoreTestRestoreStatus: 'passed', restoreTestCleanupStatus: 'failed' }),
+      }));
+      expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+        eventType: 'restore_test_failed', status: BackupRestoreTestStatus.FAILED,
+        message: expect.stringContaining('PASSWORD_MASKED'),
+      }));
+      expect(eventRepo.save).not.toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_passed' }));
+    });
+
+    it('preserva ambos erros sanitizados quando restore e cleanup falham', async () => {
+      prepareRun('rec-both-fail');
+      jest.spyOn(service as any, 'execRestoreCommand').mockRejectedValue(new Error('restore deu erro'));
+      jest.spyOn(service as any, 'dropTempDb').mockRejectedValue(new Error('DROP falhou postgresql://test:secret@db:5432/db'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.FAILED, restoreStatus: 'failed', cleanupStatus: 'failed' });
+      expect(result.safeErrorMessage).toContain('restore deu erro');
+      expect(result.safeErrorMessage).toContain('DROP falhou');
+      expect(result.safeErrorMessage).toContain('DB_URL_MASKED');
+      expect(result.safeErrorMessage).not.toContain('secret');
+      expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_failed' }));
+    });
+
+    it('registra falha inesperada de persistência sem apagar o êxito técnico das fases', async () => {
+      prepareRun('rec-persist-fail');
+      recordRepo.update.mockImplementation(async (_id: any, values: any) => {
+        if (values.restoreTestStatus === BackupRestoreTestStatus.PASSED) {
+          throw new Error('falha password=private-value');
+        }
+        return {} as any;
+      });
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.FAILED, restoreStatus: 'passed', cleanupStatus: 'passed' });
+      expect(result.safeErrorMessage).toContain('PASSWORD_MASKED');
+      expect(result.safeErrorMessage).not.toContain('private-value');
+      expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_failed' }));
+    });
+
+    it('tenta cleanup após rejeição ambígua do CREATE e registra fases separadas', async () => {
+      prepareRun('rec-create-fail');
+      jest.spyOn(service as any, 'execWithTimeout').mockRejectedValue(new Error('CREATE timeout'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.FAILED, restoreStatus: 'not_run', cleanupStatus: 'passed' });
+      expect((service as any).dropTempDb).toHaveBeenCalledTimes(1);
+      expect(recordRepo.update).toHaveBeenLastCalledWith('rec-create-fail', expect.objectContaining({
+        restoreTestStatus: BackupRestoreTestStatus.FAILED,
+        metadata: expect.objectContaining({ restoreTestRestoreStatus: 'not_run', restoreTestCleanupStatus: 'passed' }),
+      }));
+    });
+
+    it('reseta a guarda e retorna FAILED quando a persistência inicial falha', async () => {
+      prepareRun('rec-start-persist-fail');
+      recordRepo.update.mockRejectedValueOnce(new Error('falha ao gravar RUNNING'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.FAILED, restoreStatus: 'not_run', cleanupStatus: 'not_run' });
+      expect((service as any).isRunning).toBe(false);
+      expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_failed' }));
+    });
+
+    it('registra FAILED e libera nova execução quando o evento inicial falha', async () => {
+      prepareRun('rec-start-event-fail');
+      eventRepo.save.mockRejectedValueOnce(new Error('falha ao registrar evento RUNNING'));
+
+      const result = await service.runRestoreTest('manual');
+
+      expect(result).toMatchObject({ status: BackupRestoreTestStatus.FAILED, restoreStatus: 'not_run', cleanupStatus: 'not_run' });
+      expect((service as any).isRunning).toBe(false);
+      expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_failed' }));
     });
   });
 
