@@ -881,41 +881,44 @@ describe('Payment checkout idempotency', () => {
     }
   });
 
-  it('PaymentService classifica HTTP 429 do adapter como UNCERTAIN e bloqueia retry com a mesma chave', async () => {
-    const gateway = new MercadoPagoGateway();
-    const { service, transactionRepo } = await buildService({ gateway });
-    const responseJson = jest.fn();
-    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({
-      ok: false,
-      status: 429,
-      json: responseJson,
-    } as any);
+  it.each([408, 429])(
+    'PaymentService classifica HTTP %s do adapter como UNCERTAIN e bloqueia retry com a mesma chave',
+    async (httpStatus) => {
+      const gateway = new MercadoPagoGateway();
+      const { service, transactionRepo } = await buildService({ gateway });
+      const responseJson = jest.fn();
+      const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: false,
+        status: httpStatus,
+        json: responseJson,
+      } as any);
 
-    try {
-      const createCheckout = () => service.createPlanCheckout(
-        request.tenantId,
-        request.targetPlan,
-        request.billingCycle,
-        request.gateway,
-        request.customer,
-        request.urls,
-        'client-key-429',
-      );
+      try {
+        const createCheckout = () => service.createPlanCheckout(
+          request.tenantId,
+          request.targetPlan,
+          request.billingCycle,
+          request.gateway,
+          request.customer,
+          request.urls,
+          `client-key-${httpStatus}`,
+        );
 
-      await expect(createCheckout()).rejects.toMatchObject({
-        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
-      });
-      expect(transactionRepo.rows[0].checkoutCreationState).toBe(CheckoutCreationState.UNCERTAIN);
+        await expect(createCheckout()).rejects.toMatchObject({
+          response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+        });
+        expect(transactionRepo.rows[0].checkoutCreationState).toBe(CheckoutCreationState.UNCERTAIN);
 
-      await expect(createCheckout()).rejects.toMatchObject({
-        response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
-      });
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
-      expect(responseJson).not.toHaveBeenCalled();
-    } finally {
-      fetchSpy.mockRestore();
-    }
-  });
+        await expect(createCheckout()).rejects.toMatchObject({
+          response: expect.objectContaining({ code: 'CHECKOUT_CREATION_UNCERTAIN' }),
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(responseJson).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+  );
 
   it('PaymentService keeps an explicit HTTP 4xx with a null body FAILED', async () => {
     const gateway = new MercadoPagoGateway();

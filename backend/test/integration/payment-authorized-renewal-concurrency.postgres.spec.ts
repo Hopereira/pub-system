@@ -3,12 +3,14 @@ import { Client } from 'pg';
 import { DataSource, EntitySchema } from 'typeorm';
 import { PaymentService } from '../../src/modulos/payment/payment.service';
 import { PaymentGateway } from '../../src/modulos/payment/entities/payment-config.entity';
+import { TenantPlano } from '../../src/common/tenant/entities/tenant.entity';
 import {
   BillingCycle,
   Subscription,
   SubscriptionStatus,
 } from '../../src/modulos/payment/entities/subscription.entity';
 import {
+  CheckoutCreationState,
   PaymentTransaction,
   TransactionStatus,
   TransactionType,
@@ -102,6 +104,14 @@ describePostgres('authorized payment renewal concurrency (synthetic PostgreSQL)'
           currencySnapshot: { type: 'varchar', nullable: true },
           externalPaymentId: { type: 'varchar', nullable: true },
           externalTransactionId: { type: 'varchar', nullable: true },
+          clientIdempotencyKey: { type: 'varchar', length: 128, nullable: true },
+          idempotencyRequestHash: { type: 'varchar', length: 64, nullable: true },
+          checkoutIntentHash: { type: 'varchar', length: 64, nullable: true },
+          checkoutCreationToken: { type: 'uuid', nullable: true },
+          checkoutCreationStartedAt: { type: 'timestamptz', nullable: true },
+          checkoutCreationState: { type: 'varchar', length: 16, nullable: true },
+          failureReason: { type: 'text', nullable: true },
+          description: { type: 'text', nullable: true },
           gatewayResponse: { type: 'jsonb', nullable: true },
           metadata: { type: 'jsonb', nullable: true },
           createdAt: { type: 'timestamp', default: () => 'now()' },
@@ -224,5 +234,71 @@ describePostgres('authorized payment renewal concurrency (synthetic PostgreSQL)'
     expect(renewals).toHaveLength(1);
     expect(renewals[0].status).toBe(TransactionStatus.APPROVED);
     expect(updated.currentPeriodEnd?.toISOString()).toBe('2027-03-01T00:00:00.000Z');
+  });
+
+  it('persists UNCERTAIN after HTTP 408 and blocks a duplicate checkout without another provider call', async () => {
+    if (!dataSource) throw new Error('Synthetic PostgreSQL test context was not initialized');
+
+    const tenantId = '33333333-3333-4333-8333-333333333333';
+    const transactions = dataSource.getRepository(PaymentTransaction);
+    const gateway = {
+      initialize: jest.fn(),
+      createPayment: jest.fn().mockRejectedValue(new Error('synthetic HTTP 408 timeout')),
+    };
+    const service = new PaymentService(
+      {
+        findOne: jest.fn().mockResolvedValue({
+          gateway: PaymentGateway.MERCADO_PAGO,
+          enabled: true,
+          sandbox: true,
+          accessToken: 'synthetic-test-token',
+        }),
+      } as any,
+      dataSource.getRepository(Subscription),
+      transactions,
+      { findOne: jest.fn().mockResolvedValue({ id: tenantId }) } as any,
+      {
+        findOne: jest.fn().mockResolvedValue({
+          id: '44444444-4444-4444-8444-444444444444',
+          code: TenantPlano.PRO,
+          name: 'Pro',
+          priceMonthly: 199,
+          priceYearly: 1990,
+          isActive: true,
+          updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+        }),
+      } as any,
+      gateway as any,
+      {} as any,
+      {} as any,
+    );
+    const createCheckout = () =>
+      service.createPlanCheckout(
+        tenantId,
+        TenantPlano.PRO,
+        BillingCycle.MONTHLY,
+        PaymentGateway.MERCADO_PAGO,
+        { email: 'synthetic@example.test', name: 'Synthetic Pub' },
+        {
+          success: 'https://example.invalid/success',
+          failure: 'https://example.invalid/failure',
+          webhook: 'https://example.invalid/webhook',
+        },
+        'synthetic-checkout-idem',
+      );
+
+    await expect(createCheckout()).rejects.toMatchObject({
+      response: { code: 'CHECKOUT_CREATION_UNCERTAIN' },
+    });
+    await expect(createCheckout()).rejects.toMatchObject({
+      response: { code: 'CHECKOUT_CREATION_UNCERTAIN' },
+    });
+
+    const persisted = await transactions.findOneByOrFail({
+      tenantId,
+      clientIdempotencyKey: 'synthetic-checkout-idem',
+    });
+    expect(persisted.checkoutCreationState).toBe(CheckoutCreationState.UNCERTAIN);
+    expect(gateway.createPayment).toHaveBeenCalledTimes(1);
   });
 });

@@ -119,7 +119,11 @@ export class MercadoPagoGateway implements IPaymentGateway {
       });
 
       // These responses do not prove that the provider did not create the checkout.
-      if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
+      if (
+        response.status === 408 ||
+        response.status === 429 ||
+        (response.status >= 500 && response.status <= 599)
+      ) {
         throw new Error('Resultado da criação do pagamento indeterminado.');
       }
 
