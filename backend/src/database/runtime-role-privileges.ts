@@ -10,7 +10,7 @@ type RuntimeHistoryPrivilegeOptions = {
 };
 
 type RuntimePrivilege = 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
-const RUNTIME_PRIVILEGE_POLICY_VERSION = 1;
+const RUNTIME_PRIVILEGE_POLICY_VERSION = 2;
 const RUNTIME_PRIVILEGE_STATE_TABLE = 'public.op41_runtime_privilege_state';
 
 /**
@@ -29,11 +29,11 @@ export const RUNTIME_TABLE_PRIVILEGES: ReadonlyArray<{
   { table: 'backup_coverage_batches', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
   { table: 'backup_coverage_memberships', privileges: ['SELECT', 'INSERT'] },
   { table: 'backup_records', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
-  { table: 'backup_validation_events', privileges: ['INSERT'] },
+  { table: 'backup_validation_events', privileges: ['SELECT', 'INSERT'] },
   { table: 'client_error_reports', privileges: ['SELECT', 'INSERT'] },
   { table: 'cookie_preferences', privileges: ['SELECT', 'INSERT'] },
   { table: 'clientes', privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
-  { table: 'comanda_agregados', privileges: ['INSERT', 'DELETE'] },
+  { table: 'comanda_agregados', privileges: ['SELECT', 'INSERT', 'DELETE'] },
   { table: 'comandas', privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
   { table: 'commercial_leads', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
   { table: 'empresas', privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
@@ -72,7 +72,9 @@ export const RUNTIME_TABLE_PRIVILEGES: ReadonlyArray<{
   { table: 'tenant_lifecycle_notification_outbox', privileges: ['SELECT', 'INSERT'] },
   { table: 'tenant_lifecycle_notification_recipient_operations', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
   { table: 'tenant_lifecycle_notification_recipients', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+  { table: 'tenant_recovery_maintenance', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
   { table: 'tenant_recovery_packages', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+  { table: 'tenant_recovery_points', privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
   { table: 'tenant_support_notifications', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
   { table: 'tenant_timeline_events', privileges: ['SELECT', 'INSERT', 'DELETE'] },
   { table: 'tenants', privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },

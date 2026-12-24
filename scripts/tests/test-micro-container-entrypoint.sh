@@ -13,7 +13,7 @@ isolated_env() {
     -u DB_HOST -u DB_PORT -u DB_DATABASE -u DB_SSL \
     -u DB_USER -u DB_PASSWORD \
     -u DB_MIGRATION_USER -u DB_MIGRATION_PASSWORD -u DB_RUNTIME_USER \
-    -u DB_RUNTIME_PRIVILEGES_APPLY \
+    -u DB_RUNTIME_PRIVILEGES_APPLY -u TENANT_RECOVERY_APP_ROLE \
     "$@"
 }
 
@@ -25,6 +25,8 @@ case "$1" in
     [ "${DB_USER:-}" = "migration_test" ]
     [ "${DB_PASSWORD:-}" = "migration-secret-test" ]
     [ "${DB_RUNTIME_PRIVILEGES_APPLY:-}" = "true" ]
+    [ "${DB_RUNTIME_USER:-}" = "runtime_test" ]
+    [ "${TENANT_RECOVERY_APP_ROLE:-}" = "runtime_test" ]
     printf 'migration-ok\n'
     ;;
   /app/dist/src/main.js)
@@ -32,6 +34,7 @@ case "$1" in
     [ "${DB_PASSWORD:-}" = "runtime-secret-test" ]
     [ -z "${DB_MIGRATION_USER:-}" ]
     [ -z "${DB_MIGRATION_PASSWORD:-}" ]
+    [ "${TENANT_RECOVERY_APP_ROLE:-}" = "runtime_test" ]
     printf 'app-ok\n'
     ;;
   *)
@@ -85,6 +88,15 @@ if isolated_env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem
   DB_MIGRATION_PASSWORD=migration-secret-test \
   sh "${ENTRYPOINT}" migrate >/dev/null 2>&1; then
   echo 'migration mode applied runtime privileges without the explicit gate' >&2
+  exit 1
+fi
+
+if isolated_env PATH="${TMP_DIR}:${PATH}" DB_HOST=postgres DB_DATABASE=pubsystem \
+  DB_RUNTIME_USER=runtime_test TENANT_RECOVERY_APP_ROLE=other_runtime \
+  DB_MIGRATION_USER=migration_test DB_MIGRATION_PASSWORD=migration-secret-test \
+  DB_RUNTIME_PRIVILEGES_APPLY=true \
+  sh "${ENTRYPOINT}" migrate >/dev/null 2>&1; then
+  echo 'migration mode accepted a recovery role that differs from DB_RUNTIME_USER' >&2
   exit 1
 fi
 
