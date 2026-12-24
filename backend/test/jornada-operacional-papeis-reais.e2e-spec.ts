@@ -209,7 +209,9 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
   let adminToken: string;
   let gerenteToken: string;
   let garcomToken: string;
+  let entregadorGarcomToken: string;
   let cozinheiroToken: string;
+  let bartenderToken: string;
   let caixaToken: string;
   let outroCaixaToken: string;
 
@@ -220,10 +222,14 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
   let adminId: string;
   let gerenteId: string;
   let garcomId: string;
+  let entregadorGarcomId: string;
   let cozinheiroId: string;
+  let bartenderId: string;
   let caixaId: string;
   let turnoGarcomId: string;
+  let turnoEntregadorGarcomId: string;
   let turnoCozinheiroId: string;
+  let turnoBartenderId: string;
   let turnoCaixaId: string;
   let aberturaCaixaId: string;
   let comandaId: string;
@@ -291,7 +297,9 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
     adminId = await createTestUser('admin-jornada@e2e.com', 'ADMIN', testTenantId);
     gerenteId = await createTestUser('gerente-jornada@e2e.com', 'GERENTE', testTenantId);
     garcomId = await createTestUser('garcom-jornada@e2e.com', 'GARCOM', testTenantId);
+    entregadorGarcomId = await createTestUser('garcom-entrega-jornada@e2e.com', 'GARCOM', testTenantId);
     cozinheiroId = await createTestUser('cozinheiro-jornada@e2e.com', 'COZINHEIRO', testTenantId);
+    bartenderId = await createTestUser('bartender-jornada@e2e.com', 'BARTENDER', testTenantId);
     caixaId = await createTestUser('caixa-jornada@e2e.com', 'CAIXA', testTenantId);
     await createTestUser('caixa-secundario-jornada@e2e.com', 'CAIXA', testTenantId);
 
@@ -299,7 +307,9 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
     adminToken = await loginAs('admin-jornada@e2e.com', testTenantId);
     gerenteToken = await loginAs('gerente-jornada@e2e.com', testTenantId);
     garcomToken = await loginAs('garcom-jornada@e2e.com', testTenantId);
+    entregadorGarcomToken = await loginAs('garcom-entrega-jornada@e2e.com', testTenantId);
     cozinheiroToken = await loginAs('cozinheiro-jornada@e2e.com', testTenantId);
+    bartenderToken = await loginAs('bartender-jornada@e2e.com', testTenantId);
     caixaToken = await loginAs('caixa-jornada@e2e.com', testTenantId);
     outroCaixaToken = await loginAs('caixa-secundario-jornada@e2e.com', testTenantId);
   }, 60000);
@@ -379,6 +389,17 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       turnoGarcomId = res.body.id;
     });
 
+    it('GARCOM distinto faz check-in para assumir a entrega', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/turnos/check-in')
+        .set('Authorization', `Bearer ${entregadorGarcomToken}`)
+        .send({ funcionarioId: entregadorGarcomId });
+
+      expect(res.status).toBe(201);
+      expect(res.body.funcionarioId).toBe(entregadorGarcomId);
+      turnoEntregadorGarcomId = res.body.id;
+    });
+
     it('COZINHEIRO faz check-in com seu token', async () => {
       const res = await request(app.getHttpServer())
         .post('/turnos/check-in')
@@ -388,6 +409,17 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       expect(res.status).toBe(201);
       expect(res.body.funcionarioId).toBe(cozinheiroId);
       turnoCozinheiroId = res.body.id;
+    });
+
+    it('BARTENDER faz check-in com seu token', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/turnos/check-in')
+        .set('Authorization', `Bearer ${bartenderToken}`)
+        .send({ funcionarioId: bartenderId });
+
+      expect(res.status).toBe(201);
+      expect(res.body.funcionarioId).toBe(bartenderId);
+      turnoBartenderId = res.body.id;
     });
 
     it('CAIXA abre caixa vinculado ao turno', async () => {
@@ -472,10 +504,10 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       expect(Array.isArray(res.body)).toBe(true);
     });
 
-    it('COZINHEIRO marca item como EM_PREPARO', async () => {
+    it('BARTENDER marca item como EM_PREPARO', async () => {
       const res = await request(app.getHttpServer())
         .patch(`/pedidos/item/${itemPedidoId}/status`)
-        .set('Authorization', `Bearer ${cozinheiroToken}`)
+        .set('Authorization', `Bearer ${bartenderToken}`)
         .send({ status: PedidoStatus.EM_PREPARO });
 
       expect(res.status).toBe(200);
@@ -494,13 +526,13 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
   });
 
   // ============================================
-  // FASE 4: GARCOM ENTREGA
+  // FASE 4: GARCOM distinto assume e conclui a entrega
   // ============================================
-  describe('FASE 4 - GARCOM retira e entrega', () => {
-    it('GARCOM retira item pronto', async () => {
+  describe('FASE 4 - GARCOM distinto retira e entrega', () => {
+    it('GARCOM distinto retira item pronto', async () => {
       const res = await request(app.getHttpServer())
         .patch(`/pedidos/item/${itemPedidoId}/retirar`)
-        .set('Authorization', `Bearer ${garcomToken}`)
+        .set('Authorization', `Bearer ${entregadorGarcomToken}`)
         .send({});
 
       expect(res.status).toBe(200);
@@ -516,14 +548,20 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       expect(res.status).toBe(403);
     });
 
-    it('GARCOM marca item como entregue', async () => {
+    it('GARCOM distinto marca item como entregue e fica registrado como responsável', async () => {
       const res = await request(app.getHttpServer())
         .patch(`/pedidos/item/${itemPedidoId}/marcar-entregue`)
-        .set('Authorization', `Bearer ${garcomToken}`)
+        .set('Authorization', `Bearer ${entregadorGarcomToken}`)
         .send({});
 
       expect(res.status).toBe(200);
       expect(res.body.status).toBe(PedidoStatus.ENTREGUE);
+
+      const [item] = await dataSource.query(
+        'SELECT garcom_entrega_id FROM itens_pedido WHERE id = $1',
+        [itemPedidoId],
+      );
+      expect(item.garcom_entrega_id).toBe(entregadorGarcomId);
     });
   });
 
@@ -633,6 +671,26 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         .set('Authorization', `Bearer ${adminToken}`);
 
       expect(res.status).toBe(200);
+      expect(Number(res.body.financeiro.totalVendas)).toBe(60);
+      expect(res.body.financeiro.quantidadeVendas).toBe(1);
+      expect(Number(res.body.financeiro.ticketMedio)).toBe(60);
+      expect(Number(res.body.financeiro.maiorVenda)).toBe(60);
+      expect(Number(res.body.financeiro.menorVenda)).toBe(60);
+      expect(res.body.porFormaPagamento).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ formaPagamento: FormaPagamento.PIX, total: 60, quantidade: 1 }),
+        ]),
+      );
+      expect(res.body.produtosMaisVendidos).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            produtoId,
+            nome: 'Produto Jornada E2E',
+            quantidadeVendida: 2,
+            totalVendido: 60,
+          }),
+        ]),
+      );
     });
 
     it('GERENTE acessa relatório de vendas', async () => {
