@@ -37,8 +37,12 @@ const executeDto = {
 
 describe('TrialExpirationTransitionService (PostgreSQL)', () => {
   let context: PostgresIntegrationContext;
-  let cacheSpy: jest.SpyInstance;
-  let fixture: Fixture;
+  let cacheSpy: jest.SpyInstance | undefined;
+  let fixture!: Fixture;
+  let fixtureCreated = false;
+  let createdPlanIds: string[] = [];
+  let temporarilyActivatedPlanStates = new Map<string, boolean>();
+  let expectedFreePlanAfterCleanup: Plan | undefined;
   let serviceA: TrialExpirationTransitionService;
   let serviceB: TrialExpirationTransitionService;
   let cleanupStatements: string[];
@@ -50,7 +54,12 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
   beforeEach(async () => {
     cacheSpy = jest.spyOn(FeatureGuard, 'invalidateCache').mockImplementation(() => undefined);
     cleanupStatements = [];
+    fixtureCreated = false;
+    createdPlanIds = [];
+    temporarilyActivatedPlanStates = new Map();
+    expectedFreePlanAfterCleanup = undefined;
     fixture = await createFixture();
+    fixtureCreated = true;
     serviceA = new TrialExpirationTransitionService(
       context.dataSourceA.getRepository(Tenant),
       context.dataSourceA,
@@ -62,22 +71,38 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
   });
 
   afterEach(async () => {
-    for (const statement of cleanupStatements) {
-      await context.observer.query(statement);
+    try {
+      for (const statement of cleanupStatements) {
+        await context.observer.query(statement);
+      }
+      if (fixtureCreated) {
+        await context.observer.getRepository(TenantTimelineEvent).delete({ tenantId: fixture.tenant.id });
+        await context.observer.getRepository(Subscription).delete({ tenantId: fixture.tenant.id });
+        await context.observer.getRepository(Tenant).delete({ id: fixture.tenant.id });
+      }
+    } finally {
+      try {
+        await restoreTemporarilyActivatedPlans();
+        if (expectedFreePlanAfterCleanup) {
+          const restored = await context.observer.getRepository(Plan).findOneByOrFail({
+            id: expectedFreePlanAfterCleanup.id,
+          });
+          const { updatedAt: _updatedAt, ...expectedConfiguration } = expectedFreePlanAfterCleanup;
+          expect(restored).toMatchObject(expectedConfiguration);
+        }
+      } finally {
+        if (createdPlanIds.length) {
+          await context.observer.getRepository(Plan).delete(createdPlanIds);
+        }
+        cacheSpy?.mockRestore();
+        fixtureCreated = false;
+        createdPlanIds = [];
+      }
     }
-    await context.observer.getRepository(TenantTimelineEvent).delete({ tenantId: fixture.tenant.id });
-    await context.observer.getRepository(Subscription).delete({ tenantId: fixture.tenant.id });
-    await context.observer.getRepository(Tenant).delete({ id: fixture.tenant.id });
-    await context.observer.getRepository(Plan).delete([
-      fixture.trialPlan.id,
-      fixture.freePlan.id,
-      fixture.paidPlan.id,
-    ]);
-    cacheSpy.mockRestore();
   });
 
   afterAll(async () => {
-    await context.cleanup();
+    if (context) await context.cleanup();
   });
 
   it('rolls back the tenant transition when the mandatory timeline insert fails, then retries safely', async () => {
@@ -207,12 +232,57 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
     expect(cacheSpy).toHaveBeenCalledTimes(1);
   });
 
-  async function createFixture(): Promise<Fixture> {
+  it('reuses canonical plans and restores a disabled FREE plan after partial fixture setup', async () => {
+    const plans = context.observer.getRepository(Plan);
+    const hadPreviousState = temporarilyActivatedPlanStates.has(fixture.freePlan.id);
+    const previousState = temporarilyActivatedPlanStates.get(fixture.freePlan.id);
+    const canonicalState = { ...fixture.freePlan, isActive: previousState ?? fixture.freePlan.isActive };
+    expectedFreePlanAfterCleanup = canonicalState;
+
+    try {
+      await plans.update(fixture.freePlan.id, { isActive: false });
+      await expect(createFixture(true)).rejects.toThrow('forced fixture setup failure');
+      expect(await plans.findOneByOrFail({ id: fixture.freePlan.id })).toMatchObject({
+        code: TenantPlano.FREE,
+        isActive: true,
+      });
+
+      await expect(serviceA.execute(executeDto, {})).resolves.toMatchObject({ updatedCount: 1 });
+      await restoreTemporarilyActivatedPlans();
+      expect(await plans.findOneByOrFail({ id: fixture.freePlan.id })).toMatchObject({
+        isActive: false,
+      });
+    } finally {
+      await plans.update(fixture.freePlan.id, { isActive: fixture.freePlan.isActive });
+      if (hadPreviousState) {
+        temporarilyActivatedPlanStates.set(fixture.freePlan.id, previousState!);
+      } else {
+        temporarilyActivatedPlanStates.delete(fixture.freePlan.id);
+      }
+    }
+  });
+
+  async function createFixture(failAfterPlanSetup = false): Promise<Fixture> {
     const suffix = randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase();
     const plans = context.observer.getRepository(Plan);
-    const trialPlan = await plans.save({ code: TenantPlano.BASIC, name: `TEST_TRIAL_${suffix}`, isActive: true });
-    const freePlan = await plans.save({ code: TenantPlano.FREE, name: `FREE_${suffix}`, isActive: true });
-    const paidPlan = await plans.save({ code: TenantPlano.PRO, name: `TEST_PAID_${suffix}`, isActive: true });
+    const ensurePlan = async (code: TenantPlano, name: string): Promise<Plan> => {
+      const existing = await plans.findOneBy({ code });
+      if (existing) {
+        if (code === TenantPlano.FREE && !existing.isActive) {
+          temporarilyActivatedPlanStates.set(existing.id, existing.isActive);
+          existing.isActive = true;
+          return plans.save(existing);
+        }
+        return existing;
+      }
+      const created = await plans.save({ code, name, isActive: true });
+      createdPlanIds.push(created.id);
+      return created;
+    };
+    const trialPlan = await ensurePlan(TenantPlano.BASIC, `TEST_TRIAL_${suffix}`);
+    const freePlan = await ensurePlan(TenantPlano.FREE, `FREE_${suffix}`);
+    const paidPlan = await ensurePlan(TenantPlano.PRO, `TEST_PAID_${suffix}`);
+    if (failAfterPlanSetup) throw new Error('forced fixture setup failure');
     const tenant = await context.observer.getRepository(Tenant).save({
       nome: `Integration ${suffix}`,
       slug: `integration-${suffix.toLowerCase()}`,
@@ -222,6 +292,15 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
       trialEndsAt: new Date(Date.now() - 60_000),
     });
     return { tenant, trialPlan, freePlan, paidPlan };
+  }
+
+  async function restoreTemporarilyActivatedPlans(): Promise<void> {
+    if (!context) return;
+    const plans = context.observer.getRepository(Plan);
+    for (const [id, isActive] of temporarilyActivatedPlanStates) {
+      await plans.update(id, { isActive });
+    }
+    temporarilyActivatedPlanStates.clear();
   }
 
   async function timelineCount(): Promise<number> {
