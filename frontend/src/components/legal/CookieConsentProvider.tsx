@@ -9,7 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 
-const CONSENT_KEY = 'pub_cookie_consent_v1';
+const ANONYMOUS_CONSENT_KEY = 'pub_cookie_consent_anon_v1';
+const LEGACY_CONSENT_KEY = 'pub_cookie_consent_v1';
 const CONSENT_VERSION = '1.0';
 
 export interface CookieConsent {
@@ -40,10 +41,15 @@ const CookieConsentContext = createContext<CookieConsentContextValue>({
 function readConsentFromStorage(): CookieConsent | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(CONSENT_KEY);
+    let raw = localStorage.getItem(ANONYMOUS_CONSENT_KEY);
+    if (!raw) raw = localStorage.getItem(LEGACY_CONSENT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CookieConsent;
     if (parsed.version !== CONSENT_VERSION) return null;
+    if (localStorage.getItem(ANONYMOUS_CONSENT_KEY) === null) {
+      localStorage.setItem(ANONYMOUS_CONSENT_KEY, JSON.stringify(parsed));
+      localStorage.removeItem(LEGACY_CONSENT_KEY);
+    }
     return parsed;
   } catch {
     return null;
@@ -54,15 +60,23 @@ export function CookieConsentProvider({ children }: { children: ReactNode }) {
   const [consent, setConsent] = useState<CookieConsent | null>(null);
 
   useEffect(() => {
-    setConsent(readConsentFromStorage());
+    setConsent(sessionStorage.getItem('access_token') ? null : readConsentFromStorage());
 
     const handleUpdate = (event: Event) => {
       const customEvent = event as CustomEvent<CookieConsent>;
-      setConsent(customEvent.detail ?? readConsentFromStorage());
+      setConsent(customEvent.detail === null ? null : (customEvent.detail ?? readConsentFromStorage()));
+    };
+    const handleAuthChanged = (event: Event) => {
+      const hasToken = (event as CustomEvent<{ hasToken?: boolean }>).detail?.hasToken;
+      setConsent(hasToken ? null : readConsentFromStorage());
     };
 
     window.addEventListener('cookieConsentUpdated', handleUpdate);
-    return () => window.removeEventListener('cookieConsentUpdated', handleUpdate);
+    window.addEventListener('authTokenChanged', handleAuthChanged);
+    return () => {
+      window.removeEventListener('cookieConsentUpdated', handleUpdate);
+      window.removeEventListener('authTokenChanged', handleAuthChanged);
+    };
   }, []);
 
   const canUseAnalytics = useCallback(() => consent?.analytics === true, [consent]);
