@@ -43,4 +43,20 @@ describe('saveConsentToStorage', () => {
       consentVersion: '1.0',
     });
   });
+  it('keeps consent persisted when authenticated account sync rejects', async () => {
+    sessionStorage.setItem('access_token', 'synthetic-test-token');
+    (api.post as jest.Mock).mockRejectedValueOnce(new Error('synthetic unavailable'));
+
+    saveConsentToStorage(preferences);
+    await Promise.resolve();
+
+    expect(JSON.parse(localStorage.getItem('pub_cookie_consent_v1')!)).toMatchObject({
+      essential: true,
+      functional: true,
+      analytics: false,
+      marketing: false,
+      version: '1.0',
+    });
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
 });

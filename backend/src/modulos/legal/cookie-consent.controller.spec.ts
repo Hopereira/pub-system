@@ -1,4 +1,13 @@
-import { BadRequestException, ForbiddenException, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtModule, JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
+import { Test } from '@nestjs/testing';
+import * as request from 'supertest';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { JwtStrategy } from '../../auth/strategies/jwt.strategy';
+import { TenantContextService } from '../../common/tenant/tenant-context.service';
+import { LegalService } from './legal.service';
 import { CookieConsentController } from './cookie-consent.controller';
 import { RecordCookieConsentDto } from './dto/record-cookie-consent.dto';
 
@@ -105,5 +114,60 @@ describe('CookieConsentController', () => {
       .rejects.toThrow(BadRequestException);
     await expect(pipe.transform({ ...base, tenantId: 'tenant-b' }, bodyMetadata))
       .rejects.toThrow(BadRequestException);
+  });
+});
+
+describe('CookieConsentController authenticated HTTP tenant boundary', () => {
+  const JWT_SECRET = 'synthetic-cookie-consent-http-test-secret';
+  const tenantA = '973941fc-079f-4f3c-ad16-0bc0d7a3a5e1';
+  const tenantB = '973941fc-079f-4f3c-ad16-0bc0d7a3a5e2';
+  const userA = '973941fc-079f-4f3c-ad16-0bc0d7a3a5e3';
+  const recordCookieConsent = jest.fn().mockResolvedValue({ id: 'synthetic-consent' });
+  const getTenantIdOrNull = jest.fn();
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [PassportModule, JwtModule.register({ secret: JWT_SECRET })],
+      controllers: [CookieConsentController],
+      providers: [
+        JwtAuthGuard,
+        JwtStrategy,
+        { provide: LegalService, useValue: { recordCookieConsent } },
+        { provide: ConfigService, useValue: { getOrThrow: () => JWT_SECRET } },
+        { provide: TenantContextService, useValue: { getTenantIdOrNull } },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
+    await app.listen(0, '127.0.0.1');
+  });
+
+  afterAll(async () => {
+    if (app) await app.close();
+  });
+
+  it('denies mismatched JWT tenant and context before calling LegalService', async () => {
+    getTenantIdOrNull.mockReturnValue(tenantB);
+    const jwt = app.get(JwtService).sign({ sub: userA, tenantId: tenantA, cargo: 'ADMIN' });
+    const preferences = {
+      essential: true, functional: true, analytics: false, marketing: false, consentVersion: '1.0',
+    };
+
+    await request(app.getHttpServer())
+      .post('/legal/cookie-consent')
+      .set('Authorization', `Bearer ${jwt}`)
+      .send(preferences)
+      .expect(403);
+    expect(recordCookieConsent).not.toHaveBeenCalled();
+
+    getTenantIdOrNull.mockReturnValue(tenantA);
+    await request(app.getHttpServer())
+      .post('/legal/cookie-consent')
+      .set('Authorization', `Bearer ${jwt}`)
+      .send(preferences)
+      .expect(201);
+    expect(recordCookieConsent).toHaveBeenCalledTimes(1);
+    expect(recordCookieConsent).toHaveBeenCalledWith(expect.objectContaining({ tenantId: tenantA, userId: userA }));
   });
 });
