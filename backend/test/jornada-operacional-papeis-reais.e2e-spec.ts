@@ -671,7 +671,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         .send({
           aberturaCaixaId,
           valorInformadoDinheiro: 100,
-          valorInformadoPix: 60,
+          valorInformadoPix: 75,
           valorInformadoDebito: 0,
           valorInformadoCredito: 0,
           valorInformadoValeRefeicao: 0,
@@ -682,6 +682,9 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       expect(res.status).toBe(201);
       expect(res.body.id).toBeDefined();
       expect(Number(res.body.valorEsperadoDinheiro)).toBe(100);
+      expect(Number(res.body.valorEsperadoPix)).toBe(75);
+      expect(Number(res.body.valorInformadoPix)).toBe(75);
+      expect(Number(res.body.diferencaPix)).toBe(0);
       expect(Math.abs(res.body.diferencaTotal)).toBeLessThan(0.01);
     });
 
