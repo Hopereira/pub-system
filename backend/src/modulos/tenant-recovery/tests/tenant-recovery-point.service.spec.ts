@@ -129,7 +129,7 @@ function recoveryPointFixture() {
       for (const key of storedObjects.keys()) if (key.startsWith(prefix)) storedObjects.delete(key);
     }),
   };
-  return { source, storage, storedObjects, objectPrefix, schemaVersion, row };
+  return { source, query, storage, storedObjects, objectPrefix, schemaVersion, row };
 }
 
 describe('TenantRecoveryPointService', () => {
@@ -168,14 +168,14 @@ describe('TenantRecoveryPointService', () => {
     await expect(service.verifyReadyPoint(tenantB, pointId, fixture.schemaVersion)).rejects.toMatchObject({
       code: 'POINT_NOT_FOUND',
     } satisfies Partial<TenantRecoveryPointError>);
-    expect(fixture.source.query).toHaveBeenCalledWith(expect.stringContaining('tenant_id = $2::uuid'), [pointId, tenantB]);
-    const contextCall = fixture.source.query.mock.calls.findIndex(([sql]) =>
+    expect(fixture.query).toHaveBeenCalledWith(expect.stringContaining('tenant_id = $2::uuid'), [pointId, tenantB]);
+    const contextCall = fixture.query.mock.calls.findIndex(([sql]) =>
       String(sql).includes("set_config('app.current_tenant_id'"));
-    const pointCall = fixture.source.query.mock.calls.findIndex(([sql]) =>
+    const pointCall = fixture.query.mock.calls.findIndex(([sql]) =>
       String(sql).includes('FROM tenant_recovery_points'));
     expect(contextCall).toBeGreaterThanOrEqual(0);
     expect(contextCall).toBeLessThan(pointCall);
-    expect(fixture.source.query.mock.calls[contextCall]).toEqual([
+    expect(fixture.query.mock.calls[contextCall]).toEqual([
       "SELECT set_config('app.current_tenant_id', $1, true)",
       [tenantB],
     ]);
