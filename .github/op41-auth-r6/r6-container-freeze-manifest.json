@@ -1,6 +1,6 @@
 {
   "schema": "op41-r6-container-freeze-v1",
-  "state": "RUNTIME_R6_PENDING_INDEPENDENT_REVIEW_AND_OWNER_AUTHORIZATION",
+  "state": "RUNTIME_R6_PENDING_OWNER_AUTHORIZATION",
   "candidate": {
     "branch": "codex/prod15-socket-efc2",
     "commit": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
@@ -79,7 +79,7 @@
     "lastHostFreeMemoryGiB": "4.88 GiB at runtime attempt; below 6 GiB required"
   },
   "approvals": {
-    "gate7ReviewManifest": "PENDING independent review of exact candidate 066d4ad and refreshed frozen hashes.",
+    "gate7ReviewManifest": "APPROVED by independent Gate 7 static review on commit 8ed455994474ce65a75251fddec5e03c6ca5d5c4; owner runtime authorization is pending.",
     "build": "NOT RUN for candidate 066d4ad; hosted CI passed but is not R6 image-build evidence.",
     "execute": "PENDING fresh owner authorization; prior run 51577759243 consumed the previous one-run authorization before runner assignment.",
     "publish": "Authorized through PR #526 after R6 and CI certification"
@@ -219,7 +219,7 @@
         "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
         "tree": "539be92230bc62b161bca0c1d0529a2a14416d43"
       },
-      "status": "PROPOSAL_PENDING_INDEPENDENT_REVIEW_AND_OWNER_AUTHORIZATION",
+      "status": "PROPOSAL_PENDING_OWNER_AUTHORIZATION",
       "ciRun": "51644369164",
       "ciConclusion": "SUCCESS",
       "capturedAt": "2026-12-24",

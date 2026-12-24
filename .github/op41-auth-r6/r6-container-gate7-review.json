@@ -1,5 +1,5 @@
 {
-  "status": "PENDING_INDEPENDENT_REVIEW_AND_OWNER_AUTHORIZATION",
+  "status": "APPROVED",
   "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
   "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
   "approvalScope": "NONE",
@@ -15,7 +15,7 @@
     "op41-auth-r6-isolated.yml": "BC795713FC8C931A4D9379FD649E7F5BBC7E4358891D1F9B0D55102692F7115A",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
-  "reviewNote": "PENDING: no independent Gate 7 review has approved this refreshed harness/candidate pair. Existing static review and runtime approval refer to superseded candidate 574347a. Hosted PR CI run 51644369164 passed five required checks at candidate 066d4ad; this is not R6 runtime evidence.",
+  "reviewNote": "Independent Gate 7 static review GO by op52_database for exact harness commit 8ed455994474ce65a75251fddec5e03c6ca5d5c4 and candidate 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9. Workflow guards, candidate/tree/lock pins, all frozen hashes, and consumed-run preservation were verified. Owner RUNTIME_R6 authorization remains pending; standard CI is not R6 runtime evidence.",
   "runtimeApproval": {
     "status": "PENDING_OWNER_AUTHORIZATION",
     "maxRuns": 1,
