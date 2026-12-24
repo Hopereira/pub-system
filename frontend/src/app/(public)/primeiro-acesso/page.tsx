@@ -274,7 +274,7 @@ function PrimeiroAcessoForm() {
             : undefined,
           cookieConsentVersion: (() => {
             try {
-              const raw = localStorage.getItem('pub_cookie_consent_v1');
+              const raw = localStorage.getItem('pub_cookie_consent_anon_v1');
               return raw ? JSON.parse(raw)?.version ?? undefined : undefined;
             } catch {
               return undefined;

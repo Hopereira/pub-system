@@ -3,7 +3,10 @@ import { randomUUID } from 'crypto';
 import { DataSource, QueryRunner } from 'typeorm';
 import { assertSafeTestDatabase } from '../helpers/assert-safe-test-database';
 import { EnableCookiePreferencesTenantRls1797379300000 } from '../../src/database/migrations/1797379300000-EnableCookiePreferencesTenantRls';
-import { grantRuntimeApplicationTablePrivileges } from '../../src/database/runtime-role-privileges';
+import {
+  grantRuntimeApplicationTablePrivileges,
+  RUNTIME_TABLE_PRIVILEGES,
+} from '../../src/database/runtime-role-privileges';
 
 type PreferenceRow = { id: string; tenant_id: string };
 type DbRoleState = {
@@ -121,6 +124,15 @@ describe('cookie_preferences PostgreSQL tenant RLS', () => {
       )
     `);
     tableCreated = true;
+    for (const { table } of RUNTIME_TABLE_PRIVILEGES) {
+      if (table === 'cookie_preferences') continue;
+      await setupDataSource.query(`
+        CREATE TABLE public.${quoteIdentifier(table)} (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          tenant_id uuid
+        )
+      `);
+    }
 
     const migrationRunner = setupDataSource.createQueryRunner();
     await migrationRunner.connect();
@@ -162,7 +174,10 @@ describe('cookie_preferences PostgreSQL tenant RLS', () => {
       `GRANT CONNECT ON DATABASE ${databaseIdentifier} TO "${runtimeRoleName}"`,
     );
     await setupDataSource.query(`GRANT USAGE ON SCHEMA public TO "${runtimeRoleName}"`);
-    await grantRuntimeApplicationTablePrivileges(setupDataSource, runtimeRoleName);
+    await grantRuntimeApplicationTablePrivileges(setupDataSource, runtimeRoleName, {
+      required: true,
+      migrationRole: setupRole.current_user,
+    });
     runtimeDataSource = createDataSource(runtimeRoleName, runtimeRolePassword, isolatedDatabaseName);
     await runtimeDataSource.initialize();
 
@@ -198,6 +213,22 @@ describe('cookie_preferences PostgreSQL tenant RLS', () => {
     ) {
       throw new Error('Synthetic runtime role or cookie_preferences RLS/ACL preconditions are invalid.');
     }
+    const [restoredAcl] = await runtimeDataSource.query(`
+      SELECT has_table_privilege(current_user, 'public.comanda_agregados', 'SELECT') AS can_read_comanda_aggregates,
+             has_table_privilege(current_user, 'public.backup_validation_events', 'SELECT') AS can_read_backup_validation_events,
+             has_table_privilege(current_user, 'public.comanda_agregados', 'UPDATE') AS can_update_comanda_aggregates,
+             has_table_privilege(current_user, 'public.backup_validation_events', 'UPDATE') AS can_update_backup_validation_events
+    `);
+    if (
+      !restoredAcl?.can_read_comanda_aggregates
+      || !restoredAcl?.can_read_backup_validation_events
+      || restoredAcl?.can_update_comanda_aggregates
+      || restoredAcl?.can_update_backup_validation_events
+    ) {
+      throw new Error('Full runtime ACL reconciliation did not preserve the reviewed SELECT-only additions.');
+    }
+    await runtimeDataSource.query('SELECT id FROM public.comanda_agregados LIMIT 1');
+    await runtimeDataSource.query('SELECT id FROM public.backup_validation_events LIMIT 1');
 
     const [a] = await setupDataSource.query(
       `INSERT INTO public.cookie_preferences

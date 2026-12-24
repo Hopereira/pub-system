@@ -226,6 +226,78 @@ export class GcsStorageService {
   }
 
   /**
+   * Verify that the configured bucket is private before recovery artifacts are
+   * written or read. This only inspects bucket policy; it never changes IAM.
+   */
+  async assertRecoveryStorageProtected(): Promise<void> {
+    if (!this.bucket || typeof this.bucket !== 'string') {
+      throw new Error('Recovery storage is unavailable');
+    }
+    try {
+      const bucket = this.storage.bucket(this.bucket);
+      const [metadata] = await bucket.getMetadata();
+      const protection = metadata.iamConfiguration;
+      if (protection?.uniformBucketLevelAccess?.enabled !== true || protection.publicAccessPrevention !== 'enforced') {
+        throw new Error('Recovery storage protection is not enforced');
+      }
+      const [policy] = await bucket.iam.getPolicy({ requestedPolicyVersion: 3 });
+      if (policy.bindings.some((binding) => binding.members.some((member) => member === 'allUsers' || member === 'allAuthenticatedUsers'))) {
+        throw new Error('Recovery storage protection is not enforced');
+      }
+    } catch {
+      throw new Error('Recovery storage protection could not be verified');
+    }
+  }
+
+  async writeTenantRecoveryObject(objectKey: string, contents: Buffer, checksumSha256: string): Promise<void> {
+    this.assertTenantRecoveryObjectKey(objectKey, false);
+    if (!/^[a-f0-9]{64}$/.test(checksumSha256)) throw new Error('Invalid recovery artifact checksum');
+    await this.storage.bucket(this.bucket).file(objectKey).save(contents, {
+      resumable: false,
+      contentType: 'application/octet-stream',
+      metadata: {
+        cacheControl: 'private, no-store',
+        metadata: { purpose: 'tenant-recovery-point', sha256: checksumSha256 },
+      },
+      preconditionOpts: { ifGenerationMatch: 0 },
+    });
+  }
+
+  async readTenantRecoveryObject(objectKey: string): Promise<Buffer> {
+    this.assertTenantRecoveryObjectKey(objectKey, false);
+    const [contents] = await this.storage.bucket(this.bucket).file(objectKey).download();
+    return contents;
+  }
+
+  async listTenantRecoveryPrefix(prefix: string): Promise<string[]> {
+    this.assertTenantRecoveryObjectKey(prefix, true);
+    const [files] = await this.storage.bucket(this.bucket).getFiles({ prefix });
+    return files.map((file) => file.name).sort();
+  }
+
+  async deleteTenantRecoveryPrefix(prefix: string): Promise<void> {
+    this.assertTenantRecoveryObjectKey(prefix, true);
+    const [files] = await this.storage.bucket(this.bucket).getFiles({ prefix });
+    const results = await Promise.allSettled(files.map((file) => file.delete({ ignoreNotFound: true })));
+    if (results.some((result) => result.status === 'rejected')) {
+      throw new Error('Recovery artifact cleanup failed');
+    }
+  }
+
+  private assertTenantRecoveryObjectKey(value: string, prefix: boolean): void {
+    const hasTrailingSlash = value.endsWith('/');
+    if (prefix !== hasTrailingSlash) throw new Error('Invalid tenant recovery object key');
+    const normalized = prefix ? value.slice(0, -1) : value;
+    const matcher = prefix
+      ? /^tenant-recovery\/tenants\/[0-9a-f-]{36}\/recovery-points\/[0-9a-f-]{36}$/i
+      : /^tenant-recovery\/tenants\/[0-9a-f-]{36}\/recovery-points\/[0-9a-f-]{36}\/(?:manifest\.json|checksums\.sha256|recovery-point\.json|database\/.+)$/i;
+    const segments = normalized.split('/');
+    if (!matcher.test(normalized) || value.includes('\\') || value.includes('\0') || segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+      throw new Error('Invalid tenant recovery object key');
+    }
+  }
+
+  /**
    * Deleta arquivo do GCS
    */
   async deleteFile(publicUrl: string): Promise<void> {
@@ -342,9 +414,15 @@ export class GcsStorageService {
             includedPrefixes.add(`${prefix}${modulePrefix}/`);
           }
 
-          await file.delete();
+          await file.delete({ ignoreNotFound: true });
           deleted++;
         } catch (err) {
+          if (Number((err as { code?: unknown })?.code) === 404) {
+            // Another idempotent cleanup may remove the object after
+            // getFiles() returns it or while its metadata is being read.
+            deleted++;
+            continue;
+          }
           errors++;
           this.logger.error(`Erro ao deletar ${file.name}:`, err);
         }

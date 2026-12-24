@@ -3,9 +3,11 @@ import {
   Logger,
   ForbiddenException,
   ConflictException,
+  BadRequestException,
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
+import { COOKIE_CONSENT_VERSION } from './dto/record-cookie-consent.dto';
 
 export interface SaveLegalAcceptanceDto {
   tenantId: string | null;
@@ -42,6 +44,17 @@ export interface AuthenticatedLegalAcceptanceInput {
   userEmail: string | null;
   ipAddress: string | null;
   userAgent: string | null;
+}
+
+export interface RecordCookieConsentInput {
+  tenantId: string;
+  userId: string;
+  essential: true;
+  functional: boolean;
+  analytics: boolean;
+  marketing: boolean;
+  consentVersion: string;
+  ipAddress: string | null;
 }
 
 @Injectable()
@@ -126,6 +139,79 @@ export class LegalService {
         { version: row.document_version, acceptedAt: row.accepted_at },
       ]),
     );
+  }
+
+  /**
+   * Appends the authenticated account's cookie preference record.
+   * The current access-token contract has no sid claim, so session_id is
+   * deliberately NULL and this record has account-level scope.
+   */
+  async recordCookieConsent(input: RecordCookieConsentInput) {
+    if (input.consentVersion !== COOKIE_CONSENT_VERSION) {
+      throw new BadRequestException('Versão de consentimento de cookies não suportada.');
+    }
+    if (
+      input.essential !== true
+      || typeof input.functional !== 'boolean'
+      || typeof input.analytics !== 'boolean'
+      || typeof input.marketing !== 'boolean'
+    ) {
+      throw new BadRequestException('As preferências de cookies são inválidas.');
+    }
+    if (!input.tenantId || !input.userId) {
+      throw new ForbiddenException('O consentimento exige usuário e tenant autenticados.');
+    }
+
+    return this.dataSource.transaction(async (manager: EntityManager) => {
+      await manager.query(
+        `SELECT set_config('app.current_tenant_id', $1, true)`,
+        [input.tenantId],
+      );
+      const [record] = await manager.query(
+        `INSERT INTO cookie_preferences
+          (tenant_id, user_id, session_id, essential, functional, analytics, marketing,
+           consent_version, ip_address)
+         VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8)
+         RETURNING id, tenant_id, user_id, session_id, essential, functional, analytics,
+                   marketing, consent_version, created_at`,
+        [
+          input.tenantId,
+          input.userId,
+          input.essential,
+          input.functional,
+          input.analytics,
+          input.marketing,
+          input.consentVersion,
+          input.ipAddress,
+        ],
+      );
+
+      return record;
+    });
+  }
+
+  async getLatestCookieConsent(input: { tenantId: string; userId: string }) {
+    if (!input.tenantId || !input.userId) {
+      throw new ForbiddenException('O consentimento exige usuário e tenant autenticados.');
+    }
+
+    return this.dataSource.transaction(async (manager: EntityManager) => {
+      await manager.query(
+        `SELECT set_config('app.current_tenant_id', $1, true)`,
+        [input.tenantId],
+      );
+      const [record] = await manager.query(
+        `SELECT id, tenant_id, user_id, session_id, essential, functional, analytics,
+                marketing, consent_version, created_at
+         FROM cookie_preferences
+         WHERE tenant_id = $1 AND user_id = $2 AND session_id IS NULL
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [input.tenantId, input.userId],
+      );
+
+      return record ?? null;
+    });
   }
 
   /**

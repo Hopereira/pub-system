@@ -361,8 +361,12 @@ def render_docker_env(
             raise SafeEnvError("migration and runtime database roles must be distinct")
         if values.get("DB_MIGRATION_PASSWORD") == runtime_password:
             raise SafeEnvError("migration and runtime database passwords must be distinct")
+        recovery_role = values.get("TENANT_RECOVERY_APP_ROLE", "").strip()
+        if recovery_role and recovery_role != runtime_user:
+            raise SafeEnvError("tenant recovery application role must match the runtime database role")
         selected = {key: values[key] for key in required}
         selected["DB_RUNTIME_USER"] = runtime_user
+        selected["TENANT_RECOVERY_APP_ROLE"] = runtime_user
         for key in ("DB_PORT", "DB_SSL"):
             if key in values:
                 selected[key] = values[key]
