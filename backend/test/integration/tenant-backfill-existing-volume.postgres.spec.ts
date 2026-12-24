@@ -88,7 +88,7 @@ describe('MultiTenantFKsAndConstraints on a populated legacy volume (PostgreSQL)
       await runner.connect();
       try {
         await runner.startTransaction();
-        await expect(migration.up(runner)).rejects.toThrow(/duplicate key value violates unique constraint/i);
+        await expect(migration.up(runner)).rejects.toThrow(/could not create unique index "idx_cliente_cpf_tenant"/i);
         await runner.rollbackTransaction();
       } finally {
         if (runner.isTransactionActive) await runner.rollbackTransaction();
