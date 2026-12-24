@@ -1,5 +1,11 @@
 import api from './api';
 
+type CancelSubscriptionResponse = {
+  success: boolean;
+  status: 'confirmed' | 'pending' | 'stale';
+  message?: string;
+};
+
 /**
  * Gateways de pagamento suportados
  */
@@ -142,8 +148,8 @@ const paymentService = {
   /**
    * Cancela assinatura
    */
-  async cancelSubscription(reason?: string): Promise<{ success: boolean; status: 'confirmed' | 'pending'; message?: string }> {
-    const response = await api.post<{ success: boolean; status: 'confirmed' | 'pending'; message?: string }>(
+  async cancelSubscription(reason?: string): Promise<CancelSubscriptionResponse> {
+    const response = await api.post<CancelSubscriptionResponse>(
       '/payments/subscription/cancel',
       { reason },
     );

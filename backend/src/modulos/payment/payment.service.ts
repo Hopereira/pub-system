@@ -1683,7 +1683,10 @@ export class PaymentService {
   /**
    * Cancela assinatura
    */
-  async cancelSubscription(tenantId: string, reason?: string): Promise<'confirmed' | 'pending'> {
+  async cancelSubscription(
+    tenantId: string,
+    reason?: string,
+  ): Promise<'confirmed' | 'pending' | 'stale'> {
     const subscription = await this.getActiveSubscription(tenantId);
     if (!subscription) {
       throw new NotFoundException('Nenhuma assinatura ativa encontrada');
@@ -1692,8 +1695,7 @@ export class PaymentService {
     let confirmationSource: 'provider' | 'local' = 'local';
     if (subscription.externalSubscriptionId) {
       if (!subscription.gateway) {
-        await this.persistPendingSubscriptionCancellation(subscription, reason);
-        return 'pending';
+        return this.persistPendingSubscriptionCancellation(subscription, reason);
       }
       const gatewayInstance = this.gateways.get(subscription.gateway);
       if (gatewayInstance) {
@@ -1715,21 +1717,18 @@ export class PaymentService {
             result = null;
           }
           if (!result?.success) {
-            await this.persistPendingSubscriptionCancellation(subscription, reason);
-            return 'pending';
+            return this.persistPendingSubscriptionCancellation(subscription, reason);
           }
           confirmationSource = 'provider';
         } else {
-          await this.persistPendingSubscriptionCancellation(subscription, reason);
-          return 'pending';
+          return this.persistPendingSubscriptionCancellation(subscription, reason);
         }
       } else {
-        await this.persistPendingSubscriptionCancellation(subscription, reason);
-        return 'pending';
+        return this.persistPendingSubscriptionCancellation(subscription, reason);
       }
     }
 
-    const changed = await this.mutateCurrentSubscriptionCancellation(subscription, (current) => {
+    const result = await this.mutateCurrentSubscriptionCancellation(subscription, (current) => {
       const now = new Date();
       const previous = current.metadata?.cancellation || {};
       current.status = SubscriptionStatus.CANCELLED;
@@ -1750,18 +1749,17 @@ export class PaymentService {
         },
       };
     });
-    if (changed) {
+    if (result === 'updated') {
       this.logger.log(`✅ Assinatura cancelada localmente para tenant ${tenantId} (${confirmationSource})`);
-      return 'confirmed';
     }
-    return 'pending';
+    return result === 'stale' ? 'stale' : 'confirmed';
   }
 
   private async persistPendingSubscriptionCancellation(
     subscription: Subscription,
     reason?: string,
-  ): Promise<void> {
-    const changed = await this.mutateCurrentSubscriptionCancellation(subscription, (current) => {
+  ): Promise<'confirmed' | 'pending' | 'stale'> {
+    const result = await this.mutateCurrentSubscriptionCancellation(subscription, (current) => {
       const now = new Date();
       const previous = current.metadata?.cancellation || {};
       const attemptCount = Number(previous.attemptCount) || 0;
@@ -1781,19 +1779,26 @@ export class PaymentService {
         },
       };
     });
-    if (changed) {
+    if (result === 'updated') {
       this.logger.warn(`Cancelamento externo pendente para tenant ${subscription.tenantId}`);
     }
+    if (result === 'confirmed') {
+      return 'confirmed';
+    }
+    return result === 'stale' ? 'stale' : 'pending';
   }
 
   private async mutateCurrentSubscriptionCancellation(
     subscription: Subscription,
     mutate: (current: Subscription) => void,
-  ): Promise<boolean> {
+  ): Promise<'updated' | 'confirmed' | 'stale'> {
     // The provider call has already completed outside this transaction. Re-read
     // the same tenant and subscription under the renewal row lock before saving,
     // so a concurrent approved charge or confirmed cancellation is not overwritten.
-    const persist = async (repository: Repository<Subscription>, transactional: boolean) => {
+    const persist = async (
+      repository: Repository<Subscription>,
+      transactional: boolean,
+    ): Promise<'updated' | 'confirmed' | 'stale'> => {
       const where = { id: subscription.id, tenantId: subscription.tenantId };
       const current = await repository.findOne(transactional
         ? { where, lock: { mode: 'pessimistic_write' } }
@@ -1801,15 +1806,23 @@ export class PaymentService {
       if (
         !current ||
         current.tenantId !== subscription.tenantId ||
-        current.status !== SubscriptionStatus.ACTIVE ||
         current.externalSubscriptionId !== subscription.externalSubscriptionId ||
         current.gateway !== subscription.gateway
       ) {
-        return false;
+        return 'stale';
+      }
+      if (
+        current.status === SubscriptionStatus.CANCELLED &&
+        current.metadata?.cancellation?.status === 'confirmed'
+      ) {
+        return 'confirmed';
+      }
+      if (current.status !== SubscriptionStatus.ACTIVE) {
+        return 'stale';
       }
       mutate(current);
       await repository.save(current);
-      return true;
+      return 'updated';
     };
 
     const dataSource = this.subscriptionRepository.manager?.connection;

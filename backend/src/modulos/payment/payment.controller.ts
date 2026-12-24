@@ -259,20 +259,31 @@ export class PaymentController {
   @Roles(Cargo.ADMIN)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Cancela assinatura ativa' })
-  @ApiResponse({ status: 200, description: 'Retorna se a assinatura foi confirmada ou se o cancelamento está pendente' })
+  @ApiResponse({
+    status: 200,
+    description: 'Retorna se a assinatura foi confirmada, está pendente ou precisa ser consultada novamente',
+  })
   async cancelSubscription(@Body('reason') reason?: string) {
     const tenantId = this.tenantContext.getTenantId();
     if (!tenantId) {
       throw new Error('Tenant não identificado');
     }
     const status = await this.paymentService.cancelSubscription(tenantId, reason);
-    return status === 'confirmed'
-      ? { success: true, status }
-      : {
-          success: false,
-          status,
-          message: 'Solicitação de cancelamento registrada; a assinatura continua ativa até confirmação do gateway.',
-        };
+    if (status === 'confirmed') {
+      return { success: true, status };
+    }
+    if (status === 'pending') {
+      return {
+        success: false,
+        status,
+        message: 'Solicitação de cancelamento registrada; a assinatura continua ativa até confirmação do gateway.',
+      };
+    }
+    return {
+      success: false,
+      status,
+      message: 'O estado da assinatura mudou durante a solicitação. Consulte o estado atual antes de tentar cancelar novamente.',
+    };
   }
 
   @Get('transactions')

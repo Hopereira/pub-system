@@ -175,12 +175,33 @@ describe('PaymentService subscription cancellation confirmation', () => {
     const locked = mockPostgresCancellationTransaction(fixture, current);
     fixture.gateway.cancelSubscription.mockResolvedValue({ success: false });
 
-    await fixture.service.cancelSubscription(fixture.subscription.tenantId);
+    await expect(
+      fixture.service.cancelSubscription(fixture.subscription.tenantId),
+    ).resolves.toBe('confirmed');
 
     expect(locked.repository.findOne).toHaveBeenCalledTimes(1);
     expect(locked.repository.save).not.toHaveBeenCalled();
     expect(fixture.subscriptionRepository.save).not.toHaveBeenCalled();
     expect(current.metadata.cancellation.status).toBe('confirmed');
+  });
+
+  it('returns stale when the webhook changed the subscription state without cancellation metadata', async () => {
+    const fixture = buildService();
+    const current = {
+      ...fixture.subscription,
+      status: SubscriptionStatus.CANCELLED,
+      metadata: { provider: 'webhook' },
+    };
+    const locked = mockPostgresCancellationTransaction(fixture, current);
+    fixture.gateway.cancelSubscription.mockResolvedValue({ success: true });
+
+    await expect(
+      fixture.service.cancelSubscription(fixture.subscription.tenantId),
+    ).resolves.toBe('stale');
+
+    expect(locked.repository.findOne).toHaveBeenCalledTimes(1);
+    expect(locked.repository.save).not.toHaveBeenCalled();
+    expect(current.metadata).toEqual({ provider: 'webhook' });
   });
 
   it('keeps cancellation pending when an external subscription ID has no gateway', async () => {
@@ -204,7 +225,7 @@ describe('PaymentService subscription cancellation confirmation', () => {
 });
 
 describe('PaymentController subscription cancellation response', () => {
-  function buildController(status: 'confirmed' | 'pending') {
+  function buildController(status: 'confirmed' | 'pending' | 'stale') {
     const paymentService = { cancelSubscription: jest.fn().mockResolvedValue(status) };
     const controller = new PaymentController(
       paymentService as any,
@@ -229,6 +250,16 @@ describe('PaymentController subscription cancellation response', () => {
     const { controller } = buildController('confirmed');
 
     await expect(controller.cancelSubscription()).resolves.toEqual({ success: true, status: 'confirmed' });
+  });
+
+  it('directs the caller to reread when the subscription state changed', async () => {
+    const { controller } = buildController('stale');
+
+    await expect(controller.cancelSubscription()).resolves.toEqual({
+      success: false,
+      status: 'stale',
+      message: 'O estado da assinatura mudou durante a solicitação. Consulte o estado atual antes de tentar cancelar novamente.',
+    });
   });
 });
 
