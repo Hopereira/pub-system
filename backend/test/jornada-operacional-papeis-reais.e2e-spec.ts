@@ -10,6 +10,7 @@ import * as bcrypt from 'bcrypt';
 import { seedSuperAdmin } from './setup/seed-super-admin';
 import { assertSafeTestDatabase } from './helpers/assert-safe-test-database';
 import { EnableRowLevelSecurity1745520000000 } from '../src/database/migrations/1745520000000-EnableRowLevelSecurity';
+import { Evento } from '../src/modulos/evento/entities/evento.entity';
 
 // Configurar variáveis de ambiente para teste (antes de importar AppModule)
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'substitua-por-um-segredo-forte-e-aleatorio-em-producao';
@@ -219,6 +220,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
   let ambienteId: string;
   let mesaId: string;
   let produtoId: string;
+  let eventoId: string;
   let adminId: string;
   let gerenteId: string;
   let garcomId: string;
@@ -271,6 +273,16 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       [tenantSlug],
     );
     testTenantId = tenantRes[0].id;
+
+    const evento = await dataSource.getRepository(Evento).save({
+      titulo: 'Couvert Jornada E2E',
+      descricao: 'Evento sintético para validar a cobrança de couvert',
+      dataEvento: new Date(),
+      valor: 15,
+      tenantId: testTenantId,
+      ativo: true,
+    });
+    eventoId = evento.id;
 
     // Criar ambiente
     const ambienteRes = await dataSource.query(
@@ -331,6 +343,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       await dataSource.query('DELETE FROM comandas WHERE tenant_id = $1', [testTenantId]).catch(() => {});
       await dataSource.query('DELETE FROM turnos_funcionario WHERE tenant_id = $1', [testTenantId]).catch(() => {});
       await dataSource.query('DELETE FROM produtos WHERE tenant_id = $1', [testTenantId]).catch(() => {});
+      await dataSource.getRepository(Evento).delete({ tenantId: testTenantId }).catch(() => {});
       await dataSource.query('DELETE FROM mesas WHERE tenant_id = $1', [testTenantId]).catch(() => {});
       await dataSource.query('DELETE FROM ambientes WHERE tenant_id = $1', [testTenantId]).catch(() => {});
       await dataSource.query('DELETE FROM funcionarios WHERE tenant_id = $1', [testTenantId]).catch(() => {});
@@ -448,11 +461,32 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       const res = await request(app.getHttpServer())
         .post('/comandas')
         .set('x-tenant-id', testTenantId)
-        .send({ mesaId });
+        .send({ mesaId, eventoId });
 
       expect(res.status).toBe(201);
       expect(res.body.id).toBeDefined();
       comandaId = res.body.id;
+
+      const comanda = await request(app.getHttpServer())
+        .get(`/comandas/${comandaId}`)
+        .set('Authorization', `Bearer ${garcomToken}`);
+
+      expect(comanda.status).toBe(200);
+      const pedidoCouvert = comanda.body.pedidos.find((pedido: any) =>
+        pedido.itens.some((item: any) =>
+          item.observacao === 'Couvert Artístico - Couvert Jornada E2E',
+        ),
+      );
+      expect(pedidoCouvert).toBeDefined();
+      expect(pedidoCouvert.status).toBe(PedidoStatus.ENTREGUE);
+      expect(Number(pedidoCouvert.total)).toBe(15);
+
+      const itemCouvert = pedidoCouvert.itens.find((item: any) =>
+        item.observacao === 'Couvert Artístico - Couvert Jornada E2E',
+      );
+      expect(itemCouvert).toMatchObject({ produto: null, quantidade: 1 });
+      expect(Number(itemCouvert.precoUnitario)).toBe(15);
+      expect(Number(comanda.body.total)).toBe(15);
     });
 
     it('GARCOM cria pedido com itens na comanda', async () => {
@@ -620,7 +654,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.abertura.status).toBe('ABERTO');
-      expect(parseFloat(res.body.totalVendas)).toBe(60);
+      expect(parseFloat(res.body.totalVendas)).toBe(75);
       expect(res.body.movimentacoes.some((m: any) => m.tipo === 'VENDA')).toBe(true);
       expect(res.body.movimentacoes.filter((m: any) => m.tipo === 'VENDA')).toHaveLength(1);
     });
@@ -637,7 +671,7 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         .send({
           aberturaCaixaId,
           valorInformadoDinheiro: 100,
-          valorInformadoPix: 60,
+          valorInformadoPix: 75,
           valorInformadoDebito: 0,
           valorInformadoCredito: 0,
           valorInformadoValeRefeicao: 0,
@@ -648,6 +682,9 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
       expect(res.status).toBe(201);
       expect(res.body.id).toBeDefined();
       expect(Number(res.body.valorEsperadoDinheiro)).toBe(100);
+      expect(Number(res.body.valorEsperadoPix)).toBe(75);
+      expect(Number(res.body.valorInformadoPix)).toBe(75);
+      expect(Number(res.body.diferencaPix)).toBe(0);
       expect(Math.abs(res.body.diferencaTotal)).toBeLessThan(0.01);
     });
 
@@ -671,14 +708,14 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         .set('Authorization', `Bearer ${adminToken}`);
 
       expect(res.status).toBe(200);
-      expect(Number(res.body.financeiro.totalVendas)).toBe(60);
+      expect(Number(res.body.financeiro.totalVendas)).toBe(75);
       expect(res.body.financeiro.quantidadeVendas).toBe(1);
-      expect(Number(res.body.financeiro.ticketMedio)).toBe(60);
-      expect(Number(res.body.financeiro.maiorVenda)).toBe(60);
-      expect(Number(res.body.financeiro.menorVenda)).toBe(60);
+      expect(Number(res.body.financeiro.ticketMedio)).toBe(75);
+      expect(Number(res.body.financeiro.maiorVenda)).toBe(75);
+      expect(Number(res.body.financeiro.menorVenda)).toBe(75);
       expect(res.body.porFormaPagamento).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ formaPagamento: FormaPagamento.PIX, total: 60, quantidade: 1 }),
+          expect.objectContaining({ formaPagamento: FormaPagamento.PIX, total: 75, quantidade: 1 }),
         ]),
       );
       expect(res.body.produtosMaisVendidos).toEqual(
