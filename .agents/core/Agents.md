@@ -4,6 +4,8 @@
 
 Toda IA ou agente de IDE deve iniciar por este arquivo antes de qualquer análise, alteração, geração de código, commit ou deploy.
 
+> **Memória operacional:** o ponto de entrada da worktree é `AGENTS.md`, que orienta a leitura de `docs/current/RELATORIO_OPERACIONAL_CONTINUO.md`. Um único coordenador grava o relatório por sessão; agentes delegados entregam evidências separadamente. O resumo e o histórico ajudam na continuidade, mas não são prova de runtime nem autorização de merge/deploy. Consulte o protocolo e o código/testes atuais para classificar resultados.
+
 O PubSystem é um SaaS multi-tenant em produção. A estabilidade da produção tem prioridade absoluta sobre velocidade, escopo ou conveniência.
 
 ---
