@@ -99,6 +99,28 @@ class AgentMemoryTests(unittest.TestCase):
             memory.closeout(self.input)
         self.assertEqual(FIXTURE, self.report.read_text(encoding="utf-8"))
 
+    def test_reserved_report_markers_rejected_without_write(self):
+        cases = (
+            ("summary", memory.START),
+            ("summary", memory.END),
+            ("evidence", memory.APPEND),
+            ("risks", "## Estado consolidado"),
+            ("next_steps", "## Histórico de sessões"),
+        )
+        for field, marker in cases:
+            with self.subTest(field=field, marker=marker):
+                self.report.write_text(FIXTURE, encoding="utf-8")
+                data = sample()
+                text = f"Verified {marker} is preserved"
+                data[field] = text if field == "summary" else [text]
+                self.write_session(data)
+                with self.assertRaisesRegex(ValueError, "Expected one"):
+                    memory.closeout(self.input)
+                self.assertEqual(FIXTURE, self.report.read_text(encoding="utf-8"))
+                self.assertEqual(memory.inspect(), [])
+                self.assertFalse(self.report.with_suffix(".md.lock").exists())
+                self.assertEqual([], list(self.report.parent.glob(".memory-*.tmp")))
+
     def test_stale_lock_fails_closed(self):
         self.write_session(sample())
         lock = self.report.with_suffix(".md.lock")

@@ -40,11 +40,8 @@ def git(*args: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else "UNAVAILABLE"
 
 
-def inspect() -> list[str]:
-    errors = [f"Missing required document: {name}" for name in MANDATORY if not (ROOT / name).is_file()]
-    if not REPORT.is_file():
-        return errors
-    content = REPORT.read_text(encoding="utf-8")
+def inspect_content(content: str) -> list[str]:
+    errors: list[str] = []
     for marker in (START, END, APPEND, "## Estado consolidado", "## Histórico de sessões"):
         count = content.count(marker)
         if count != 1:
@@ -55,6 +52,13 @@ def inspect() -> list[str]:
         errors.append("History marker is before the snapshot end")
     if SENSITIVE.search(content):
         errors.append("Potential credential pattern in report; redact and review")
+    return errors
+
+
+def inspect() -> list[str]:
+    errors = [f"Missing required document: {name}" for name in MANDATORY if not (ROOT / name).is_file()]
+    if REPORT.is_file():
+        errors.extend(inspect_content(REPORT.read_text(encoding="utf-8")))
     return errors
 
 
@@ -198,6 +202,9 @@ def closeout(input_path: Path) -> int:
         _, after = rest.split(END, 1)
         content = before + START + "\n" + snapshot + "\n" + END + after
         content = content.replace(APPEND, entry + APPEND, 1)
+        errors = inspect_content(content)
+        if errors:
+            raise ValueError("Invalid rendered report: " + "; ".join(errors))
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", newline="\n", dir=REPORT.parent,
             prefix=".memory-", suffix=".tmp", delete=False,
