@@ -1,5 +1,8 @@
 # STATUS DO PUBSYSTEM
 
+> **Memória operacional compartilhada (issue #493):** `docs/current/RELATORIO_OPERACIONAL_CONTINUO.md` é o índice vivo de sessões, SHAs, riscos, decisões e issues **nas branches em que já estiver integrado**. Toda nova sessão deve começar por `AGENTS.md` e encerrar atualizando esse mesmo relatório. Este STATUS é a visão executiva e pode divergir de worktrees locais ou produção; confirmar sempre baseline e evidências. A política foi preparada inicialmente na branch `docs/agent-shared-memory-493` e não deve ser presumida implantada na main até merge aprovado.
+
+
 > NOTA DE GOVERNANÇA — 2026-08-10
 >
 > Este documento deve ser lido como visão executiva e hipótese inicial, não como prova isolada de funcionamento. A auditoria aceita em 2026-08-10 identificou que o estado real deve ser confirmado por evidência cruzada: documentação, código atual de `origin/main`, testes, CI, runtime e produção.

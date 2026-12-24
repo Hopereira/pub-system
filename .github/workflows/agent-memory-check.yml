@@ -1,0 +1,105 @@
+name: Agent Shared Memory Policy
+
+on:
+  pull_request:
+    paths:
+      - AGENTS.md
+      - .agents/README.md
+      - .agents/core/Agents.md
+      - .agents/templates/agent-memory-closeout.example.json
+      - docs/current/RELATORIO_OPERACIONAL_CONTINUO.md
+      - docs/current/STATUS_PROJETO.md
+      - scripts/agent_memory.py
+      - scripts/tests/test_agent_memory.py
+      - scripts/preserve_local_worktrees.ps1
+      - docs/operations/local-worktree-preservation.md
+      - .github/workflows/agent-memory-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shared-memory-policy:
+    name: Shared memory integrity and helper tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile memory helper
+        run: python3 -m py_compile scripts/agent_memory.py
+      - name: Validate required memory and markers
+        run: python3 scripts/agent_memory.py check
+      - name: Test closeout, duplicate ID, sanitization and lock
+        run: python3 -m unittest discover -s scripts/tests -p 'test_agent_memory.py' -v
+
+      - name: Parse PowerShell backup helper (syntax only)
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("scripts/preserve_local_worktrees.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+
+  windows-snapshot-smoke:
+    name: Windows synthetic snapshot smoke (no production)
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Copy and verify 2 synthetic Git roots and 1 external linked worktree
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lab = Join-Path $env:RUNNER_TEMP "pubsystem-snapshot-lab"
+          $sourceDir = Join-Path $lab "sources"
+          $main = Join-Path $sourceDir "pub-system"
+          $clone = Join-Path $sourceDir "pub-system-analytics-garcom-001"
+          $external = Join-Path $lab "external-linked-worktree"
+          $backup = Join-Path $lab "backup"
+          New-Item -ItemType Directory -Force -Path $sourceDir | Out-Null
+          & git init $main | Out-Null
+          & git -C $main config user.name "Synthetic CI"
+          & git -C $main config user.email "ci@example.test"
+          Set-Content -LiteralPath (Join-Path $main "README.txt") -Value "main"
+          Set-Content -LiteralPath (Join-Path $main ".gitignore") -Value "ignored.txt"
+          & git -C $main add README.txt .gitignore
+          & git -C $main commit -m "synthetic main" | Out-Null
+          & git -C $main worktree add -b smoke-linked $external | Out-Null
+          Set-Content -LiteralPath (Join-Path $main "ignored.txt") -Value "synthetic ignored"
+          Set-Content -LiteralPath (Join-Path $external "pending.txt") -Value "uncommitted worktree"
+          & git init $clone | Out-Null
+          & git -C $clone config user.name "Synthetic CI"
+          & git -C $clone config user.email "ci@example.test"
+          Set-Content -LiteralPath (Join-Path $clone "README.txt") -Value "independent clone"
+          & git -C $clone add README.txt
+          & git -C $clone commit -m "synthetic independent" | Out-Null
+          Set-Content -LiteralPath (Join-Path $clone "untracked.txt") -Value "uncommitted independent"
+          & ./scripts/preserve_local_worktrees.ps1 -Repo $main -BackupRoot $backup -AdditionalRepositories @($clone)
+          $snapshot = @(Get-ChildItem -LiteralPath $backup -Directory)
+          if ($snapshot.Count -ne 1) { throw "Expected 1 snapshot" }
+          $manifest = Get-Content -LiteralPath (Join-Path $snapshot[0].FullName "inventory.json") -Raw | ConvertFrom-Json
+          if (@($manifest.roots).Count -ne 2) { throw "Expected 2 independent Git roots" }
+          if (@($manifest.worktrees).Count -ne 3) { throw "Expected 3 worktrees" }
+          if (@($manifest.bundles).Count -ne 2) { throw "Expected 2 verified bundles" }
+          if (@($manifest.file_copy_verification).Count -ne 3) { throw "Expected 3 verified file tree copies" }
+          foreach ($entry in @($manifest.file_copy_verification)) {
+            if ($entry.regular_files_verified_sha256 -lt 1) { throw "No file hashes checked" }
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $snapshot[0].FullName "primary-complete/ignored.txt"))) {
+            throw "Ignored main file not preserved"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $snapshot[0].FullName "independent-001-complete/untracked.txt"))) {
+            throw "Independent clone untracked file missing"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $snapshot[0].FullName "external-worktree-001/pending.txt"))) {
+            throw "Linked worktree uncommitted file missing"
+          }
+          Write-Host "WINDOWS_SNAPSHOT_SYNTHETIC: PASS"

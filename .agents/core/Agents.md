@@ -4,6 +4,8 @@
 
 Toda IA ou agente de IDE deve iniciar por este arquivo antes de qualquer análise, alteração, geração de código, commit ou deploy.
 
+> **Complemento READ_MEMORY_FIRST — issue #493:** em worktrees que já contenham a política versionada, o bootstrap começa por `AGENTS.md` e `docs/current/RELATORIO_OPERACIONAL_CONTINUO.md` **antes** da ordem histórica abaixo. O coordenador é o único escritor da memória viva e deve atualizá-la no fechamento de toda sessão, inclusive FAIL/BLOCKED. Essa política não autoriza deploy/merge e não altera sozinha o contrato Auth por aba documentado adiante; a migração BFF permanece decisão da issue #498.
+
 O PubSystem é um SaaS multi-tenant em produção. A estabilidade da produção tem prioridade absoluta sobre velocidade, escopo ou conveniência.
 
 ---
