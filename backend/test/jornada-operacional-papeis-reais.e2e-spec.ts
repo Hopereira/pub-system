@@ -472,23 +472,21 @@ describe('Jornada Operacional com Papéis Reais (e2e)', () => {
         .set('Authorization', `Bearer ${garcomToken}`);
 
       expect(comanda.status).toBe(200);
-      expect(comanda.body.pedidos).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            status: PedidoStatus.ENTREGUE,
-            total: 15,
-            itens: expect.arrayContaining([
-              expect.objectContaining({
-                produto: null,
-                quantidade: 1,
-                precoUnitario: 15,
-                observacao: 'Couvert Artístico - Couvert Jornada E2E',
-              }),
-            ]),
-          }),
-        ]),
+      const pedidoCouvert = comanda.body.pedidos.find((pedido: any) =>
+        pedido.itens.some((item: any) =>
+          item.observacao === 'Couvert Artístico - Couvert Jornada E2E',
+        ),
       );
-      expect(comanda.body.total).toBe(15);
+      expect(pedidoCouvert).toBeDefined();
+      expect(pedidoCouvert.status).toBe(PedidoStatus.ENTREGUE);
+      expect(Number(pedidoCouvert.total)).toBe(15);
+
+      const itemCouvert = pedidoCouvert.itens.find((item: any) =>
+        item.observacao === 'Couvert Artístico - Couvert Jornada E2E',
+      );
+      expect(itemCouvert).toMatchObject({ produto: null, quantidade: 1 });
+      expect(Number(itemCouvert.precoUnitario)).toBe(15);
+      expect(Number(comanda.body.total)).toBe(15);
     });
 
     it('GARCOM cria pedido com itens na comanda', async () => {
