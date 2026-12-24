@@ -102,15 +102,19 @@ function recoveryPointFixture() {
     object_count: files.size,
     size_bytes: [...files.values()].reduce((total, contents) => total + contents.length, 0),
   };
+  const query = jest.fn(async (sql: string, parameters: unknown[] = []) => {
+    if (sql.includes('FROM public."migrations"')) {
+      return migrations.map(({ name, timestamp }, index) => ({ id: index + 1, name, timestamp }));
+    }
+    if (sql.includes('FROM tenant_recovery_points') && parameters[1] === tenantA) return [row];
+    return [];
+  });
   const source = Object.assign(Object.create(DataSource.prototype), {
     migrations: migrations.map(({ name }) => ({ name })),
-    query: jest.fn(async (sql: string, parameters: unknown[] = []) => {
-      if (sql.includes('FROM public."migrations"')) {
-        return migrations.map(({ name, timestamp }, index) => ({ id: index + 1, name, timestamp }));
-      }
-      if (sql.includes('FROM tenant_recovery_points') && parameters[1] === tenantA) return [row];
-      return [];
-    }),
+    query,
+    transaction: jest.fn(async (work: (manager: { query: typeof query }) => Promise<unknown>) =>
+      work({ query }),
+    ),
   }) as DataSource;
   const storage: TenantRecoveryPointObjectStorage = {
     prepare: jest.fn(async () => undefined),
@@ -165,6 +169,16 @@ describe('TenantRecoveryPointService', () => {
       code: 'POINT_NOT_FOUND',
     } satisfies Partial<TenantRecoveryPointError>);
     expect(fixture.source.query).toHaveBeenCalledWith(expect.stringContaining('tenant_id = $2::uuid'), [pointId, tenantB]);
+    const contextCall = fixture.source.query.mock.calls.findIndex(([sql]) =>
+      String(sql).includes("set_config('app.current_tenant_id'"));
+    const pointCall = fixture.source.query.mock.calls.findIndex(([sql]) =>
+      String(sql).includes('FROM tenant_recovery_points'));
+    expect(contextCall).toBeGreaterThanOrEqual(0);
+    expect(contextCall).toBeLessThan(pointCall);
+    expect(fixture.source.query.mock.calls[contextCall]).toEqual([
+      "SELECT set_config('app.current_tenant_id', $1, true)",
+      [tenantB],
+    ]);
     expect(fixture.storage.listPrefix).not.toHaveBeenCalled();
   });
 

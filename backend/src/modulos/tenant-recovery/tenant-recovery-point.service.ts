@@ -85,6 +85,17 @@ export class TenantRecoveryPointService {
     private readonly integrityVerifier: TenantRecoveryIntegrityVerifier,
   ) {}
 
+  private queryForTenant(
+    tenantId: string,
+    query: string,
+    parameters: unknown[] = [],
+  ): Promise<unknown> {
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+      return manager.query(query, parameters);
+    });
+  }
+
   /**
    * Derives the restore compatibility token from the live TypeORM migration
    * history. Caller-supplied labels cannot establish the database schema.
@@ -149,7 +160,7 @@ export class TenantRecoveryPointService {
       throw new TenantRecoveryPointError('STORAGE_PROTECTION_UNAVAILABLE');
     }
 
-    const rows = returnedRows(await this.dataSource.query(
+    const rows = returnedRows(await this.queryForTenant(tenantId,
       `SELECT id::text, tenant_id::text, operation_id::text, state, object_prefix, manifest_sha256,
               metadata_sha256, schema_version, registry_version, object_count, size_bytes
          FROM tenant_recovery_points WHERE id = $1::uuid AND tenant_id = $2::uuid`,
@@ -351,7 +362,7 @@ export class TenantRecoveryPointService {
     const objectPrefix = `tenant-recovery/tenants/${tenantId}/recovery-points/${pointId}/`;
     let inserted = false;
     try {
-      const result = await this.dataSource.query(
+      const result = await this.queryForTenant(tenantId,
         `INSERT INTO tenant_recovery_points
            (id, tenant_id, operation_id, state, object_prefix, manifest_sha256, schema_version, registry_version,
             application_version, migration_version)
@@ -414,7 +425,7 @@ export class TenantRecoveryPointService {
       }
 
       const objectCount = storedArtifacts.length + 1;
-      const updated = await this.dataSource.query(
+      const updated = await this.queryForTenant(tenantId,
         `UPDATE tenant_recovery_points
             SET state = 'READY', metadata_sha256 = $4, object_count = $5, size_bytes = $6,
                 completed_at = CURRENT_TIMESTAMP
@@ -446,7 +457,7 @@ export class TenantRecoveryPointService {
       }
       if (cleanupFailed) {
         try {
-          await this.dataSource.query(
+          await this.queryForTenant(tenantId,
             `UPDATE tenant_recovery_points SET state = 'FAILED', error_code = 'POINT_CLEANUP_FAILED'
               WHERE id = $1::uuid AND tenant_id = $2::uuid AND state = 'WRITING'`,
             [pointId, tenantId],
@@ -457,7 +468,7 @@ export class TenantRecoveryPointService {
         throw new TenantRecoveryPointError('POINT_CLEANUP_FAILED');
       }
       try {
-        await this.dataSource.query(
+        await this.queryForTenant(tenantId,
           `DELETE FROM tenant_recovery_points WHERE id = $1::uuid AND tenant_id = $2::uuid AND state = 'WRITING'`,
           [pointId, tenantId],
         );

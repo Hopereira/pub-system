@@ -178,7 +178,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     const subscription = await context.observer.getRepository(Subscription).save({ tenantId: tenantA.id, plano: TenantPlano.BASIC, status: SubscriptionStatus.ACTIVE, billingCycle: BillingCycle.MONTHLY, gateway: PaymentGateway.PICPAY, price: 59 } as any);
     const payment = await context.observer.getRepository(PaymentTransaction).save({ tenantId: tenantA.id, subscriptionId: subscription.id, gateway: PaymentGateway.PICPAY, type: TransactionType.SUBSCRIPTION, status: TransactionStatus.APPROVED, amount: 59 } as any);
     const integrity = new TenantRecoveryIntegrityVerifier();
-    const points = new TenantRecoveryPointService(context.observer, pointStorage, integrity);
+    const points = new TenantRecoveryPointService(context.dataSourceA, pointStorage, integrity);
     const schemaVersion = await points.getCurrentSchemaVersion();
     const capture = await new TenantRecoveryCaptureService(context.dataSourceA, new LocalTenantRecoveryArtifactStore()).capture({
       sourceTenantId: tenantA.id,
@@ -194,6 +194,9 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       expectedManifestSha256: capture.manifestChecksumSha256,
       expectedSchemaVersion: schemaVersion,
     });
+    const pointsAsTenantB = new TenantRecoveryPointService(context.dataSourceB, pointStorage, integrity);
+    await expect(pointsAsTenantB.verifyReadyPoint(tenantB.id, point.id, schemaVersion))
+      .rejects.toMatchObject({ code: 'POINT_NOT_FOUND' });
     const constraintName = `ck_restore_rollback_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
     await context.observer.getRepository(Tenant).update(tenantA.id, { nome: 'Rollback A mutated', status: TenantStatus.SUSPENSO });
     await context.observer.getRepository(Cliente).update(customerA.id, { nome: 'Rollback A customer mutated' });
@@ -272,7 +275,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     const subscription = await context.observer.getRepository(Subscription).save({ tenantId: tenantA.id, plano: TenantPlano.BASIC, status: SubscriptionStatus.ACTIVE, billingCycle: BillingCycle.MONTHLY, gateway: PaymentGateway.PICPAY, price: 59 } as any);
     const payment = await context.observer.getRepository(PaymentTransaction).save({ tenantId: tenantA.id, subscriptionId: subscription.id, gateway: PaymentGateway.PICPAY, type: TransactionType.SUBSCRIPTION, status: TransactionStatus.APPROVED, amount: 59 } as any);
     const integrity = new TenantRecoveryIntegrityVerifier();
-    const points = new TenantRecoveryPointService(context.observer, pointStorage, integrity);
+    const points = new TenantRecoveryPointService(context.dataSourceA, pointStorage, integrity);
     const schemaVersion = await points.getCurrentSchemaVersion();
     const capture = await new TenantRecoveryCaptureService(context.dataSourceA, new LocalTenantRecoveryArtifactStore()).capture({
       sourceTenantId: tenantA.id,
@@ -504,7 +507,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
 
     const staleOperationId = randomUUID();
     const integrity = new TenantRecoveryIntegrityVerifier();
-    const points = new TenantRecoveryPointService(context.observer, pointStorage, integrity);
+    const points = new TenantRecoveryPointService(context.dataSourceA, pointStorage, integrity);
     const capture = await new TenantRecoveryCaptureService(context.dataSourceA, new LocalTenantRecoveryArtifactStore()).capture({
       sourceTenantId: tenantStale.id,
       packageId: `restart-inspection-${randomUUID()}`,
@@ -550,7 +553,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     tenantIds.push(tenantUnsupported.id, tenantRollback.id);
     await context.observer.getRepository(Pedido).save({ tenantId: tenantUnsupported.id, total: 88, status: 'FEITO' } as any);
     const integrity = new TenantRecoveryIntegrityVerifier();
-    const points = new TenantRecoveryPointService(context.observer, pointStorage, integrity);
+    const points = new TenantRecoveryPointService(context.dataSourceA, pointStorage, integrity);
     const schemaVersion = await points.getCurrentSchemaVersion();
     const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
     const executor = new TenantRecoveryRestoreExecutor(context.dataSourceA, coordinator, points, integrity);
@@ -663,7 +666,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
   });
 
   it('derives restore compatibility from the configured recovery migrations and rejects partial or unknown history', async () => {
-    const points = new TenantRecoveryPointService(context.observer, pointStorage, new TenantRecoveryIntegrityVerifier());
+    const points = new TenantRecoveryPointService(context.dataSourceA, pointStorage, new TenantRecoveryIntegrityVerifier());
     const version = await points.getCurrentSchemaVersion();
     expect(version).toMatch(/^typeorm:1:[a-f0-9]{64}$/);
 
