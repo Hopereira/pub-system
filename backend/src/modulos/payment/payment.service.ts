@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
 import {
+  BadGatewayException,
   Injectable,
   Logger,
   NotFoundException,
@@ -62,6 +63,8 @@ type BillingPlanSnapshot = {
   currencySnapshot: string;
   catalogUpdatedAtSnapshot: Date | null;
 };
+
+class RenewalApprovalDateRequiredError extends Error {}
 
 @Injectable()
 export class PaymentService {
@@ -1066,6 +1069,11 @@ export class PaymentService {
     }
     this.logger.log(`📥 Webhook ${gateway}: ${webhookData.event} - ${webhookData.status}`);
 
+    if (webhookData.authorizedPayment) {
+      await this.processAuthorizedPaymentRenewal(gateway, webhookData);
+      return;
+    }
+
     // Atualizar transação se existir
     if (webhookData.paymentId) {
       const transaction = await this.findTransactionForWebhook(gateway, webhookData);
@@ -1204,6 +1212,215 @@ export class PaymentService {
       } else if (subscription) {
         this.logger.warn(`Webhook ${gateway} ignorado: assinatura de gateway divergente`);
       }
+    }
+  }
+
+  private async processAuthorizedPaymentRenewal(
+    gateway: PaymentGateway,
+    webhookData: WebhookData,
+  ): Promise<void> {
+    // Only a fully summarized approved charge extends the paid period. Pending
+    // and rejected attempts leave the subscription period and access unchanged.
+    // Lifecycle status remains controlled by subscription_preapproval events.
+    const authorizedPayment = webhookData.authorizedPayment;
+    if (
+      !authorizedPayment ||
+      authorizedPayment.summarized !== 'done' ||
+      authorizedPayment.paymentStatus !== 'approved' ||
+      !authorizedPayment.id ||
+      !authorizedPayment.paymentId ||
+      !webhookData.subscriptionId
+    ) {
+      return;
+    }
+
+    const subscription = await this.subscriptionRepository.findOne({
+      where: {
+        externalSubscriptionId: webhookData.subscriptionId,
+        gateway,
+      },
+    });
+    if (!subscription) {
+      this.logger.warn(`Webhook ${gateway}: authorized payment sem assinatura local correspondente`);
+      return;
+    }
+
+    // Both Subscription.price snapshots and Mercado Pago transaction_amount are
+    // major currency units; compare exact integer cents before applying renewal.
+    const toCents = (value: unknown): number | null => {
+      const amount = Number(value);
+      const cents = amount * 100;
+      if (
+        !Number.isFinite(amount) ||
+        amount <= 0 ||
+        !Number.isFinite(cents) ||
+        Math.abs(cents - Math.round(cents)) > 1e-6
+      ) {
+        return null;
+      }
+      return Math.round(cents);
+    };
+    const chargeAmountCents = toCents(authorizedPayment.amount);
+    const expectedAmountCents = toCents(
+      subscription.unitAmountSnapshot ?? subscription.price,
+    );
+    const chargeCurrency = authorizedPayment.currency?.trim().toUpperCase();
+    const expectedCurrency = (subscription.currencySnapshot || BILLING_CURRENCY).trim().toUpperCase();
+    if (
+      chargeAmountCents === null ||
+      expectedAmountCents === null ||
+      chargeAmountCents !== expectedAmountCents ||
+      !chargeCurrency ||
+      chargeCurrency !== expectedCurrency
+    ) {
+      this.logger.warn(`Webhook ${gateway}: cobrança autorizada diverge do preço/moeda esperados`);
+      return;
+    }
+
+    const existingRenewal = await this.transactionRepository.findOne({
+      where: {
+        gateway,
+        externalTransactionId: authorizedPayment.id,
+        type: TransactionType.RENEWAL,
+      },
+    });
+    if (existingRenewal) return;
+
+    let effectiveChargeDate: Date | null = null;
+    const getApprovedChargeDate = async (): Promise<Date | null> => {
+      // debit_date is the attempted charge date. Use date_approved to reject
+      // delayed notifications for charges that predate the current period; it
+      // anchors the next period only when the stored period has expired.
+      const gatewayInstance = this.gateways.get(gateway);
+      if (!gatewayInstance) {
+        throw new BadRequestException('Gateway não encontrado');
+      }
+
+      const payment = await gatewayInstance.getPaymentStatus(authorizedPayment.paymentId);
+      const providerPaymentId =
+        typeof payment.rawResponse?.id === 'string' || typeof payment.rawResponse?.id === 'number'
+          ? String(payment.rawResponse.id)
+          : '';
+      if (providerPaymentId !== authorizedPayment.paymentId) {
+        throw new BadGatewayException('Resposta inválida do Mercado Pago ao confirmar pagamento da renovação');
+      }
+      if (payment.status !== 'approved') {
+        return null;
+      }
+
+      const paymentApprovedAt = parseProviderDate(payment.rawResponse?.date_approved);
+      if (!paymentApprovedAt) {
+        throw new BadGatewayException('Data de aprovação ausente no pagamento da renovação');
+      }
+      return paymentApprovedAt;
+    };
+    effectiveChargeDate = await getApprovedChargeDate();
+    if (!effectiveChargeDate) return;
+    const currentPeriodStart = parseProviderDate(subscription.currentPeriodStart);
+    if (currentPeriodStart && effectiveChargeDate < currentPeriodStart) {
+      this.logger.warn(`Webhook ${gateway}: cobrança aprovada anterior ao período atual ignorada`);
+      return;
+    }
+
+    const applyRenewal = async (
+      subscriptionRepository: Repository<Subscription>,
+      transactionRepository: Repository<PaymentTransaction>,
+      transactionManager?: EntityManager,
+    ): Promise<boolean> => {
+      const findExistingRenewal = () => transactionRepository.findOne({
+        where: {
+          gateway,
+          externalTransactionId: authorizedPayment.id,
+          type: TransactionType.RENEWAL,
+        },
+      });
+      if (await findExistingRenewal()) return false;
+
+      const currentSubscription = transactionManager
+        ? await subscriptionRepository.findOne({
+            where: { id: subscription.id },
+            lock: { mode: 'pessimistic_write' },
+          })
+        : subscription;
+      if (!currentSubscription) return false;
+      if (await findExistingRenewal()) return false;
+
+      const currentEnd = parseProviderDate(currentSubscription.currentPeriodEnd);
+      const lockedPeriodStart = parseProviderDate(currentSubscription.currentPeriodStart);
+      if (lockedPeriodStart && effectiveChargeDate && effectiveChargeDate < lockedPeriodStart) {
+        return false;
+      }
+      const anchor = currentEnd && currentEnd > new Date() ? currentEnd : effectiveChargeDate;
+      if (!anchor) {
+        throw new RenewalApprovalDateRequiredError();
+      }
+
+      const nextPeriod = calculateSubscriptionPeriod(anchor, currentSubscription.billingCycle);
+      const renewal = transactionRepository.create({
+        subscriptionId: currentSubscription.id,
+        tenantId: currentSubscription.tenantId,
+        gateway,
+        type: TransactionType.RENEWAL,
+        status: TransactionStatus.APPROVED,
+        amount: authorizedPayment.amount,
+        currency: authorizedPayment.currency,
+        planIdSnapshot: currentSubscription.planIdSnapshot,
+        planCodeSnapshot: currentSubscription.planCodeSnapshot,
+        planNameSnapshot: currentSubscription.planNameSnapshot,
+        billingCycleSnapshot: currentSubscription.billingCycleSnapshot || currentSubscription.billingCycle,
+        unitAmountSnapshot: authorizedPayment.amount,
+        currencySnapshot: authorizedPayment.currency,
+        externalTransactionId: authorizedPayment.id,
+        externalPaymentId: authorizedPayment.paymentId,
+        gatewayResponse: {
+          chargeStatus: authorizedPayment.status,
+          summarized: authorizedPayment.summarized,
+          paymentStatus: authorizedPayment.paymentStatus,
+          paymentApprovedAt: effectiveChargeDate?.toISOString() || null,
+        },
+      });
+      await transactionRepository.save(renewal);
+
+      currentSubscription.currentPeriodStart = anchor;
+      currentSubscription.currentPeriodEnd = nextPeriod.currentPeriodEnd;
+      await subscriptionRepository.save(currentSubscription);
+      return true;
+    };
+
+    const manager = (this.transactionRepository as any).manager;
+    const dataSource = manager?.connection || manager?.dataSource;
+    const runRenewal = async (): Promise<'done' | 'needs_approval_date'> => {
+      try {
+        if (dataSource?.options?.type === 'postgres') {
+          await dataSource.transaction(async (transactionManager: EntityManager) =>
+            applyRenewal(
+              transactionManager.getRepository(Subscription),
+              transactionManager.getRepository(PaymentTransaction),
+              transactionManager,
+            ),
+          );
+        } else {
+          await applyRenewal(this.subscriptionRepository, this.transactionRepository);
+        }
+        return 'done';
+      } catch (error) {
+        if (error instanceof RenewalApprovalDateRequiredError) return 'needs_approval_date';
+        const databaseError = (error as any)?.driverError || error;
+        if (
+          databaseError?.code === '23505' &&
+          databaseError?.constraint === 'ux_payment_transactions_gateway_renewal_charge'
+        ) {
+          this.logger.log(`Webhook ${gateway}: cobrança de renovação duplicada ignorada`);
+          return 'done';
+        }
+        throw error;
+      }
+    };
+
+    if (await runRenewal() === 'needs_approval_date') {
+      effectiveChargeDate = await getApprovedChargeDate();
+      if (!effectiveChargeDate) return;
+      await runRenewal();
     }
   }
 
@@ -1466,14 +1683,20 @@ export class PaymentService {
   /**
    * Cancela assinatura
    */
-  async cancelSubscription(tenantId: string, reason?: string): Promise<void> {
+  async cancelSubscription(
+    tenantId: string,
+    reason?: string,
+  ): Promise<'confirmed' | 'pending' | 'stale'> {
     const subscription = await this.getActiveSubscription(tenantId);
     if (!subscription) {
       throw new NotFoundException('Nenhuma assinatura ativa encontrada');
     }
 
-    // Cancelar no gateway
-    if (subscription.externalSubscriptionId && subscription.gateway) {
+    let confirmationSource: 'provider' | 'local' = 'local';
+    if (subscription.externalSubscriptionId) {
+      if (!subscription.gateway) {
+        return this.persistPendingSubscriptionCancellation(subscription, reason);
+      }
       const gatewayInstance = this.gateways.get(subscription.gateway);
       if (gatewayInstance) {
         const config = await this.configRepository.findOne({
@@ -1487,17 +1710,128 @@ export class PaymentService {
             webhookSecret: config.webhookSecret,
             sandbox: config.sandbox,
           });
-          await gatewayInstance.cancelSubscription(subscription.externalSubscriptionId);
+          let result: { success: boolean; error?: string } | null = null;
+          try {
+            result = await gatewayInstance.cancelSubscription(subscription.externalSubscriptionId);
+          } catch {
+            result = null;
+          }
+          if (!result?.success) {
+            return this.persistPendingSubscriptionCancellation(subscription, reason);
+          }
+          confirmationSource = 'provider';
+        } else {
+          return this.persistPendingSubscriptionCancellation(subscription, reason);
         }
+      } else {
+        return this.persistPendingSubscriptionCancellation(subscription, reason);
       }
     }
 
-    // Atualizar status local
-    subscription.status = SubscriptionStatus.CANCELLED;
-    subscription.cancelledAt = new Date();
-    subscription.cancellationReason = reason;
-    await this.subscriptionRepository.save(subscription);
+    const result = await this.mutateCurrentSubscriptionCancellation(subscription, (current) => {
+      const now = new Date();
+      const previous = current.metadata?.cancellation || {};
+      current.status = SubscriptionStatus.CANCELLED;
+      current.cancelledAt = now;
+      current.cancellationReason = reason;
+      current.metadata = {
+        ...(current.metadata || {}),
+        cancellation: {
+          ...previous,
+          status: 'confirmed',
+          confirmationSource,
+          requestedAt: previous.requestedAt || now.toISOString(),
+          confirmedAt: now.toISOString(),
+          attemptCount: Number(previous.attemptCount) || (confirmationSource === 'provider' ? 1 : 0),
+          nextAttemptAt: null,
+          leaseUntil: null,
+          lastError: null,
+        },
+      };
+    });
+    if (result === 'updated') {
+      this.logger.log(`✅ Assinatura cancelada localmente para tenant ${tenantId} (${confirmationSource})`);
+    }
+    return result === 'stale' ? 'stale' : 'confirmed';
+  }
 
-    this.logger.log(`✅ Assinatura cancelada para tenant ${tenantId}`);
+  private async persistPendingSubscriptionCancellation(
+    subscription: Subscription,
+    reason?: string,
+  ): Promise<'confirmed' | 'pending' | 'stale'> {
+    const result = await this.mutateCurrentSubscriptionCancellation(subscription, (current) => {
+      const now = new Date();
+      const previous = current.metadata?.cancellation || {};
+      const attemptCount = Number(previous.attemptCount) || 0;
+      current.cancellationReason = reason;
+      current.metadata = {
+        ...(current.metadata || {}),
+        cancellation: {
+          ...previous,
+          status: 'pending',
+          confirmationSource: null,
+          requestedAt: previous.requestedAt || now.toISOString(),
+          confirmedAt: null,
+          attemptCount: attemptCount + 1,
+          nextAttemptAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+          leaseUntil: null,
+          lastError: 'provider_not_confirmed',
+        },
+      };
+    });
+    if (result === 'updated') {
+      this.logger.warn(`Cancelamento externo pendente para tenant ${subscription.tenantId}`);
+    }
+    if (result === 'confirmed') {
+      return 'confirmed';
+    }
+    return result === 'stale' ? 'stale' : 'pending';
+  }
+
+  private async mutateCurrentSubscriptionCancellation(
+    subscription: Subscription,
+    mutate: (current: Subscription) => void,
+  ): Promise<'updated' | 'confirmed' | 'stale'> {
+    // The provider call has already completed outside this transaction. Re-read
+    // the same tenant and subscription under the renewal row lock before saving,
+    // so a concurrent approved charge or confirmed cancellation is not overwritten.
+    const persist = async (
+      repository: Repository<Subscription>,
+      transactional: boolean,
+    ): Promise<'updated' | 'confirmed' | 'stale'> => {
+      const where = { id: subscription.id, tenantId: subscription.tenantId };
+      const current = await repository.findOne(transactional
+        ? { where, lock: { mode: 'pessimistic_write' } }
+        : { where });
+      if (
+        !current ||
+        current.tenantId !== subscription.tenantId ||
+        current.externalSubscriptionId !== subscription.externalSubscriptionId ||
+        current.gateway !== subscription.gateway
+      ) {
+        return 'stale';
+      }
+      if (
+        current.status === SubscriptionStatus.CANCELLED &&
+        current.metadata?.cancellation?.status === 'confirmed'
+      ) {
+        return 'confirmed';
+      }
+      if (current.status !== SubscriptionStatus.ACTIVE) {
+        return 'stale';
+      }
+      mutate(current);
+      await repository.save(current);
+      return 'updated';
+    };
+
+    const dataSource = this.subscriptionRepository.manager?.connection;
+    if (dataSource?.options?.type === 'postgres') {
+      return dataSource.transaction(async (manager: EntityManager) => {
+        await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [subscription.tenantId]);
+        return persist(manager.getRepository(Subscription), true);
+      });
+    }
+    return persist(this.subscriptionRepository, false);
   }
 }
