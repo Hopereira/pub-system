@@ -246,15 +246,22 @@ export class TenantRecoveryRestoreExecutor {
     }
 
     const operationId = randomUUID();
-    let restorePoint;
+    let restorePoint: Awaited<ReturnType<TenantRecoveryPointService['openReadyPoint']>>;
     try {
       restorePoint = await this.pointService.openReadyPoint(tenantId, pointId, currentSchemaVersion);
     } catch {
       throw new TenantRecoveryRestoreError('PACKAGE_INVALID');
     }
-    const plan = await this.validatePackage(restorePoint.handle, restorePoint.receipt.manifestSha256, tenantId);
-    const targetExists = await this.dataSource.getRepository(Tenant).exist({ where: { id: tenantId } });
-    if (!targetExists) throw new TenantRecoveryRestoreError('TENANT_NOT_FOUND');
+    let plan: RestorePlan;
+    try {
+      plan = await this.validatePackage(restorePoint.handle, restorePoint.receipt.manifestSha256, tenantId);
+      const targetExists = await this.dataSource.getRepository(Tenant).exist({ where: { id: tenantId } });
+      if (!targetExists) throw new TenantRecoveryRestoreError('TENANT_NOT_FOUND');
+    } finally {
+      // The plan is fully materialized before maintenance is acquired, so the
+      // read-only recovery handle can be closed before any restore side effect.
+      try { await restorePoint.handle.dispose(); } catch { /* preserve the validation or tenant lookup result */ }
+    }
 
     let fence: TenantRecoveryMaintenanceFence | undefined;
     let runner: QueryRunner | undefined;
