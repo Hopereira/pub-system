@@ -1,9 +1,10 @@
 import { Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 
 import { TenantModule } from '../../common/tenant/tenant.module';
 import { TenantRecoveryAdmissionDataSource } from './tenant-recovery-admission-data-source';
 import { TenantRecoveryMaintenanceCoordinator } from './tenant-recovery-maintenance-coordinator';
-import { TenantRecoveryWriteAdmissionGuard } from './tenant-recovery-write-admission.guard';
+import { TenantRecoveryWriteAdmissionInterceptor } from './tenant-recovery-write-admission.interceptor';
 
 /**
  * Opt-in providers for a future restore consumer. This module is intentionally
@@ -15,8 +16,8 @@ import { TenantRecoveryWriteAdmissionGuard } from './tenant-recovery-write-admis
   providers: [
     TenantRecoveryAdmissionDataSource,
     TenantRecoveryMaintenanceCoordinator,
-    TenantRecoveryWriteAdmissionGuard,
+    { provide: APP_INTERCEPTOR, useClass: TenantRecoveryWriteAdmissionInterceptor },
   ],
-  exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator, TenantRecoveryWriteAdmissionGuard],
+  exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator],
 })
 export class TenantRecoveryRuntimeModule {}

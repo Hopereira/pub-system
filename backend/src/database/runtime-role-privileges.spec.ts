@@ -57,6 +57,12 @@ describe('runtime migration-history privileges', () => {
       'GRANT SELECT, INSERT ON TABLE public."backup_coverage_memberships" TO "runtime""app"',
     );
     expect(query).toHaveBeenCalledWith(
+      'GRANT SELECT, INSERT ON TABLE public."backup_validation_events" TO "runtime""app"',
+    );
+    expect(query).toHaveBeenCalledWith(
+      'GRANT SELECT, INSERT, DELETE ON TABLE public."comanda_agregados" TO "runtime""app"',
+    );
+    expect(query).toHaveBeenCalledWith(
       'GRANT SELECT, INSERT, UPDATE ON TABLE public."tenant_recovery_maintenance" TO "runtime""app"',
     );
     expect(query.mock.calls.some(([sql]) => String(sql).includes('GRANT ') && String(sql).includes('public."tenant_recovery_maintenance"') && String(sql).includes('DELETE'))).toBe(false);

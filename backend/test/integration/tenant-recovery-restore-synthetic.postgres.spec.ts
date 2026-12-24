@@ -16,6 +16,7 @@ import { Cargo } from '../../src/modulos/funcionario/enums/cargo.enum';
 import { FuncionarioStatus } from '../../src/modulos/funcionario/enums/funcionario-status.enum';
 import { Funcionario } from '../../src/modulos/funcionario/entities/funcionario.entity';
 import { Pedido } from '../../src/modulos/pedido/entities/pedido.entity';
+import { ItemPedido } from '../../src/modulos/pedido/entities/item-pedido.entity';
 import { TurnoFuncionario } from '../../src/modulos/turno/entities/turno-funcionario.entity';
 import { AberturaCaixa, StatusCaixa } from '../../src/modulos/caixa/entities/abertura-caixa.entity';
 import { PaginaEvento } from '../../src/modulos/pagina-evento/entities/pagina-evento.entity';
@@ -151,6 +152,8 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       await context.observer.getRepository(AberturaCaixa).delete({ tenantId: In(tenantIds) });
       await context.observer.getRepository(TurnoFuncionario).delete({ tenantId: In(tenantIds) });
       await context.observer.getRepository(Funcionario).delete({ tenantId: In(tenantIds) });
+      await context.observer.getRepository(ItemPedido).delete({ tenantId: In(tenantIds) });
+      await context.observer.getRepository(Pedido).delete({ tenantId: In(tenantIds) });
       await context.observer.getRepository(Produto).delete({ tenantId: In(tenantIds) });
       await context.observer.getRepository(PontoEntrega).delete({ tenantId: In(tenantIds) });
       await context.observer.getRepository(Evento).delete({ tenantId: In(tenantIds) });
@@ -291,6 +294,8 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       expectedManifestSha256: capture.manifestChecksumSha256,
       expectedSchemaVersion: schemaVersion,
     });
+    const orderA = await context.observer.getRepository(Pedido).save({ tenantId: tenantA.id, status: 'FEITO', total: 17.5 } as any);
+    const itemA = await context.observer.getRepository(ItemPedido).save({ tenantId: tenantA.id, pedido: orderA, produto: productA, quantidade: 1, precoUnitario: 17.5, status: 'FEITO', ambienteRetiradaId: environmentA.id } as any);
     const employeeSnapshotText = gunzipSync(await capture.handle.read('database/funcionarios.jsonl.gz')).toString('utf8');
     expect(employeeSnapshotText).not.toContain('synthetic-hash-snapshot-a');
     const opening = await context.observer.getRepository(AberturaCaixa).save({
@@ -336,8 +341,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       await context.observer.getRepository(Mesa).delete(tableA.id);
       await context.observer.getRepository(PontoEntrega).delete(pickupA.id);
       await context.observer.getRepository(Empresa).delete(companyA.id);
-      await context.observer.getRepository(Produto).delete(productA.id);
-      await context.observer.getRepository(Ambiente).delete(environmentA.id);
+      // Keep current orders and their foreign keys while restoring old catalog rows.
     const originalPayment = await context.observer.getRepository(PaymentTransaction).findOneByOrFail({ id: payment.id });
     const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
     const executor = new TenantRecoveryRestoreExecutor(context.dataSourceA, coordinator, points, integrity);
@@ -467,6 +471,11 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       await expect(snapshotTenantRows(context.observer, tenantB.id)).resolves.toEqual(tenantBSnapshot);
       await expect(context.observer.getRepository(PaymentTransaction).findOneByOrFail({ id: payment.id }))
         .resolves.toMatchObject({ status: originalPayment.status, amount: originalPayment.amount, tenantId: tenantA.id });
+      const restoredItem = await context.observer.query(
+        'SELECT "produtoId", ambiente_retirada_id FROM itens_pedido WHERE id = $1::uuid', [itemA.id],
+      );
+      expect(restoredItem[0].produtoId).toBe(productA.id);
+      expect(restoredItem[0].ambiente_retirada_id).toBe(environmentA.id);
       await expect(points.verifyReadyPoint(tenantA.id, result.preRestorePointId, schemaVersion))
         .resolves.toMatchObject({ id: result.preRestorePointId, operationId: result.operationId });
       const audit = await context.observer.query(

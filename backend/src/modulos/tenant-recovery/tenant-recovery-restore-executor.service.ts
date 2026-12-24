@@ -90,6 +90,7 @@ export class TenantRecoveryRestoreError extends Error {
     | 'TENANT_NOT_FOUND'
     | 'SCHEMA_VERSION_MISMATCH'
     | 'RESTORE_TRANSACTION_FAILED'
+    | 'RESTORE_RUNNER_RELEASE_FAILED'
     | 'RESTORE_OUTCOME_UNKNOWN') {
     super('Tenant recovery restore operation failed');
     this.name = 'TenantRecoveryRestoreError';
@@ -358,6 +359,21 @@ export class TenantRecoveryRestoreExecutor {
           if (deletableIds.length) await repository.delete({ tenantId, id: In(deletableIds) } as never);
           continue;
         }
+        if (entry.entityName === 'Produto' || entry.entityName === 'Ambiente') {
+          const referenceColumn = entry.entityName === 'Produto' ? 'produtoId' : 'ambiente_retirada_id';
+          const referencedRows = await runner.query(
+            `SELECT DISTINCT "${referenceColumn}" AS id
+             FROM itens_pedido
+             WHERE tenant_id = $1::uuid AND "${referenceColumn}" IS NOT NULL`,
+            [tenantId],
+          ) as Array<{ id: string }>;
+          const referencedIds = new Set(referencedRows.map((row) => String(row.id)));
+          const existingRows = await repository.find({ select: { id: true } as never, where: { tenantId } as never });
+          const deletableIds = existingRows.map((row) => String((row as { id: string }).id))
+            .filter((id) => !referencedIds.has(id));
+          if (deletableIds.length) await repository.delete({ tenantId, id: In(deletableIds) } as never);
+          continue;
+        }
         await repository.delete({ [entry.tenantColumn ?? 'tenantId']: tenantId } as never);
       }
       const restoredEntities: Record<string, number> = { Tenant: 1 };
@@ -384,7 +400,9 @@ export class TenantRecoveryRestoreExecutor {
           });
           await repository.save(entities as never);
         }
-        const restoredCount = entry.entityName === 'Funcionario' || entry.entityName === 'TurnoFuncionario' || entry.entityName === 'Evento' || entry.entityName === 'PaginaEvento'
+        const restoredCount = entry.entityName === 'Funcionario' || entry.entityName === 'TurnoFuncionario'
+          || entry.entityName === 'Evento' || entry.entityName === 'PaginaEvento'
+          || entry.entityName === 'Produto' || entry.entityName === 'Ambiente'
           ? (rows.length
             ? await repository.count({ where: { [entry.tenantColumn ?? 'tenantId']: tenantId, id: In(rows.map((row) => String(row.id))) } as never })
             : 0)
@@ -410,7 +428,14 @@ export class TenantRecoveryRestoreExecutor {
       }));
       await this.maintenanceCoordinator.assertCurrentWithinTransaction(runner, fence);
       await runner.commitTransaction();
+      const committedRunner = runner;
       runner = undefined;
+      try {
+        await committedRunner.release();
+      } catch {
+        retainMaintenance = true;
+        throw new TenantRecoveryRestoreError('RESTORE_RUNNER_RELEASE_FAILED');
+      }
 
       try {
         await this.maintenanceCoordinator.release(fence);
