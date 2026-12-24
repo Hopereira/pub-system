@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-15",
+  "updatedAt": "2026-12-23",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -656,6 +656,28 @@
       "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. INSERT usa parâmetros bind e tenant_id/user_id explícitos derivados do contexto autenticado, via o mesmo EntityManager da transação que contém o SELECT e ambos os aceites.",
       "owner": "backend",
       "reviewedAt": "2026-12-14"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-maintenance-coordinator.ts",
+      "exactFile": true,
+      "pattern": "queryRunner.query",
+      "line": 383,
+      "source": "await queryRunner.query(",
+      "reason": "TENANT_RECOVERY_MAINTENANCE_FENCE",
+      "justification": "Define app.current_tenant_id com parâmetro bind e escopo local à transação do caller, antes da leitura protegida por RLS da linha de fence de manutenção. Não lê nem altera linhas de domínio.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-maintenance-coordinator.ts",
+      "exactFile": true,
+      "pattern": "queryRunner.query",
+      "line": 387,
+      "source": "const rows = returnedRows(await queryRunner.query(",
+      "reason": "TENANT_RECOVERY_MAINTENANCE_FENCE",
+      "justification": "SELECT parametrizado por tenant_id normalizado e FOR UPDATE na tabela de fence, após configurar o contexto RLS na mesma transação; valida operação, token e estado até o commit do caller.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
     }
   ]
 }
