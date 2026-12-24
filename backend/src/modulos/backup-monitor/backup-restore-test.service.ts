@@ -489,7 +489,9 @@ export class BackupRestoreTestService {
       );
       this.logger.log(`Banco temporário removido: ${tempDbName}`, 'BackupRestoreTestService');
     } catch (err) {
-      this.logger.warn(`Falha ao remover banco temporário ${tempDbName}: ${this.safeguardError(err)}`, 'BackupRestoreTestService');
+      const safeError = this.safeguardError(err);
+      this.logger.warn(`Falha ao remover banco temporário ${tempDbName}: ${safeError}`, 'BackupRestoreTestService');
+      throw new Error(`Falha ao remover banco temporário: ${safeError}`);
     }
   }
 

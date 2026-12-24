@@ -1689,8 +1689,12 @@ export class PaymentService {
       throw new NotFoundException('Nenhuma assinatura ativa encontrada');
     }
 
-    // Cancelar no gateway
-    if (subscription.externalSubscriptionId && subscription.gateway) {
+    let confirmationSource: 'provider' | 'local' = 'local';
+    if (subscription.externalSubscriptionId) {
+      if (!subscription.gateway) {
+        await this.persistPendingSubscriptionCancellation(subscription, reason);
+        return;
+      }
       const gatewayInstance = this.gateways.get(subscription.gateway);
       if (gatewayInstance) {
         const config = await this.configRepository.findOne({
@@ -1704,17 +1708,115 @@ export class PaymentService {
             webhookSecret: config.webhookSecret,
             sandbox: config.sandbox,
           });
-          await gatewayInstance.cancelSubscription(subscription.externalSubscriptionId);
+          let result: { success: boolean; error?: string } | null = null;
+          try {
+            result = await gatewayInstance.cancelSubscription(subscription.externalSubscriptionId);
+          } catch {
+            result = null;
+          }
+          if (!result?.success) {
+            await this.persistPendingSubscriptionCancellation(subscription, reason);
+            return;
+          }
+          confirmationSource = 'provider';
+        } else {
+          await this.persistPendingSubscriptionCancellation(subscription, reason);
+          return;
         }
+      } else {
+        await this.persistPendingSubscriptionCancellation(subscription, reason);
+        return;
       }
     }
 
-    // Atualizar status local
-    subscription.status = SubscriptionStatus.CANCELLED;
-    subscription.cancelledAt = new Date();
-    subscription.cancellationReason = reason;
-    await this.subscriptionRepository.save(subscription);
+    const changed = await this.mutateCurrentSubscriptionCancellation(subscription, (current) => {
+      const now = new Date();
+      const previous = current.metadata?.cancellation || {};
+      current.status = SubscriptionStatus.CANCELLED;
+      current.cancelledAt = now;
+      current.cancellationReason = reason;
+      current.metadata = {
+        ...(current.metadata || {}),
+        cancellation: {
+          ...previous,
+          status: 'confirmed',
+          confirmationSource,
+          requestedAt: previous.requestedAt || now.toISOString(),
+          confirmedAt: now.toISOString(),
+          attemptCount: Number(previous.attemptCount) || (confirmationSource === 'provider' ? 1 : 0),
+          nextAttemptAt: null,
+          leaseUntil: null,
+          lastError: null,
+        },
+      };
+    });
+    if (changed) {
+      this.logger.log(`✅ Assinatura cancelada localmente para tenant ${tenantId} (${confirmationSource})`);
+    }
+  }
 
-    this.logger.log(`✅ Assinatura cancelada para tenant ${tenantId}`);
+  private async persistPendingSubscriptionCancellation(
+    subscription: Subscription,
+    reason?: string,
+  ): Promise<void> {
+    const changed = await this.mutateCurrentSubscriptionCancellation(subscription, (current) => {
+      const now = new Date();
+      const previous = current.metadata?.cancellation || {};
+      const attemptCount = Number(previous.attemptCount) || 0;
+      current.cancellationReason = reason;
+      current.metadata = {
+        ...(current.metadata || {}),
+        cancellation: {
+          ...previous,
+          status: 'pending',
+          confirmationSource: null,
+          requestedAt: previous.requestedAt || now.toISOString(),
+          confirmedAt: null,
+          attemptCount: attemptCount + 1,
+          nextAttemptAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+          leaseUntil: null,
+          lastError: 'provider_not_confirmed',
+        },
+      };
+    });
+    if (changed) {
+      this.logger.warn(`Cancelamento externo pendente para tenant ${subscription.tenantId}`);
+    }
+  }
+
+  private async mutateCurrentSubscriptionCancellation(
+    subscription: Subscription,
+    mutate: (current: Subscription) => void,
+  ): Promise<boolean> {
+    // The provider call has already completed outside this transaction. Re-read
+    // the same tenant and subscription under the renewal row lock before saving,
+    // so a concurrent approved charge or confirmed cancellation is not overwritten.
+    const persist = async (repository: Repository<Subscription>, transactional: boolean) => {
+      const where = { id: subscription.id, tenantId: subscription.tenantId };
+      const current = await repository.findOne(transactional
+        ? { where, lock: { mode: 'pessimistic_write' } }
+        : { where });
+      if (
+        !current ||
+        current.tenantId !== subscription.tenantId ||
+        current.status !== SubscriptionStatus.ACTIVE ||
+        current.externalSubscriptionId !== subscription.externalSubscriptionId ||
+        current.gateway !== subscription.gateway
+      ) {
+        return false;
+      }
+      mutate(current);
+      await repository.save(current);
+      return true;
+    };
+
+    const dataSource = this.subscriptionRepository.manager?.connection;
+    if (dataSource?.options?.type === 'postgres') {
+      return dataSource.transaction(async (manager: EntityManager) => {
+        await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [subscription.tenantId]);
+        return persist(manager.getRepository(Subscription), true);
+      });
+    }
+    return persist(this.subscriptionRepository, false);
   }
 }

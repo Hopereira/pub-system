@@ -238,9 +238,25 @@ export class MercadoPagoGateway implements IPaymentGateway {
         body: JSON.stringify({ status: 'cancelled' }),
       });
 
+      let result: any;
+      try {
+        result = await response.json();
+      } catch {
+        result = null;
+      }
+
       if (!response.ok) {
-        const result = await response.json();
-        return { success: false, error: result.message };
+        const message = typeof result?.message === 'string'
+          ? result.message
+          : 'Mercado Pago rejeitou a solicitação';
+        return { success: false, error: message };
+      }
+
+      const confirmedStatus = typeof result?.status === 'string'
+        ? result.status.trim().toLowerCase()
+        : '';
+      if (confirmedStatus !== 'cancelled' && confirmedStatus !== 'canceled') {
+        return { success: false, error: 'Mercado Pago ainda não confirmou o status de cancelamento' };
       }
 
       this.logger.log(`✅ Assinatura MP cancelada: ${subscriptionId}`);

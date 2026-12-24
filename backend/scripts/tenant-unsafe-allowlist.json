@@ -508,6 +508,17 @@
       "reviewedAt": "2026-07-12"
     },
     {
+      "file": "src/modulos/payment/payment.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1816,
+      "source": "await manager.query(\"SELECT set_config('app.current_tenant_id', $1, true)\", [subscription.tenantId]);",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Callsite pinado por arquivo, linha e texto: apenas configura o tenantId com parametro bind e escopo local da transacao de cancelamento, sem ler ou alterar dados diretamente. A assinatura e relida pelo mesmo EntityManager com id e tenantId explicitos e lock de escrita antes de persistir o resultado do provedor.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-23"
+    },
+    {
       "file": "src/modulos/audit/audit.service.ts",
       "pattern": "rawRepository",
       "reason": "SUPER_ADMIN_GLOBAL",

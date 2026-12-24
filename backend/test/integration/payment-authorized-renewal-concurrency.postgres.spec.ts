@@ -18,11 +18,14 @@ import {
 import { AddAuthorizedPaymentRenewalIdempotency1797984000000 } from '../../src/database/migrations/1797984000000-AddAuthorizedPaymentRenewalIdempotency';
 import { assertSafeTestDatabase } from '../helpers/assert-safe-test-database';
 
-const enabled = process.env.RUN_OP44_AUTHORIZED_RENEWAL_PG === 'true';
-const describePostgres = enabled ? describe : describe.skip;
-
-describePostgres('authorized payment renewal concurrency (synthetic PostgreSQL)', () => {
+describe('authorized payment renewal concurrency (synthetic PostgreSQL)', () => {
   jest.setTimeout(30_000);
+
+  const now = new Date();
+  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const expectedRenewalEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 1));
+  const approvedAt = now.toISOString();
 
   const schemaName = `op44_renewal_${randomUUID().replace(/-/g, '')}`;
   let dataSource: DataSource | undefined;
@@ -173,8 +176,8 @@ describePostgres('authorized payment renewal concurrency (synthetic PostgreSQL)'
       price: 199,
       unitAmountSnapshot: 199,
       currencySnapshot: 'BRL',
-      currentPeriodStart: new Date('2027-01-01T00:00:00.000Z'),
-      currentPeriodEnd: new Date('2027-02-01T00:00:00.000Z'),
+      currentPeriodStart: periodStart,
+      currentPeriodEnd: periodEnd,
     });
 
     const gateway = {
@@ -198,7 +201,7 @@ describePostgres('authorized payment renewal concurrency (synthetic PostgreSQL)'
         status: 'approved',
         rawResponse: {
           id: 'synthetic-payment-concurrency',
-          date_approved: '2027-01-15T10:15:00.000Z',
+          date_approved: approvedAt,
         },
       }),
     };
@@ -233,7 +236,7 @@ describePostgres('authorized payment renewal concurrency (synthetic PostgreSQL)'
 
     expect(renewals).toHaveLength(1);
     expect(renewals[0].status).toBe(TransactionStatus.APPROVED);
-    expect(updated.currentPeriodEnd?.toISOString()).toBe('2027-03-01T00:00:00.000Z');
+    expect(updated.currentPeriodEnd?.toISOString()).toBe(expectedRenewalEnd.toISOString());
   });
 
   it('persists UNCERTAIN after HTTP 408 and blocks a duplicate checkout without another provider call', async () => {
@@ -300,5 +303,102 @@ describePostgres('authorized payment renewal concurrency (synthetic PostgreSQL)'
     });
     expect(persisted.checkoutCreationState).toBe(CheckoutCreationState.UNCERTAIN);
     expect(gateway.createPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('preserves the renewal committed while cancellation is in flight (confirmed=%s)', async (confirmed) => {
+    if (!dataSource) throw new Error('Synthetic PostgreSQL test context was not initialized');
+    const tenantId = randomUUID();
+    const subscriptionId = randomUUID();
+    const externalSubscriptionId = `synthetic-preapproval-${subscriptionId}`;
+    const authorizedPaymentId = `synthetic-authorized-${subscriptionId}`;
+    const paymentId = `synthetic-payment-${subscriptionId}`;
+    const subscriptions = dataSource.getRepository(Subscription);
+    const transactions = dataSource.getRepository(PaymentTransaction);
+    await subscriptions.save({
+      id: subscriptionId,
+      tenantId,
+      gateway: PaymentGateway.MERCADO_PAGO,
+      externalSubscriptionId,
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: BillingCycle.MONTHLY,
+      price: 199,
+      unitAmountSnapshot: 199,
+      currencySnapshot: 'BRL',
+      currentPeriodStart: periodStart,
+      currentPeriodEnd: periodEnd,
+      metadata: { keep: 'synthetic' },
+    });
+
+    let signalProviderEntered: () => void;
+    const providerEntered = new Promise<void>((resolve) => { signalProviderEntered = resolve; });
+    let releaseProvider: () => void;
+    const providerMayComplete = new Promise<void>((resolve) => { releaseProvider = resolve; });
+    const gateway = {
+      initialize: jest.fn(),
+      cancelSubscription: jest.fn(async () => {
+        signalProviderEntered();
+        await providerMayComplete;
+        return { success: confirmed };
+      }),
+      processWebhook: jest.fn().mockResolvedValue({
+        gateway: PaymentGateway.MERCADO_PAGO,
+        event: 'updated',
+        subscriptionId: externalSubscriptionId,
+        status: 'processed',
+        authorizedPayment: {
+          id: authorizedPaymentId,
+          status: 'processed',
+          summarized: 'done',
+          paymentId,
+          paymentStatus: 'approved',
+          amount: 199,
+          currency: 'BRL',
+        },
+      }),
+      getPaymentStatus: jest.fn().mockResolvedValue({
+        status: 'approved',
+        rawResponse: { id: paymentId, date_approved: approvedAt },
+      }),
+    };
+    const service = new PaymentService(
+      { findOne: jest.fn().mockResolvedValue({ sandbox: true }) } as any,
+      subscriptions,
+      transactions,
+      {} as any,
+      {} as any,
+      gateway as any,
+      {} as any,
+      {} as any,
+    );
+    const cancellation = service.cancelSubscription(tenantId, 'synthetic owner request');
+    try {
+      await Promise.race([
+        providerEntered,
+        cancellation.then(() => { throw new Error('Synthetic provider was not called'); }),
+      ]);
+      await service.processWebhook(PaymentGateway.MERCADO_PAGO, {
+        type: 'subscription_authorized_payment',
+        data: { id: '6114264375' },
+      });
+      const renewed = await subscriptions.findOneByOrFail({ id: subscriptionId });
+      expect(renewed.currentPeriodEnd?.toISOString()).toBe(expectedRenewalEnd.toISOString());
+    } finally {
+      releaseProvider();
+      await cancellation;
+    }
+
+    const renewals = await transactions.find({ where: {
+      gateway: PaymentGateway.MERCADO_PAGO,
+      type: TransactionType.RENEWAL,
+      externalTransactionId: authorizedPaymentId,
+    } });
+    const updated = await subscriptions.findOneByOrFail({ id: subscriptionId });
+    expect(renewals).toHaveLength(1);
+    expect(renewals[0].status).toBe(TransactionStatus.APPROVED);
+    expect(updated.currentPeriodEnd?.toISOString()).toBe(expectedRenewalEnd.toISOString());
+    expect(updated.status).toBe(confirmed ? SubscriptionStatus.CANCELLED : SubscriptionStatus.ACTIVE);
+    expect(updated.metadata).toMatchObject({
+      keep: 'synthetic', cancellation: { status: confirmed ? 'confirmed' : 'pending' },
+    });
   });
 });
