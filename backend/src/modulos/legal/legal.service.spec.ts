@@ -97,6 +97,30 @@ describe('LegalService', () => {
     });
   });
 
+  describe('latest account cookie consent', () => {
+    it('sets transaction-local tenant context and returns the latest account-scoped record', async () => {
+      const expected = { user_id: 'user-a', tenant_id: 'tenant-a', session_id: null };
+      manager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([expected]);
+      mockDataSource.transaction.mockImplementation(async (callback: (value: typeof manager) => unknown) => callback(manager));
+
+      await expect(service.getLatestCookieConsent({ tenantId: 'tenant-a', userId: 'user-a' })).resolves.toEqual(expected);
+
+      expect(manager.query).toHaveBeenNthCalledWith(1,
+        `SELECT set_config('app.current_tenant_id', $1, true)`, ['tenant-a']);
+      expect(manager.query).toHaveBeenNthCalledWith(2, expect.stringContaining('session_id IS NULL'), ['tenant-a', 'user-a']);
+      expect(manager.query.mock.calls[1][0]).toContain('ORDER BY created_at DESC, id DESC');
+    });
+
+    it('returns null when this account has no stored consent', async () => {
+      manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+      mockDataSource.transaction.mockImplementation(async (callback: (value: typeof manager) => unknown) => callback(manager));
+
+      await expect(service.getLatestCookieConsent({ tenantId: 'tenant-a', userId: 'user-a' })).resolves.toBeNull();
+    });
+  });
+
   describe('authenticated legal acceptance', () => {
     beforeEach(() => {
       manager.query.mockReset();

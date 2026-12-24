@@ -4,7 +4,7 @@ import { saveConsentToStorage } from './CookieBanner';
 
 jest.mock('@/services/api', () => ({
   __esModule: true,
-  default: { post: jest.fn().mockResolvedValue({}) },
+  default: { get: jest.fn().mockResolvedValue({ data: null }), post: jest.fn().mockResolvedValue({}) },
 }));
 
 describe('saveConsentToStorage', () => {
@@ -12,6 +12,8 @@ describe('saveConsentToStorage', () => {
     localStorage.clear();
     sessionStorage.clear();
     jest.clearAllMocks();
+    (api.get as jest.Mock).mockResolvedValue({ data: null });
+    (api.post as jest.Mock).mockResolvedValue({});
   });
 
   const preferences = { functional: true, analytics: false, marketing: false };
@@ -19,7 +21,7 @@ describe('saveConsentToStorage', () => {
   it('keeps anonymous consent in localStorage without a server request', () => {
     saveConsentToStorage(preferences);
 
-    expect(localStorage.getItem('pub_cookie_consent_v1')).toContain('"functional":true');
+    expect(localStorage.getItem('pub_cookie_consent_anon_v1')).toContain('"functional":true');
     expect(api.post).not.toHaveBeenCalled();
   });
 
@@ -28,7 +30,7 @@ describe('saveConsentToStorage', () => {
 
     saveConsentToStorage(preferences);
 
-    expect(JSON.parse(localStorage.getItem('pub_cookie_consent_v1')!)).toMatchObject({
+    expect(JSON.parse(localStorage.getItem('pub_cookie_consent_account_v1')!)).toMatchObject({
       essential: true,
       functional: true,
       analytics: false,
@@ -47,10 +49,9 @@ describe('saveConsentToStorage', () => {
     sessionStorage.setItem('access_token', 'synthetic-test-token');
     (api.post as jest.Mock).mockRejectedValueOnce(new Error('synthetic unavailable'));
 
-    saveConsentToStorage(preferences);
-    await Promise.resolve();
+    await expect(saveConsentToStorage(preferences)).rejects.toThrow('synthetic unavailable');
 
-    expect(JSON.parse(localStorage.getItem('pub_cookie_consent_v1')!)).toMatchObject({
+    expect(JSON.parse(localStorage.getItem('pub_cookie_consent_account_v1')!)).toMatchObject({
       essential: true,
       functional: true,
       analytics: false,
@@ -58,5 +59,10 @@ describe('saveConsentToStorage', () => {
       version: '1.0',
     });
     expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns successfully for anonymous local-only consent', async () => {
+    await expect(saveConsentToStorage(preferences)).resolves.toBeUndefined();
+    expect(api.post).not.toHaveBeenCalled();
   });
 });

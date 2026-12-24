@@ -190,6 +190,30 @@ export class LegalService {
     });
   }
 
+  async getLatestCookieConsent(input: { tenantId: string; userId: string }) {
+    if (!input.tenantId || !input.userId) {
+      throw new ForbiddenException('O consentimento exige usuário e tenant autenticados.');
+    }
+
+    return this.dataSource.transaction(async (manager: EntityManager) => {
+      await manager.query(
+        `SELECT set_config('app.current_tenant_id', $1, true)`,
+        [input.tenantId],
+      );
+      const [record] = await manager.query(
+        `SELECT id, tenant_id, user_id, session_id, essential, functional, analytics,
+                marketing, consent_version, created_at
+         FROM cookie_preferences
+         WHERE tenant_id = $1 AND user_id = $2 AND session_id IS NULL
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [input.tenantId, input.userId],
+      );
+
+      return record ?? null;
+    });
+  }
+
   /**
    * Persists the authenticated user's acceptance of the current Terms and
    * Privacy versions atomically. Versions and document IDs come from the

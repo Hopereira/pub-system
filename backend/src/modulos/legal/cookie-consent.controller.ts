@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   ForbiddenException,
+  Get,
   HttpCode,
   HttpStatus,
   Post,
@@ -45,6 +46,13 @@ export class CookieConsentController {
       // No trusted-proxy boundary is configured in the backend; leave provenance unknown.
       ipAddress: null,
     });
+  }
+
+  @Get('cookie-consent')
+  @ApiOperation({ summary: 'Consulta as preferências de cookies da conta autenticada' })
+  async latest(@Req() request: Request & { user?: any }) {
+    const user = this.requireTenantUser(request.user);
+    return this.legalService.getLatestCookieConsent({ tenantId: user.tenantId, userId: user.id });
   }
 
   private requireTenantUser(user: any): { id: string; tenantId: string } {

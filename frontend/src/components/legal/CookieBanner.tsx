@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -8,7 +8,8 @@ import { Label } from '@/components/ui/label';
 import api from '@/services/api';
 import { X, Settings, Cookie } from 'lucide-react';
 
-const CONSENT_KEY = 'pub_cookie_consent_v1';
+const ANONYMOUS_CONSENT_KEY = 'pub_cookie_consent_anon_v1';
+const ACCOUNT_CONSENT_KEY = 'pub_cookie_consent_account_v1';
 const CONSENT_VERSION = '1.0';
 
 interface CookiePreferences {
@@ -23,7 +24,8 @@ interface CookiePreferences {
 function loadConsentFromStorage(): CookiePreferences | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(CONSENT_KEY);
+    const key = sessionStorage.getItem('access_token') ? ACCOUNT_CONSENT_KEY : ANONYMOUS_CONSENT_KEY;
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CookiePreferences;
     if (parsed.version !== CONSENT_VERSION) return null;
@@ -33,7 +35,7 @@ function loadConsentFromStorage(): CookiePreferences | null {
   }
 }
 
-export function saveConsentToStorage(prefs: Omit<CookiePreferences, 'essential' | 'timestamp' | 'version'>) {
+export async function saveConsentToStorage(prefs: Omit<CookiePreferences, 'essential' | 'timestamp' | 'version'>) {
   if (typeof window === 'undefined') return;
   const consent: CookiePreferences = {
     version: CONSENT_VERSION,
@@ -43,20 +45,19 @@ export function saveConsentToStorage(prefs: Omit<CookiePreferences, 'essential' 
     analytics: prefs.analytics,
     marketing: prefs.marketing,
   };
-  localStorage.setItem(CONSENT_KEY, JSON.stringify(consent));
+  const authenticated = Boolean(sessionStorage.getItem('access_token'));
+  localStorage.setItem(authenticated ? ACCOUNT_CONSENT_KEY : ANONYMOUS_CONSENT_KEY, JSON.stringify(consent));
   window.dispatchEvent(new CustomEvent('cookieConsentUpdated', { detail: consent }));
 
   // Keep anonymous visitors entirely client-side. Authenticated API calls use
   // the existing same-origin proxy and session token interceptor.
-  if (sessionStorage.getItem('access_token')) {
-    void api.post('/legal/cookie-consent', {
+  if (authenticated) {
+    await api.post('/legal/cookie-consent', {
       essential: consent.essential,
       functional: consent.functional,
       analytics: consent.analytics,
       marketing: consent.marketing,
       consentVersion: consent.version,
-    }).catch(() => {
-      // Local persistence remains available if the account sync is temporarily unavailable.
     });
   }
 }
@@ -67,28 +68,138 @@ export function CookieBanner() {
   const [functional, setFunctional] = useState(true);
   const [analytics, setAnalytics] = useState(false);
   const [marketing, setMarketing] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [loadingConsent, setLoadingConsent] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [pendingPreferences, setPendingPreferences] = useState<Omit<CookiePreferences, 'essential' | 'timestamp' | 'version'> | null>(null);
+  const requestVersion = useRef(0);
+  const promptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const resetPreferences = () => {
+    setFunctional(true);
+    setAnalytics(false);
+    setMarketing(false);
+  };
+
+  const hydrateAccountConsent = async () => {
+    if (!sessionStorage.getItem('access_token')) return;
+    const version = ++requestVersion.current;
+    localStorage.removeItem(ACCOUNT_CONSENT_KEY);
+    window.dispatchEvent(new CustomEvent('cookieConsentUpdated', { detail: null }));
+    resetPreferences();
+    setShow(false);
+    setSaveError(false);
+    setPendingPreferences(null);
+    setLoadingConsent(true);
+    setLoadError(false);
+    try {
+      const response = await api.get('/legal/cookie-consent');
+      if (version !== requestVersion.current || !sessionStorage.getItem('access_token')) return;
+      const record = response.data;
+      if (!record) {
+        localStorage.removeItem(ACCOUNT_CONSENT_KEY);
+        resetPreferences();
+        window.dispatchEvent(new CustomEvent('cookieConsentUpdated', { detail: null }));
+        setShow(true);
+        return;
+      }
+      const consent: CookiePreferences = {
+        version: record.consent_version,
+        timestamp: new Date(record.created_at).toISOString(),
+        essential: record.essential,
+        functional: record.functional,
+        analytics: record.analytics,
+        marketing: record.marketing,
+      };
+      if (consent.version !== CONSENT_VERSION) {
+        resetPreferences();
+        setShow(true);
+        return;
+      }
+      localStorage.setItem(ACCOUNT_CONSENT_KEY, JSON.stringify(consent));
+      setFunctional(consent.functional);
+      setAnalytics(consent.analytics);
+      setMarketing(consent.marketing);
+      window.dispatchEvent(new CustomEvent('cookieConsentUpdated', { detail: consent }));
+    } catch {
+      if (version !== requestVersion.current || !sessionStorage.getItem('access_token')) return;
+      localStorage.removeItem(ACCOUNT_CONSENT_KEY);
+      resetPreferences();
+      window.dispatchEvent(new CustomEvent('cookieConsentUpdated', { detail: null }));
+      setLoadError(true);
+      setShow(true);
+    } finally {
+      if (version === requestVersion.current) setLoadingConsent(false);
+    }
+  };
 
   useEffect(() => {
-    const consent = loadConsentFromStorage();
-    if (!consent) {
-      const timer = setTimeout(() => setShow(true), 800);
-      return () => clearTimeout(timer);
+    if (sessionStorage.getItem('access_token')) return;
+    if (!loadConsentFromStorage()) {
+      promptTimer.current = setTimeout(() => setShow(true), 800);
     }
+    return () => {
+      if (promptTimer.current) clearTimeout(promptTimer.current);
+    };
   }, []);
 
+  useEffect(() => {
+    void hydrateAccountConsent();
+    const onAuthChanged = (event: Event) => {
+      const hasToken = (event as CustomEvent<{ hasToken?: boolean }>).detail?.hasToken;
+      requestVersion.current += 1;
+      if (promptTimer.current) clearTimeout(promptTimer.current);
+      if (hasToken) {
+        void hydrateAccountConsent();
+      } else {
+        localStorage.removeItem(ACCOUNT_CONSENT_KEY);
+        window.dispatchEvent(new CustomEvent('cookieConsentUpdated', { detail: null }));
+        setLoadError(false);
+        setLoadingConsent(false);
+        resetPreferences();
+        const anonymousConsent = loadConsentFromStorage();
+        if (anonymousConsent) {
+          setFunctional(anonymousConsent.functional);
+          setAnalytics(anonymousConsent.analytics);
+          setMarketing(anonymousConsent.marketing);
+          setShow(false);
+        } else {
+          setShow(true);
+        }
+      }
+    };
+    window.addEventListener('authTokenChanged', onAuthChanged);
+    return () => window.removeEventListener('authTokenChanged', onAuthChanged);
+  }, []);
+
+  const retryHydration = () => void hydrateAccountConsent();
+
+  const save = async (prefs: Omit<CookiePreferences, 'essential' | 'timestamp' | 'version'>) => {
+    setPendingPreferences(prefs);
+    setSaving(true);
+    setSaveError(false);
+    try {
+      await saveConsentToStorage(prefs);
+      setPendingPreferences(null);
+      setShow(false);
+    } catch {
+      setSaveError(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const acceptAll = () => {
-    saveConsentToStorage({ functional: true, analytics: true, marketing: true });
-    setShow(false);
+    void save({ functional: true, analytics: true, marketing: true });
   };
 
   const rejectAll = () => {
-    saveConsentToStorage({ functional: false, analytics: false, marketing: false });
-    setShow(false);
+    void save({ functional: false, analytics: false, marketing: false });
   };
 
   const saveCustom = () => {
-    saveConsentToStorage({ functional, analytics, marketing });
-    setShow(false);
+    void save({ functional, analytics, marketing });
   };
 
   if (!show) return null;
@@ -124,6 +235,27 @@ export function CookieBanner() {
               </button>
             </div>
 
+            {saveError && (
+              <div className="mb-3 flex items-center justify-between gap-3" role="alert">
+                <p className="text-sm text-red-700">Não foi possível sincronizar suas preferências com a conta.</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => pendingPreferences && void save(pendingPreferences)}
+                >
+                  Tentar novamente
+                </Button>
+              </div>
+            )}
+            {loadError && (
+              <div className="mb-3 flex items-center justify-between gap-3" role="alert">
+                <p className="text-sm text-red-700">Não foi possível carregar as preferências da conta.</p>
+                <Button variant="outline" size="sm" disabled={loadingConsent} onClick={retryHydration}>
+                  {loadingConsent ? 'Carregando…' : 'Tentar carregar novamente'}
+                </Button>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2 justify-end">
               <Button
                 variant="outline"
@@ -138,6 +270,7 @@ export function CookieBanner() {
                 variant="outline"
                 size="sm"
                 onClick={rejectAll}
+                disabled={saving}
                 className="text-xs"
               >
                 Recusar não essenciais
@@ -145,6 +278,7 @@ export function CookieBanner() {
               <Button
                 size="sm"
                 onClick={acceptAll}
+                disabled={saving}
                 className="text-xs bg-amber-500 hover:bg-amber-600 text-black border-0"
               >
                 Aceitar todos
@@ -229,13 +363,28 @@ export function CookieBanner() {
               </div>
             </div>
 
+            {saveError && (
+                <div className="mb-3 flex items-center justify-between gap-3" role="alert">
+                  <p className="text-sm text-red-700">Não foi possível sincronizar suas preferências com a conta.</p>
+                  <Button variant="outline" size="sm" disabled={saving} onClick={() => pendingPreferences && void save(pendingPreferences)}>Tentar novamente</Button>
+                </div>
+              )}
+            {loadError && (
+              <div className="mb-3 flex items-center justify-between gap-3" role="alert">
+                <p className="text-sm text-red-700">Não foi possível carregar as preferências da conta.</p>
+                <Button variant="outline" size="sm" disabled={loadingConsent} onClick={retryHydration}>
+                  {loadingConsent ? 'Carregando…' : 'Tentar carregar novamente'}
+                </Button>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2 justify-end">
-              <Button variant="outline" size="sm" onClick={rejectAll} className="text-xs">
+              <Button variant="outline" size="sm" disabled={saving} onClick={rejectAll} className="text-xs">
                 Recusar não essenciais
               </Button>
               <Button
                 size="sm"
                 onClick={saveCustom}
+                disabled={saving}
                 className="text-xs bg-amber-500 hover:bg-amber-600 text-black border-0"
               >
                 Salvar preferências
