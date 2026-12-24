@@ -590,6 +590,45 @@ describe('BackupRestoreTestService', () => {
     });
   });
 
+  describe('runRestoreTest() — erro na limpeza do banco temporário', () => {
+    it('retorna FAILED quando restore passa mas o DROP DATABASE falha', async () => {
+      process.env.BACKUP_RESTORE_TEST_ENABLED = 'true';
+      process.env.BACKUP_RESTORE_TEST_DATABASE_URL =
+        'postgresql://user:pass@localhost:5433/restore';
+
+      const record = {
+        id: 'rec-cleanup-fail',
+        fileName: 'backup.sql',
+        fileSizeBytes: 1024,
+        metadata: {},
+      } as any;
+
+      jest.spyOn(service as any, 'checkPsqlAvailable').mockResolvedValue(true);
+      jest.spyOn(service as any, 'findLatestEligibleBackup').mockResolvedValue({
+        record,
+        filePath: '/tmp/backup.sql',
+      });
+      jest.spyOn(service as any, 'execWithTimeout')
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValue(new Error('DROP DATABASE falhou'));
+      jest.spyOn(service as any, 'execRestoreCommand').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'runSanityQueries').mockResolvedValue({ migrations: 1 });
+
+      const result = await service.runRestoreTest('scheduled');
+
+      expect(result.status).toBe(BackupRestoreTestStatus.FAILED);
+      expect(result.safeErrorMessage).toContain('DROP DATABASE falhou');
+      expect(recordRepo.update).toHaveBeenCalledWith(
+        'rec-cleanup-fail',
+        expect.objectContaining({ restoreTestStatus: BackupRestoreTestStatus.FAILED }),
+      );
+      expect(eventRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ eventType: 'restore_test_failed', status: BackupRestoreTestStatus.FAILED }),
+      );
+      expect(eventRepo.save).not.toHaveBeenCalledWith(expect.objectContaining({ eventType: 'restore_test_passed' }));
+    });
+  });
+
   // ─── runRestoreTest — sem backup elegível ─────────────────────────────────
 
   describe('runRestoreTest() — sem backup elegível', () => {

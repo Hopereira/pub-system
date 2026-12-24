@@ -3,7 +3,8 @@ param(
   [string]$Mode = 'selftest',
   [string]$RunId,
   [string]$CandidateRoot = $env:OP41_R6_CANDIDATE_ROOT,
-  [string]$ExpectedSourceSha = 'c4284a759709307a5f28d0cfc820be711e7a254f',
+  [string]$ExpectedSourceSha = '574347a731739f082c36ba8e09229c764d265aa0',
+  [string]$SimulateRuntimeFailureStage,
   [switch]$Gate7Reviewed,
   [switch]$BuildAuthorized,
   [switch]$Execute
@@ -21,6 +22,8 @@ $BuildxVersion = $null
 $FailureStage = 'startup'
 $BuildFailureCategory = 'unclassified'
 $BuildFailureOutputSha256 = $null
+$RuntimeEvidenceHashes = @{}
+$RuntimeFailureStages = @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_preflight', 'network_create', 'postgres_start', 'postgres_ready', 'redis_start', 'redis_ready', 'role_setup', 'migration_seed', 'runtime_grants', 'app_module', 'network_membership', 'evidence_copy')
 $Backend = if ($CandidateRoot) { Join-Path $CandidateRoot 'backend' } else { $null }
 $ExpectedLockSha = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'
 $NodeBase = 'public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb'
@@ -485,15 +488,24 @@ function Invoke-Build {
 }
 
 function Invoke-Run {
+  $script:RuntimeEvidenceHashes = @{}
+  $script:FailureStage = 'review'
   if (-not $Gate7Reviewed -or -not $Execute) { Stop-R6 'run requires Gate7 review and explicit -Execute.' }
   Assert-ReviewManifest
+  $script:FailureStage = 'runid'
   if (-not $RunId -or $RunId -notmatch '^[a-f0-9]{10}$') { Stop-R6 'run requires the exact ten-hex RunId used for the approved image build.' }
+  $script:FailureStage = 'candidate'
   if (-not $Backend -or -not (Test-Path -LiteralPath $Backend -PathType Container)) { Stop-R6 'candidate backend directory is missing.' }
+  $script:FailureStage = 'docker_context'
   Assert-DockerContext
+  $script:FailureStage = 'candidate'
   Assert-Candidate
+  $script:FailureStage = 'capacity'
   Assert-Resources 'run'
+  $script:FailureStage = 'image'
   $PostgresImageId = Assert-LocalImage $PostgresImage 'PostgreSQL 17.9'
   $RedisImageId = Assert-LocalImage $RedisImage 'Redis r6'
+  $script:FailureStage = 'build_manifest'
   $buildManifestPath = Join-Path $ArtifactRoot "r6-container-build-$RunId.json"
   if (-not (Test-Path -LiteralPath $buildManifestPath -PathType Leaf)) { Stop-R6 'no reviewed build manifest exists for this RunId.' }
   $buildManifest = Get-Content -LiteralPath $buildManifestPath -Raw | ConvertFrom-Json
@@ -502,6 +514,7 @@ function Invoke-Run {
   }
   $runnerImageId = [string]$buildManifest.imageId
   if ($runnerImageId -notmatch '^sha256:[0-9a-f]{64}$') { Stop-R6 'runner image manifest lacks a full image ID.' }
+  $script:FailureStage = 'runner_identity'
   $runnerImageIdCheck = Invoke-Docker @('image', 'inspect', '--format={{.Id}}', $runnerImageId) 'runner image identity check'
   $runnerImageLabels = Invoke-Docker @('image', 'inspect', '--format={{json .Config.Labels}}', $runnerImageId) 'runner image label check' | ConvertFrom-Json
   if ($runnerImageIdCheck -ne $runnerImageId -or
@@ -510,6 +523,7 @@ function Invoke-Run {
     Stop-R6 'runner image labels do not match the candidate provenance.'
   }
 
+  $script:FailureStage = 'network_preflight'
   $networkName = Get-RunName 'net'
   $pgName = Get-RunName 'pg'
   $redisName = Get-RunName 'redis'
@@ -535,12 +549,13 @@ function Invoke-Run {
   $appId = $null
   $fixtureManifest = $null
   $status = 'started'
-  $stageHashes = @{}
+  $stageHashes = $script:RuntimeEvidenceHashes
   $evidenceDirectory = Join-Path $ArtifactRoot "evidence-r6-container-$RunId"
   if (Test-Path -LiteralPath $evidenceDirectory) { Stop-R6 'evidence directory already exists; preserving it.' }
   New-Item -ItemType Directory -Path $evidenceDirectory | Out-Null
 
   try {
+    $script:FailureStage = 'network_create'
     $networkId = Invoke-Docker @('network', 'create', '--driver=bridge', '--internal', '--ipv6=false', '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated', "--subnet=$subnet", $networkName) 'internal network creation'
     if ($networkId -notmatch '^[0-9a-f]{64}$') { Stop-R6 'internal network did not return a full ID.' }
     $Created.network = $networkId
@@ -550,6 +565,7 @@ function Invoke-Run {
       Stop-R6 'created network is not IPv4-isolated, IPv6-disabled, or the expected empty subnet.'
     }
 
+    $script:FailureStage = 'postgres_start'
     $pgCreateArguments = @(
       'run', '--pull=never', '--detach', "--name=$pgName", "--network=$networkName", "--ip=$pgIp",
       '--cpus=1.5', '--memory=2g', '--pids-limit=256',
@@ -565,9 +581,11 @@ function Invoke-Run {
     }
     if ($pgId -notmatch '^[0-9a-f]{64}$') { Stop-R6 'PostgreSQL container did not return a full ID.' }
     $Created.pg = $pgId
+    $script:FailureStage = 'postgres_ready'
     Assert-Container $pgId $networkName $pgIp ([uint64]2GB) ([uint64]1500000000)
     Wait-Postgres $pgId
 
+    $script:FailureStage = 'redis_start'
     $redisId = Invoke-Docker @(
       'run', '--pull=never', '--detach', "--name=$redisName", "--network=$networkName", "--ip=$redisIp",
       '--cpus=0.5', '--memory=128m', '--pids-limit=128', '--read-only', '--tmpfs=/data:rw,noexec,nosuid,nodev,size=32m',
@@ -575,9 +593,11 @@ function Invoke-Run {
     ) 'dedicated Redis r6 container creation'
     if ($redisId -notmatch '^[0-9a-f]{64}$') { Stop-R6 'Redis container did not return a full ID.' }
     $Created.redis = $redisId
+    $script:FailureStage = 'redis_ready'
     Assert-Container $redisId $networkName $redisIp ([uint64]128MB) ([uint64]500000000)
     Wait-Redis $redisId
 
+    $script:FailureStage = 'role_setup'
     $sqlStatements = @(
       "CREATE ROLE `"$migrationUser`" LOGIN PASSWORD '$migrationPassword' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT;"
       "CREATE ROLE `"$runtimeUser`" LOGIN PASSWORD '$runtimePassword' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT;"
@@ -608,11 +628,13 @@ function Invoke-Run {
       migrationUser = $migrationUser; migrationPassword = $migrationPassword
       syntheticPassword = $syntheticPassword
     } | ConvertTo-Json -Compress
+    $script:FailureStage = 'migration_seed'
     $migrationArgs = @(
       'run', '--pull=never', '--interactive', "--name=$migrationName", "--network=$networkName", "--ip=$migrationIp",
       '--cpus=1.5', '--memory=2g', '--pids-limit=256', '--read-only', '--tmpfs=/tmp:rw,noexec,nosuid,size=256m'
     ) + $nodeBaseEnv + @('--entrypoint=node', $runnerImageId, '/opt/op41/r6-container-runner.mjs', 'migrate-seed')
     $migrationResult = Invoke-DockerContainerInput $migrationArgs ($migrationInput + "`n") 'separate migration/fixture container' 900
+    $stageHashes['migrationOutput'] = $migrationResult.OutputSha256
     $migrationId = (Invoke-Docker @('ps', '-aq', '--filter', "name=^/$migrationName$") 'migration container identity lookup').Trim()
     if ($migrationId -notmatch '^[0-9a-f]{64}$') { Stop-R6 'migration container identity could not be pinned.' }
     $Created.migration = $migrationId
@@ -626,6 +648,7 @@ function Invoke-Run {
     $fixtureJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($fixtureB64))
     $fixtureManifest = $fixtureJson | ConvertFrom-Json
 
+    $script:FailureStage = 'runtime_grants'
     $grantStatements = @(
       "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM `"$runtimeUser`";"
       "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM `"$runtimeUser`";"
@@ -693,6 +716,7 @@ SELECT has_database_privilege('$runtimeUser', current_database(), 'CONNECT')
     $grantSummary = Invoke-PsqlPeer $pgId $dbName $grantSql
     if ($grantSummary -notmatch '(?m)^t$|(?m)^true$') { Stop-R6 'runtime role privilege matrix contains missing or excessive grants.' }
 
+    $script:FailureStage = 'app_module'
     $jestTargetJson = ConvertTo-Json -InputObject @(@{ host = $pgIp; port = 5432 }, @{ host = $redisIp; port = 6379 }) -Compress
     $jestEnv = @(
       '--env=NODE_OPTIONS=--require=/opt/op41/r6-container-egress-guard.cjs',
@@ -711,6 +735,7 @@ SELECT has_database_privilege('$runtimeUser', current_database(), 'CONNECT')
       '--cpus=2', '--memory=3g', '--pids-limit=512', '--read-only', '--tmpfs=/tmp:rw,noexec,nosuid,size=256m'
     ) + $jestEnv + @('--entrypoint=node', $runnerImageId, '/opt/op41/r6-container-runner.mjs', 'jest')
     $appResult = Invoke-DockerContainerInput $appArgs ($jestInput + "`n") 'AppModule/Jest runtime container' 1200
+    $stageHashes['appOutput'] = $appResult.OutputSha256
     $appId = (Invoke-Docker @('ps', '-aq', '--filter', "name=^/$appName$") 'AppModule container identity lookup').Trim()
     if ($appId -notmatch '^[0-9a-f]{64}$') { Stop-R6 'AppModule container identity could not be pinned.' }
     $Created.app = $appId
@@ -719,8 +744,10 @@ SELECT has_database_privilege('$runtimeUser', current_database(), 'CONNECT')
     if ($appResult.ExitCode -ne 0) { Stop-R6 "AppModule/Jest container failed; output sha256=$($appResult.OutputSha256)." }
     if ($appResult.StdOut -notmatch '(?m)^R6_RUNTIME_ROLE_PREFLIGHT:PASS$') { Stop-R6 'runtime role identity/password separation preflight marker was absent.' }
     $appOutput = $appResult.StdOut
+    $script:FailureStage = 'network_membership'
     Assert-NetworkMembership $networkId $networkName @($pgId, $redisId, $migrationId, $appId) $subnet
     $status = 'completed'
+    $script:FailureStage = 'evidence_copy'
     $evidencePath = Join-Path $evidenceDirectory 'auth-http-sid-lookup'
     $null = New-Item -ItemType Directory -Path $evidencePath
     $null = Invoke-Docker @('cp', "$appId`:/tmp/op41-auth-evidence/.", $evidencePath) 'sanitized lookup evidence copy'
@@ -758,6 +785,11 @@ try {
     [Environment]::SetEnvironmentVariable($name, $null, 'Process')
   }
   if ($Mode -eq 'selftest') {
+    if ($SimulateRuntimeFailureStage) {
+      if ($SimulateRuntimeFailureStage -notin $RuntimeFailureStages) { Stop-R6 'internal diagnostic simulation stage is not allowlisted.' }
+      $script:FailureStage = $SimulateRuntimeFailureStage
+      Stop-R6 'internal sanitized runtime diagnostic simulation.'
+    }
     $categoryCases = @(
       @{ Text = 'unauthorized: authentication required'; Expected = 'registry_auth' },
       @{ Text = 'no space left on device'; Expected = 'disk' },
@@ -784,7 +816,30 @@ try {
   }
 } catch {
   $buildFailureStages = @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'context_creation', 'docker_build', 'identity')
-  if ($Mode -eq 'build' -and $FailureStage -in $buildFailureStages) {
+  $runtimeDiagnosticSimulation = $Mode -eq 'selftest' -and $SimulateRuntimeFailureStage -eq $FailureStage
+  if (($Mode -eq 'run' -or $runtimeDiagnosticSimulation) -and $FailureStage -in $RuntimeFailureStages) {
+    $diagnosticSuffix = [Guid]::NewGuid().ToString('N')
+    $diagnosticPath = Join-Path $ArtifactRoot "r6-runtime-diagnostic-$diagnosticSuffix.json"
+    $runtimeCategory = if ($FailureStage -in @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_preflight')) { 'preflight' }
+      elseif ($FailureStage -in @('network_create', 'postgres_start', 'postgres_ready', 'redis_start', 'redis_ready')) { 'ephemeral_infrastructure' }
+      elseif ($FailureStage -in @('role_setup', 'migration_seed', 'runtime_grants', 'app_module')) { 'auth_runtime' }
+      else { 'evidence' }
+    $preflightResult = if ($runtimeCategory -eq 'preflight') { 'FAILED' } else { 'PASSED' }
+    $evidenceHashes = [ordered]@{}
+    foreach ($evidenceName in @('migrationOutput', 'appOutput')) {
+      if ($RuntimeEvidenceHashes.ContainsKey($evidenceName) -and $RuntimeEvidenceHashes[$evidenceName] -match '^[A-F0-9]{64}$') {
+        $evidenceHashes[$evidenceName] = $RuntimeEvidenceHashes[$evidenceName]
+      }
+    }
+    $diagnostic = [ordered]@{
+      mode = 'run'; stage = $FailureStage; category = $runtimeCategory; exitCode = 1
+      candidateSha = $ExpectedSourceSha; lockSha256 = $ExpectedLockSha
+      preflightResult = $preflightResult; evidenceSha256 = $evidenceHashes
+      recordedAtUtc = [DateTime]::UtcNow.ToString('o')
+    }
+    try { [IO.File]::WriteAllText($diagnosticPath, ($diagnostic | ConvertTo-Json -Depth 4) + "`n") } catch { }
+    [Console]::Error.WriteLine("OP41 R6 run failed stage=$FailureStage exit_code=1")
+  } elseif ($Mode -eq 'build' -and $FailureStage -in $buildFailureStages) {
     $diagnosticSuffix = [Guid]::NewGuid().ToString('N')
     $diagnosticPath = Join-Path $ArtifactRoot "r6-build-diagnostic-$diagnosticSuffix.json"
     $diagnostic = [ordered]@{ mode = 'build'; stage = $FailureStage; exitCode = 1; recordedAtUtc = [DateTime]::UtcNow.ToString('o') }
