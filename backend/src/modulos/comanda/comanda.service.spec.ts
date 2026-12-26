@@ -1216,27 +1216,37 @@ describe('ComandaService', () => {
   describe('update', () => {
     it('deve atualizar comanda', async () => {
       const updateDto = { status: ComandaStatus.FECHADA };
-      mockComandaRepository.preload.mockResolvedValue({
-        ...mockComanda,
-        ...updateDto,
-      });
-      mockComandaRepository.save.mockResolvedValue({
-        ...mockComanda,
-        ...updateDto,
-      });
+      mockComandaRepository.findOne.mockResolvedValue({ ...mockComanda });
+      mockComandaRepository.save.mockImplementation((comanda) => Promise.resolve(comanda));
 
       const result = await service.update(mockComanda.id, updateDto);
 
       expect(result.status).toBe(ComandaStatus.FECHADA);
+      expect(result.tenantId).toBe('tenant-uuid');
+      expect(mockComandaRepository.findOne).toHaveBeenCalledWith({
+        where: { id: mockComanda.id, tenantId: 'tenant-uuid' },
+      });
       expect(mockPedidosGateway.emitComandaAtualizada).toHaveBeenCalled();
     });
 
     it('deve lançar NotFoundException se comanda não existir', async () => {
-      mockComandaRepository.preload.mockResolvedValue(null);
+      mockComandaRepository.findOne.mockResolvedValue(null);
 
       await expect(service.update('id-invalido', {})).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('deve negar atualização quando não há tenant resolvido', async () => {
+      mockTenantContext.getTenantId.mockReturnValueOnce(null);
+      mockRequest.tenant = undefined;
+      mockRequest.user = undefined;
+
+      await expect(service.update(mockComanda.id, {})).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockComandaRepository.findOne).not.toHaveBeenCalled();
+      expect(mockComandaRepository.save).not.toHaveBeenCalled();
     });
   });
 

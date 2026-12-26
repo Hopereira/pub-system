@@ -1088,13 +1088,18 @@ export class ComandaService {
   }
 
   async update(id: string, updateComandaDto: any): Promise<Comanda> {
-    const comanda = await this.comandaRepository.preload({
-      id,
-      ...updateComandaDto,
+    const tenantId = this.getTenantId();
+    if (!tenantId) {
+      throw new NotFoundException(`Comanda com ID "${id}" não encontrada.`);
+    }
+
+    const comanda = await this.comandaRepository.findOne({
+      where: { id, tenantId },
     });
     if (!comanda) {
       throw new NotFoundException(`Comanda com ID "${id}" não encontrada.`);
     }
+    Object.assign(comanda, updateComandaDto, { tenantId });
     const comandaAtualizada = await this.comandaRepository.save(comanda);
     
     // Invalidar cache após atualizar comanda
