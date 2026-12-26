@@ -2,8 +2,8 @@
   "status": "APPROVED",
   "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
   "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
-  "approvalScope": "NONE",
-  "runtimeApproved": false,
+  "approvalScope": "RUNTIME_R6",
+  "runtimeApproved": true,
   "fileSha256": {
     "r6-container.Dockerfile": "7D76D32FAF9FF668A960C51787BDD30DF3E3A671558FA3CAF57C9596ACB54F49",
     "r6-container-runner.mjs": "F7890C3A5E75319326BD99EA1CCB50FC7097F0DF226E3BA4D92CB4C06E06C2AB",
@@ -15,33 +15,28 @@
     "op41-auth-r6-isolated.yml": "BC795713FC8C931A4D9379FD649E7F5BBC7E4358891D1F9B0D55102692F7115A",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
-  "reviewNote": "Independent Gate 7 static review GO by op52_database for exact harness commit 8ed455994474ce65a75251fddec5e03c6ca5d5c4 and candidate 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9. Workflow guards, candidate/tree/lock pins, all frozen hashes, and consumed-run preservation were verified. Owner RUNTIME_R6 authorization remains pending; standard CI is not R6 runtime evidence.",
+  "reviewNote": "Independent Gate 7 static review GO by op52_database for exact harness commit 8ed455994474ce65a75251fddec5e03c6ca5d5c4 and candidate 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9. Workflow guards, candidate/tree/lock pins, all frozen hashes, and consumed-run preservation were verified. Owner has now authorized exactly one bounded RUNTIME_R6 attempt at 75 minutes / USD 0.45 included Actions compute / USD 0 additional budget / no paid runner / hard overage block. Runtime has not yet executed; this authorization does not permit retry, merge, deploy, or release.",
   "runtimeApproval": {
-    "status": "PENDING_OWNER_AUTHORIZATION",
+    "status": "OWNER_AUTHORIZED_PENDING_EXECUTION",
+    "issuedAt": "2026-12-24T19:19:12Z",
     "maxRuns": 1,
     "timeoutMinutes": 75,
-    "computeCreditUsdCap": null,
-    "additionalBudgetUsd": null,
-    "paidRunnerAllowed": null,
-    "overageBlocked": null,
+    "computeCreditUsdCap": 0.45,
+    "additionalBudgetUsd": 0,
+    "paidRunnerAllowed": false,
+    "overageBlocked": true,
     "candidateRef": "refs/heads/codex/prod15-socket-efc2",
     "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
     "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
-    "approvalScope": "NONE",
-    "runtimeApproved": false,
+    "reviewedHarnessCommit": "5674bb52f874d52c236fcfe4c28635024aaa2517",
+    "ownerConfirmed": true,
+    "approvalScope": "RUNTIME_R6",
+    "runtimeApproved": true,
     "runsUsed": 0,
     "retryAllowed": false,
-    "requiredOwnerInputs": [
-      "approvalScope=RUNTIME_R6 for exactly one workflow_dispatch attempt",
-      "candidate ref/SHA and lock SHA256 confirmation",
-      "75-minute timeout and maximum included Actions compute credit cap",
-      "additional budget (default proposal: USD 0)",
-      "paid runner permission (default proposal: false)",
-      "hard overage block confirmation",
-      "fresh authorization timestamp issued after run 51577759243",
-      "confirmation that no other workflow_dispatch since issuedAt has consumed the authorization"
-    ],
-    "executionCondition": "Do not dispatch until independent review is APPROVED, all owner inputs are explicitly recorded, and current hosted runner/queue/budget preflight passes. One dispatch attempt only; any outcome consumes authorization."
+    "authorization": "Owner explicitly authorized one RUNTIME_R6 attempt, maximum 75 minutes, USD 0.45 included Actions compute, USD 0 additional budget, no paid runner, and hard overage block, restricted to this exact candidate ref/SHA/lock. This one-shot has not run; any outcome consumes it and retry is not authorized.",
+    "reviewedBy": "Independent Gate 7 reviewer: op52_database",
+    "executionCondition": "Exactly one workflow_dispatch attempt on main with candidate SHA/ref 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9 and gate7_reviewed=true/execute=true. GITHUB_RUN_ATTEMPT must be 1. Do not retry; authorization is consumed regardless of outcome."
   },
   "previousConsumedRuntimeApproval": {
     "issuedAt": "2026-12-17T01:35:00Z",
@@ -90,5 +85,5 @@
     "consumptionOutcome": "FAILED_BEFORE_RUNNER_ASSIGNMENT; no Auth runtime evidence"
   },
   "previousConsumedRun": "51577759243",
-  "previousConsumedFailure": "Run failed before runner assignment; no Auth runtime evidence. This prior one-run approval cannot be retried."
+  "previousConsumedFailure": "Run failed before runner assignment; no Auth runtime evidence. This prior authorization cannot be retried."
 }
