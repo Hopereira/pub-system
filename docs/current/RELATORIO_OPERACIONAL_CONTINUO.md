@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP58-GOV-20261226T232450Z-003
+- **Sessão:** OP58-GOV-20261226T2334Z-004
 - **Resultado:** PARTIAL / NO_GO
-- **Branch/HEAD pré-commit:** codex/op58-governance-snapshot-refresh / 2723516683c099360248763a0d424cee2a3b31a7
-- **Resumo:** At 2026-12-26T23:24Z, main c010b77317b41253be77c13e1ff807eff22240d3 has five gates PASS in run 52022885558, and the single hosted Authenticated Playwright dispatch 52023565796 passed on attempt 1. Before this closeout, PR #683 head was 2723516683c099360248763a0d424cee2a3b31a7 over base c010; helper 52024441415 passed, while Backend/Frontend/Public Smoke and Vercel remained pending in run 52024441386. The independent reviewer marked the earlier snapshot NO_GO because it still named head 19ec; this closeout records the 272 baseline and makes no claim that the resulting commit is already green. Open backlog remains 104 PRs and 13 issues; release NO_GO.
+- **Branch/HEAD pré-commit:** codex/op58-governance-snapshot-refresh-2 / 5c2957f3480ff0c9775c37bc303bb60be2267491
+- **Resumo:** At 2026-12-26T23:34Z, main is a55a520aa359b39be425e83d77bfe3b4e5ba476f; run 52024777957 passed all five gates with deploy jobs skipped. #694 and #697 are merged. #694 journey run 52023565796 passed once on attempt 1. New hosted Playwright run 52025504468 for #697 is in progress on main, attempt 1. PR #683 is open at head 5c2957f3480ff0c9775c37bc303bb60be2267491/base a55a520aa359b39be425e83d77bfe3b4e5ba476f; helper 52025531603 passed, while pipeline 52025531669 and Vercel are pending. Live backlog is 103 open PRs and 13 open issues. #695 head 68ef4e4454b0f58abf95a0ec35738fee5bf9a0a9 had successful CI 52024421439 and independent GO, but requires current-base revalidation. #696 head baa19d4a56585752f308dfd3742145c9c40571d6 has run 52025217310 in progress. Release remains NO_GO.
 - **Issues:** #493, #495, #496, #497, #500, #503
-- **Próxima ação:** Commit and push this final snapshot correction normally to #683's existing branch; verify exact new head.; Obtain fresh independent review plus helper, five required gates and Vercel green on the resulting exact head before any merge.; Keep #695 blocked until tenant-scoped diagnostic behavior is preserved and exact-head CI/review pass.; Do not weaken #696's negative assertion; investigate and resolve the observed cross-tenant GET 200 on the changed head.; Keep #697 unmerged until its own authorization; reuse its green CI but do not call it commercial Playwright certification.; Keep #493/#495/#496/#497/#503 open and release NO_GO until their full acceptance evidence exists; no R6 retry, deploy, visibility change or real charge.
+- **Próxima ação:** Commit and push this snapshot update normally to the existing #683 branch, then verify exact head and hosted checks.; Obtain independent GO on the exact resulting #683 head.; Wait for authorized dispatch 52025504468 and record its outcome without retry.; Revalidate #695 and #696 against current main and their exact CI/review evidence.; Keep release NO_GO until commercial, tenant isolation, security and restore acceptance evidence is complete.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -432,5 +432,26 @@
   - [BLOCKED] PR #683 current checks — At pre-commit head 27235166, helper passed; five CI gates and Vercel pending; the reviewed snapshot was stale and is being corrected here.
   - [NOT_RUN] Local product tests — Product tests remain hosted-only.
   - [NOT_RUN] R6 attempt — No separate owner authorization and cause remains unknown.
+
+### OP58-GOV-20261226T2334Z-004
+
+- **Objetivo:** Refresh the current operational snapshot after authorized #697 integration and its hosted journey dispatch.
+- **Resumo:** At 2026-12-26T23:34Z, main is a55a520aa359b39be425e83d77bfe3b4e5ba476f; run 52024777957 passed all five gates with deploy jobs skipped. #694 and #697 are merged. #694 journey run 52023565796 passed once on attempt 1. New hosted Playwright run 52025504468 for #697 is in progress on main, attempt 1. PR #683 is open at head 5c2957f3480ff0c9775c37bc303bb60be2267491/base a55a520aa359b39be425e83d77bfe3b4e5ba476f; helper 52025531603 passed, while pipeline 52025531669 and Vercel are pending. Live backlog is 103 open PRs and 13 open issues. #695 head 68ef4e4454b0f58abf95a0ec35738fee5bf9a0a9 had successful CI 52024421439 and independent GO, but requires current-base revalidation. #696 head baa19d4a56585752f308dfd3742145c9c40571d6 has run 52025217310 in progress. Release remains NO_GO.
+- **Resultado:** PARTIAL
+- **Release:** NO_GO (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows isolated worktree P:\PubSystem\repository\.worktrees\op58-governance-snapshot; no local product tests or deploy.
+- **Branch / HEAD pré-commit:** codex/op58-governance-snapshot-refresh-2 / 5c2957f3480ff0c9775c37bc303bb60be2267491
+- **origin/main observado:** a55a520aa359b39be425e83d77bfe3b4e5ba476f
+- **Issues:** #493, #495, #496, #497, #500, #503
+- **Agentes:** governance; git; qa; independent reviewer
+- **Mudanças:** Refresh only the canonical AUTO-SNAPSHOT current block and append this timestamped evidence record; preserve prior dated history.
+- **Decisões:** Do not merge #683 until its exact-head required checks and independent review are green.; #695 success evidence applies to its recorded head/base and is not current-base merge readiness.; No R6 retry, deployment, visibility change or real charge.
+- **Riscos:** #683 Backend, public smoke, Frontend and Vercel checks are pending on head 5c2957f.; #697 journey dispatch 52025504468 is still in progress; no result is claimed.; #696 tenant isolation fixes remain under CI; #493, #495, #496, #497 and #503 acceptance work remains incomplete.
+- **Evidências:** GitHub PR #683 head 5c2957f3480ff0c9775c37bc303bb60be2267491 and base a55a520aa359b39be425e83d77bfe3b4e5ba476f; helper run 52025531603 PASS; pipeline run 52025531669 pending; Vercel pending.; Main run 52024777957 SUCCESS with five gates and deploy jobs skipped.; Authenticated Playwright run 52023565796 SUCCESS attempt 1; dispatch 52025504468 IN_PROGRESS attempt 1.; Live GitHub counts: 103 open PRs and 13 open issues.; #695 head 68ef4e4454b0f58abf95a0ec35738fee5bf9a0a9, run 52024421439 SUCCESS, independent review GO; requires current-base revalidation.; #696 head baa19d4a56585752f308dfd3742145c9c40571d6, run 52025217310 IN_PROGRESS.
+- **Próximos passos:** Commit and push this snapshot update normally to the existing #683 branch, then verify exact head and hosted checks.; Obtain independent GO on the exact resulting #683 head.; Wait for authorized dispatch 52025504468 and record its outcome without retry.; Revalidate #695 and #696 against current main and their exact CI/review evidence.; Keep release NO_GO until commercial, tenant isolation, security and restore acceptance evidence is complete.
+- **Testes executados / não executados:**
+  - [PASS] Governance helper check — scripts/agent_memory.py check passed after canonical closeout.
+  - [PASS] Diff whitespace check — git diff --check passed; no product tests run locally.
+  - [BLOCKED] PR #683 hosted pipeline — Run 52025531669 is pending on the pre-commit head; resulting closeout commit checks must be verified after push.
 
 <!-- APPEND-SESSIONS-BELOW -->
