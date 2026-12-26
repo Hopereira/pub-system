@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP56-GOV-20261226T160818Z-009
+- **Sessão:** OP56-GOV-20261226T161254Z-010
 - **Resultado:** PARTIAL / NOT_ASSESSED
-- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c
-- **Resumo:** At 2026-12-26T16:08:18Z, main run 51972149437 completed SUCCESS on 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8 with all five required gates PASS and deploy jobs SKIPPED. PR #683 is OPEN/READY/MERGEABLE at head 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c over base 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8. For exact head 5e903b4c, helper run 51972922982 PASS, pipeline run 51972923000 Backend/Frontend/Public Smoke pending, Vercel pending, and Vercel Preview Comments PASS. Committed governance artifact Git blob SHA256 remains D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. Issue #493 remains OPEN; timestamped-index adoption, concurrent-writer, and fresh-session recovery remain NOT_RUN.
+- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / 1589cdbf311cc6b11feb9befc39fe9213aa2ddfc
+- **Resumo:** At 2026-12-26T16:12:54Z, main run 51972149437 completed SUCCESS on 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8 with five required gates PASS and deploy jobs SKIPPED. The single authorized Playwright run 51972877025 on the same SHA completed FAILURE on attempt 1: all six role journeys stopped because getByLabel(/senha/i) matched two elements under strict mode; no retry was run. PR #683 is OPEN/READY/MERGEABLE at head 1589cdbf311cc6b11feb9befc39fe9213aa2ddfc over base 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8. At this exact-head observation, CI 51973033474 Backend is pending while Frontend and Public Smoke pass; helper 51973033533 and Vercel pass. Preview Comments pass. Open issue count is 13 and open PR count is 100; #493 remains OPEN. Artifact Git blob SHA256 remains D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. Timestamped-index adoption, concurrent-writer, and fresh-session recovery remain NOT_RUN.
 - **Issues:** #493
-- **Próxima ação:** Run agent_memory.py check and git diff --check; review the exact append-only report delta.; Push the report commit normally and refresh the PR description with the resulting exact head/base/checks, preserving the ready state.; Keep #493 open until timestamped index, concurrent-writer, and fresh-session recovery are demonstrated.
+- **Próxima ação:** Run agent_memory.py check and git diff --check; review the append-only snapshot.; Push the closeout commit normally and refresh #683's head/checks while preserving the ready state; do not merge #683.; Keep #493 open until all documented adoption and recovery criteria have evidence.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -321,6 +321,33 @@
   - [PASS] committed governance artifact Git blob SHA256 — D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3 from git cat-file blob at current HEAD.
   - [NOT_RUN] timestamped session-index adoption — No coordinated timestamped index rehearsal was run.
   - [NOT_RUN] concurrent-writer/single-writer test — No concurrent closeout writers or race test were run.
+  - [NOT_RUN] fresh-session recovery — No new-session recovery rehearsal was run.
+
+### OP56-GOV-20261226T161254Z-010
+
+- **Objetivo:** Append the current OP56 operational-board snapshot, including hosted main and Playwright evidence, PR checks, and GitHub backlog counts.
+- **Resumo:** At 2026-12-26T16:12:54Z, main run 51972149437 completed SUCCESS on 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8 with five required gates PASS and deploy jobs SKIPPED. The single authorized Playwright run 51972877025 on the same SHA completed FAILURE on attempt 1: all six role journeys stopped because getByLabel(/senha/i) matched two elements under strict mode; no retry was run. PR #683 is OPEN/READY/MERGEABLE at head 1589cdbf311cc6b11feb9befc39fe9213aa2ddfc over base 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8. At this exact-head observation, CI 51973033474 Backend is pending while Frontend and Public Smoke pass; helper 51973033533 and Vercel pass. Preview Comments pass. Open issue count is 13 and open PR count is 100; #493 remains OPEN. Artifact Git blob SHA256 remains D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. Timestamped-index adoption, concurrent-writer, and fresh-session recovery remain NOT_RUN.
+- **Resultado:** PARTIAL
+- **Release:** NOT_ASSESSED (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows isolated worktree P:\PubSystem\op56-governance-closeout; branch codex/op56-governance-closeout; current HEAD 1589cdbf311cc6b11feb9befc39fe9213aa2ddfc; origin/main 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8; UTC 2026-12-26T16:12:54Z. Root checkout P:\PubSystem\repository preserved with its pre-existing dirty state; no root files were edited.
+- **Branch / HEAD pré-commit:** codex/op56-governance-closeout / 1589cdbf311cc6b11feb9befc39fe9213aa2ddfc
+- **origin/main observado:** 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8
+- **Issues:** #493
+- **Agentes:** Coordinator /root; governance reviewer /root/governance_review.
+- **Mudanças:** Appended this OP56 closeout to docs/current/RELATORIO_OPERACIONAL_CONTINUO.md through scripts/agent_memory.py closeout.; Refreshed the canonical snapshot with exact main and one-shot Playwright results, current PR checks, and open backlog counts.
+- **Decisões:** Preserve #683 OPEN/READY; do not merge it.; Do not retry the authorized Playwright run; the recorded attempt is complete and failed.; Keep #493 open until timestamped-index adoption, concurrent-writer, and fresh-session recovery are demonstrated.; Keep the root dirty checkout untouched.
+- **Riscos:** The authorized authenticated Playwright run failed for all six roles because the password label locator matched two elements in strict mode; no retry was run.; Backend check for current PR head 1589cdbf is still pending.; The timestamped-index, concurrent-writer, and fresh-session recovery acceptance criteria remain NOT_RUN.; This report append will create another PR head and corresponding checks.
+- **Evidências:** Main run 51972149437 completed SUCCESS on exact SHA 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8; five required gates PASS, both deploy jobs SKIPPED.; Authenticated Playwright run 51972877025 completed FAILURE on exact SHA 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8, attempt 1; all six roles failed at getByLabel(/senha/i) because two elements matched under strict mode; no retry.; PR #683 observed OPEN, draft=false, MERGEABLE, head 1589cdbf311cc6b11feb9befc39fe9213aa2ddfc, base 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8.; Exact-head CI 51973033474: Backend pending; Frontend and Public Smoke PASS. Helper 51973033533 PASS. Vercel PASS and Preview Comments PASS.; Current GitHub search counts: 13 open issues and 100 open PRs; issue #493 is OPEN.; Committed artifact docs/sessions/2026-12-26/OP56_GOVERNANCE_CLOSEOUT.md Git blob SHA256 D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3.; Separate worktree baseline is clean; root checkout remained at 73433a65186826448fc8031218da5a6c1022ae4e with pre-existing STATUS_PROJETO modification and untracked .github/instructions/, .worktrees/, docs/sessions/2026-12-23/.
+- **Próximos passos:** Run agent_memory.py check and git diff --check; review the append-only snapshot.; Push the closeout commit normally and refresh #683's head/checks while preserving the ready state; do not merge #683.; Keep #493 open until all documented adoption and recovery criteria have evidence.
+- **Testes executados / não executados:**
+  - [PASS] agent_memory.py start on isolated worktree — READ_MEMORY_FIRST: PASS at clean HEAD 1589cdbf311cc6b11feb9befc39fe9213aa2ddfc; origin/main 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8.
+  - [PASS] main CI/CD run 51972149437 — SUCCESS at exact SHA 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8; all five required gates passed and deploy jobs were skipped.
+  - [FAIL] authorized Playwright one-shot run 51972877025 — Attempt 1 on 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8 failed for all six roles because getByLabel(/senha/i) matched two elements under strict mode. No retry was run.
+  - [NOT_RUN] current #683 checks at observed head 1589cdbf — Run 51973033474 Backend pending, Frontend and Public Smoke PASS; helper 51973033533 PASS; Vercel PASS; Preview Comments PASS.
+  - [PASS] GitHub backlog count refresh — GitHub API search returned 13 open issues and 100 open PRs; issue #493 state OPEN.
+  - [PASS] committed artifact Git blob SHA256 — D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3 from git cat-file blob.
+  - [NOT_RUN] timestamped session-index adoption — No coordinated timestamped index rehearsal was run.
+  - [NOT_RUN] concurrent-writer/single-writer test — No competing closeout writers or race test were run.
   - [NOT_RUN] fresh-session recovery — No new-session recovery rehearsal was run.
 
 <!-- APPEND-SESSIONS-BELOW -->
