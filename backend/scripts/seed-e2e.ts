@@ -166,8 +166,8 @@ async function upsertUser(
     );
   } else {
     await ds.query(
-      `INSERT INTO funcionarios (id, nome, email, senha, cargo, status, tenant_id, "createdAt", "updatedAt")
-       VALUES (gen_random_uuid(), $1, $2, $3, $4, 'ATIVO', $5, NOW(), NOW())`,
+      `INSERT INTO funcionarios (id, nome, email, senha, cargo, status, tenant_id)
+       VALUES (gen_random_uuid(), $1, $2, $3, $4, 'ATIVO', $5)`,
       [opts.nome, opts.email, hash, opts.cargo, opts.tenantId],
     );
   }
