@@ -88,7 +88,10 @@ test('GARCOM adiciona produto à comanda e o pedido persiste', async ({ page, re
   await productOption.click();
   await page.getByRole('button', { name: /Adicionar 1 Iten/ }).click();
   await expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeHidden();
-  await expect(page.getByText(productName, { exact: true })).toBeVisible();
+  const renderedOrderItem = page.locator('li').filter({ hasText: productName });
+  await expect(renderedOrderItem).toHaveCount(1);
+  await expect(renderedOrderItem).toContainText(productName);
+  await expect(renderedOrderItem).toContainText(/1\s*x/i);
 
   const persistedResponse = await request.get(`${apiUrl}/comandas/${comanda.id}`, {
     headers: tenantHeaders,
