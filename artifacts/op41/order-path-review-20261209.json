@@ -1,0 +1,36 @@
+{
+  "schema": "op41-order-path-readonly-review-v1",
+  "observedAtUtc": "2026-12-09",
+  "candidateUnderReview": "56ce70679506259b313520ccce47b8aaa33e6102",
+  "sourceProvenance": "Current checkout code inspection only; current root HEAD is 9f28d94dcf3a0bcee904cd768dce7fabc547878d and 56ce source objects were not present in this object database. Package metadata describes 56ce scope, but backend path statements below are not independently SHA-verified against 56ce.",
+  "expectedRequest": {
+    "ui": "frontend/src/app/(protected)/garcom/novo-pedido/page.tsx:233-267",
+    "service": "frontend/src/services/pedidoService.ts:239-269",
+    "controller": "backend/src/modulos/pedido/pedido.controller.ts:87-116",
+    "endpoint": "POST /pedidos/garcom",
+    "requestActuallyCaptured": false,
+    "harnessMatcher": "artifacts/op41/product-form-integrated-preservation-501-20261208/Run-Op41ProductFormOrder-uncaught-wait-preserved.cjs:325-329 uses /\\/pedidos(?:\\/|$)/, which also matches /pedidos/garcom"
+  },
+  "observerAndProxyTimeouts": {
+    "playwrightWaitForResponseDefaultMs": 30000,
+    "ordinaryBffUpstreamAbortMs": 55000,
+    "axiosTimeoutMs": 60000,
+    "axiosRetryMethods": ["GET", "HEAD", "OPTIONS"],
+    "interpretation": "A 30-second waitForResponse TimeoutError can precede the BFF 55-second abort; it does not establish whether the request reached the backend or committed. Axios retry policy excludes POST, but no response/request correlation was preserved."
+  },
+  "persistenceOrderFromReviewedMethod": [
+    "Find open comanda by client and ABERTA status; mesa is not the lookup key.",
+    "If absent, save comanda before item validation/product resolution.",
+    "Save pedido, then fetch it again, invalidate cache, emit WebSocket event, and return.",
+    "No explicit transaction wraps the complete comanda/order/cache/event sequence and no idempotency key was found in this path."
+  ],
+  "implications": [
+    "An ambiguous result could leave no write, a newly saved comanda only, or a saved pedido followed by a timeout during fetch/cache/event/response.",
+    "The existing zero GET result and read-only SQL snapshot do not prove that the POST did not commit because exact client/comanda/request correlation is missing and GETs are cached/filtered/paginated.",
+    "Do not repeat the original POST. Keep UNCERTAIN."
+  ],
+  "safeNextSyntheticOperation": "Use a new synthetic client and distinct product, capture exact request/response path, request IDs, status and payload digest before clicking, and observe beyond the 55-second proxy ceiling. Submit once only; if still ambiguous, reconcile by exact client/comanda IDs and SQL/log evidence. Any durable idempotency improvement should scope a client operation key by tenant and atomically persist it with comanda/order/items; not implemented or certified here.",
+  "reviewer": "independent read-only code-path review",
+  "noWritesOrReplay": true,
+  "result": "ROOT_TIMEOUT_CAUSE_NOT_FULLY_PROVEN; observer shorter than proxy timeout identified; request outcome UNCERTAIN"
+}
