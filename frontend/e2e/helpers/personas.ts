@@ -20,7 +20,7 @@ async function loginWith(page: Page, email: string, password: string, tenantSlug
   const loginPath = tenantSlug ? `/t/${encodeURIComponent(tenantSlug)}/login` : '/login';
   await page.goto(loginPath);
   await page.getByLabel(/e-?mail/i).fill(email);
-  await page.getByLabel(/senha/i).fill(password);
+  await page.getByLabel('Senha', { exact: true }).fill(password);
   await page.getByRole('button', { name: /entrar|login/i }).click();
   // Aguarda sair da página de login
   await expect(page).not.toHaveURL(/\/login/, { timeout: 15_000 });
