@@ -108,7 +108,7 @@ jobs:
       - name: Start API
         working-directory: backend
         run: |
-          nohup node dist/main.js > "$RUNNER_TEMP/pubsystem-api.log" 2>&1 &
+          nohup node dist/src/main.js > "$RUNNER_TEMP/pubsystem-api.log" 2>&1 &
           for attempt in $(seq 1 60); do
             if curl --silent --fail http://127.0.0.1:3000/health >/dev/null; then exit 0; fi
             sleep 2
