@@ -180,7 +180,7 @@ describe('ClientErrorsService', () => {
       expect(incident).toMatchObject({
         title: 'Erro HTTP 500 detectado',
         description: 'Erro HTTP 500 detectado pelo cliente.',
-        metadata: { apiStatusCode: 500, severity: 'error', source: 'window.onerror' },
+        metadata: { apiStatusCode: 500, severity: 'error', source: 'client_errors' },
       });
       const serialized = JSON.stringify(incident);
       for (const sentinel of sentinels) expect(serialized).not.toContain(sentinel);
@@ -217,10 +217,10 @@ describe('ClientErrorsService', () => {
       expect(notifRepo.save).toHaveBeenCalledTimes(1);
       const incident = mockIncidents.autoCreateOrUpdate.mock.calls[0][0];
       const notification = notifRepo.create.mock.calls[0][0];
-      expect(incident.metadata).toMatchObject({
+      expect(incident.metadata).toEqual({
+        count413: 3,
         apiStatusCode: 413,
-        severity: 'warning',
-        source: 'api',
+        safeReason: 'payload_too_large',
       });
       expect(incident).not.toHaveProperty('metadata.route');
       const serialized = JSON.stringify([incident, notification]);
@@ -520,7 +520,7 @@ describe('ClientErrorsService', () => {
         source: 'client_errors',
         severity: 'high',
         tenantId: tenantActor.tenantId,
-        description: 'Tenant tentou 3 vezes enviar payload acima do limite nos últimos 30 minutos.',
+        description: 'Foram detectadas 3 tentativas de upload acima do limite nos últimos 30 minutos.',
         metadata: { count413: 3, apiStatusCode: 413, safeReason: 'payload_too_large' },
       });
       expect(payload.metadata).not.toHaveProperty('route');
@@ -561,9 +561,11 @@ describe('ClientErrorsService', () => {
       );
       expect(lastDataSource.transaction).not.toHaveBeenCalled();
       expect(mockIncidents.autoCreateOrUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        description: expect.stringContaining('/global/historic-route'),
-        metadata: expect.objectContaining({ route: '/global/historic-route' }),
+        description: 'Foram detectadas 3 tentativas de upload acima do limite nos últimos 30 minutos.',
+        metadata: { count413: 3, apiStatusCode: 413, safeReason: 'payload_too_large' },
       }));
+      const payload = mockIncidents.autoCreateOrUpdate.mock.calls[0][0];
+      expect(JSON.stringify(payload)).not.toContain('/global/historic-route');
     });
 
     it('mantém o incidente 413 best-effort quando sua criação falha', async () => {
