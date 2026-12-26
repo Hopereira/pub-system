@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP56-GOV-20261226T152453Z-006
+- **Sessão:** OP56-GOV-20261226T154837Z-007
 - **Resultado:** PARTIAL / NOT_ASSESSED
-- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / 469c5eae443ff0dd8ceba9bf7b29adc583d62e47
-- **Resumo:** At 2026-12-26T15:24:53Z, PR #683 remains OPEN/DRAFT/MERGEABLE with head 469c5eae443ff0dd8ceba9bf7b29adc583d62e47 and base c67044eaf985b8926147e56bb651d0dd7869e95c. Shared memory helper run 51967708081 is PASS; Backend, Frontend, Public Smoke and Vercel remain pending in run 51967707988. This corrects the previous snapshot which captured the helper as pending. Committed evidence blob SHA256 remains D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3.
+- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / 1a966c943ae7f8f872b34f82fd28780355042fe2
+- **Resumo:** At 2026-12-26T15:48:37Z, main 6bb781e9e112dcd31ba18dbe69a752d1ede599f6 run 51969567494 completed SUCCESS with all five required gates PASS and deploy jobs SKIPPED. PR #683 is OPEN/READY/MERGEABLE at head 1a966c943ae7f8f872b34f82fd28780355042fe2 over base 6bb781e9e112dcd31ba18dbe69a752d1ede599f6; helper run 51970568499 PASS, pipeline 51970568494 Backend/Frontend/Public Smoke and Vercel are pending, and Vercel Preview Comments PASS. The committed governance artifact Git blob SHA256 remains D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. Issue #493 remains OPEN; timestamped-index adoption, concurrent-writer, and fresh-session recovery remain NOT_RUN.
 - **Issues:** #493
-- **Próxima ação:** Await exact-head Backend, Frontend, Public Smoke and Vercel checks for PR #683.; Keep #683 draft and #493 open.; Do not claim #493 acceptance until timestamped index, concurrent-writer and fresh-session criteria are proven.
+- **Próxima ação:** Run agent_memory.py check and inspect the complete report diff.; Push the append-only report commit normally and refresh PR #683 exact head/base/checks and the PR description.; Keep #493 open until timestamped index, concurrent-writer, and fresh-session recovery criteria are demonstrated.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -241,5 +241,32 @@
   - [NOT_RUN] Timestamped session-index acceptance — No two-agent timestamped index/adoption rehearsal.
   - [NOT_RUN] Concurrent-writer/single-writer test — No competing closeout writers or race test.
   - [NOT_RUN] Fresh-session recovery — No new-session recovery rehearsal.
+
+### OP56-GOV-20261226T154837Z-007
+
+- **Objetivo:** Append the post-integration main, PR, hosted-check, and evidence-hash snapshot for #683.
+- **Resumo:** At 2026-12-26T15:48:37Z, main 6bb781e9e112dcd31ba18dbe69a752d1ede599f6 run 51969567494 completed SUCCESS with all five required gates PASS and deploy jobs SKIPPED. PR #683 is OPEN/READY/MERGEABLE at head 1a966c943ae7f8f872b34f82fd28780355042fe2 over base 6bb781e9e112dcd31ba18dbe69a752d1ede599f6; helper run 51970568499 PASS, pipeline 51970568494 Backend/Frontend/Public Smoke and Vercel are pending, and Vercel Preview Comments PASS. The committed governance artifact Git blob SHA256 remains D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. Issue #493 remains OPEN; timestamped-index adoption, concurrent-writer, and fresh-session recovery remain NOT_RUN.
+- **Resultado:** PARTIAL
+- **Release:** NOT_ASSESSED (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows isolated worktree P:\PubSystem\op56-governance-closeout; branch codex/op56-governance-closeout; current HEAD 1a966c943ae7f8f872b34f82fd28780355042fe2; origin/main 6bb781e9e112dcd31ba18dbe69a752d1ede599f6; UTC 2026-12-26T15:48:37Z.
+- **Branch / HEAD pré-commit:** codex/op56-governance-closeout / 1a966c943ae7f8f872b34f82fd28780355042fe2
+- **origin/main observado:** 6bb781e9e112dcd31ba18dbe69a752d1ede599f6
+- **Issues:** #493
+- **Agentes:** Coordinator /root; governance reviewer /root/governance_review.
+- **Mudanças:** Merged origin/main 6bb781e9e112dcd31ba18dbe69a752d1ede599f6 normally into the existing #683 branch without force; only backend/scripts/seed-e2e.ts required the upstream main version.; Appended this exact-main and current PR status to the canonical operational report; no STATUS_PROJETO change was required because its canonical report link is present.
+- **Decisões:** Preserve #683 current OPEN/READY state and leave merge to the owner.; Keep issue #493 open until its adoption criteria have evidence.; Treat Git-blob SHA256 as the committed artifact hash.
+- **Riscos:** Latest #683 Backend, Frontend, Public Smoke, and Vercel checks are still pending for head 1a966c943ae7f8f872b34f82fd28780355042fe2.; Timestamped session-index adoption, concurrent-writer test, and fresh-session recovery remain NOT_RUN.; The report session records PR status observed before this report commit; the report commit will produce a newer PR head and checks.
+- **Evidências:** Main CI/CD run 51969567494 on 6bb781e9e112dcd31ba18dbe69a752d1ede599f6 completed SUCCESS; Backend, Frontend, Public Smoke, Multi-Tenant Isolation, and Security Audit passed; deploy jobs were skipped.; PR #683 API observed OPEN, draft=false, MERGEABLE; head 1a966c943ae7f8f872b34f82fd28780355042fe2 and base 6bb781e9e112dcd31ba18dbe69a752d1ede599f6.; PR-head CI run 51970568494: Backend, Frontend, and Public Smoke pending; Vercel pending; Vercel Preview Comments PASS. Shared memory helper run 51970568499 PASS.; Committed artifact docs/sessions/2026-12-26/OP56_GOVERNANCE_CLOSEOUT.md Git blob SHA256 D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3.; Issue #493 state OPEN.
+- **Próximos passos:** Run agent_memory.py check and inspect the complete report diff.; Push the append-only report commit normally and refresh PR #683 exact head/base/checks and the PR description.; Keep #493 open until timestamped index, concurrent-writer, and fresh-session recovery criteria are demonstrated.
+- **Testes executados / não executados:**
+  - [PASS] agent_memory.py start after main merge — READ_MEMORY_FIRST: PASS at clean HEAD 1a966c943ae7f8f872b34f82fd28780355042fe2 with origin/main 6bb781e9e112dcd31ba18dbe69a752d1ede599f6.
+  - [PASS] agent_memory.py check before closeout — MEMORY_CHECK: PASS at 2026-12-26T15:48:37Z.
+  - [PASS] main hosted CI/CD run 51969567494 — Run completed SUCCESS on exact main SHA 6bb781e9e112dcd31ba18dbe69a752d1ede599f6; five required gates passed, deploy jobs skipped.
+  - [NOT_RUN] current #683 hosted CI — Run 51970568494 is still pending Backend, Frontend, and Public Smoke; Vercel is pending for exact head 1a966c943ae7f8f872b34f82fd28780355042fe2.
+  - [PASS] current #683 shared memory helper — Run 51970568499 completed PASS on head 1a966c943ae7f8f872b34f82fd28780355042fe2.
+  - [PASS] committed evidence artifact Git blob SHA256 — D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3 from git cat-file blob at current HEAD.
+  - [NOT_RUN] timestamped session-index adoption — No timestamped coordinator and two-agent index rehearsal was run.
+  - [NOT_RUN] concurrent-writer single-writer test — No competing writer processes or closeout race test were run.
+  - [NOT_RUN] fresh-session recovery — No new-session recovery rehearsal was run.
 
 <!-- APPEND-SESSIONS-BELOW -->
