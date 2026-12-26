@@ -21,7 +21,7 @@ async function loginWith(page: Page, email: string, password: string, tenantSlug
   await page.goto(loginPath);
   await page.getByLabel(/e-?mail/i).fill(email);
   await page.getByLabel('Senha', { exact: true }).fill(password);
-  await page.getByRole('button', { name: /entrar|login/i }).click();
+  await page.getByRole('button', { name: 'Acessar', exact: true }).click();
   // Aguarda sair da página de login
   await expect(page).not.toHaveURL(/\/login/, { timeout: 15_000 });
 }
