@@ -101,12 +101,24 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
     await cozinhaPage.goto(`/dashboard/operacional/${ambiente.id}`);
     await cozinhaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
     await expect(cozinhaPage.getByText('Ativo', { exact: true })).toBeVisible();
-    const cozinhaItem = cozinhaPage.locator('li').filter({ hasText: productName });
-    await expect(cozinhaItem).toContainText('FEITO');
-    await cozinhaItem.getByRole('button', { name: 'Iniciar', exact: true }).click();
-    await expect(cozinhaItem).toContainText('EM PREPARO');
-    await cozinhaItem.getByRole('button', { name: 'Pronto', exact: true }).click();
-    await expect(cozinhaItem).toContainText('PRONTO');
+    const cozinhaItem = cozinhaPage.getByText(productName, { exact: true }).locator('xpath=../..');
+    await expect(cozinhaItem).toBeVisible();
+    await cozinhaItem.getByRole('button', { name: 'Em Preparo', exact: true }).click();
+
+    const itemEmPreparo = cozinhaPage
+      .getByRole('heading', { name: 'Em Preparo', exact: true })
+      .locator('..')
+      .getByText(productName, { exact: true })
+      .locator('xpath=../..');
+    await expect(itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true })).toBeVisible();
+    await itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true }).click();
+
+    const itemPronto = cozinhaPage
+      .getByRole('heading', { name: 'Pronto', exact: true })
+      .locator('..')
+      .getByText(productName, { exact: true })
+      .locator('xpath=../..');
+    await expect(itemPronto).toContainText('Disponível para retirada');
 
     await page.goto('/dashboard/operacional/pedidos-prontos');
     const retirar = page.getByRole('button', { name: 'Retirar da cozinha', exact: true });
