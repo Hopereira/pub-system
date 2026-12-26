@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP56-GOV-20261226-001-CORRECTION
+- **Sessão:** OP56-GOV-20261226T151642Z-002
 - **Resultado:** PARTIAL / NOT_ASSESSED
-- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / 43685c4e83b5255120bdba3da4c53813c9ec565d
-- **Resumo:** The evidence artifact is present with a verified SHA-256. The preceding validation entry used f3589223 for a field captured after the clean worktree had fast-forwarded to 43685c4e; this correction supersedes that field and preserves the earlier append-only entry.
+- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / dfb02da33e560d5484a33b638a62224a51ef9d3f
+- **Resumo:** The helper check after the hash correction closeout passed at 2026-12-26T15:16:42Z. The committed-byte artifact SHA256 is D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. PR #683 checks are green and #493 remains open; timestamped index, concurrent writer, and fresh-session adoption criteria remain NOT_RUN.
 - **Issues:** #493
-- **Próxima ação:** Review the complete three-file documentation diff and prepare the PR linked to #493.; Run the two-agent isolated-worktree adoption and fresh-session recovery before claiming #493 acceptance.; Leave issue closure and merge to owner review.
+- **Próxima ação:** Run agent_memory.py check and git diff --check after this append-only entry; review the full delta.; Push a normal fast-forward commit to the existing PR branch and keep PR #683 draft.; Leave #493 open until timestamped index, concurrent-writer, and fresh-session criteria have evidence.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -90,5 +90,55 @@
   - [NOT_RUN] Coordinator plus two agents in separate worktrees adoption — No adoption rehearsal was performed.
   - [NOT_RUN] Fresh-session restart and recovery — No fresh-session recovery rehearsal was performed.
   - [NOT_RUN] Hosted PR CI for this documentation delta — PR is not yet open.
+
+### OP56-GOV-20261226T151543Z-001
+
+- **Objetivo:** Corrigir append-only a evidência e os gaps de adoção da issue #493.
+- **Resumo:** A atualização registra o SHA-256 dos bytes do blob Git do relatório de evidência, confirma o estado atual da PR #683 e marca como NOT_RUN os critérios de índice de sessão timestamped, concorrência de writers e recuperação de sessão.
+- **Resultado:** PARTIAL
+- **Release:** NOT_ASSESSED (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows; worktree isolada P:\PubSystem\op56-governance-closeout; branch codex/op56-governance-closeout; HEAD dfb02da33e560d5484a33b638a62224a51ef9d3f; origin/main 43685c4e83b5255120bdba3da4c53813c9ec565d; timestamp 2026-12-26T15:15:43Z.
+- **Branch / HEAD pré-commit:** codex/op56-governance-closeout / dfb02da33e560d5484a33b638a62224a51ef9d3f
+- **origin/main observado:** 43685c4e83b5255120bdba3da4c53813c9ec565d
+- **Issues:** #493
+- **Agentes:** Coordinator /root; single-writer correction /root/governance_review.
+- **Mudanças:** Append-only report entry correcting the committed blob hash and refreshing #683 CI state.; No rewrite of prior entries and no modification to the original dirty checkout.
+- **Decisões:** Use the Git blob SHA256 as the authoritative committed-artifact digest; the prior worktree-byte digest differs because CRLF normalization changed the bytes on commit.; Keep #493 open; do not claim its adoption criteria are met.
+- **Riscos:** Timestamped session-index acceptance has not been tested.; Concurrent-writer behavior has not been tested.; Fresh-session recovery has not been tested.
+- **Evidências:** Committed artifact blob SHA256: D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3; obtained from git cat-file blob HEAD:docs/sessions/2026-12-26/OP56_GOVERNANCE_CLOSEOUT.md.; PR #683 head dfb02da33e560d5484a33b638a62224a51ef9d3f is OPEN/DRAFT/MERGEABLE against main 43685c4e83b5255120bdba3da4c53813c9ec565d: https://github.com/Hopereira/pub-system/pull/683.; Run 51965690731: Backend, Frontend, Public Smoke, Multi-Tenant and Security PASS; deployment jobs SKIPPED. Shared memory helper workflow 51965690618 PASS.; Issue #493 OPEN; current API count 13 open issues and 100 open PRs: https://github.com/Hopereira/pub-system/issues/493.
+- **Próximos passos:** Run the correction-closeout helper check and record its exact result in an append-only follow-up.; Keep PR #683 draft; record the two-agent/session-index, concurrent-writer and fresh-session criteria as NOT_RUN until directly proven.; Leave issue #493 open.
+- **Testes executados / não executados:**
+  - [PASS] agent_memory.py start at correction-session baseline — READ_MEMORY_FIRST: PASS at HEAD dfb02da33e560d5484a33b638a62224a51ef9d3f; clean worktree.
+  - [PASS] agent_memory.py check before correction closeout — MEMORY_CHECK: PASS, exit code 0.
+  - [PASS] Committed evidence artifact SHA256 — SHA256 of exact Git blob bytes is D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3; worktree byte hash 75FADF... is not the committed-byte hash.
+  - [PASS] Hosted CI for PR #683 at current head — Run 51965690731 five required gates SUCCESS; run 51965690618 shared-memory integrity/helper PASS; deploy jobs SKIPPED.
+  - [NOT_RUN] Timestamped session-index acceptance — No coordinator-plus-two-agent baseline index/adoption experiment was performed.
+  - [NOT_RUN] Concurrent-writer/single-writer test — No concurrent closeout writers were started.
+  - [NOT_RUN] Fresh-session recovery — No new Codex session recovery rehearsal was performed.
+  - [NOT_RUN] agent_memory.py check after this correction closeout — Will be run and recorded by a follow-up append-only helper closeout.
+
+### OP56-GOV-20261226T151642Z-002
+
+- **Objetivo:** Record the executed post-correction helper check and current hosted evidence for PR #683.
+- **Resumo:** The helper check after the hash correction closeout passed at 2026-12-26T15:16:42Z. The committed-byte artifact SHA256 is D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. PR #683 checks are green and #493 remains open; timestamped index, concurrent writer, and fresh-session adoption criteria remain NOT_RUN.
+- **Resultado:** PARTIAL
+- **Release:** NOT_ASSESSED (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows; isolated worktree P:\PubSystem\op56-governance-closeout; branch codex/op56-governance-closeout; current HEAD dfb02da33e560d5484a33b638a62224a51ef9d3f; origin/main 43685c4e83b5255120bdba3da4c53813c9ec565d; timestamp 2026-12-26T15:16:42Z.
+- **Branch / HEAD pré-commit:** codex/op56-governance-closeout / dfb02da33e560d5484a33b638a62224a51ef9d3f
+- **origin/main observado:** 43685c4e83b5255120bdba3da4c53813c9ec565d
+- **Issues:** #493
+- **Agentes:** Coordinator /root; single-writer correction /root/governance_review.
+- **Mudanças:** Append-only validation record after correction session OP56-GOV-20261226T151543Z-001.
+- **Decisões:** The Git blob SHA256 is authoritative for committed bytes; preserve the prior worktree-byte hash as historical and explain CRLF normalization.; Leave #493 open; do not claim governance acceptance from unit/helper CI alone.
+- **Riscos:** Timestamped session-index acceptance remains NOT_RUN.; Concurrent-writer test remains NOT_RUN.; Fresh-session recovery remains NOT_RUN.
+- **Evidências:** Committed artifact: docs/sessions/2026-12-26/OP56_GOVERNANCE_CLOSEOUT.md; blob SHA256 D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3.; PR #683 exact head dfb02da33e560d5484a33b638a62224a51ef9d3f/base 43685c4e83b5255120bdba3da4c53813c9ec565d is OPEN/DRAFT/MERGEABLE: https://github.com/Hopereira/pub-system/pull/683.; Run 51965690731 required gates PASS and deploy jobs SKIPPED; run 51965690618 shared-memory helper PASS.; Issue #493 is OPEN: https://github.com/Hopereira/pub-system/issues/493; API search returned 13 open issues and 100 open PRs at 15:16 UTC.
+- **Próximos passos:** Run agent_memory.py check and git diff --check after this append-only entry; review the full delta.; Push a normal fast-forward commit to the existing PR branch and keep PR #683 draft.; Leave #493 open until timestamped index, concurrent-writer, and fresh-session criteria have evidence.
+- **Testes executados / não executados:**
+  - [PASS] agent_memory.py check after the hash correction closeout — MEMORY_CHECK: PASS at 2026-12-26T15:16:42Z, after closeout OP56-GOV-20261226T151543Z-001.
+  - [PASS] Git committed artifact bytes SHA256 — D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3 from git cat-file blob; not the CRLF working-copy hash.
+  - [PASS] PR #683 hosted checks refreshed — Backend, Frontend, Public Smoke, Multi-Tenant, Security, shared-memory helper PASS; deploy jobs SKIPPED; Vercel preview PASS.
+  - [NOT_RUN] Timestamped session-index acceptance — No coordinated timestamped baseline index rehearsal with two agents in separate worktrees.
+  - [NOT_RUN] Concurrent-writer/single-writer test — No concurrent writer processes or competing closeout attempts were run.
+  - [NOT_RUN] Fresh-session recovery — No new-session recovery rehearsal was performed.
 
 <!-- APPEND-SESSIONS-BELOW -->
