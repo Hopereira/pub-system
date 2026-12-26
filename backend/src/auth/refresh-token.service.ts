@@ -13,6 +13,7 @@ import { RefreshToken } from './entities/refresh-token.entity';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { normalizeCargo } from '../modulos/funcionario/enums/cargo.enum';
 import * as crypto from 'crypto';
+import { isUUID } from 'class-validator';
 
 /**
  * RefreshTokenService - Gerenciamento de tokens de renovação
@@ -23,6 +24,12 @@ import * as crypto from 'crypto';
 @Injectable()
 export class RefreshTokenService {
   private readonly logger = new Logger(RefreshTokenService.name);
+
+  private assertValidFuncionarioId(funcionarioId: unknown): asserts funcionarioId is string {
+    if (typeof funcionarioId !== 'string' || !isUUID(funcionarioId, 'all')) {
+      throw new UnauthorizedException('Identidade do usuário inválida');
+    }
+  }
 
   constructor(
     @InjectRepository(RefreshToken)
@@ -189,16 +196,23 @@ export class RefreshTokenService {
    */
   async revokeTokenByString(
     token: string,
+    funcionarioId: string,
     ipAddress: string,
     reason?: string,
   ): Promise<void> {
+    this.assertValidFuncionarioId(funcionarioId);
+    if (typeof token !== 'string' || token.trim().length === 0) {
+      return;
+    }
+
     const refreshToken = await this.refreshTokenRepository.findOne({
-      where: { token },
+      where: { token, funcionario: { id: funcionarioId } },
       relations: ['funcionario'],
     });
 
     if (!refreshToken) {
-      throw new NotFoundException('Refresh token não encontrado');
+      // Logout é idempotente: token inexistente ou de outra conta não é revogado.
+      return;
     }
 
     await this.revokeToken(refreshToken, ipAddress, reason);
@@ -211,6 +225,7 @@ export class RefreshTokenService {
     funcionarioId: string,
     ipAddress: string,
   ): Promise<void> {
+    this.assertValidFuncionarioId(funcionarioId);
     const tokens = await this.refreshTokenRepository.find({
       where: {
         funcionario: { id: funcionarioId },
@@ -252,6 +267,7 @@ export class RefreshTokenService {
    * Lista sessões ativas de um usuário
    */
   async getUserActiveSessions(funcionarioId: string): Promise<RefreshToken[]> {
+    this.assertValidFuncionarioId(funcionarioId);
     return this.refreshTokenRepository.find({
       where: {
         funcionario: { id: funcionarioId },
@@ -271,17 +287,18 @@ export class RefreshTokenService {
     funcionarioId: string,
     ipAddress: string,
   ): Promise<void> {
+    this.assertValidFuncionarioId(funcionarioId);
+    if (typeof sessionId !== 'string' || !isUUID(sessionId, 'all')) {
+      throw new NotFoundException('Sessão não encontrada');
+    }
+
     const session = await this.refreshTokenRepository.findOne({
-      where: { id: sessionId },
+      where: { id: sessionId, funcionario: { id: funcionarioId } },
       relations: ['funcionario'],
     });
 
     if (!session) {
       throw new NotFoundException('Sessão não encontrada');
-    }
-
-    if (session.funcionario.id !== funcionarioId) {
-      throw new UnauthorizedException('Sessão não pertence ao usuário');
     }
 
     await this.revokeToken(session, ipAddress, 'Revogado pelo usuário');

@@ -3,6 +3,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
+import { isUUID } from 'class-validator';
 
 /**
  * Extrai JWT do Bearer header com fallback para cookie httpOnly.
@@ -35,12 +36,22 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
+    const subject = payload?.sub;
+    if (
+      typeof subject !== 'string' ||
+      !isUUID(subject, 'all') ||
+      (payload.id !== undefined && payload.id !== subject)
+    ) {
+      throw new UnauthorizedException('Token inválido: identificador do usuário ausente ou inválido');
+    }
+
     // SUPER_ADMIN não pertence a nenhum tenant (tenantId pode ser null)
     if (!payload.tenantId && payload.cargo !== 'SUPER_ADMIN') {
       throw new UnauthorizedException('Token inválido: tenantId ausente');
     }
     return {
-      id: payload.sub,
+      id: subject,
+      sub: subject,
       email: payload.email,
       cargo: payload.cargo,
       nome: payload.nome,
