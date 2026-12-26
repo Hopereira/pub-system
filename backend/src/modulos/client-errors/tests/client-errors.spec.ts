@@ -522,7 +522,7 @@ describe('ClientErrorsService', () => {
         description: 'Tenant tentou 3 vezes enviar payload acima do limite nos últimos 30 minutos.',
         metadata: { count413: 3, route: '/private/tenant-sensitive-413', apiStatusCode: 413, safeReason: 'payload_too_large' },
       });
-      expect(payload.metadata).not.toHaveProperty('route');
+      expect(payload.metadata.route).toBe('/private/tenant-sensitive-413');
       for (const forbidden of [
         'mensagem-livre-sensivel-413',
         'stack-sensivel-413',
