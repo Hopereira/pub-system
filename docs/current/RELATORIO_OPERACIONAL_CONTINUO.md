@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP58-GOV-20261226T2334Z-004
+- **Sessão:** OP58-GOV-20261226T2337Z-005
 - **Resultado:** PARTIAL / NO_GO
-- **Branch/HEAD pré-commit:** codex/op58-governance-snapshot-refresh-2 / 5c2957f3480ff0c9775c37bc303bb60be2267491
-- **Resumo:** At 2026-12-26T23:34Z, main is a55a520aa359b39be425e83d77bfe3b4e5ba476f; run 52024777957 passed all five gates with deploy jobs skipped. #694 and #697 are merged. #694 journey run 52023565796 passed once on attempt 1. New hosted Playwright run 52025504468 for #697 is in progress on main, attempt 1. PR #683 is open at head 5c2957f3480ff0c9775c37bc303bb60be2267491/base a55a520aa359b39be425e83d77bfe3b4e5ba476f; helper 52025531603 passed, while pipeline 52025531669 and Vercel are pending. Live backlog is 103 open PRs and 13 open issues. #695 head 68ef4e4454b0f58abf95a0ec35738fee5bf9a0a9 had successful CI 52024421439 and independent GO, but requires current-base revalidation. #696 head baa19d4a56585752f308dfd3742145c9c40571d6 has run 52025217310 in progress. Release remains NO_GO.
+- **Branch/HEAD pré-commit:** codex/op58-governance-snapshot-refresh-2 / bb909e780e3a3e83a1c0c562d2febff2055e6e5b
+- **Resumo:** At 2026-12-26T23:37Z, main remains a55a520aa359b39be425e83d77bfe3b4e5ba476f with five gates passing in run 52024777957 and deploy jobs skipped. #697's authorized hosted Playwright dispatch 52025504468 completed FAILURE on attempt 1; six-role entry, QR and GARCOM order persistence passed, while the post-order kitchen row lookup failed at spec line 105. No retry. #694 dispatch 52023565796 remains successful on attempt 1. PR #683 pre-commit head bb909e780e3a3e83a1c0c562d2febff2055e6e5b/base a55a520aa359b39be425e83d77bfe3b4e5ba476f had helper and frontend pass, while backend, public smoke and Vercel remained pending. Live backlog is 103 PRs and 13 issues. Release NO_GO.
 - **Issues:** #493, #495, #496, #497, #500, #503
-- **Próxima ação:** Commit and push this snapshot update normally to the existing #683 branch, then verify exact head and hosted checks.; Obtain independent GO on the exact resulting #683 head.; Wait for authorized dispatch 52025504468 and record its outcome without retry.; Revalidate #695 and #696 against current main and their exact CI/review evidence.; Keep release NO_GO until commercial, tenant isolation, security and restore acceptance evidence is complete.
+- **Próxima ação:** Commit and push the current snapshot update normally to the existing #683 branch; verify the exact new head and its hosted checks.; Get independent review on the exact resulting #683 head.; Investigate the kitchen row lookup failure on the hosted Playwright run before requesting any new dispatch authorization.; Keep release NO_GO until commercial journey, tenant isolation, security and restore acceptance evidence is complete; no R6 retry, deploy or visibility change.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -453,5 +453,26 @@
   - [PASS] Governance helper check — scripts/agent_memory.py check passed after canonical closeout.
   - [PASS] Diff whitespace check — git diff --check passed; no product tests run locally.
   - [BLOCKED] PR #683 hosted pipeline — Run 52025531669 is pending on the pre-commit head; resulting closeout commit checks must be verified after push.
+
+### OP58-GOV-20261226T2337Z-005
+
+- **Objetivo:** Record the completed one-shot #697 hosted journey result in the current canonical operational snapshot.
+- **Resumo:** At 2026-12-26T23:37Z, main remains a55a520aa359b39be425e83d77bfe3b4e5ba476f with five gates passing in run 52024777957 and deploy jobs skipped. #697's authorized hosted Playwright dispatch 52025504468 completed FAILURE on attempt 1; six-role entry, QR and GARCOM order persistence passed, while the post-order kitchen row lookup failed at spec line 105. No retry. #694 dispatch 52023565796 remains successful on attempt 1. PR #683 pre-commit head bb909e780e3a3e83a1c0c562d2febff2055e6e5b/base a55a520aa359b39be425e83d77bfe3b4e5ba476f had helper and frontend pass, while backend, public smoke and Vercel remained pending. Live backlog is 103 PRs and 13 issues. Release NO_GO.
+- **Resultado:** PARTIAL
+- **Release:** NO_GO (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows isolated worktree P:\PubSystem\repository\.worktrees\op58-governance-snapshot; hosted GitHub runner for Playwright; no local product tests or deploy.
+- **Branch / HEAD pré-commit:** codex/op58-governance-snapshot-refresh-2 / bb909e780e3a3e83a1c0c562d2febff2055e6e5b
+- **origin/main observado:** a55a520aa359b39be425e83d77bfe3b4e5ba476f
+- **Issues:** #493, #495, #496, #497, #500, #503
+- **Agentes:** governance; qa; independent reviewer
+- **Mudanças:** Refresh only AUTO-SNAPSHOT current facts and append this timestamped result; preserve prior dated records.
+- **Decisões:** The authorized #697 dispatch is consumed; no retry without new owner authorization.; The kitchen post-order lookup remains a commercial journey blocker; investigate its specific row lookup before requesting a new dispatch.; Do not merge #683 until its resulting exact-head checks and independent review are green.
+- **Riscos:** #697 kitchen state journey is incomplete although six roles, QR and persisted GARCOM order passed.; #683 exact-head Backend, public smoke and Vercel checks were pending before this documentation update; resulting commit needs its own check verification.; #695 and #696 still require exact current-base validation; restore, security and tenant isolation acceptance gaps keep release NO_GO.
+- **Evidências:** Main run 52024777957 SUCCESS with five gates; deploy jobs skipped.; Dispatch 52025504468 completed FAILURE on attempt 1 on main a55a520aa359b39be425e83d77bfe3b4e5ba476f; the six-role, public QR and GARCOM order assertions passed, and only the post-order kitchen row lookup failed at spec line 105.; #694 hosted journey run 52023565796 SUCCESS on attempt 1.; Before this commit, #683 head bb909e780e3a3e83a1c0c562d2febff2055e6e5b/base a55a520aa359b39be425e83d77bfe3b4e5ba476f; helper 52025729613 PASS, Frontend PASS, Backend/Public Smoke pending in 52025729667 and Vercel pending.; Live GitHub counts: 103 open PRs and 13 open issues.
+- **Próximos passos:** Commit and push the current snapshot update normally to the existing #683 branch; verify the exact new head and its hosted checks.; Get independent review on the exact resulting #683 head.; Investigate the kitchen row lookup failure on the hosted Playwright run before requesting any new dispatch authorization.; Keep release NO_GO until commercial journey, tenant isolation, security and restore acceptance evidence is complete; no R6 retry, deploy or visibility change.
+- **Testes executados / não executados:**
+  - [PASS] Governance helper check — scripts/agent_memory.py check passed after closeout.
+  - [PASS] Diff whitespace check — git diff --check passed; no product tests run locally.
+  - [FAIL] #697 hosted Playwright — Authorized dispatch 52025504468 failed once at the post-order kitchen row lookup, spec line 105; no retry.
 
 <!-- APPEND-SESSIONS-BELOW -->
