@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP56-GOV-20261226T151642Z-002
+- **Sessão:** OP56-GOV-20261226T151815Z-003
 - **Resultado:** PARTIAL / NOT_ASSESSED
-- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / dfb02da33e560d5484a33b638a62224a51ef9d3f
-- **Resumo:** The helper check after the hash correction closeout passed at 2026-12-26T15:16:42Z. The committed-byte artifact SHA256 is D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. PR #683 checks are green and #493 remains open; timestamped index, concurrent writer, and fresh-session adoption criteria remain NOT_RUN.
+- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / 5844ccb4326f2775549221477fe5302dce066586
+- **Resumo:** O SHA-256 dos bytes commitados do artefato é D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. O check do helper passou após a correção anterior. Na cabeça 5844ccb4, o check do helper hospedado passou; Backend, Frontend, Public Smoke e Vercel ainda estão pendentes. O índice de sessão timestamped, o writer concorrente e a recuperação em sessão nova continuam NOT_RUN.
 - **Issues:** #493
-- **Próxima ação:** Run agent_memory.py check and git diff --check after this append-only entry; review the full delta.; Push a normal fast-forward commit to the existing PR branch and keep PR #683 draft.; Leave #493 open until timestamped index, concurrent-writer, and fresh-session criteria have evidence.
+- **Próxima ação:** Await the hosted checks for the latest PR #683 head; do not transfer PASS from earlier commits.; Keep the PR draft and issue #493 open.; Run timestamped index, concurrent-writer, and fresh-session adoption criteria before claiming #493 acceptance.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -140,5 +140,31 @@
   - [NOT_RUN] Timestamped session-index acceptance — No coordinated timestamped baseline index rehearsal with two agents in separate worktrees.
   - [NOT_RUN] Concurrent-writer/single-writer test — No concurrent writer processes or competing closeout attempts were run.
   - [NOT_RUN] Fresh-session recovery — No new-session recovery rehearsal was performed.
+
+### OP56-GOV-20261226T151815Z-003
+
+- **Objetivo:** Atualizar o snapshot canônico com os checks atuais da revisão corrigida de #683.
+- **Resumo:** O SHA-256 dos bytes commitados do artefato é D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. O check do helper passou após a correção anterior. Na cabeça 5844ccb4, o check do helper hospedado passou; Backend, Frontend, Public Smoke e Vercel ainda estão pendentes. O índice de sessão timestamped, o writer concorrente e a recuperação em sessão nova continuam NOT_RUN.
+- **Resultado:** PARTIAL
+- **Release:** NOT_ASSESSED (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows; worktree isolada P:\PubSystem\op56-governance-closeout; branch codex/op56-governance-closeout; HEAD 5844ccb4326f2775549221477fe5302dce066586; origin/main 43685c4e83b5255120bdba3da4c53813c9ec565d; timestamp 2026-12-26T15:18:15Z.
+- **Branch / HEAD pré-commit:** codex/op56-governance-closeout / 5844ccb4326f2775549221477fe5302dce066586
+- **origin/main observado:** 43685c4e83b5255120bdba3da4c53813c9ec565d
+- **Issues:** #493
+- **Agentes:** Coordinator /root; single writer /root/governance_review.
+- **Mudanças:** Refreshed canonical snapshot with current exact-head CI state and verified committed artifact blob SHA256.
+- **Decisões:** Do not treat prior-head CI as evidence for current head 5844ccb4.; Keep PR #683 draft and issue #493 open until pending checks and adoption gaps are addressed.
+- **Riscos:** Backend, Frontend, Public Smoke and Vercel are pending for current PR head.; Timestamped session-index adoption test is NOT_RUN.; Concurrent-writer test is NOT_RUN.; Fresh-session recovery test is NOT_RUN.
+- **Evidências:** Committed evidence file blob SHA256: D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3.; PR #683 current head 5844ccb4326f2775549221477fe5302dce066586; base 43685c4e83b5255120bdba3da4c53813c9ec565d; OPEN/DRAFT/MERGEABLE: https://github.com/Hopereira/pub-system/pull/683.; Run 51966975899 Shared memory integrity and helper tests PASS; run 51966975876 Backend/Frontend/Public Smoke pending; Vercel deployment pending.; Issue #493 OPEN; 13 issues and 100 PRs open at 2026-12-26T15:18Z.
+- **Próximos passos:** Await the hosted checks for the latest PR #683 head; do not transfer PASS from earlier commits.; Keep the PR draft and issue #493 open.; Run timestamped index, concurrent-writer, and fresh-session adoption criteria before claiming #493 acceptance.
+- **Testes executados / não executados:**
+  - [PASS] agent_memory.py start for current status session — READ_MEMORY_FIRST: PASS; clean worktree at HEAD 5844ccb4326f2775549221477fe5302dce066586.
+  - [PASS] agent_memory.py check after previous correction closeout — MEMORY_CHECK: PASS at 2026-12-26T15:18:15Z.
+  - [PASS] Committed evidence artifact SHA256 — Exact Git blob hash D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3.
+  - [PASS] Hosted shared-memory helper test on current head — Workflow run 51966975899 completed PASS.
+  - [NOT_RUN] Hosted Backend, Frontend and Public Smoke on current head — Workflow run 51966975876 jobs were pending at 2026-12-26T15:18:15Z; no current-head PASS asserted.
+  - [NOT_RUN] Timestamped session-index acceptance — No two-agent timestamped baseline-index rehearsal.
+  - [NOT_RUN] Concurrent-writer/single-writer test — No competing closeout writers or race test run.
+  - [NOT_RUN] Fresh-session recovery — No new Codex session recovery rehearsal.
 
 <!-- APPEND-SESSIONS-BELOW -->
