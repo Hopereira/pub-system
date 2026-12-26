@@ -392,9 +392,7 @@ export class ClientErrorsService {
             description: tenantScoped
               ? `Tenant tentou ${count413} vezes enviar payload acima do limite nos últimos 30 minutos.`
               : `Foram detectadas ${count413} tentativas de upload acima do limite nos últimos 30 minutos.`,
-            metadata: tenantScoped
-              ? { count413, route: report.route, apiStatusCode: 413, safeReason: 'payload_too_large' }
-              : { count413, apiStatusCode: 413, safeReason: 'payload_too_large' },
+            metadata: { count413, apiStatusCode: 413, safeReason: 'payload_too_large' },
           };
           await this.autoCreateIncident(incidentParams, manager);
           const notif = this.notificationRepo.create({
@@ -462,25 +460,15 @@ export class ClientErrorsService {
       sourceId: report.id,
       severity: isCritical ? 'critical' : 'high',
       tenantId: actor.tenantId ?? undefined,
-      description: tenantScoped
-        ? `${report.message.substring(0, 500)} — rota: ${report.route ?? 'N/A'}`
-        : isCritical
-          ? 'Erro técnico crítico detectado pelo cliente.'
-          : `Erro HTTP ${report.apiStatusCode} detectado pelo cliente.`,
-      metadata: tenantScoped
-        ? {
-          errorId: report.id,
-          route: report.route,
-          apiStatusCode: report.apiStatusCode,
-          severity: report.severity,
-          source: report.source ?? 'client_errors',
-        }
-        : {
-          errorId: report.id,
-          apiStatusCode: report.apiStatusCode,
-          severity: report.severity,
-          source: report.source ?? 'client_errors',
-        },
+      description: isCritical
+        ? 'Erro técnico crítico detectado pelo cliente.'
+        : `Erro HTTP ${report.apiStatusCode} detectado pelo cliente.`,
+      metadata: {
+        errorId: report.id,
+        apiStatusCode: report.apiStatusCode,
+        severity: report.severity,
+        source: report.source ?? 'client_errors',
+      },
     };
     await this.autoCreateIncident(incidentParams, manager);
   }
