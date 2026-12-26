@@ -10,6 +10,7 @@ import { TenantLoggingInterceptor } from './tenant-logging.interceptor';
 import { TenantGuard } from './guards/tenant.guard';
 import { TenantRateLimitGuard } from './guards/tenant-rate-limit.guard';
 import { TenantRlsSubscriber } from './tenant-rls.subscriber';
+import { SubscriptionRlsContextService } from './subscription-rls-context.service';
 import { TenantRlsMiddleware } from './tenant-rls.middleware';
 import { FeatureGuard } from './guards/feature.guard';
 import { TenantProvisioningService } from './services/tenant-provisioning.service';
@@ -114,6 +115,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TrialExpirationTransitionService,
     CloudflareDnsService,
     TenantRlsSubscriber,
+    SubscriptionRlsContextService,
     TenantRlsMiddleware,
     PasswordResetService,
     // 🏢 Interceptor Global: Captura tenant de subdomínio/URL/JWT
@@ -163,6 +165,7 @@ import { StorageModule } from '../../shared/storage/storage.module';
     TrialExpirationTransitionService,
     CloudflareDnsService,
     TenantRlsSubscriber,
+    SubscriptionRlsContextService,
     TenantRlsMiddleware,
     PasswordResetService,
   ],
