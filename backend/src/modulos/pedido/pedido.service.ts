@@ -618,6 +618,11 @@ export class PedidoService {
   }
   //----------------------------------------------------------
   async findOne(id: string): Promise<Pedido> {
+    const tenantId = this.getTenantId();
+    if (!tenantId) {
+      throw new NotFoundException(`Pedido com ID "${id}" não encontrado.`);
+    }
+
     const relations = [
       'comanda',
       'comanda.mesa',
@@ -628,38 +633,12 @@ export class PedidoService {
       'itens.produto.ambiente',
     ];
 
-    // Primeiro tenta com filtro de tenant
-    let pedido = await this.pedidoRepository.findOne({
-      where: { id },
+    const pedido = await this.pedidoRepository.findOne({
+      where: { id, tenantId },
       relations,
     });
 
-    // Se não encontrou com filtro de tenant, busca sem filtro (pode ter tenantId null)
-    if (!pedido) {
-      this.logger.warn(
-        `⚠️ Pedido não encontrado com filtro de tenant, tentando rawRepository: ${id}`,
-      );
-      
-      pedido = await this.pedidoRepository.rawRepository.findOne({
-        where: { id },
-        relations,
-      });
-      
-      // Se encontrou com rawRepository, corrige o tenantId
-      if (pedido) {
-        const currentTenantId = this.getTenantId();
-        if (!pedido.tenantId && currentTenantId) {
-          this.logger.warn(
-            `🔧 Corrigindo tenantId do pedido ${id} para: ${currentTenantId}`,
-          );
-          pedido.tenantId = currentTenantId;
-          // Salva para corrigir o tenantId permanentemente
-          await this.pedidoRepository.rawRepository.save(pedido);
-          this.logger.log(`✅ TenantId do pedido corrigido!`);
-        }
-      }
-    }
-
+    // Never fall back to rawRepository here: a missing scoped row may belong to another tenant.
     if (!pedido) {
       throw new NotFoundException(`Pedido com ID "${id}" não encontrado.`);
     }

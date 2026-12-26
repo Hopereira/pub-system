@@ -182,6 +182,11 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
   }, 30000);
 
   it('allows A/B own commercial access and rejects A reads/writes against B resources', async () => {
+    const violations: string[] = [];
+    const recordStatus = (label: string, status: number, accepted: number[]) => {
+      if (!accepted.includes(status)) violations.push(`${label}: HTTP ${status}`);
+    };
+
     const ownAReads = await Promise.all([
       getAsTenant(tokenA, tenantAId, `/comandas/${comandaAId}`),
       getAsTenant(tokenA, tenantAId, `/produtos/${produtoAId}`),
@@ -192,9 +197,29 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
       getAsTenant(tokenB, tenantBId, `/produtos/${produtoBId}`),
       getAsTenant(tokenB, tenantBId, `/pedidos/${pedidoBId}`),
     ]);
-    [...ownAReads, ...ownBReads].forEach((response) => expect(response.status).toBe(200));
-    expect(ownAReads.map((response) => response.body.id)).toEqual([comandaAId, produtoAId, pedidoAId]);
-    expect(ownBReads.map((response) => response.body.id)).toEqual([comandaBId, produtoBId, pedidoBId]);
+    const ownReadLabels = [
+      'tenant A own comanda read',
+      'tenant A own product read',
+      'tenant A own order read',
+      'tenant B own comanda read',
+      'tenant B own product read',
+      'tenant B own order read',
+    ];
+    [...ownAReads, ...ownBReads].forEach((response, index) => {
+      recordStatus(ownReadLabels[index], response.status, [200]);
+    });
+    if (
+      JSON.stringify(ownAReads.map((response) => response.body.id)) !==
+      JSON.stringify([comandaAId, produtoAId, pedidoAId])
+    ) {
+      violations.push('tenant A own-resource read returned unexpected IDs');
+    }
+    if (
+      JSON.stringify(ownBReads.map((response) => response.body.id)) !==
+      JSON.stringify([comandaBId, produtoBId, pedidoBId])
+    ) {
+      violations.push('tenant B own-resource read returned unexpected IDs');
+    }
 
     const ownProductCreateA = await createProductAsTenant(
       tokenA,
@@ -202,7 +227,7 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
       ambienteAId,
       `Produto A positivo ${suffix}`,
     );
-    expect(ownProductCreateA.status).toBe(201);
+    recordStatus('tenant A own product create', ownProductCreateA.status, [201]);
 
     const ownProductCreateB = await createProductAsTenant(
       tokenB,
@@ -210,7 +235,7 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
       ambienteBId,
       `Produto B positivo ${suffix}`,
     );
-    expect(ownProductCreateB.status).toBe(201);
+    recordStatus('tenant B own product create', ownProductCreateB.status, [201]);
 
     const bBefore = await readTenantCommercialState(tenantBId, pedidoBId);
     const foreignReads = await Promise.all([
@@ -218,14 +243,21 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
       getAsTenant(tokenA, tenantAId, `/produtos/${produtoBId}`),
       getAsTenant(tokenA, tenantAId, `/pedidos/${pedidoBId}`),
     ]);
-    foreignReads.forEach((response) => expect([403, 404]).toContain(response.status));
+    const foreignReadLabels = [
+      'tenant A foreign comanda read',
+      'tenant A foreign product read',
+      'tenant A foreign order read',
+    ];
+    foreignReads.forEach((response, index) => {
+      recordStatus(foreignReadLabels[index], response.status, [403, 404]);
+    });
 
     const foreignComandaUpdate = await request(app.getHttpServer())
       .patch(`/comandas/${comandaBId}`)
       .set('Authorization', `Bearer ${tokenA}`)
       .set('x-tenant-id', tenantAId)
       .send({ mesaId: mesaAId });
-    expect([403, 404]).toContain(foreignComandaUpdate.status);
+    recordStatus('tenant A foreign comanda update', foreignComandaUpdate.status, [403, 404]);
 
     const foreignProductCreate = await createProductAsTenant(
       tokenA,
@@ -233,22 +265,31 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
       ambienteBId,
       foreignProductName,
     );
-    expect([403, 404]).toContain(foreignProductCreate.status);
+    recordStatus('tenant A product create in tenant B environment', foreignProductCreate.status, [403, 404]);
 
     const foreignOrderCreate = await request(app.getHttpServer())
       .post('/pedidos')
       .set('Authorization', `Bearer ${tokenA}`)
       .set('x-tenant-id', tenantAId)
       .send({ comandaId: comandaBId, itens: [{ produtoId: produtoBId, quantidade: 1 }] });
-    expect([403, 404]).toContain(foreignOrderCreate.status);
+    recordStatus('tenant A order create in tenant B comanda', foreignOrderCreate.status, [403, 404]);
 
-    expect(await readTenantCommercialState(tenantBId, pedidoBId)).toEqual(bBefore);
-    expect(await readItem(itemBId)).toMatchObject({
-      tenant_id: tenantBId,
-      status: PedidoStatus.FEITO,
-      pedido_tenant_id: tenantBId,
-    });
-    expect(await readPedidoStatus(pedidoBId)).toBe(PedidoStatus.FEITO);
+    const bAfter = await readTenantCommercialState(tenantBId, pedidoBId);
+    if (JSON.stringify(bAfter) !== JSON.stringify(bBefore)) {
+      violations.push('tenant B commercial state changed after tenant A attempts');
+    }
+    const bItemAfter = await readItem(itemBId);
+    if (
+      bItemAfter.tenant_id !== tenantBId ||
+      bItemAfter.status !== PedidoStatus.FEITO ||
+      bItemAfter.pedido_tenant_id !== tenantBId
+    ) {
+      violations.push('tenant B order item changed after tenant A attempts');
+    }
+    if ((await readPedidoStatus(pedidoBId)) !== PedidoStatus.FEITO) {
+      violations.push('tenant B order status changed after tenant A attempts');
+    }
+    expect(violations).toEqual([]);
   }, 30000);
 
   async function createTenant(slug: string, nome: string): Promise<string> {
