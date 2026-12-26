@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP56-GOV-20261226T154943Z-008
+- **Sessão:** OP56-GOV-20261226T160818Z-009
 - **Resultado:** PARTIAL / NOT_ASSESSED
-- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / b3e40f604bf02ce568a50f1d11243996ed38200e
-- **Resumo:** At 2026-12-26T15:49:43Z, main run 51969567494 on 6bb781e9e112dcd31ba18dbe69a752d1ede599f6 remained completed SUCCESS with five gates PASS and deploy jobs SKIPPED. PR #683 is OPEN/READY/MERGEABLE at head b3e40f604bf02ce568a50f1d11243996ed38200e and base 6bb781e9e112dcd31ba18dbe69a752d1ede599f6. For exact head b3e40f60, helper run 51970691456 PASS, CI run 51970691470 Backend/Frontend/Public Smoke pending, Vercel pending, Vercel Preview Comments PASS. Artifact blob SHA256 D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. Issue #493 remains OPEN; adoption, concurrent-writer, and fresh-session recovery remain NOT_RUN.
+- **Branch/HEAD pré-commit:** codex/op56-governance-closeout / 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c
+- **Resumo:** At 2026-12-26T16:08:18Z, main run 51972149437 completed SUCCESS on 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8 with all five required gates PASS and deploy jobs SKIPPED. PR #683 is OPEN/READY/MERGEABLE at head 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c over base 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8. For exact head 5e903b4c, helper run 51972922982 PASS, pipeline run 51972923000 Backend/Frontend/Public Smoke pending, Vercel pending, and Vercel Preview Comments PASS. Committed governance artifact Git blob SHA256 remains D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. Issue #493 remains OPEN; timestamped-index adoption, concurrent-writer, and fresh-session recovery remain NOT_RUN.
 - **Issues:** #493
-- **Próxima ação:** Run agent_memory.py check and inspect the complete new snapshot diff.; Push the report append normally, then refresh PR #683 body with the resulting exact head/base/checks.; Keep #493 open until timestamped index, concurrent-writer, and fresh-session criteria are demonstrated.
+- **Próxima ação:** Run agent_memory.py check and git diff --check; review the exact append-only report delta.; Push the report commit normally and refresh the PR description with the resulting exact head/base/checks, preserving the ready state.; Keep #493 open until timestamped index, concurrent-writer, and fresh-session recovery are demonstrated.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -294,6 +294,33 @@
   - [PASS] Git blob SHA256 for governance artifact — D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3.
   - [NOT_RUN] timestamped session-index adoption — No coordinated timestamped index rehearsal was run.
   - [NOT_RUN] concurrent-writer test — No competing closeout writers were run.
+  - [NOT_RUN] fresh-session recovery — No new-session recovery rehearsal was run.
+
+### OP56-GOV-20261226T160818Z-009
+
+- **Objetivo:** Record exact main 1fa00e42 CI result and refreshed #683 state after normal main integration.
+- **Resumo:** At 2026-12-26T16:08:18Z, main run 51972149437 completed SUCCESS on 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8 with all five required gates PASS and deploy jobs SKIPPED. PR #683 is OPEN/READY/MERGEABLE at head 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c over base 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8. For exact head 5e903b4c, helper run 51972922982 PASS, pipeline run 51972923000 Backend/Frontend/Public Smoke pending, Vercel pending, and Vercel Preview Comments PASS. Committed governance artifact Git blob SHA256 remains D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3. Issue #493 remains OPEN; timestamped-index adoption, concurrent-writer, and fresh-session recovery remain NOT_RUN.
+- **Resultado:** PARTIAL
+- **Release:** NOT_ASSESSED (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows isolated worktree P:\PubSystem\op56-governance-closeout; branch codex/op56-governance-closeout; current HEAD 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c; origin/main 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8; UTC 2026-12-26T16:08:18Z.
+- **Branch / HEAD pré-commit:** codex/op56-governance-closeout / 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c
+- **origin/main observado:** 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8
+- **Issues:** #493
+- **Agentes:** Coordinator /root; governance reviewer /root/governance_review.
+- **Mudanças:** Merged origin/main 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8 normally into the existing #683 branch; the merge included the upstream authenticated-playwright workflow delta.; Appended this exact main-run, PR-head/base, checks, and artifact-hash snapshot through scripts/agent_memory.py closeout.
+- **Decisões:** Preserve #683 OPEN/READY state; do not merge the PR.; Keep #493 open until adoption and recovery evidence is present.; Preserve the previous independent review; no review dismissal or status change was performed.
+- **Riscos:** Backend, Frontend, Public Smoke, and Vercel remain pending for exact PR head 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c.; Timestamped session-index adoption, concurrent-writer test, and fresh-session recovery remain NOT_RUN.; This report append creates a later PR head and new exact-head checks.
+- **Evidências:** Main CI/CD run 51972149437 completed SUCCESS on exact SHA 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8; Backend, Frontend, Public Smoke, Multi-Tenant Isolation, and Security Audit all PASS; deploy jobs SKIPPED.; PR #683 API observed OPEN, draft=false, MERGEABLE; head 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c and base 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8.; Exact-head CI run 51972923000: Backend, Frontend, and Public Smoke pending; Vercel pending; Preview Comments PASS. Shared-memory helper run 51972922982 PASS.; Artifact docs/sessions/2026-12-26/OP56_GOVERNANCE_CLOSEOUT.md Git blob SHA256 D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3.; Issue #493 remains OPEN.
+- **Próximos passos:** Run agent_memory.py check and git diff --check; review the exact append-only report delta.; Push the report commit normally and refresh the PR description with the resulting exact head/base/checks, preserving the ready state.; Keep #493 open until timestamped index, concurrent-writer, and fresh-session recovery are demonstrated.
+- **Testes executados / não executados:**
+  - [PASS] agent_memory.py start after main merge — READ_MEMORY_FIRST: PASS at clean HEAD 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c; origin/main 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8.
+  - [PASS] agent_memory.py check before closeout — MEMORY_CHECK: PASS at 2026-12-26T16:08:18Z.
+  - [PASS] main CI/CD run 51972149437 — SUCCESS on exact main SHA 1fa00e4266506e07ddfabb8ade28fb4ea405aeb8; all five required gates passed; deploy jobs skipped.
+  - [PASS] current #683 shared-memory helper — Run 51972922982 completed PASS on exact PR head 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c.
+  - [NOT_RUN] current #683 hosted pipeline and Vercel — Run 51972923000 Backend, Frontend, and Public Smoke pending; Vercel pending for exact head 5e903b4cf48b3b7bb195ec0ce1125607cb1a596c; Preview Comments PASS.
+  - [PASS] committed governance artifact Git blob SHA256 — D91C217AE86A38F39BA27DB6A1743CFF72A3BAC2622CA1CCBC5E68609175BED3 from git cat-file blob at current HEAD.
+  - [NOT_RUN] timestamped session-index adoption — No coordinated timestamped index rehearsal was run.
+  - [NOT_RUN] concurrent-writer/single-writer test — No concurrent closeout writers or race test were run.
   - [NOT_RUN] fresh-session recovery — No new-session recovery rehearsal was run.
 
 <!-- APPEND-SESSIONS-BELOW -->
