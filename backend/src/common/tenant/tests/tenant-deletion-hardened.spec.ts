@@ -29,6 +29,15 @@ const makeBaseTenant = (overrides: Partial<any> = {}) => ({
   ...overrides,
 });
 
+const makeLockedTenantRow = (overrides: Partial<any> = {}) => ({
+  id: 'tenant-uuid-123',
+  slug: 'bar-teste',
+  status: TenantStatus.INATIVO,
+  lifecycleType: LifecycleType.NORMAL,
+  scheduledDeletionAt: PAST_DATE,
+  ...overrides,
+});
+
 const makeActor = () => ({
   id: 'super-admin-id',
   email: 'super@admin.com',
@@ -83,7 +92,14 @@ const makeService = (
     recordEvent: jest.fn(),
   };
   const mockManager = {
-    query: jest.fn().mockResolvedValue([[], 0]),
+    query: jest.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) {
+        return [{ current_tenant_id: params?.[0] }];
+      }
+      if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
+      return [[], 0];
+    }),
+    getRepository: jest.fn().mockReturnValue(mockSubRepo),
     delete: jest.fn().mockResolvedValue({ affected: 1 }),
     update: jest.fn().mockResolvedValue({ affected: 1 }),
   };
@@ -120,7 +136,8 @@ const makeService = (
       usedAt: null,
       revokedAt: null,
     }),
-    markAuthorizationUsedForHardDelete: jest.fn().mockResolvedValue(undefined),
+    markAuthorizationUsedForHardDelete: jest.fn().mockResolvedValue(new Date()),
+    recordAuthorizationUsedForHardDelete: jest.fn().mockResolvedValue(undefined),
     ...authOverride,
   };
 
@@ -273,28 +290,59 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
       'tenant-uuid-123',
       expect.objectContaining({ id: 'super-admin-id' }),
       mockManager,
+      { deferAudit: true },
     );
+    expect(mockHardDeleteAuthorizationService.recordAuthorizationUsedForHardDelete).toHaveBeenCalledTimes(1);
+    const tenantLockIndex = mockManager.query.mock.calls.findIndex(
+      ([sql]: [string]) => sql.includes('FROM tenants WHERE id = $1 FOR UPDATE'),
+    );
+    const subscriptionLockIndex = mockManager.query.mock.calls.findIndex(
+      ([sql]: [string]) => sql.includes('FROM "subscriptions"') && sql.includes('FOR UPDATE'),
+    );
+    const gcsCleanupOrder = mockGcsStorage.deleteAllTenantFiles.mock.invocationCallOrder[0];
+    const tenantLockOrder = mockManager.query.mock.invocationCallOrder[tenantLockIndex];
+    const subscriptionLockOrder = mockManager.query.mock.invocationCallOrder[subscriptionLockIndex];
+    const transactionalAuthorizationCall = mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete.mock.calls
+      .find((call: any[]) => call[1] === mockManager);
+    const authorizationLockOrder = mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete.mock.invocationCallOrder[
+      mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete.mock.calls.indexOf(transactionalAuthorizationCall as any)
+    ];
+    const storageFenceLockIndex = mockManager.query.mock.calls.findIndex(
+      ([sql]: [string]) => sql.includes('pg_advisory_xact_lock(hashtextextended($1, 0))'),
+    );
+    const storageFenceLockOrder = mockManager.query.mock.invocationCallOrder[storageFenceLockIndex];
+    expect(storageFenceLockIndex).toBeGreaterThanOrEqual(0);
+    expect(storageFenceLockOrder).toBeLessThan(tenantLockOrder);
+    expect(tenantLockOrder).toBeLessThan(subscriptionLockOrder);
+    expect(subscriptionLockOrder).toBeLessThan(authorizationLockOrder);
+    expect(authorizationLockOrder).toBeLessThan(gcsCleanupOrder);
   });
 
-  it('se storage cleanup falhar, não marca usedAt e não chama transaction', async () => {
-    const { service, mockDataSource, mockHardDeleteAuthorizationService, mockGcsStorage } = makeService();
+  it('consome dentro da transação antes do storage; falha do storage faz rollback do consumo', async () => {
+    const { service, mockDataSource, mockManager, mockHardDeleteAuthorizationService, mockGcsStorage } = makeService();
     mockGcsStorage.deleteAllTenantFiles.mockRejectedValueOnce(new Error('GCS down'));
 
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
-      'Falha durante a limpeza de storage',
+      'Falha durante a exclusão do tenant',
     );
 
-    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
-    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
+    expect(mockGcsStorage.deleteAllTenantFiles).toHaveBeenCalledTimes(1);
+    expect(mockDataSource.transaction).toHaveBeenCalledTimes(2); // report snapshot, then locked revalidation + GCS
+    expect(mockManager.query.mock.calls.some(([sql]: [string]) => sql.includes('FROM tenants') && sql.includes('FOR UPDATE'))).toBe(true);
   });
 
   it('se a transação falhar antes do final, não marca usedAt', async () => {
     const manager = {
-      query: jest.fn().mockResolvedValue([[], 0]),
+      query: jest.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
+        if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: params?.[0] }];
+        if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
+        return [[], 0];
+      }),
       delete: jest.fn().mockRejectedValueOnce(new Error('DB down')),
       update: jest.fn(),
     };
-    const { service, mockHardDeleteAuthorizationService } = makeService(
+    const { service, mockHardDeleteAuthorizationService, mockGcsStorage, mockManager } = makeService(
       {},
       null,
       {},
@@ -303,7 +351,149 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
 
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ConflictException);
 
-    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
+  });
+
+  it('keeps permanent SQL failure non-retryable and permits explicit revalidation on a later attempt', async () => {
+    const { mockTenantRepo, mockSubRepo, mockGcsStorage, mockHardDeleteAuthorizationService, mockManager, mockAuditService } = makeService();
+    mockGcsStorage.deleteAllTenantFiles.mockResolvedValueOnce({
+      prefix: 'tenants/tenant-uuid-123/', objectCount: 2, totalBytes: 128, examples: [],
+      includedPrefixes: [], deleted: 2, errors: 0,
+    });
+    let failPermanentSqlOnce = true;
+    const permanentSqlError = Object.assign(new Error('foreign key blocks deletion'), { code: '23503' });
+    mockManager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: params?.[0] }];
+      if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
+      if (sql.startsWith('DELETE FROM "super_admin_notifications"') && failPermanentSqlOnce) {
+        failPermanentSqlOnce = false;
+        throw permanentSqlError;
+      }
+      return [[], 0];
+    });
+    const retryableDataSource = {
+      transaction: jest.fn().mockImplementation(async (cb: any) => cb(mockManager)),
+    };
+    const retryService = new TenantDeletionService(
+      mockTenantRepo as any,
+      {} as any,
+      mockSubRepo as any,
+      retryableDataSource as any,
+      mockAuditService as any,
+      { recordEvent: jest.fn() } as any,
+      mockGcsStorage as any,
+      mockHardDeleteAuthorizationService as any,
+    );
+
+    await expect(retryService.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a exclusão do tenant',
+    );
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
+    expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuditAction.TENANT_HARD_DELETE_FAILED,
+      newData: expect.objectContaining({
+        phase: 'hard_delete_transaction',
+        databaseOutcome: 'not_committed',
+        databaseErrorCode: '23503',
+        storageCleanupState: 'completed',
+        storageObjectsDeleted: 2,
+        storageObjectCount: 2,
+        retryable: false,
+        authorizationOutcome: 'not_consumed',
+      }),
+    }));
+
+    await expect(retryService.executeHardDelete('tenant-uuid-123', makeValidParams())).resolves.toBeDefined();
+    expect(mockGcsStorage.deleteAllTenantFiles).toHaveBeenCalledTimes(2);
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks database commit outcome unknown when the transaction callback completed but commit failed', async () => {
+    const { mockTenantRepo, mockSubRepo, mockGcsStorage, mockHardDeleteAuthorizationService, mockManager, mockAuditService } = makeService();
+    let transactionNumber = 0;
+    const uncertainCommitDataSource = {
+      transaction: jest.fn().mockImplementation(async (cb: any) => {
+        transactionNumber += 1;
+        const result = await cb(mockManager);
+        if (transactionNumber === 2) throw new Error('connection lost while awaiting commit confirmation');
+        return result;
+      }),
+    };
+    const uncertainCommitService = new TenantDeletionService(
+      mockTenantRepo as any,
+      {} as any,
+      mockSubRepo as any,
+      uncertainCommitDataSource as any,
+      mockAuditService as any,
+      { recordEvent: jest.fn() } as any,
+      mockGcsStorage as any,
+      mockHardDeleteAuthorizationService as any,
+    );
+
+    await expect(uncertainCommitService.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a exclusão do tenant',
+    );
+    expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuditAction.TENANT_HARD_DELETE_FAILED,
+      newData: expect.objectContaining({
+        databaseOutcome: 'unknown',
+        retryable: false,
+        authorizationOutcome: 'unknown',
+      }),
+    }));
+  });
+
+  it.each([
+    ['revoked', 'HARD_DELETE_AUTHORIZATION_REVOKED'],
+    ['expired', 'HARD_DELETE_AUTHORIZATION_EXPIRED'],
+  ])('revalidates %s authorization under lock before GCS cleanup', async (_state, reason) => {
+    const { service, mockHardDeleteAuthorizationService, mockGcsStorage } = makeService();
+    mockHardDeleteAuthorizationService.assertActiveAuthorizationForHardDelete.mockImplementation(
+      async (_tenantId: string, manager?: unknown) => {
+        if (manager) throw new ForbiddenException(reason);
+        return { expiresAt: FUTURE_DATE, usedAt: null, revokedAt: null };
+      },
+    );
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(reason);
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['active status', { status: TenantStatus.ATIVO }],
+    ['demo lifecycle', { lifecycleType: LifecycleType.DEMO_INTERNAL }],
+    ['future deletion date', { scheduledDeletionAt: FUTURE_DATE }],
+  ])('revalidates tenant %s under row lock before GCS cleanup', async (_state, lockedOverrides) => {
+    const { service, mockManager, mockGcsStorage } = makeService();
+    mockManager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: params?.[0] }];
+      if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow(lockedOverrides)];
+      return [[], 0];
+    });
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Hard delete revalidation failed',
+    );
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+  });
+
+  it('locks subscription rows and aborts before GCS if an active subscription appeared after the report', async () => {
+    const { service, mockSubRepo, mockManager, mockGcsStorage } = makeService();
+    mockSubRepo.findOne
+      .mockResolvedValueOnce(null) // initial preflight
+      .mockResolvedValueOnce(null) // report snapshot
+      .mockResolvedValueOnce({ tenantId: 'tenant-uuid-123', status: SubscriptionStatus.ACTIVE }); // locked revalidation
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Hard delete revalidation failed',
+    );
+    const subscriptionLockIndex = mockManager.query.mock.calls.findIndex(
+      ([sql]: [string]) => sql.includes('FROM "subscriptions"') && sql.includes('FOR UPDATE'),
+    );
+    const activeSubscriptionReadOrder = mockSubRepo.findOne.mock.invocationCallOrder[2];
+    expect(subscriptionLockIndex).toBeGreaterThanOrEqual(0);
+    expect(mockManager.query.mock.invocationCallOrder[subscriptionLockIndex]).toBeLessThan(activeSubscriptionReadOrder);
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
   });
 
   it('retorna 409 auditável quando uma tabela transacional falha por constraint', async () => {
@@ -315,6 +505,8 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
     });
     const manager = {
       query: jest.fn().mockImplementation(async (sql: string) => {
+        if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: 'tenant-uuid-123' }];
+        if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
         if (sql.startsWith('DELETE FROM "support_attachments"')) {
           throw constraintError;
         }
@@ -347,7 +539,7 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
       detail: 'Key is still referenced.',
     }));
 
-    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
     expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
       action: AuditAction.TENANT_HARD_DELETE_FAILED,
       description: expect.stringContaining('Hard delete FALHOU'),
@@ -363,6 +555,8 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
     });
     const manager = {
       query: jest.fn().mockImplementation(async (sql: string) => {
+        if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: 'tenant-uuid-123' }];
+        if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
         if (sql.startsWith('DELETE FROM "funcionarios"')) {
           throw constraintError;
         }
@@ -394,13 +588,15 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
       detail: 'Key (id)=(func-1) is still referenced from table "turnos_funcionario".',
     }));
 
-    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
   });
 
   it('ignora apenas tabela opcional ausente e continua a transação', async () => {
     const missingTableError = Object.assign(new Error('relation does not exist'), { code: '42P01' });
     const manager = {
       query: jest.fn().mockImplementation(async (sql: string) => {
+        if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: 'tenant-uuid-123' }];
+        if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
         if (sql.startsWith('DELETE FROM "support_attachments"')) {
           throw missingTableError;
         }
@@ -429,7 +625,11 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
       detail: 'Key (id) is still referenced.',
     });
     const manager = {
-      query: jest.fn().mockResolvedValue([[], 0]),
+      query: jest.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
+        if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: params?.[0] }];
+        if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
+        return [[], 0];
+      }),
       delete: jest.fn().mockRejectedValueOnce(fkError),
       update: jest.fn(),
     };
@@ -442,11 +642,11 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
 
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(ConflictException);
 
-    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
   });
 
   it('affected rows 0 ao consumir autorização aborta a transação', async () => {
-    const { service, mockHardDeleteAuthorizationService } = makeService(
+    const { service, mockHardDeleteAuthorizationService, mockGcsStorage, mockManager } = makeService(
       {},
       null,
       {
@@ -459,6 +659,8 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
     );
 
     expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
+    expect(mockGcsStorage.deleteAllTenantFiles).not.toHaveBeenCalled();
+    expect(mockManager.query.mock.calls.some(([sql]: [string]) => sql.startsWith('DELETE FROM'))).toBe(false);
   });
 
   it('não inclui tenant_hard_delete_authorizations na lista de tabelas removidas', async () => {
@@ -536,7 +738,11 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
 
   it('audit de falha (TENANT_HARD_DELETE_FAILED) mantém tenantId pois o tenant não foi removido', async () => {
     const manager = {
-      query: jest.fn().mockResolvedValue([[], 0]),
+      query: jest.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
+        if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: params?.[0] }];
+        if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
+        return [[], 0];
+      }),
       delete: jest.fn().mockRejectedValueOnce(new Error('DB constraint')),
       update: jest.fn(),
     };
@@ -563,7 +769,7 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
     mockGcsStorage.deleteAllTenantFiles.mockRejectedValueOnce(new Error('GCS down'));
 
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
-      'Falha durante a limpeza de storage',
+      'Falha durante a exclusão do tenant',
     );
 
     const successCall = mockAuditService.log.mock.calls.find(
@@ -628,6 +834,81 @@ describe('TenantDeletionService.executeHardDelete — autorização temporária'
 // 4. Deletion report — storage
 // ============================================================
 describe('TenantDeletionService.generateDeletionReport — storage', () => {
+  it('sets the report tenant locally on the same transaction manager before counting medalhas_garcons', async () => {
+    const { service, mockManager, mockDataSource } = makeService();
+    mockManager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) {
+        return [{ current_tenant_id: params?.[0] }];
+      }
+      if (sql.includes('FROM "medalhas_garcons"')) {
+        return [{ count: 2 }];
+      }
+      return [[], 0];
+    });
+
+    const report = await service.generateDeletionReport('tenant-uuid-123');
+
+    const setTenantCall = mockManager.query.mock.calls.find(
+      ([sql]: [string]) => sql.includes("set_config('app.current_tenant_id'"),
+    );
+    const countCall = mockManager.query.mock.calls.find(
+      ([sql]: [string]) => sql.includes('FROM "medalhas_garcons"'),
+    );
+    expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(setTenantCall?.[1]).toEqual(['tenant-uuid-123']);
+    expect(countCall?.[1]).toEqual(['tenant-uuid-123']);
+    expect(mockManager.query.mock.invocationCallOrder[
+      mockManager.query.mock.calls.indexOf(setTenantCall as any)
+    ]).toBeLessThan(mockManager.query.mock.invocationCallOrder[
+      mockManager.query.mock.calls.indexOf(countCall as any)
+    ]);
+    expect(report.items.find(({ table }) => table === 'medalhas_garcons')?.count).toBe(2);
+  });
+
+  it('fails closed when report tenant context cannot be established', async () => {
+    const { service, mockManager, mockGcsStorage } = makeService();
+    mockManager.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) {
+        throw Object.assign(new Error('permission denied'), { code: '42501' });
+      }
+      return [[], 0];
+    });
+
+    await expect(service.generateDeletionReport('tenant-uuid-123')).rejects.toThrow('permission denied');
+    expect(mockGcsStorage.generateTenantStorageReport).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'tenant-other'])('fails closed when report tenant context returns %p', async (configuredTenant) => {
+    const { service, mockManager, mockGcsStorage } = makeService();
+    mockManager.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) {
+        return [{ current_tenant_id: configuredTenant }];
+      }
+      return [[], 0];
+    });
+
+    await expect(service.generateDeletionReport('tenant-uuid-123')).rejects.toThrow(
+      'Unable to establish tenant context for deletion report.',
+    );
+    expect(mockGcsStorage.generateTenantStorageReport).not.toHaveBeenCalled();
+  });
+
+  it('propagates RLS errors from medal count instead of returning a usable partial report', async () => {
+    const { service, mockManager, mockGcsStorage } = makeService();
+    mockManager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) {
+        return [{ current_tenant_id: params?.[0] }];
+      }
+      if (sql.includes('FROM "medalhas_garcons"')) {
+        throw Object.assign(new Error('row-level security denied'), { code: '42501' });
+      }
+      return [[], 0];
+    });
+
+    await expect(service.generateDeletionReport('tenant-uuid-123')).rejects.toThrow('row-level security denied');
+    expect(mockGcsStorage.generateTenantStorageReport).not.toHaveBeenCalled();
+  });
+
   it('inclui objectCount, totalBytes, examples e prefixo seguro do tenant', async () => {
     const { service, mockGcsStorage } = makeService();
     mockGcsStorage.generateTenantStorageReport.mockResolvedValueOnce({
@@ -660,8 +941,9 @@ describe('TenantDeletionService.generateDeletionReport — storage', () => {
   });
 
   it('registra referências fora do prefixo seguro em blockedUnsafeObjects', async () => {
-    const { service, mockDataSource } = makeService();
-    mockDataSource.query.mockImplementation(async (sql: string) => {
+    const { service, mockManager } = makeService();
+    mockManager.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: 'tenant-uuid-123' }];
       if (sql.includes('COUNT(*)')) {
         return [{ count: 0 }];
       }
@@ -731,7 +1013,7 @@ describe('TenantDeletionService.executeHardDelete — storage cleanup', () => {
     expect(mockDataSource.transaction).toHaveBeenCalled();
   });
 
-  it('quando storage cleanup falha, aborta antes da transação DB', async () => {
+  it('quando storage cleanup falha, aborta antes da transação de exclusão DB', async () => {
     const { service, mockDataSource, mockGcsStorage } = makeService();
     mockGcsStorage.deleteAllTenantFiles.mockResolvedValueOnce({
       prefix: 'tenants/tenant-uuid-123/',
@@ -744,10 +1026,10 @@ describe('TenantDeletionService.executeHardDelete — storage cleanup', () => {
     });
 
     await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
-      'Falha durante a limpeza de storage do tenant',
+      'Falha durante a exclusão do tenant',
     );
 
-    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockDataSource.transaction).toHaveBeenCalledTimes(2); // report snapshot, then locked revalidation + GCS
   });
 
   it('tenant ATIVO bloqueia antes do storage cleanup', async () => {
@@ -1073,6 +1355,8 @@ describe('TenantDeletionService.executeHardDelete — client error reports', () 
   it('tolera zero reports do tenant sem bloquear o hard delete', async () => {
     const { service, mockManager } = makeService();
     mockManager.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: 'tenant-uuid-123' }];
+      if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
       if (sql.includes('UPDATE "client_error_reports"')) {
         return [[], 0];
       }
@@ -1088,6 +1372,8 @@ describe('TenantDeletionService.executeHardDelete — client error reports', () 
     const anonymizationFailure = new Error('client error anonymization failed');
     const manager = {
       query: jest.fn().mockImplementation(async (sql: string) => {
+        if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: 'tenant-uuid-123' }];
+        if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
         if (sql.includes('UPDATE "client_error_reports"')) {
           throw anonymizationFailure;
         }
@@ -1109,7 +1395,7 @@ describe('TenantDeletionService.executeHardDelete — client error reports', () 
     );
     // The final anonymization happens after DELETE; the enclosing transaction rolls both back.
     expect(manager.delete).toHaveBeenCalledWith(Tenant, { id: 'tenant-uuid-123' });
-    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).not.toHaveBeenCalled();
+    expect(mockHardDeleteAuthorizationService.markAuthorizationUsedForHardDelete).toHaveBeenCalled();
   });
 
   it('limpa notificações e associações somente do tenant alvo antes de removê-lo', async () => {
@@ -1139,10 +1425,50 @@ describe('TenantDeletionService.executeHardDelete — client error reports', () 
     ]).toBeLessThan(tenantDeleteOrder);
   });
 
+  it('sets the locked tenant locally before deleting RLS-protected medal rows', async () => {
+    const { service, mockManager } = makeService();
+
+    await service.executeHardDelete('tenant-uuid-123', makeValidParams());
+
+    const calls = mockManager.query.mock.calls;
+    const lockIndex = calls.findIndex(([sql]: [string]) => sql.includes('FROM tenants WHERE id = $1 FOR UPDATE'));
+    const contextIndex = calls.findIndex(([sql]: [string], index: number) =>
+      index > lockIndex && sql.includes("set_config('app.current_tenant_id'"),
+    );
+    const medalDeleteIndex = calls.findIndex(([sql]: [string]) => sql.includes('DELETE FROM "medalhas_garcons"'));
+
+    expect(lockIndex).toBeGreaterThanOrEqual(0);
+    expect(contextIndex).toBeGreaterThan(lockIndex);
+    expect(medalDeleteIndex).toBeGreaterThan(contextIndex);
+    expect(calls[contextIndex][1]).toEqual(['tenant-uuid-123']);
+    expect(calls[medalDeleteIndex][1]).toEqual(['tenant-uuid-123']);
+  });
+
+  it.each(['', 'tenant-other'])('aborts before tenant deletes when hard-delete context returns %p', async (configuredTenant) => {
+    const { service, mockManager } = makeService();
+    let contextCallCount = 0;
+    mockManager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
+      if (sql.includes("set_config('app.current_tenant_id'")) {
+        contextCallCount += 1;
+        return [{ current_tenant_id: contextCallCount === 1 ? params?.[0] : configuredTenant }];
+      }
+      return [[], 0];
+    });
+
+    await expect(service.executeHardDelete('tenant-uuid-123', makeValidParams())).rejects.toThrow(
+      'Falha durante a exclusão do tenant',
+    );
+    expect(mockManager.query.mock.calls.some(([sql]: [string]) => sql.startsWith('DELETE FROM'))).toBe(false);
+    expect(mockManager.delete).not.toHaveBeenCalledWith(Tenant, { id: 'tenant-uuid-123' });
+  });
+
   it('aborta o hard delete se uma limpeza derivada falhar', async () => {
     const { service, mockManager } = makeService();
     const cleanupFailure = new Error('incident association cleanup failed');
     mockManager.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("set_config('app.current_tenant_id'")) return [{ current_tenant_id: 'tenant-uuid-123' }];
+      if (sql.includes('FROM tenants WHERE id = $1 FOR UPDATE')) return [makeLockedTenantRow()];
       if (sql.includes('DELETE FROM "incident_affected_tenants"')) {
         throw cleanupFailure;
       }

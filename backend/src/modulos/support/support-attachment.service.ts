@@ -207,7 +207,7 @@ export class SupportAttachmentService {
     // 5. Upload para GCS (via método customizado passando storageKey)
     let publicUrl: string;
     try {
-      publicUrl = await this.gcsStorage.uploadFileWithKey(file, storageKey);
+      publicUrl = await this.gcsStorage.uploadFileWithKey(file, storageKey, resolvedTenantId);
     } catch (err) {
       this.logger.error(`Falha no upload GCS para ticket ${ticketId}:`, err?.message);
       throw new InternalServerErrorException(

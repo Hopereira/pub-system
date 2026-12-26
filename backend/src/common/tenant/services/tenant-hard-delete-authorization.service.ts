@@ -112,26 +112,55 @@ export class TenantHardDeleteAuthorizationService {
       throw new ForbiddenException(`Autorização bloqueada: ${eligibility.reasons.join('; ') || 'tenant não elegível'}`);
     }
 
-    const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
-    const authorization = this.authorizationRepository.create({
-      tenantId: tenant.id,
-      tenantSlugSnapshot: tenant.slug,
-      tenantNameSnapshot: tenant.nome,
-      requestedByUserId: actor.id || null,
-      requestedByEmail: actor.email || null,
-      reason,
-      deletionReportSnapshot: eligibility.deletionReport as any,
-      storageReportSnapshot: eligibility.storageReport as any,
-      backupStatusSnapshot: eligibility.backupStatus,
-      expiresAt,
-      usedAt: null,
-      usedByUserId: null,
-      revokedAt: null,
-      revokedByUserId: null,
-      revokeReason: null,
-    });
+    const saved = await this.tenantRepository.manager.transaction(async (manager) => {
+      const lockedTenant = await this.lockTenantForAuthorizationMutation(manager, tenantId);
+      if (lockedTenant.slug !== dto.confirmationToken) {
+        throw new ForbiddenException('Slug do tenant mudou desde a confirmação da autorização.');
+      }
+      if (isHardDeleteKillSwitchActive()) {
+        throw new ForbiddenException('HARD_DELETE_KILL_SWITCH_ACTIVE');
+      }
+      const reasons = this.getLockedTenantIneligibilityReasons(lockedTenant);
+      if (reasons.length > 0) {
+        throw new ForbiddenException(`Autorização bloqueada: ${reasons.join('; ')}`);
+      }
 
-    const saved = await this.authorizationRepository.save(authorization);
+      const activeSubscription = await manager.getRepository(Subscription).findOne({
+        where: { tenantId, status: SubscriptionStatus.ACTIVE },
+      });
+      if (activeSubscription) {
+        throw new ForbiddenException('Autorização bloqueada: Tenant possui assinatura ativa.');
+      }
+
+      const lockedAuthorizations = await this.lockTenantAuthorizations(manager, tenantId);
+      const now = new Date();
+      if (lockedAuthorizations.some((item) =>
+        !item.usedAt && !item.revokedAt && item.expiresAt > now,
+      )) {
+        throw new ForbiddenException('Já existe autorização ativa para este tenant.');
+      }
+
+      const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
+      const authorizationRepository = manager.getRepository(TenantHardDeleteAuthorization);
+      const authorization = authorizationRepository.create({
+        tenantId: lockedTenant.id,
+        tenantSlugSnapshot: lockedTenant.slug,
+        tenantNameSnapshot: lockedTenant.nome,
+        requestedByUserId: actor.id || null,
+        requestedByEmail: actor.email || null,
+        reason,
+        deletionReportSnapshot: eligibility.deletionReport as any,
+        storageReportSnapshot: eligibility.storageReport as any,
+        backupStatusSnapshot: eligibility.backupStatus,
+        expiresAt,
+        usedAt: null,
+        usedByUserId: null,
+        revokedAt: null,
+        revokedByUserId: null,
+        revokeReason: null,
+      });
+      return authorizationRepository.save(authorization);
+    });
     await this.recordCreated(saved, actor);
     return this.toView(saved);
   }
@@ -142,16 +171,22 @@ export class TenantHardDeleteAuthorizationService {
     actor: HardDeleteAuthorizationActor,
   ): Promise<HardDeleteAuthorizationView> {
     const tenant = await this.getTenantOrThrow(tenantId);
-    const activeAuthorization = await this.findActiveAuthorization(tenantId);
-    if (!activeAuthorization) {
-      throw new BadRequestException('Não há autorização ativa para revogar.');
-    }
+    const saved = await this.tenantRepository.manager.transaction(async (manager) => {
+      await this.lockTenantForAuthorizationMutation(manager, tenantId);
+      const authorizations = await this.lockTenantAuthorizations(manager, tenantId);
+      const now = new Date();
+      const activeAuthorization = authorizations.find((item) =>
+        !item.usedAt && !item.revokedAt && item.expiresAt > now,
+      );
+      if (!activeAuthorization) {
+        throw new BadRequestException('Não há autorização ativa para revogar.');
+      }
 
-    activeAuthorization.revokedAt = new Date();
-    activeAuthorization.revokedByUserId = actor.id || null;
-    activeAuthorization.revokeReason = this.normalizeOptionalReason(dto?.reason);
-
-    const saved = await this.authorizationRepository.save(activeAuthorization);
+      activeAuthorization.revokedAt = now;
+      activeAuthorization.revokedByUserId = actor.id || null;
+      activeAuthorization.revokeReason = this.normalizeOptionalReason(dto?.reason);
+      return manager.getRepository(TenantHardDeleteAuthorization).save(activeAuthorization);
+    });
     await this.recordRevoked(tenant, saved, actor);
     return this.toView(saved);
   }
@@ -168,11 +203,23 @@ export class TenantHardDeleteAuthorizationService {
     });
   }
 
-  async assertActiveAuthorizationForHardDelete(tenantId: string): Promise<TenantHardDeleteAuthorization> {
-    const authorization = await this.authorizationRepository.findOne({
-      where: { tenantId },
-      order: { createdAt: 'DESC' },
-    });
+  async assertActiveAuthorizationForHardDelete(
+    tenantId: string,
+    manager?: EntityManager,
+  ): Promise<TenantHardDeleteAuthorization> {
+    const repository = manager
+      ? manager.getRepository(TenantHardDeleteAuthorization)
+      : this.authorizationRepository;
+    const authorization = manager
+      ? (await repository.find({
+          where: { tenantId },
+          order: { createdAt: 'DESC', id: 'DESC' },
+          lock: { mode: 'pessimistic_write' },
+        }))[0]
+      : await repository.findOne({
+          where: { tenantId },
+          order: { createdAt: 'DESC' },
+        });
 
     if (!authorization) {
       throw new ForbiddenException('HARD_DELETE_AUTHORIZATION_REQUIRED');
@@ -194,7 +241,8 @@ export class TenantHardDeleteAuthorizationService {
     tenantId: string,
     actor: HardDeleteAuthorizationActor,
     manager: EntityManager,
-  ): Promise<void> {
+    options: { deferAudit?: boolean } = {},
+  ): Promise<Date> {
     const usedAt = new Date();
     const result = await manager.update(
       TenantHardDeleteAuthorization,
@@ -214,13 +262,21 @@ export class TenantHardDeleteAuthorizationService {
       throw new ForbiddenException('HARD_DELETE_AUTHORIZATION_CONSUME_FAILED');
     }
 
+    if (!options.deferAudit) await this.recordAuthorizationUsedForHardDelete(tenantId, actor, usedAt);
+    return usedAt;
+  }
+
+  async recordAuthorizationUsedForHardDelete(
+    tenantId: string,
+    actor: HardDeleteAuthorizationActor,
+    usedAt: Date,
+  ): Promise<void> {
     await this.auditService.log({
       action: AuditAction.TENANT_HARD_DELETE_REQUESTED,
       entityName: 'TenantHardDeleteAuthorization',
       entityId: tenantId,
-      newData: { tenantId, usedAt, usedByUserId: actor.id || null },
+      newData: { tenantIdSnapshot: tenantId, usedAt, usedByUserId: actor.id || null },
       description: `Autorização temporária de hard delete consumida para tenant ${tenantId}.`,
-      tenantId,
       actorId: actor.id,
       funcionarioEmail: actor.email,
       ipAddress: actor.ip,
@@ -306,6 +362,55 @@ export class TenantHardDeleteAuthorizationService {
       throw new BadRequestException(`Tenant ${tenantId} não encontrado`);
     }
     return tenant;
+  }
+
+  private async lockTenantForAuthorizationMutation(
+    manager: EntityManager,
+    tenantId: string,
+  ): Promise<Tenant> {
+    const tenant = await manager.getRepository(Tenant).findOne({
+      where: { id: tenantId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!tenant) throw new BadRequestException(`Tenant ${tenantId} não encontrado`);
+
+    // Match hard-delete's tenant -> subscriptions lock order. The tenant row
+    // lock also blocks subscription inserts through the FK key-share lock.
+    await manager.query(
+      'SELECT id FROM "subscriptions" WHERE "tenantId" = $1 ORDER BY id FOR UPDATE',
+      [tenantId],
+    );
+    return tenant;
+  }
+
+  private async lockTenantAuthorizations(
+    manager: EntityManager,
+    tenantId: string,
+  ): Promise<TenantHardDeleteAuthorization[]> {
+    return manager.getRepository(TenantHardDeleteAuthorization).find({
+      where: { tenantId },
+      order: { createdAt: 'DESC', id: 'DESC' },
+      lock: { mode: 'pessimistic_write' },
+    });
+  }
+
+  private getLockedTenantIneligibilityReasons(tenant: Tenant): string[] {
+    const reasons: string[] = [];
+    if (tenant.lifecycleType === LifecycleType.DEMO_INTERNAL) {
+      reasons.push('Tenant é DEMO_INTERNAL — protegido contra hard delete.');
+    }
+    if (tenant.status === TenantStatus.ATIVO) {
+      reasons.push('Tenant está ATIVO. Suspenda ou desative antes de autorizar hard delete.');
+    }
+    if (tenant.status === TenantStatus.TRIAL) {
+      reasons.push('Tenant está em TRIAL. Encerre o trial antes de autorizar hard delete.');
+    }
+    if (!tenant.scheduledDeletionAt) {
+      reasons.push('Tenant não possui scheduledDeletionAt definido.');
+    } else if (tenant.scheduledDeletionAt > new Date()) {
+      reasons.push(`scheduledDeletionAt ainda não venceu (${tenant.scheduledDeletionAt.toISOString()}).`);
+    }
+    return reasons;
   }
 
   private validateReason(reason: string | undefined): string {
