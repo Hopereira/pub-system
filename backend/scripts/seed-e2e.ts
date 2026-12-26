@@ -134,7 +134,7 @@ async function upsertTenant(
   if (existing.length > 0) return existing[0].id;
 
   const result = await ds.query(
-    `INSERT INTO tenants (id, slug, nome, status, plan, "createdAt", "updatedAt")
+    `INSERT INTO tenants (id, slug, nome, status, plano, created_at, updated_at)
      VALUES (gen_random_uuid(), $1, $2, 'ATIVO', 'PRO', NOW(), NOW())
      RETURNING id`,
     [slug, `Tenant E2E (${slug})`],
