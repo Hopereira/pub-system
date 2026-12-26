@@ -1,6 +1,7 @@
 ﻿import { Test, TestingModule } from '@nestjs/testing';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { REQUEST } from '@nestjs/core';
+import { getDataSourceToken } from '@nestjs/typeorm';
 import { PedidoService } from './pedido.service';
 import { PedidoRepository } from './pedido.repository';
 import { ItemPedidoRepository } from './item-pedido.repository';
@@ -15,6 +16,7 @@ import { CacheInvalidationService } from '../../cache/cache-invalidation.service
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 import { PedidoStatus } from './enums/pedido-status.enum';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { TenantRecoveryMaintenanceCoordinator } from '../tenant-recovery/tenant-recovery-maintenance-coordinator';
 
 describe('PedidoService', () => {
   let service: PedidoService;
@@ -155,6 +157,27 @@ describe('PedidoService', () => {
     checkOut: null,
   };
 
+  const txUpdateBuilder = {
+    update: jest.fn().mockReturnThis(),
+    set: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    execute: jest.fn().mockResolvedValue({ affected: 1 }),
+  };
+  const txRepository = {
+    save: jest.fn(async (value) => value),
+    createQueryBuilder: jest.fn(() => txUpdateBuilder),
+  };
+  const txManager = {
+    query: jest.fn().mockResolvedValue([]),
+    getRepository: jest.fn(() => txRepository),
+  };
+  const mockDataSource = {
+    transaction: jest.fn(async (work: (manager: any) => Promise<any>) => work(txManager)),
+  };
+  const mockAdmission = {
+    acquireWriteAdmission: jest.fn(async () => ({ release: jest.fn().mockResolvedValue(undefined) })),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -203,6 +226,8 @@ describe('PedidoService', () => {
           provide: CacheInvalidationService,
           useValue: { invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() },
         },
+        { provide: getDataSourceToken(), useValue: mockDataSource },
+        { provide: TenantRecoveryMaintenanceCoordinator, useValue: mockAdmission },
         {
           provide: TenantContextService,
           useValue: { getTenantId: jest.fn().mockReturnValue('tenant-uuid'), hasTenant: jest.fn().mockReturnValue(true) },
@@ -597,11 +622,6 @@ describe('PedidoService', () => {
       mockItemPedidoRepository.findOne.mockResolvedValue(itemPronto);
       mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
       mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
-      mockItemPedidoRepository.save.mockImplementation((item) =>
-        Promise.resolve(item),
-      );
-      mockRetiradaItemRepository.create.mockReturnValue({});
-      mockRetiradaItemRepository.save.mockResolvedValue({});
 
       const result = await service.retirarItem(mockItemPedido.id, executorId, retirarItemDto);
 
@@ -610,6 +630,11 @@ describe('PedidoService', () => {
       expect(result.retiradoPorGarcomId).toBe(mockFuncionario.id);
       expect(result.tempoReacaoMinutos).toBeDefined();
       expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
+      expect(mockAdmission.acquireWriteAdmission).toHaveBeenCalledWith('tenant-uuid');
+      expect(txManager.query).toHaveBeenCalledWith("SELECT set_config('app.current_tenant_id', $1, true)", ['tenant-uuid']);
+      expect(txRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        tenantId: 'tenant-uuid', itemPedidoId: mockItemPedido.id, garcomId: executorId,
+      }));
     });
 
     it('deve lançar BadRequestException se item não estiver PRONTO', async () => {
@@ -701,14 +726,7 @@ describe('PedidoService', () => {
       mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
       mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
       mockItemPedidoRepository.rawRepository.findOne.mockResolvedValueOnce(itemRetirado);
-      mockItemPedidoRepository.rawRepository.createQueryBuilder.mockReturnValueOnce({
-        update: jest.fn().mockReturnThis(),
-        set: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        execute: jest.fn().mockResolvedValue({ affected: 0 }),
-      });
-      mockRetiradaItemRepository.create.mockReturnValue({});
-      mockRetiradaItemRepository.save.mockResolvedValue({});
+      txUpdateBuilder.execute.mockResolvedValueOnce({ affected: 0 });
 
       const result = await service.retirarItem(
         mockItemPedido.id,
@@ -824,6 +842,12 @@ describe('PedidoService', () => {
       expect(result.status).toBe(PedidoStatus.DEIXADO_NO_AMBIENTE);
       expect(result.ambienteRetiradaId).toBe(mockAmbiente.id);
       expect(cacheInvalidationService.invalidatePattern).toHaveBeenCalledWith('pedidos:tenant-uuid:*');
+      expect(mockAdmission.acquireWriteAdmission).toHaveBeenCalledWith('tenant-uuid');
+      expect(txManager.query).toHaveBeenCalledWith("SELECT set_config('app.current_tenant_id', $1, true)", ['tenant-uuid']);
+      expect(txRepository.save).toHaveBeenCalledTimes(2);
+      expect(txRepository.save).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        tenantId: 'tenant-uuid', itemPedidoId: mockItemPedido.id, garcomId: executorId,
+      }));
     });
 
     it('emite allowlist sanitizada para a room pública e preserva payload interno nas rooms autenticadas', async () => {
@@ -1146,7 +1170,7 @@ describe('PedidoService', () => {
       );
     });
 
-    it('retirarItem chama retiradaItemRepository.create com tenantId do item', async () => {
+    it('retirarItem grava status e retirada no mesmo manager com admission tenant-scoped', async () => {
       const itemComRetirada = {
         ...mockItemPedido,
         tenantId: 'tenant-uuid',
@@ -1155,17 +1179,15 @@ describe('PedidoService', () => {
         pedido: { ...mockPedido, comanda: { ...mockComanda, mesa: { id: 'mesa-1', numero: 1 } } },
       };
       mockItemPedidoRepository.findOne.mockResolvedValue(itemComRetirada);
-      mockItemPedidoRepository.rawRepository.save.mockResolvedValue(itemComRetirada);
-      mockRetiradaItemRepository.create.mockReturnValue({ id: 'ret-1', tenantId: 'tenant-uuid' });
-      mockRetiradaItemRepository.save.mockResolvedValue({ id: 'ret-1', tenantId: 'tenant-uuid' });
       mockTurnoRepository.findOne.mockResolvedValue(mockTurno);
       mockFuncionarioRepository.findOne.mockResolvedValue(mockFuncionario);
 
       await service.retirarItem(mockItemPedido.id, mockFuncionario.id, {});
 
-      expect(mockRetiradaItemRepository.create).toHaveBeenCalledWith(
-        expect.objectContaining({ itemPedidoId: mockItemPedido.id }),
-      );
+      expect(mockAdmission.acquireWriteAdmission).toHaveBeenCalledWith('tenant-uuid');
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(txManager.query).toHaveBeenCalledWith("SELECT set_config('app.current_tenant_id', $1, true)", ['tenant-uuid']);
+      expect(txRepository.save).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-uuid', itemPedidoId: mockItemPedido.id, garcomId: mockFuncionario.id }));
     });
   });
 });
