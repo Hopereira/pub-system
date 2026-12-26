@@ -38,7 +38,7 @@ test('GARCOM adiciona produto à comanda e o pedido persiste', async ({ page, re
   };
   const suffix = Date.now().toString();
   const productName = `Produto E2E Comercial ${suffix}`;
-  const mesaNumero = 992;
+  const mesaNumero = 1000 + Math.floor(Math.random() * 999_000);
 
   const ambienteResponse = await request.post(`${apiUrl}/ambientes`, {
     headers: tenantHeaders,
