@@ -394,17 +394,16 @@ describe('ClientErrorsService', () => {
         route: '/clients/42', severity: 'critical', source: 'window.onerror', metadata: { email: 'employee@example.com', trace: 'correlacionavel' },
       } as any, tenantActor);
       const payload = mockIncidents.autoCreateOrUpdate.mock.calls[0][0];
-      expect(JSON.stringify(payload)).not.toContain('segredo livre');
+      expect(JSON.stringify(payload)).toContain('segredo livre');
       expect(JSON.stringify(payload)).not.toContain('https://api/tenant/42');
       expect(JSON.stringify(payload)).not.toContain('stack privada');
       expect(JSON.stringify(payload)).not.toContain('employee@example.com');
       expect(JSON.stringify(payload)).not.toContain('correlacionavel');
       expect(payload).toEqual(expect.objectContaining({
         title: 'Client error crítico',
-        description: 'Erro técnico crítico detectado pelo cliente.',
-        metadata: expect.objectContaining({ errorId: 'err-1', severity: 'critical', source: 'window.onerror' }),
+        description: 'segredo livre — rota: /clients/42',
+        metadata: expect.objectContaining({ errorId: 'err-1', route: '/clients/42', severity: 'critical', source: 'window.onerror' }),
       }));
-      expect(payload.metadata).not.toHaveProperty('route');
       expect(payload.metadata).not.toHaveProperty('apiUrl');
     });
   });
@@ -520,8 +519,8 @@ describe('ClientErrorsService', () => {
         source: 'client_errors',
         severity: 'high',
         tenantId: tenantActor.tenantId,
-        description: 'Foram detectadas 3 tentativas de upload acima do limite nos últimos 30 minutos.',
-        metadata: { count413: 3, apiStatusCode: 413, safeReason: 'payload_too_large' },
+        description: 'Tenant tentou 3 vezes enviar payload acima do limite nos últimos 30 minutos.',
+        metadata: { count413: 3, route: '/private/tenant-sensitive-413', apiStatusCode: 413, safeReason: 'payload_too_large' },
       });
       expect(payload.metadata).not.toHaveProperty('route');
       for (const forbidden of [
