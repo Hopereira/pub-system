@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP58-GOV-20261226T2338Z-006
+- **Sessão:** OP58-GOV-20261226T2341Z-007
 - **Resultado:** PARTIAL / NO_GO
-- **Branch/HEAD pré-commit:** codex/op58-governance-snapshot-refresh-2 / 2b6aba2e471fcfd8d8bd029c489b9e633ff16434
-- **Resumo:** At 2026-12-26T23:38Z, #683 remains at pre-commit head 2b6aba2e471fcfd8d8bd029c489b9e633ff16434/base a55a520aa359b39be425e83d77bfe3b4e5ba476f. Its helper 52025999479 passed; Backend, Public Smoke and Frontend are pending in pipeline 52025999408, and Vercel is pending. #695 is now rebased to head 2be3242e59a92a50e6fff6837f888a2a46d8b035/base a55a520aa359b39be425e83d77bfe3b4e5ba476f with run 52025830037 in progress. #696 is now rebased to head a360621868d2b94a06a6bcfae54047df79be4369/base a55a520aa359b39be425e83d77bfe3b4e5ba476f with run 52026035847 in progress. The #697 hosted journey remains failed once at kitchen row lookup; no retry. Main five-gate run 52024777957 passed; #694 run 52023565796 passed once. Release remains NO_GO.
+- **Branch/HEAD pré-commit:** codex/op58-governance-snapshot-refresh-2 / 9b3b8b4f208f284aa56b694297cc3c4b270dcc6a
+- **Resumo:** At 2026-12-26T23:41Z, PR #683 is at pre-commit head 9b3b8b4f208f284aa56b694297cc3c4b270dcc6a/base a55a520aa359b39be425e83d77bfe3b4e5ba476f. On this head, helper run 52026153316 and Frontend in run 52026153186 passed; Backend and Public Smoke remain pending, as does Vercel. Previous head 2b6aba2's pipeline 52025999408 advanced to Public Smoke and Frontend success with Backend still running. #695 is rebased to 2be3242e59a92a50e6fff6837f888a2a46d8b035/base a55 with run 52025830037 in progress; #696 is rebased to a360621868d2b94a06a6bcfae54047df79be4369/base a55 with run 52026035847 in progress. #697's one-shot dispatch 52025504468 failed at the kitchen row lookup on attempt 1; no retry. Main run 52024777957 passed all five gates; #694 dispatch 52023565796 passed once. Backlog is 103 open PRs and 13 issues. Release NO_GO.
 - **Issues:** #493, #495, #496, #497, #500, #503
-- **Próxima ação:** Commit and push this snapshot refresh to the existing #683 branch; verify exact resulting SHA and checks.; Obtain fresh independent GO on that exact #683 head.; Wait for #695 run 52025830037 and #696 run 52026035847; require exact new-head green checks and review before merge consideration.; Investigate the specific #697 kitchen row lookup failure before seeking any new dispatch authorization; no retry.; Keep release NO_GO until commercial journey, tenant isolation, security and restore acceptance evidence is complete.
+- **Próxima ação:** Push the refreshed snapshot to the existing #683 branch, then verify exact new SHA and hosted checks.; Request independent review on the exact resulting #683 head.; Wait for #695 run 52025830037 and #696 run 52026035847 to finish on their recorded exact heads and revalidate any changed status before merge consideration.; Investigate the kitchen row lookup failure before seeking any new hosted Playwright authorization; no retry.; Keep release NO_GO until commercial, tenant isolation, security and restore acceptance evidence is complete.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -495,5 +495,26 @@
   - [PASS] Governance helper check — scripts/agent_memory.py check passed after closeout.
   - [PASS] Diff whitespace check — git diff --check passed; no local product tests run.
   - [BLOCKED] Current PR hosted checks — At pre-commit head 2b6aba2, helper passed but Backend/Public Smoke/Frontend and Vercel remained pending; verify resulting commit separately.
+
+### OP58-GOV-20261226T2341Z-007
+
+- **Objetivo:** Refresh the consolidated #683 snapshot after its hosted checks advanced and record exact new-base states for #695 and #696.
+- **Resumo:** At 2026-12-26T23:41Z, PR #683 is at pre-commit head 9b3b8b4f208f284aa56b694297cc3c4b270dcc6a/base a55a520aa359b39be425e83d77bfe3b4e5ba476f. On this head, helper run 52026153316 and Frontend in run 52026153186 passed; Backend and Public Smoke remain pending, as does Vercel. Previous head 2b6aba2's pipeline 52025999408 advanced to Public Smoke and Frontend success with Backend still running. #695 is rebased to 2be3242e59a92a50e6fff6837f888a2a46d8b035/base a55 with run 52025830037 in progress; #696 is rebased to a360621868d2b94a06a6bcfae54047df79be4369/base a55 with run 52026035847 in progress. #697's one-shot dispatch 52025504468 failed at the kitchen row lookup on attempt 1; no retry. Main run 52024777957 passed all five gates; #694 dispatch 52023565796 passed once. Backlog is 103 open PRs and 13 issues. Release NO_GO.
+- **Resultado:** PARTIAL
+- **Release:** NO_GO (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows isolated worktree P:\PubSystem\repository\.worktrees\op58-governance-snapshot; hosted GitHub evidence; no local product tests or deployment.
+- **Branch / HEAD pré-commit:** codex/op58-governance-snapshot-refresh-2 / 9b3b8b4f208f284aa56b694297cc3c4b270dcc6a
+- **origin/main observado:** a55a520aa359b39be425e83d77bfe3b4e5ba476f
+- **Issues:** #493, #495, #496, #497, #500, #503
+- **Agentes:** governance; qa; independent reviewer
+- **Mudanças:** Refresh only AUTO-SNAPSHOT current facts and append this dated evidence record; preserve all historical entries.
+- **Decisões:** Do not merge #683 until all required checks are green on its final exact head and independent review is GO.; Do not retry the consumed #697 dispatch without new owner authorization.; Do not infer #695 or #696 merge readiness from runs against earlier heads or bases.
+- **Riscos:** #683 Backend, Public Smoke and Vercel remain pending on current head 9b; the new documentation commit will require its own exact-head status check.; #695 and #696 are still in progress on rebased current-main heads.; The kitchen row lookup failed in #697 before later preparation, delivery and reconciliation steps; commercial journey is incomplete.; Restore, tenant isolation and security acceptance gaps keep release NO_GO.
+- **Evidências:** #683 exact pre-commit head 9b3b8b4f208f284aa56b694297cc3c4b270dcc6a/base a55a520aa359b39be425e83d77bfe3b4e5ba476f; helper 52026153316 PASS; Frontend PASS, Backend/Public Smoke pending in 52026153186; Vercel pending.; #683 previous head 2b6aba2 pipeline 52025999408: Public Smoke PASS, Frontend PASS, Backend still running at 23:41Z.; #695 exact head 2be3242e59a92a50e6fff6837f888a2a46d8b035/base a55a520aa359b39be425e83d77bfe3b4e5ba476f, run 52025830037 IN_PROGRESS.; #696 exact head a360621868d2b94a06a6bcfae54047df79be4369/base a55a520aa359b39be425e83d77bfe3b4e5ba476f, run 52026035847 IN_PROGRESS.; #697 run 52025504468 FAILURE attempt 1 at post-order kitchen row lookup, spec line 105; six roles, QR and GARCOM order persistence passed; no retry.; Main run 52024777957 five gates SUCCESS/deploy skipped; #694 dispatch 52023565796 SUCCESS attempt 1; live backlog 103 PRs/13 issues.
+- **Próximos passos:** Push the refreshed snapshot to the existing #683 branch, then verify exact new SHA and hosted checks.; Request independent review on the exact resulting #683 head.; Wait for #695 run 52025830037 and #696 run 52026035847 to finish on their recorded exact heads and revalidate any changed status before merge consideration.; Investigate the kitchen row lookup failure before seeking any new hosted Playwright authorization; no retry.; Keep release NO_GO until commercial, tenant isolation, security and restore acceptance evidence is complete.
+- **Testes executados / não executados:**
+  - [PASS] Governance helper — scripts/agent_memory.py check passed after closeout.
+  - [PASS] Whitespace check — git diff --check passed; no local product tests run.
+  - [BLOCKED] #683 hosted checks — Pre-commit head 9b has helper and Frontend pass; Backend/Public Smoke and Vercel pending. Verify resulting documentation commit separately.
 
 <!-- APPEND-SESSIONS-BELOW -->
