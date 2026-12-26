@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP58-GOV-20261226T232036Z-001
+- **Sessão:** OP58-GOV-20261226T232237Z-002
 - **Resultado:** PARTIAL / NO_GO
-- **Branch/HEAD pré-commit:** codex/op58-governance-snapshot-refresh / c52eb32e7f3e63bcf760d184605e57f955d8a6e5
-- **Resumo:** At 2026-12-26T23:20Z, remote main is c010b77317b41253be77c13e1ff807eff22240d3; main run 52022885558 passed all five required gates and deploy jobs were skipped. PR #694 merged at c010 after its corrected reviewed head c0fa36f; hosted Authenticated Playwright run 52023565796 passed once (attempt 1), covering six roles, public QR and GARCOM product-to-comanda persistence. PR #683 was rebased to base c010 at head c52eb32e; helper 52023628860 passed, its pipeline 52023628846 remains in progress, and an independent reviewer found the current snapshot stale. Open backlog is 104 PRs and 13 issues. GO_RELEASE remains NO_GO.
+- **Branch/HEAD pré-commit:** codex/op58-governance-snapshot-refresh / 19ec2d3bb5d4a49314f4c14fc13046888615b9b2
+- **Resumo:** At 2026-12-26T23:22Z, main c010b77317b41253be77c13e1ff807eff22240d3 has five gates PASS in run 52022885558; authenticated Playwright run 52023565796 passed once on attempt 1 with six roles, public QR and GARCOM product/comanda persistence. PR #683 is at exact head 19ec2d3bb5d4a49314f4c14fc13046888615b9b2/base c010; helper 52024269912 passed and independent review GO, while five CI gates and Vercel remain pending in pipeline 52024269892. Backlog is 104 open PRs and 13 open issues. Release stays NO_GO.
 - **Issues:** #493, #495, #496, #497, #500, #503
-- **Próxima ação:** Update the current #683 AUTO-SNAPSHOT only, preserve historical entries, run agent_memory.py check and git diff --check, then review the exact diff.; Commit and push the governance-only update normally to the existing #683 branch and obtain fresh independent review on its exact head.; Wait for all exact-head #683 helper, five CI gates and Vercel checks before considering the owner-authorized merge.; Resolve #696's foreign GET 200 without weakening the isolation assertion; rerun only on the changed head through hosted CI.; Resolve #695 test expectations while preserving tenant-scoped behavior; obtain exact-head review and hosted CI.; Complete hosted checks for #697; no merge or dispatch without its own authorization.; Keep all affected issues open until their complete acceptance evidence exists; preserve NO_GO and no deploy/visibility changes.
+- **Próxima ação:** Wait for PR #683 exact-head pipeline and Vercel on head 19ec2d3b; merge only if checks and review remain valid.; Resolve #695 tenant-scoped behavior regression and red tests, then get fresh exact-head review and hosted CI.; Investigate the #696 foreign GET 200 on its current head; never weaken the negative isolation assertion.; Keep #697 unmerged until its separate owner authorization; use its five-gate success as hosted code/test evidence only.; Continue the post-order commercial hosted journey after readiness and owner authorization; no additional authenticated dispatch is authorized in this task.; Keep restore, R6, #493, #495, #496, #497 and #503 status conservative and issues open until their complete criteria are met.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -381,5 +381,31 @@
   - [BLOCKED] PR #683 exact-head CI and review — Helper 52023628860 passed; run 52023628846 still in progress and independent reviewer found stale current snapshot.
   - [NOT_RUN] R6 re-execution — No separate owner authorization; existing run 51951050222 cause remains unknown.
   - [NOT_RUN] Product tests in local environment — Product tests remain hosted-only.
+
+### OP58-GOV-20261226T232237Z-002
+
+- **Objetivo:** Record post-push validation state of refreshed PR #683 canonical memory snapshot.
+- **Resumo:** At 2026-12-26T23:22Z, main c010b77317b41253be77c13e1ff807eff22240d3 has five gates PASS in run 52022885558; authenticated Playwright run 52023565796 passed once on attempt 1 with six roles, public QR and GARCOM product/comanda persistence. PR #683 is at exact head 19ec2d3bb5d4a49314f4c14fc13046888615b9b2/base c010; helper 52024269912 passed and independent review GO, while five CI gates and Vercel remain pending in pipeline 52024269892. Backlog is 104 open PRs and 13 open issues. Release stays NO_GO.
+- **Resultado:** PARTIAL
+- **Release:** NO_GO (declaração de status, não autorização de deploy)
+- **Ambiente:** Windows isolated worktree P:\PubSystem\repository\.worktrees\op58-governance-snapshot; branch codex/op58-governance-snapshot-refresh; HEAD 19ec2d3bb5d4a49314f4c14fc13046888615b9b2; origin/main c010b77317b41253be77c13e1ff807eff22240d3. Root checkout remains preserved.
+- **Branch / HEAD pré-commit:** codex/op58-governance-snapshot-refresh / 19ec2d3bb5d4a49314f4c14fc13046888615b9b2
+- **origin/main observado:** c010b77317b41253be77c13e1ff807eff22240d3
+- **Issues:** #493, #495, #496, #497, #500, #503
+- **Agentes:** Coordinator; QA; Auth/R6; Database; Restore; Security; Git triage; Governance; Independent reviewer
+- **Mudanças:** Validated the pushed OP58 governance snapshot and exact-head independent review.; Preserved historical session records and the canonical artifact.; No product code or issue state changed in this governance worktree.
+- **Decisões:** Keep #493, #495, #496, #497 and #503 open because full acceptance evidence is incomplete.; No R6 retry; cause remains unknown.; Do not merge #683 until exact-head pipeline and Vercel are green and review remains GO.; Do not dispatch Playwright again; the single authorized run passed.
+- **Riscos:** #683 head 19ec2d3b has helper pass and independent GO, but five CI gates and Vercel are pending.; #695 at head a1ec4fe0 has run 52023823955 failed; tenant-scoped diagnostic behavior still needs restoration and a fresh exact-head review/run.; #696 at head 309f35df has new hosted run 52024055207 in progress after prior head e199 exposed a cross-tenant GET returning HTTP 200; do not weaken the isolation assertion.; #697 at head 17021b1e has five gates green in run 52023491731, but remains open and has no merge authorization.; #496 storage-object capture and restore lack an existing adapter in the current synthetic harness; #497 still lacks current full-platform restore, measured RPO/RTO and cutover evidence.; R6 run 51951050222 remains a generic network_preflight failure with suppressed stderr; #688 diagnostics do not identify its failed substage retrospectively.
+- **Evidências:** Main run 52022885558 passed all five required gates on c010b77317b41253be77c13e1ff807eff22240d3; deployment jobs skipped.; Authenticated Playwright run 52023565796 completed SUCCESS on attempt 1 at c010b77317b41253be77c13e1ff807eff22240d3; the role-entry, public QR and GARCOM product-order specs all passed.; #683 head 19ec2d3bb5d4a49314f4c14fc13046888615b9b2/base c010b77317b41253be77c13e1ff807eff22240d3; helper run 52024269912 PASS; five-gate pipeline 52024269892 and Vercel pending; independent exact-head review GO.; GitHub REST pagination returned 104 open PRs; issue search returned 13 open issues.; #695 current head a1ec4fe0f00de37ead6ca4bc5c994310236e02fa; hosted run 52023823955 FAILURE. Fix still requires tenant-scoped behavior preservation and a fresh review/run.; #696 current head 309f35dfffeb635409251370cfd81383ba485f28/base c010b773; run 52024055207 in progress. Earlier run 52023187119 on the prior head failed because one foreign GET returned HTTP 200.; #697 head 17021b1e0c314e9b6b0644bc184ecd28acf33738/base c010b773; run 52023491731 passed five gates. Open, not merged.; Issue #493 remains open; multi-worktree adoption, concurrent-writer validation and fresh-session recovery remain NOT_RUN.
+- **Próximos passos:** Wait for PR #683 exact-head pipeline and Vercel on head 19ec2d3b; merge only if checks and review remain valid.; Resolve #695 tenant-scoped behavior regression and red tests, then get fresh exact-head review and hosted CI.; Investigate the #696 foreign GET 200 on its current head; never weaken the negative isolation assertion.; Keep #697 unmerged until its separate owner authorization; use its five-gate success as hosted code/test evidence only.; Continue the post-order commercial hosted journey after readiness and owner authorization; no additional authenticated dispatch is authorized in this task.; Keep restore, R6, #493, #495, #496, #497 and #503 status conservative and issues open until their complete criteria are met.
+- **Testes executados / não executados:**
+  - [PASS] agent_memory.py start and check before update — READ_MEMORY_FIRST and MEMORY_CHECK passed at PR head c52eb32e; isolated worktree clean and origin/main c010b773.
+  - [PASS] Canonical closeout and post-closeout check — Unique OP58 sessions were written through the single-writer helper; MEMORY_CHECK passed after each closeout.
+  - [PASS] Diff whitespace and scope — git diff --check passed; commit 19ec2d3b changed only docs/current/RELATORIO_OPERACIONAL_CONTINUO.md.
+  - [PASS] Main five-gate hosted CI — Run 52022885558 passed five required gates; deploy jobs skipped.
+  - [PASS] Authenticated hosted Playwright — Run 52023565796 passed once, attempt 1; no retry.
+  - [BLOCKED] PR #683 exact-head validation — Helper and independent review passed; five CI gates and Vercel pending in run 52024269892.
+  - [NOT_RUN] R6 execution — No separate authorization; previous cause remains unknown.
+  - [NOT_RUN] Local product tests — Product tests are hosted-only.
 
 <!-- APPEND-SESSIONS-BELOW -->
