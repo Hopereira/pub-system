@@ -1,0 +1,139 @@
+diff --git a/backend/test/integration/preapproval-idempotency.postgres.spec.ts b/backend/test/integration/preapproval-idempotency.postgres.spec.ts
+index d1afaa3f..11576f5f 100644
+--- a/backend/test/integration/preapproval-idempotency.postgres.spec.ts
++++ b/backend/test/integration/preapproval-idempotency.postgres.spec.ts
+@@ -10 +10,5 @@ import { BillingCycle, Subscription, SubscriptionStatus } from '../../src/modulo
+-import { PaymentTransaction } from '../../src/modulos/payment/entities/payment-transaction.entity';
++import {
++  PaymentTransaction,
++  TransactionStatus,
++  TransactionType,
++} from '../../src/modulos/payment/entities/payment-transaction.entity';
+@@ -112,0 +117 @@ function makeProviderState() {
++  let paymentPostCount = 0;
+@@ -135,0 +141,9 @@ function makeProviderState() {
++    jest.spyOn(instance, 'createPayment').mockImplementation(async () => {
++      paymentPostCount += 1;
++      return {
++        success: true,
++        paymentId: `fixture-payment-${paymentPostCount}`,
++        status: 'pending',
++        checkoutUrl: `https://checkout.example.test/fixture-${paymentPostCount}`,
++      };
++    });
+@@ -173,0 +188 @@ function makeProviderState() {
++    paymentPostCount() { return paymentPostCount; },
+@@ -368,0 +384 @@ describe('durable Mercado Pago preapproval reservation (PostgreSQL)', () => {
++      await migration.getRepository(PaymentTransaction).delete(ids.map((tenantId) => ({ tenantId })));
+@@ -394,0 +411 @@ describe('durable Mercado Pago preapproval reservation (PostgreSQL)', () => {
++        await migration.getRepository(PaymentTransaction).delete(remainingTenantIds.map((tenantId) => ({ tenantId })));
+@@ -512,0 +530,109 @@ describe('durable Mercado Pago preapproval reservation (PostgreSQL)', () => {
++  it('blocks webhook writes for fenced tenant A while tenant B still updates its existing transaction', async () => {
++    const transactionRepository = migration.getRepository(PaymentTransaction);
++    const [transactionA, transactionB] = await transactionRepository.save([
++      transactionRepository.create({
++        tenantId: tenantA.id,
++        gateway: PaymentGateway.MERCADO_PAGO,
++        type: TransactionType.UPGRADE,
++        status: TransactionStatus.PENDING,
++        amount: Number(basicPlan.priceMonthly),
++        currency: 'BRL',
++        externalPaymentId: null,
++        metadata: { fixture: 'webhook-maintenance-A' },
++      }),
++      transactionRepository.create({
++        tenantId: tenantB.id,
++        gateway: PaymentGateway.MERCADO_PAGO,
++        type: TransactionType.UPGRADE,
++        status: TransactionStatus.PENDING,
++        amount: Number(basicPlan.priceMonthly),
++        currency: 'BRL',
++        externalPaymentId: null,
++        metadata: { fixture: 'webhook-maintenance-B' },
++      }),
++    ]);
++    const webhookA = provider.gateway();
++    const webhookB = provider.gateway();
++    jest.spyOn(webhookA, 'processWebhook').mockResolvedValue({
++      gateway: PaymentGateway.MERCADO_PAGO,
++      event: 'payment',
++      paymentId: 'fixture-webhook-payment-A',
++      externalReference: transactionA.id,
++      status: 'approved',
++      rawStatus: 'approved',
++    } as any);
++    jest.spyOn(webhookB, 'processWebhook').mockResolvedValue({
++      gateway: PaymentGateway.MERCADO_PAGO,
++      event: 'payment',
++      paymentId: 'fixture-webhook-payment-B',
++      externalReference: transactionB.id,
++      status: 'rejected',
++      rawStatus: 'rejected',
++    } as any);
++    const serviceAWebhook = buildPaymentService(appA, webhookA);
++    const serviceBWebhook = buildPaymentService(appB, webhookB);
++    const coordinator = new TenantRecoveryMaintenanceCoordinator(appA);
++    const fence = await coordinator.acquire(tenantA.id, randomUUID());
++    const originalSignatureRequirement = process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE;
++    process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE = 'false';
++    try {
++      const beforeA = await observer.getRepository(PaymentTransaction).findOneByOrFail({ id: transactionA.id });
++      const beforeCountA = await observer.getRepository(PaymentTransaction).count({ where: { tenantId: tenantA.id } });
++      await expect(serviceAWebhook.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' }))
++        .rejects.toBeInstanceOf(ServiceUnavailableException);
++      const afterA = await observer.getRepository(PaymentTransaction).findOneByOrFail({ id: transactionA.id });
++      const afterCountA = await observer.getRepository(PaymentTransaction).count({ where: { tenantId: tenantA.id } });
++      expect(afterA).toEqual(beforeA);
++      expect(afterCountA).toBe(beforeCountA);
++
++      await serviceBWebhook.processWebhook(PaymentGateway.MERCADO_PAGO, { type: 'payment' });
++      const afterB = await observer.getRepository(PaymentTransaction).findOneByOrFail({ id: transactionB.id });
++      expect(afterB.status).toBe(TransactionStatus.REJECTED);
++      expect(afterB.externalPaymentId).toBe('fixture-webhook-payment-B');
++      expect(await observer.getRepository(PaymentTransaction).count({ where: { tenantId: tenantB.id } })).toBe(1);
++      expect(webhookA.processWebhook).toHaveBeenCalledTimes(1);
++      expect(webhookB.processWebhook).toHaveBeenCalledTimes(1);
++      expect(provider.paymentPostCount()).toBe(0);
++    } finally {
++      if (originalSignatureRequirement === undefined) delete process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE;
++      else process.env.PAYMENT_WEBHOOK_REQUIRE_SIGNATURE = originalSignatureRequirement;
++      await coordinator.release(fence);
++    }
++  });
++
++  it('creates one PaymentTransaction for idempotent one-time checkout and none for preapproval replay', async () => {
++    const transactions = appA.getRepository(PaymentTransaction);
++    const checkoutService = buildPaymentService(appA, provider.gateway());
++    const initialCount = await transactions.count({ where: { tenantId: tenantA.id } });
++    const checkout = await checkoutService.createPlanCheckout(
++      tenantA.id,
++      TenantPlano.BASIC,
++      BillingCycle.MONTHLY,
++      PaymentGateway.MERCADO_PAGO,
++      { email: SYNTHETIC_EMAIL, name: 'Synthetic Owner' },
++      { success: BACK_URL, failure: BACK_URL, webhook: WEBHOOK_URL },
++      'pg-checkout-idempotency-key',
++    );
++    const repeatedCheckout = await checkoutService.createPlanCheckout(
++      tenantA.id,
++      TenantPlano.BASIC,
++      BillingCycle.MONTHLY,
++      PaymentGateway.MERCADO_PAGO,
++      { email: SYNTHETIC_EMAIL, name: 'Synthetic Owner' },
++      { success: BACK_URL, failure: BACK_URL, webhook: WEBHOOK_URL },
++      'pg-checkout-idempotency-key',
++    );
++    expect(repeatedCheckout.transactionId).toBe(checkout.transactionId);
++    expect(provider.paymentPostCount()).toBe(1);
++    expect(await transactions.count({ where: { tenantId: tenantA.id } })).toBe(initialCount + 1);
++
++    const beforePreapprovalReplay = await transactions.count({ where: { tenantId: tenantB.id } });
++    const preapprovalService = buildPaymentService(appB, provider.gateway());
++    const preapproval = await createSyntheticSubscription(preapprovalService, tenantB.id, 'pg-preapproval-no-payment-transaction');
++    const replay = await createSyntheticSubscription(preapprovalService, tenantB.id, 'pg-preapproval-no-payment-transaction');
++    expect(replay).toEqual(preapproval);
++    expect(provider.postCount()).toBe(1);
++    expect(await transactions.count({ where: { tenantId: tenantB.id } })).toBe(beforePreapprovalReplay);
++    expect(provider.paymentPostCount()).toBe(1);
++  });
++
