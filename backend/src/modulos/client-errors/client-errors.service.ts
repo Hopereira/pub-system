@@ -447,7 +447,6 @@ export class ClientErrorsService {
     if (!isCritical && !isServerError) return;
 
     const service = isServerError ? 'api' : 'frontend';
-    const tenantScoped = actor.tenantId != null;
     const title = isCritical ? 'Client error crítico' : `Erro HTTP ${report.apiStatusCode} detectado`;
 
     const incidentParams = {
