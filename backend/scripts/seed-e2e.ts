@@ -97,6 +97,7 @@ async function main() {
 
   // --- Criar/atualizar Tenant E2E ---
   const tenantId = await upsertTenant(ds, slug);
+  await upsertEmpresa(ds, tenantId, slug);
   console.log(`✅ Tenant E2E: ${slug} (${tenantId})`);
 
   // --- Funcionários do Tenant ---
@@ -140,6 +141,34 @@ async function upsertTenant(
     [slug, `Tenant E2E (${slug})`],
   );
   return result[0].id;
+}
+
+async function upsertEmpresa(
+  ds: DataSource,
+  tenantId: string,
+  slug: string,
+): Promise<void> {
+  const nome = `Tenant E2E (${slug})`;
+  const existing = await ds.query(
+    `SELECT id FROM empresas WHERE tenant_id = $1 LIMIT 1`,
+    [tenantId],
+  );
+
+  if (existing.length > 0) {
+    await ds.query(
+      `UPDATE empresas
+       SET slug = $1, "nomeFantasia" = $2, "razaoSocial" = $2, ativo = TRUE
+       WHERE id = $3`,
+      [slug, nome, existing[0].id],
+    );
+    return;
+  }
+
+  await ds.query(
+    `INSERT INTO empresas (id, tenant_id, "nomeFantasia", "razaoSocial", slug, ativo)
+     VALUES (gen_random_uuid(), $1, $2, $2, $3, TRUE)`,
+    [tenantId, nome, slug],
+  );
 }
 
 async function upsertUser(
