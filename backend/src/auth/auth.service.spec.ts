@@ -27,7 +27,11 @@ describe('AuthService', () => {
   };
 
   const mockRefreshTokenService = {
-    generateRefreshToken: jest.fn().mockResolvedValue('refresh-token-mock'),
+    generateLoginSession: jest.fn(async (...args: any[]) => {
+      const refreshToken = { id: 'refresh-session-id', token: 'refresh-token-mock' };
+      const signAccessToken = args[4] as (session: typeof refreshToken) => string;
+      return { refreshToken, accessToken: signAccessToken(refreshToken) };
+    }),
   };
 
   const mockAuditService = {
@@ -170,10 +174,19 @@ describe('AuthService', () => {
 
       await service.login(mockUser, mockTenantId, '127.0.0.1');
 
+      expect(mockRefreshTokenService.generateLoginSession).toHaveBeenCalledWith(
+        mockUser,
+        '127.0.0.1',
+        undefined,
+        mockTenantId,
+        expect.any(Function),
+      );
+
       expect(mockJwtService.sign).toHaveBeenCalledWith(
         {
           id: mockUser.id,
           sub: mockUser.id,
+          sid: 'refresh-session-id',
           email: mockUser.email,
           nome: mockUser.nome,
           cargo: mockUser.cargo,
