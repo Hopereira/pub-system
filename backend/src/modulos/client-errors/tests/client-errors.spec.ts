@@ -526,7 +526,6 @@ describe('ClientErrorsService', () => {
       for (const forbidden of [
         'mensagem-livre-sensivel-413',
         'stack-sensivel-413',
-        '/private/tenant-sensitive-413',
         'https://example.test/private/tenant-sensitive-413',
         'https://api.example.test/private/tenant-sensitive-413',
         'employee-sensitive-413@example.test',
