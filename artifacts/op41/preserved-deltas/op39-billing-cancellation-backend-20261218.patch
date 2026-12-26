@@ -1,0 +1,364 @@
+diff --git a/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts b/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
+index e93e5b36..ad741931 100644
+--- a/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
++++ b/backend/src/modulos/payment/gateways/mercado-pago.gateway.ts
+@@ -214,0 +215,7 @@ export class MercadoPagoGateway implements IPaymentGateway {
++      let result: any;
++      try {
++        result = await response.json();
++      } catch {
++        result = null;
++      }
++
+@@ -216,2 +223,9 @@ export class MercadoPagoGateway implements IPaymentGateway {
+-        const result = await response.json();
+-        return { success: false, error: result.message };
++        const message = typeof result?.message === 'string' ? result.message : 'Mercado Pago rejeitou a solicitação';
++        return { success: false, error: message };
++      }
++
++      const confirmedStatus = typeof result?.status === 'string'
++        ? result.status.trim().toLowerCase()
++        : '';
++      if (confirmedStatus !== 'cancelled' && confirmedStatus !== 'canceled') {
++        return { success: false, error: 'Mercado Pago ainda não confirmou o status de cancelamento' };
+diff --git a/backend/src/modulos/payment/payment.service.ts b/backend/src/modulos/payment/payment.service.ts
+index 9997d3b8..3946936d 100644
+--- a/backend/src/modulos/payment/payment.service.ts
++++ b/backend/src/modulos/payment/payment.service.ts
+@@ -1402,0 +1403 @@ export class PaymentService {
++                  confirmationSource: 'provider',
+@@ -1866 +1867,6 @@ export class PaymentService {
+-    cancellation: { status: 'pending' | 'confirmed'; requestedAt: string | null; confirmedAt: string | null } | null;
++    cancellation: {
++      status: 'pending' | 'confirmed';
++      requestedAt: string | null;
++      confirmedAt: string | null;
++      confirmationSource: 'provider' | 'local' | 'unverified' | null;
++    } | null;
+@@ -1883,0 +1890,5 @@ export class PaymentService {
++          confirmationSource: rawCancellation.status === 'pending'
++            ? null
++            : rawCancellation.confirmationSource === 'provider' || rawCancellation.confirmationSource === 'local'
++              ? rawCancellation.confirmationSource
++              : 'unverified',
+@@ -1914 +1925,4 @@ export class PaymentService {
+-  async cancelSubscription(tenantId: string, reason?: string): Promise<{ status: 'cancelled' | 'cancellation_pending'; accessUntil: Date | null }> {
++  async cancelSubscription(tenantId: string, reason?: string): Promise<
++    | { status: 'cancelled'; accessUntil: Date | null; confirmationSource: 'provider' | 'local' | 'unverified' }
++    | { status: 'cancellation_pending'; accessUntil: Date | null; confirmationSource: 'pending' }
++  > {
+@@ -1916,0 +1931 @@ export class PaymentService {
++      await this.setTenantTransactionContext(manager, tenantId);
+@@ -1933 +1948,7 @@ export class PaymentService {
+-          cancellation: { status: 'confirmed', requestedAt: new Date().toISOString(), confirmedAt: new Date().toISOString(), attemptCount: 0 },
++          cancellation: {
++            status: 'confirmed',
++            confirmationSource: 'local',
++            requestedAt: new Date().toISOString(),
++            confirmedAt: new Date().toISOString(),
++            attemptCount: 0,
++          },
+@@ -1958 +1979 @@ export class PaymentService {
+-      await this.attemptSubscriptionCancellation(subscription.id, true);
++      await this.attemptSubscriptionCancellation(subscription.id, tenantId, true);
+@@ -1960 +1981,4 @@ export class PaymentService {
+-    const latest = await this.subscriptionRepository.findOne({ where: { id: subscription.id } });
++    const latest = await this.subscriptionRepository.manager.transaction(async (manager) => {
++      await this.setTenantTransactionContext(manager, tenantId);
++      return manager.findOne(Subscription, { where: { id: subscription.id, tenantId } });
++    });
+@@ -1962 +1986,12 @@ export class PaymentService {
+-    return { status: confirmed ? 'cancelled' : 'cancellation_pending', accessUntil: latest?.currentPeriodEnd ?? null };
++    const storedSource = latest?.metadata?.cancellation?.confirmationSource;
++    const confirmationSource = confirmed
++      ? storedSource === 'provider' || storedSource === 'local' ? storedSource : 'unverified'
++      : 'pending';
++    if (confirmed) {
++      return {
++        status: 'cancelled',
++        accessUntil: latest?.currentPeriodEnd ?? null,
++        confirmationSource: confirmationSource === 'pending' ? 'unverified' : confirmationSource,
++      };
++    }
++    return { status: 'cancellation_pending', accessUntil: latest?.currentPeriodEnd ?? null, confirmationSource: 'pending' };
+@@ -1967,9 +2002,26 @@ export class PaymentService {
+-    const now = new Date();
+-    const due = await this.subscriptionRepository.createQueryBuilder('subscription')
+-      .where("subscription.metadata #>> '{cancellation,status}' = :status", { status: 'pending' })
+-      .andWhere("(subscription.metadata #>> '{cancellation,nextAttemptAt}')::timestamptz <= :now", { now: now.toISOString() })
+-      .andWhere("((subscription.metadata #>> '{cancellation,leaseUntil}') IS NULL OR (subscription.metadata #>> '{cancellation,leaseUntil}')::timestamptz <= :now)", { now: now.toISOString() })
+-      .orderBy("(subscription.metadata #>> '{cancellation,nextAttemptAt}')::timestamptz", 'ASC')
+-      .take(25)
+-      .getMany();
+-    for (const subscription of due) await this.attemptSubscriptionCancellation(subscription.id, false);
++    // The tenant registry is a control-plane directory. This projection reads only
++    // tenant IDs; all subscription rows are selected and claimed in tenant-scoped
++    // transactions below. Do not replace this with a cross-tenant subscription scan.
++    const tenants = await this.tenantRepository.find({ select: ['id'], order: { id: 'ASC' } });
++    for (const tenant of tenants) {
++      try {
++        const now = new Date();
++        const due = await this.subscriptionRepository.manager.transaction(async (manager) => {
++          await this.setTenantTransactionContext(manager, tenant.id);
++          return manager.createQueryBuilder(Subscription, 'subscription')
++            .where('subscription.tenantId = :tenantId', { tenantId: tenant.id })
++            .andWhere("subscription.metadata #>> '{cancellation,status}' = :status", { status: 'pending' })
++            .andWhere("(subscription.metadata #>> '{cancellation,nextAttemptAt}')::timestamptz <= :now", { now: now.toISOString() })
++            .andWhere("((subscription.metadata #>> '{cancellation,leaseUntil}') IS NULL OR (subscription.metadata #>> '{cancellation,leaseUntil}')::timestamptz <= :now)", { now: now.toISOString() })
++            .orderBy("(subscription.metadata #>> '{cancellation,nextAttemptAt}')::timestamptz", 'ASC')
++            .take(25)
++            .getMany();
++        });
++        for (const subscription of due) {
++          await this.attemptSubscriptionCancellation(subscription.id, tenant.id, false);
++        }
++      } catch (error) {
++        // One tenant's failed retry must not prevent processing other tenants.
++        this.logger.error(`Falha no retry de cancelamento para tenant ${tenant.id}`, error?.stack);
++      }
++    }
+@@ -1978 +2030 @@ export class PaymentService {
+-  private async attemptSubscriptionCancellation(subscriptionId: string, force: boolean): Promise<void> {
++  private async attemptSubscriptionCancellation(subscriptionId: string, tenantId: string, force: boolean): Promise<void> {
+@@ -1980 +2032,2 @@ export class PaymentService {
+-      const current = await manager.findOne(Subscription, { where: { id: subscriptionId }, lock: { mode: 'pessimistic_write' } });
++      await this.setTenantTransactionContext(manager, tenantId);
++      const current = await manager.findOne(Subscription, { where: { id: subscriptionId, tenantId }, lock: { mode: 'pessimistic_write' } });
+@@ -1982 +2035 @@ export class PaymentService {
+-      if (!current || current.status !== SubscriptionStatus.ACTIVE || cancellation?.status !== 'pending') return null;
++      if (!current || current.tenantId !== tenantId || current.status !== SubscriptionStatus.ACTIVE || cancellation?.status !== 'pending') return null;
+@@ -2014 +2067,2 @@ export class PaymentService {
+-      const current = await manager.findOne(Subscription, { where: { id: subscriptionId }, lock: { mode: 'pessimistic_write' } });
++      await this.setTenantTransactionContext(manager, tenantId);
++      const current = await manager.findOne(Subscription, { where: { id: subscriptionId, tenantId }, lock: { mode: 'pessimistic_write' } });
+@@ -2021,0 +2076 @@ export class PaymentService {
++        cancellation.confirmationSource = 'provider';
+@@ -2051,0 +2107,7 @@ export class PaymentService {
++  private async setTenantTransactionContext(manager: EntityManager, tenantId: string): Promise<void> {
++    if (!tenantId) throw new InternalServerErrorException('Tenant obrigatório para operação de billing em background');
++    // Transaction-local scope is cleared automatically on COMMIT/ROLLBACK and cannot
++    // leak the worker's tenant ID into another pooled request.
++    await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
++  }
++
+@@ -2060,0 +2123 @@ export class PaymentService {
++    const localConfirmation = phase === 'confirmed' && subscription.metadata?.cancellation?.confirmationSource === 'local';
+@@ -2080,3 +2143,5 @@ export class PaymentService {
+-      title: phase === 'requested' ? 'Cancelamento de assinatura solicitado' : phase === 'confirmed' ? 'Cancelamento financeiro confirmado' : 'Tentativa de cancelamento sem confirmação',
+-      description: phase === 'confirmed'
+-        ? 'O gateway confirmou o cancelamento; o acesso permanece até o fim do período pago.'
++      title: phase === 'requested' ? 'Cancelamento de assinatura solicitado' : localConfirmation ? 'Assinatura encerrada localmente' : phase === 'confirmed' ? 'Cancelamento financeiro confirmado' : 'Tentativa de cancelamento sem confirmação',
++      description: localConfirmation
++        ? 'A assinatura foi encerrada localmente sem confirmação financeira do provedor.'
++        : phase === 'confirmed'
++          ? 'O gateway confirmou o cancelamento; o acesso permanece até o fim do período pago.'
+@@ -2086 +2151 @@ export class PaymentService {
+-      actorType: phase === 'requested' ? 'tenant_admin' : 'system',
++      actorType: phase === 'requested' || localConfirmation ? 'tenant_admin' : 'system',
+diff --git a/backend/src/modulos/payment/tests/payment-cancellation-policy.spec.ts b/backend/src/modulos/payment/tests/payment-cancellation-policy.spec.ts
+index 85439163..9137f306 100644
+--- a/backend/src/modulos/payment/tests/payment-cancellation-policy.spec.ts
++++ b/backend/src/modulos/payment/tests/payment-cancellation-policy.spec.ts
+@@ -3 +3 @@ import { PaymentGateway } from '../entities/payment-config.entity';
+-import { SubscriptionStatus } from '../entities/subscription.entity';
++import { Subscription, SubscriptionStatus } from '../entities/subscription.entity';
+@@ -19,0 +20 @@ describe('subscription cancellation policy', () => {
++  let tenantRepository: any;
+@@ -22,0 +24,2 @@ describe('subscription cancellation policy', () => {
++  let superAdminAlertService: any;
++  let queryBuilder: any;
+@@ -35,0 +39 @@ describe('subscription cancellation policy', () => {
++      query: jest.fn().mockResolvedValue([{ set_config: tenantId }]),
+@@ -43 +47,7 @@ describe('subscription cancellation policy', () => {
+-      findOne: jest.fn(async (_entity, options) => options.where.id ? row : row.tenantId === options.where.tenantId && row.status === options.where.status ? row : null),
++      findOne: jest.fn(async (_entity, options) => {
++        const where = options.where ?? {};
++        if (where.id && row.id !== where.id) return null;
++        if (where.tenantId && row.tenantId !== where.tenantId) return null;
++        if (where.status && row.status !== where.status) return null;
++        return row;
++      }),
+@@ -44,0 +55 @@ describe('subscription cancellation policy', () => {
++      createQueryBuilder: jest.fn(() => queryBuilder),
+@@ -46 +57 @@ describe('subscription cancellation policy', () => {
+-    const queryBuilder: any = {};
++    queryBuilder = {};
+@@ -52,0 +64,2 @@ describe('subscription cancellation policy', () => {
++      const tenantFilter = queryBuilder.where.mock.lastCall?.[1]?.tenantId;
++      if (tenantFilter && row.tenantId !== tenantFilter) return [];
+@@ -67,0 +81 @@ describe('subscription cancellation policy', () => {
++    tenantRepository = { find: jest.fn().mockResolvedValue([{ id: tenantId }]) };
+@@ -69,0 +84 @@ describe('subscription cancellation policy', () => {
++    superAdminAlertService = { alert: jest.fn().mockResolvedValue(undefined) };
+@@ -74 +89 @@ describe('subscription cancellation policy', () => {
+-      {} as any, {} as any, {} as any,
++      {} as any, tenantRepository, {} as any,
+@@ -76 +91 @@ describe('subscription cancellation policy', () => {
+-      undefined, timelineRepository,
++      undefined, timelineRepository, superAdminAlertService,
+@@ -87 +102 @@ describe('subscription cancellation policy', () => {
+-    expect(result).toEqual({ status: 'cancellation_pending', accessUntil: row.currentPeriodEnd });
++    expect(result).toEqual({ status: 'cancellation_pending', accessUntil: row.currentPeriodEnd, confirmationSource: 'pending' });
+@@ -109 +124 @@ describe('subscription cancellation policy', () => {
+-      cancellation: { status: 'pending', requestedAt: '2026-12-02T12:00:00.000Z', confirmedAt: null },
++      cancellation: { status: 'pending', requestedAt: '2026-12-02T12:00:00.000Z', confirmedAt: null, confirmationSource: null },
+@@ -130,0 +146 @@ describe('subscription cancellation policy', () => {
++        confirmationSource: 'unverified',
+@@ -142 +158,2 @@ describe('subscription cancellation policy', () => {
+-    expect(row.metadata.cancellation).toMatchObject({ status: 'confirmed', attemptCount: 1 });
++    expect(row.metadata.cancellation).toMatchObject({ status: 'confirmed', confirmationSource: 'provider', attemptCount: 1 });
++    expect(result.confirmationSource).toBe('provider');
+@@ -158,2 +175,2 @@ describe('subscription cancellation policy', () => {
+-      { status: 'cancellation_pending', accessUntil: row.currentPeriodEnd },
+-      { status: 'cancellation_pending', accessUntil: row.currentPeriodEnd },
++      { status: 'cancellation_pending', accessUntil: row.currentPeriodEnd, confirmationSource: 'pending' },
++      { status: 'cancellation_pending', accessUntil: row.currentPeriodEnd, confirmationSource: 'pending' },
+@@ -179,0 +197 @@ describe('subscription cancellation policy', () => {
++    expect(row.metadata.cancellation.confirmationSource).toBe('provider');
+@@ -182,0 +201,32 @@ describe('subscription cancellation policy', () => {
++  it('enumerates tenant IDs through the control-plane directory and scopes retry selection and claims', async () => {
++    row.metadata.cancellation = {
++      status: 'pending', requestedAt: new Date().toISOString(),
++      nextAttemptAt: new Date(Date.now() - 60_000).toISOString(), attemptCount: 1, leaseUntil: null,
++    };
++    await service.retryPendingSubscriptionCancellations();
++
++    expect(tenantRepository.find).toHaveBeenCalledWith({ select: ['id'], order: { id: 'ASC' } });
++    expect(manager.query).toHaveBeenCalledWith(
++      "SELECT set_config('app.current_tenant_id', $1, true)", [tenantId],
++    );
++    expect(queryBuilder.where).toHaveBeenCalledWith('subscription.tenantId = :tenantId', { tenantId });
++    expect(manager.findOne).toHaveBeenCalledWith(Subscription, expect.objectContaining({
++      where: { id: subscription.id, tenantId }, lock: { mode: 'pessimistic_write' },
++    }));
++  });
++
++  it('does not select or claim another tenant subscription while iterating the directory', async () => {
++    const otherTenantId = '33333333-3333-4333-8333-333333333333';
++    tenantRepository.find.mockResolvedValue([{ id: otherTenantId }]);
++    row.metadata.cancellation = {
++      status: 'pending', requestedAt: new Date().toISOString(),
++      nextAttemptAt: new Date(Date.now() - 60_000).toISOString(), attemptCount: 1, leaseUntil: null,
++    };
++
++    await service.retryPendingSubscriptionCancellations();
++
++    expect(queryBuilder.where).toHaveBeenCalledWith('subscription.tenantId = :tenantId', { tenantId: otherTenantId });
++    expect(manager.findOne).not.toHaveBeenCalled();
++    expect(gateway.cancelSubscription).not.toHaveBeenCalled();
++  });
++
+@@ -212,0 +263,53 @@ describe('subscription cancellation policy', () => {
++
++  it('alerts Super Admin after persistent provider cancellation failures', async () => {
++    gateway.cancelSubscription.mockResolvedValue({ success: false });
++    await service.cancelSubscription(tenantId, 'persistent failure');
++    row.metadata.cancellation.nextAttemptAt = new Date(Date.now() - 60_000).toISOString();
++    await service.retryPendingSubscriptionCancellations();
++    row.metadata.cancellation.nextAttemptAt = new Date(Date.now() - 60_000).toISOString();
++    await service.retryPendingSubscriptionCancellations();
++
++    expect(row.metadata.cancellation).toMatchObject({ status: 'pending', attemptCount: 3, lastError: 'provider_rejected' });
++    expect(superAdminAlertService.alert).toHaveBeenCalledWith(expect.objectContaining({
++      type: 'billing_cancellation_pending', severity: 'critical', tenantId, sourceId: row.id,
++    }));
++  });
++
++  it('distinguishes local cancellation from provider-confirmed financial cancellation', async () => {
++    row.gateway = null;
++    row.externalSubscriptionId = null;
++    const result = await service.cancelSubscription(tenantId, 'local-only subscription');
++    const status = await service.getSubscriptionCancellationStatus(tenantId);
++
++    expect(result).toMatchObject({ status: 'cancelled', confirmationSource: 'local' });
++    expect(row.metadata.cancellation).toMatchObject({ status: 'confirmed', confirmationSource: 'local' });
++    expect(status?.cancellation).toMatchObject({ status: 'confirmed', confirmationSource: 'local' });
++    expect(gateway.cancelSubscription).not.toHaveBeenCalled();
++  });
++});
++
++describe('Mercado Pago cancellation response contract', () => {
++  const gateway = new MercadoPagoGateway();
++  let originalFetch: typeof global.fetch;
++
++  beforeEach(() => {
++    originalFetch = global.fetch;
++    gateway.initialize({ accessToken: 'test', sandbox: true });
++  });
++
++  afterEach(() => {
++    global.fetch = originalFetch;
++  });
++
++  it.each(['cancelled', 'canceled'])('accepts an explicit provider status `%s` as confirmation', async (status) => {
++    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ status }) }) as any;
++    await expect(gateway.cancelSubscription('synthetic-preapproval')).resolves.toEqual({ success: true });
++  });
++
++  it.each([null, {}, { status: 'active' }, { status: 'pending' }])('keeps ambiguous or non-cancelled 2xx responses unconfirmed: %j', async (body) => {
++    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => body }) as any;
++    await expect(gateway.cancelSubscription('synthetic-preapproval')).resolves.toMatchObject({
++      success: false,
++      error: expect.stringContaining('não confirmou'),
++    });
++  });
+diff --git a/backend/src/modulos/payment/tests/payment-cancellation-scheduler.spec.ts b/backend/src/modulos/payment/tests/payment-cancellation-scheduler.spec.ts
+new file mode 100644
+index 00000000..f00133af
+--- /dev/null
++++ b/backend/src/modulos/payment/tests/payment-cancellation-scheduler.spec.ts
+@@ -0,0 +1,53 @@
++import { Test } from '@nestjs/testing';
++import { Inject } from '@nestjs/common';
++import { Cron, ScheduleModule, SchedulerRegistry } from '@nestjs/schedule';
++import { PaymentService } from '../payment.service';
++
++class TestOnlyAutomaticRetryProbe {
++  constructor(@Inject(PaymentService) private readonly paymentService: PaymentService) {}
++
++  @Cron('*/1 * * * * *', { name: 'billing-cancellation-retry-test-only' })
++  async run(): Promise<void> {
++    await this.paymentService.retryPendingSubscriptionCancellations();
++  }
++}
++
++describe('billing cancellation retry scheduler', () => {
++  jest.setTimeout(10_000);
++
++  it('automatically invokes the registered job after Nest bootstrap', async () => {
++    const tenantFind = jest.fn().mockResolvedValue([]);
++    const service = new PaymentService(
++      {} as any,
++      {} as any,
++      {} as any,
++      { find: tenantFind } as any,
++      {} as any,
++      { initialize: jest.fn() } as any,
++      { initialize: jest.fn() } as any,
++      { initialize: jest.fn() } as any,
++    );
++
++    const moduleRef = await Test.createTestingModule({
++      imports: [ScheduleModule.forRoot()],
++      providers: [{ provide: PaymentService, useValue: service }, TestOnlyAutomaticRetryProbe],
++    }).compile();
++
++    try {
++      await moduleRef.init();
++      const job = moduleRef.get(SchedulerRegistry).getCronJob('billing-cancellation-retry');
++      expect(job.isActive).toBe(true);
++      const testJob = moduleRef.get(SchedulerRegistry).getCronJob('billing-cancellation-retry-test-only');
++      expect(testJob.isActive).toBe(true);
++
++      const deadline = Date.now() + 3_000;
++      while (tenantFind.mock.calls.length === 0 && Date.now() < deadline) {
++        await new Promise((resolve) => setTimeout(resolve, 50));
++      }
++
++      expect(tenantFind).toHaveBeenCalledTimes(1);
++    } finally {
++      await moduleRef.close();
++    }
++  });
++});
