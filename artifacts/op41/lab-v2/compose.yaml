@@ -1,0 +1,135 @@
+name: ${OP41_LAB_PROJECT:?Run New-Op41Lab.ps1 first}
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: ${OP41_LAB_PROJECT:?}-postgres
+    env_file:
+      - ${OP41_LAB_SECRET_DIR:?}/postgres.env
+    secrets:
+      - pg_bootstrap_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init/10-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+    ports:
+      - "127.0.0.1:${OP41_LAB_PG_HOST_PORT:?}:5432"
+    networks:
+      - lab
+      - seed
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+
+  redis:
+    image: redis:7
+    container_name: ${OP41_LAB_PROJECT:?}-redis
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redisdata:/data
+    networks:
+      - lab
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+
+  migrate:
+    image: ${OP41_BACKEND_IMAGE:-pubsystem-backend:op41-6d5bdf8e}
+    container_name: ${OP41_LAB_PROJECT:?}-migrate
+    env_file:
+      - ${OP41_LAB_SECRET_DIR:?}/migration.env
+    command: ["node", "dist/src/run-migrations.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lab
+    restart: "no"
+
+  backend:
+    image: ${OP41_BACKEND_IMAGE:-pubsystem-backend:op41-6d5bdf8e}
+    container_name: ${OP41_LAB_PROJECT:?}-backend
+    env_file:
+      - ${OP41_LAB_SECRET_DIR:?}/backend.env
+    command: ["node", "dist/src/main"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${OP41_LAB_BACKEND_HOST_PORT:?}:3000"
+    networks:
+      - lab
+      - app
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 18
+    restart: "no"
+
+  frontend:
+    profiles: [frontend]
+    build:
+      context: ${OP41_FRONTEND_CONTEXT:?}
+      dockerfile: Dockerfile.prod
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:${OP41_LAB_BACKEND_HOST_PORT:?}
+    image: ${OP41_LAB_PROJECT:?}-frontend:local
+    container_name: ${OP41_LAB_PROJECT:?}-frontend
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      API_URL_SERVER: http://backend:3000
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${OP41_LAB_FRONTEND_HOST_PORT:?}:3000"
+    networks:
+      - app
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 12
+    restart: "no"
+
+networks:
+  lab:
+    name: ${OP41_LAB_PROJECT:?}-internal
+    internal: true
+    ipam:
+      config:
+        - subnet: ${OP41_LAB_SUBNET:-10.249.41.0/24}
+  app:
+    name: ${OP41_LAB_PROJECT:?}-app-loopback
+    ipam:
+      config:
+        - subnet: ${OP41_APP_SUBNET:-10.249.42.0/24}
+  seed:
+    name: ${OP41_LAB_PROJECT:?}-seed-loopback
+    ipam:
+      config:
+        - subnet: ${OP41_SEED_SUBNET:-10.249.43.0/24}
+
+volumes:
+  pgdata:
+    name: ${OP41_LAB_PROJECT:?}-pgdata
+  redisdata:
+    name: ${OP41_LAB_PROJECT:?}-redisdata
+
+secrets:
+  pg_bootstrap_password:
+    file: ${OP41_LAB_SECRET_DIR:?}/pg_bootstrap_password
