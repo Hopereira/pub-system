@@ -155,7 +155,7 @@ async function upsertUser(
 ): Promise<void> {
   const hash = await bcrypt.hash(opts.password, opts.hashRounds);
   const existing = await ds.query(
-    `SELECT id FROM funcionarios WHERE email = $1 AND "tenantId" IS NOT DISTINCT FROM $2 LIMIT 1`,
+    `SELECT id FROM funcionarios WHERE email = $1 AND tenant_id IS NOT DISTINCT FROM $2 LIMIT 1`,
     [opts.email, opts.tenantId],
   );
 
@@ -166,7 +166,7 @@ async function upsertUser(
     );
   } else {
     await ds.query(
-      `INSERT INTO funcionarios (id, nome, email, senha, cargo, status, "tenantId", "createdAt", "updatedAt")
+      `INSERT INTO funcionarios (id, nome, email, senha, cargo, status, tenant_id, "createdAt", "updatedAt")
        VALUES (gen_random_uuid(), $1, $2, $3, $4, 'ATIVO', $5, NOW(), NOW())`,
       [opts.nome, opts.email, hash, opts.cargo, opts.tenantId],
     );
