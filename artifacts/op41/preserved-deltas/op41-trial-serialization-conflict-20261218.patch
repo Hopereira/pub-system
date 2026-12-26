@@ -1,0 +1,69 @@
+diff --git a/backend/src/common/tenant/services/trial-expiration-transition.service.spec.ts b/backend/src/common/tenant/services/trial-expiration-transition.service.spec.ts
+index f694452d..b6de55e9 100644
+--- a/backend/src/common/tenant/services/trial-expiration-transition.service.spec.ts
++++ b/backend/src/common/tenant/services/trial-expiration-transition.service.spec.ts
+@@ -1 +1,2 @@
+-import { TrialExpirationTransitionService, TRIAL_EXPIRATION_TRANSITION_CONFIRMATION } from './trial-expiration-transition.service';
++import { ConflictException } from '@nestjs/common';
++import { TrialExpirationTransitionService, TRIAL_EXPIRATION_TRANSITION_CONFIRMATION, normalizeTrialExpirationExecutionError, TRIAL_EXPIRATION_TRANSITION_CONCURRENT_MODIFICATION } from './trial-expiration-transition.service';
+@@ -178,0 +180,22 @@ describe('TrialExpirationTransitionService', () => {
++
++describe('normalizeTrialExpirationExecutionError', () => {
++  it.each([
++    { code: '40001' },
++    { driverError: { code: '40001' } },
++  ])('maps PostgreSQL serialization failures to a stable conflict', (error) => {
++    const normalized = normalizeTrialExpirationExecutionError(error);
++
++    expect(normalized).toBeInstanceOf(ConflictException);
++    expect((normalized as ConflictException).getResponse()).toEqual({
++      code: TRIAL_EXPIRATION_TRANSITION_CONCURRENT_MODIFICATION,
++    });
++  });
++
++  it.each([
++    { code: '23505' },
++    { driverError: { code: '42501' } },
++    new Error('unrelated failure'),
++  ])('preserves non-serialization errors unchanged', (error) => {
++    expect(normalizeTrialExpirationExecutionError(error)).toBe(error);
++  });
++});
+diff --git a/backend/src/common/tenant/services/trial-expiration-transition.service.ts b/backend/src/common/tenant/services/trial-expiration-transition.service.ts
+index d6b4fba6..ee7751ee 100644
+--- a/backend/src/common/tenant/services/trial-expiration-transition.service.ts
++++ b/backend/src/common/tenant/services/trial-expiration-transition.service.ts
+@@ -16,0 +17,11 @@ export const TRIAL_EXPIRATION_TRANSITION_CONFIRMATION = 'EXPIRE_TRIALS_TO_ACTIVE
++export const TRIAL_EXPIRATION_TRANSITION_CONCURRENT_MODIFICATION = 'TRIAL_EXPIRATION_TRANSITION_CONCURRENT_MODIFICATION';
++
++export function normalizeTrialExpirationExecutionError(error: unknown): unknown {
++  const candidate = error as { code?: unknown; driverError?: { code?: unknown } } | null;
++  const sqlState = candidate?.driverError?.code ?? candidate?.code;
++  if (sqlState === '40001') {
++    return new ConflictException({ code: TRIAL_EXPIRATION_TRANSITION_CONCURRENT_MODIFICATION });
++  }
++  return error;
++}
++
+@@ -84,0 +96,2 @@ export class TrialExpirationTransitionService {
++    } catch (error) {
++      throw normalizeTrialExpirationExecutionError(error);
+diff --git a/backend/test/integration/trial-expiration-transition.postgres.spec.ts b/backend/test/integration/trial-expiration-transition.postgres.spec.ts
+index 8a7fd267..b301538e 100644
+--- a/backend/test/integration/trial-expiration-transition.postgres.spec.ts
++++ b/backend/test/integration/trial-expiration-transition.postgres.spec.ts
+@@ -209,0 +210,7 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
++    await expect(serviceA.execute(executeDto, {})).rejects.toMatchObject({
++      response: { code: 'TRIAL_EXPIRATION_TRANSITION_CANDIDATE_COUNT_MISMATCH' },
++    });
++    expect(await context.observer.getRepository(Tenant).findOneByOrFail({ id: fixture.tenant.id }))
++      .toMatchObject({ status: TenantStatus.ATIVO, plano: TenantPlano.PRO, trialEndsAt: null });
++    expect(await timelineCount()).toBe(0);
++    expect(cacheSpy).not.toHaveBeenCalled();
+@@ -229,0 +237,6 @@ describe('TrialExpirationTransitionService (PostgreSQL)', () => {
++    await expect(serviceB.execute(executeDto, {})).rejects.toMatchObject({
++      response: { code: 'TRIAL_EXPIRATION_TRANSITION_CANDIDATE_COUNT_MISMATCH' },
++    });
++    await expectPersistedFree();
++    expect(await timelineCount()).toBe(1);
++    expect(cacheSpy).toHaveBeenCalledTimes(1);
