@@ -16,8 +16,9 @@ function env(key: string, fallback?: string): string {
   return val;
 }
 
-async function loginWith(page: Page, email: string, password: string): Promise<void> {
-  await page.goto('/login');
+async function loginWith(page: Page, email: string, password: string, tenantSlug?: string): Promise<void> {
+  const loginPath = tenantSlug ? `/t/${encodeURIComponent(tenantSlug)}/login` : '/login';
+  await page.goto(loginPath);
   await page.getByLabel(/e-?mail/i).fill(email);
   await page.getByLabel(/senha/i).fill(password);
   await page.getByRole('button', { name: /entrar|login/i }).click();
@@ -39,6 +40,17 @@ export async function loginAsAdmin(page: Page): Promise<void> {
     page,
     env('E2E_ADMIN_EMAIL', 'admin@e2e-demo.local'),
     env('E2E_ADMIN_PASSWORD', ''),
+    env('E2E_TENANT_SLUG'),
+  );
+  await expect(page).toHaveURL(/\/dashboard/, { timeout: 10_000 });
+}
+
+export async function loginAsGerente(page: Page): Promise<void> {
+  await loginWith(
+    page,
+    env('E2E_GERENTE_EMAIL'),
+    env('E2E_GERENTE_PASSWORD'),
+    env('E2E_TENANT_SLUG'),
   );
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 10_000 });
 }
@@ -48,8 +60,19 @@ export async function loginAsGarcom(page: Page): Promise<void> {
     page,
     env('E2E_GARCOM_EMAIL', 'garcom@e2e-demo.local'),
     env('E2E_GARCOM_PASSWORD', ''),
+    env('E2E_TENANT_SLUG'),
   );
   await expect(page).toHaveURL(/\/garcom/, { timeout: 10_000 });
+}
+
+export async function loginAsBartender(page: Page): Promise<void> {
+  await loginWith(
+    page,
+    env('E2E_BARTENDER_EMAIL'),
+    env('E2E_BARTENDER_PASSWORD'),
+    env('E2E_TENANT_SLUG'),
+  );
+  await expect(page).toHaveURL(/\/cozinha/, { timeout: 10_000 });
 }
 
 export async function loginAsCaixa(page: Page): Promise<void> {
@@ -57,6 +80,7 @@ export async function loginAsCaixa(page: Page): Promise<void> {
     page,
     env('E2E_CAIXA_EMAIL', 'caixa@e2e-demo.local'),
     env('E2E_CAIXA_PASSWORD', ''),
+    env('E2E_TENANT_SLUG'),
   );
   await expect(page).toHaveURL(/\/caixa/, { timeout: 10_000 });
 }
@@ -66,6 +90,7 @@ export async function loginAsCozinheiro(page: Page): Promise<void> {
     page,
     env('E2E_COZINHEIRO_EMAIL', 'cozinheiro@e2e-demo.local'),
     env('E2E_COZINHEIRO_PASSWORD', ''),
+    env('E2E_TENANT_SLUG'),
   );
   await expect(page).toHaveURL(/\/cozinha|\/dashboard\/operacional/, { timeout: 10_000 });
 }

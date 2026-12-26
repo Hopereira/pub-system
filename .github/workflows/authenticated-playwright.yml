@@ -1,0 +1,130 @@
+name: Authenticated Playwright (isolated test data)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  authenticated-role-entry:
+    name: Hosted authenticated role entry
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: github.ref == 'refs/heads/main'
+    services:
+      postgres:
+        image: docker.io/library/postgres@sha256:a14efa697bb582f59212a4f2005ba9429e8d5d1211c0473420c5355b81413006
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: pub_system_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: public.ecr.aws/docker/library/redis@sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: testpass
+      DB_DATABASE: pub_system_test
+      REDIS_HOST: localhost
+      REDIS_PORT: "6379"
+      JWT_SECRET: ci-auth-playwright-secret-minimum-32-characters
+      PUBLIC_COMANDA_TOKEN_SECRET: ci-public-comanda-secret-minimum-32-characters
+      FRONTEND_URL: http://localhost:3001
+      NEXT_PUBLIC_API_URL: http://localhost:3000
+      NEXT_PUBLIC_LEGAL_ACCEPTANCE_V2_ENABLED: "false"
+      PLAYWRIGHT_BASE_URL: http://localhost:3001
+      CI: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          npm ci --prefix backend
+          npm ci --prefix frontend
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Create disposable test schema
+        run: |
+          set -euo pipefail
+          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" \
+            -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
+          npm --prefix backend run build
+          npm --prefix backend run typeorm:schema:sync
+          actual_db="$(PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" -Atc 'SELECT current_database();')"
+          test "$actual_db" = "pub_system_test"
+
+      - name: Generate ephemeral E2E identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          add_identity() {
+            local role="$1"
+            local email="$2"
+            local password
+            password="$(openssl rand -hex 24)"
+            echo "::add-mask::$password"
+            printf 'E2E_%s_EMAIL=%s\nE2E_%s_PASSWORD=%s\n' "$role" "$email" "$role" "$password" >> "$GITHUB_ENV"
+          }
+          add_identity SUPERADMIN superadmin@e2e.invalid
+          add_identity ADMIN admin@e2e.invalid
+          add_identity GERENTE gerente@e2e.invalid
+          add_identity GARCOM garcom@e2e.invalid
+          add_identity BARTENDER bartender@e2e.invalid
+          add_identity CAIXA caixa@e2e.invalid
+          add_identity COZINHEIRO cozinheiro@e2e.invalid
+          echo 'E2E_TENANT_SLUG=hosted-auth-playwright' >> "$GITHUB_ENV"
+
+      - name: Seed disposable E2E identities
+        run: npm --prefix backend run seed:e2e
+
+      - name: Start API
+        working-directory: backend
+        run: |
+          nohup node dist/main.js > "$RUNNER_TEMP/pubsystem-api.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:3000/health >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/pubsystem-api.log"
+          exit 1
+
+      - name: Build frontend
+        run: npm --prefix frontend run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install chromium --with-deps
+
+      - name: Run authenticated role-entry UI spec
+        working-directory: frontend
+        run: npx playwright test --project=chromium --retries=0 e2e/specs/authenticated-role-entry.spec.ts --reporter=line
