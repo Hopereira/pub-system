@@ -238,6 +238,9 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
     recordStatus('tenant B own product create', ownProductCreateB.status, [201]);
 
     const bBefore = await readTenantCommercialState(tenantBId, pedidoBId);
+    if (bBefore.comanda_mesa_tenant !== tenantBId) {
+      violations.push('tenant B baseline comanda is not linked to a tenant B mesa');
+    }
     const foreignReads = await Promise.all([
       getAsTenant(tokenA, tenantAId, `/comandas/${comandaBId}`),
       getAsTenant(tokenA, tenantAId, `/produtos/${produtoBId}`),
@@ -431,7 +434,7 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
          (SELECT COUNT(*) FROM comandas WHERE tenant_id = $1) AS comandas,
          (SELECT COUNT(*) FROM pedidos WHERE tenant_id = $1) AS pedidos,
          (SELECT COUNT(*) FROM itens_pedido item JOIN pedidos pedido ON pedido.id = item."pedidoId" WHERE pedido.tenant_id = $1) AS itens,
-         (SELECT mesa.tenant_id FROM comandas comanda JOIN mesas mesa ON mesa.id = comanda."mesaId" WHERE comanda.id = $2 AND comanda.tenant_id = $1) AS comanda_mesa_tenant,
+         (SELECT mesa.tenant_id FROM pedidos pedido JOIN comandas comanda ON comanda.id = pedido."comandaId" JOIN mesas mesa ON mesa.id = comanda."mesaId" WHERE pedido.id = $2 AND pedido.tenant_id = $1 AND comanda.tenant_id = $1) AS comanda_mesa_tenant,
          (SELECT status FROM pedidos WHERE id = $2 AND tenant_id = $1) AS pedido_status,
          (SELECT total FROM pedidos WHERE id = $2 AND tenant_id = $1) AS pedido_total`,
       [tenantId, pedidoId],
