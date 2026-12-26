@@ -1,0 +1,55 @@
+Op41 lab-v2 runtime verification
+Generated UTC: 2026-12-06T19:05:00Z
+Candidate SHA: 308dfd75e7067defad4fd8a1dec06659dc81a980; backend image revision and immutable ID matched
+Protected config project op41-lab-v2-a0a4fd49d2 generated; Compose config quiet PASS; subnets 50/51/52 nonoverlapping
+Initial migration lacked explicit recovery role; protected synthetic migration env repaired, ACL preserved; New now generates role
+Migrations: 5 PASS including recovery/RLS additions; backend exited code 1, readiness HTTP 000
+Seed/frontend/browser withheld by launcher until readiness; no synthetic identity or plan seed from this attempt
+Clone stopped; 5 containers exited; 2 volumes/3 networks preserved; old d1e431650b resources preserved
+Billing-admission stayed running; no provider/MP calls; raw backend log withheld, safe extractor found no class/code/table/constraint/file
+R39 runtime candidate certification PASS for SHA 5ab9c054a479dab6b86f0bad0a719ac96070484e; provider credential and first synthetic preapproval remain pending
+SHA256:
+b9511f1856828a20b8267a7e04036c88db7e8cdd24e673779de02439feaa3b0e  Check-Op41LabLogin.ps1
+14f99ad1e4f282112e054f33ad7c86cae3e287a3382268394c39afdccdb51d34  compose.yaml
+541D382320628DBF964AE6122AD4342A0B377FB9882700FBCC33CAB05B9A8969  LAUNCHER_ROLLBACK_AUDIT.md
+722b02e1927484a096eb93c07c4947873037a0e37095f23f43274f42aa145397  New-Op41Lab.ps1
+71cac3f5d158cf5cae0052e4eac525f5bb5ae5e539613d8649d950f9a6ad4f02  postgres-init/10-roles.sql
+4bd230b1e57007a604c7f6aaeb58683f65c87617a010d3b65bc34ecc5d454b63  Provision-Op41LabTenant.ps1
+2a1d1994bb4d458866695b1fbc33d6ad70609eb9f2ffd2720928f53d654a54d2  README.md
+8a291af9d517e177de8f5190d67d06644430ca163f9b46d70ecb01b8aab3dd8b  Repair-Op41LabBackendEnv.ps1
+4daca06769f6a2b43b1cf4ef95c269d46011f197207416b27e2f616ebcbef83b  Start-Op41Lab.ps1
+631BA52CD3D8AAB35192F279CC277E78F1E206EE78B87A2540315C7AD45E89EB  Start-Op41LabFrontend.ps1
+7edb46b5549a4f1d543ce3524032d806e857634117b4d893fa2fdd194534547f  Stop-Op41Lab.ps1
+27964885D40FFAD7C31683C55BE31EEE6D1C543B144CFD06848FA922EEBE2221  Verify-Op41LabBrowser.cjs
+f7e62d6e3a086a493e4f7de40301d57a8a3c7db0980487da6b20c6affb6a52a0  Verify-Op41LabBrowser.ps1
+
+R39 final runtime verification — 2026-12-06T21:25:13Z
+Candidate SHA: 5ab9c054a479dab6b86f0bad0a719ac96070484e; backend image revision matched; immutable image ID sha256:5705e70430e0c5e6eada665b829f265ff27c9d11baa725644527ef6ca2e28251
+Fresh project: op41-lab-v2-0b250148d3; subnets 53/54/55 nonoverlapping; loopback ports only; compose config quiet PASS
+Migrations PASS; backend readiness HTTP 200; official synthetic SUPER_ADMIN/ADMIN provisioning PASS; BASIC rowcount 1 and monthly price R$59
+Frontend/TLS PASS; initial post-start host probe was transient ResponseEnded; retry HTTP 200; pinned proxy https://localhost:3443 /login 200
+Playwright Chromium normal TLS: SUPER_ADMIN login 201/BFF 200; ADMIN login 201/BFF 200; payments 200/headings visible; plans 200/headings visible; page errors 0
+Redis PONG; DB identity pubsystem_op41_lab_v2; pubsys_app BYPASSRLS false; subscriptions RLS enabled+forced; rollback-only tenant A/B test each saw own row=1, other row=0, missing scope=0
+Stop/start recovery PASS: no pending migrations; readiness 200; seed idempotent; second browser smoke PASS; clone intentionally left active with two named volumes preserved. Prior clones and billing-admission PG17 untouched. No provider calls.
+
+Launcher security review: protected runtime directory/files are current-owner+SYSTEM only and non-reparse; providerCredentialKeyPresent=false in protected backend config; providerCallMade=false; email/setup disabled; RLS enabled. Live Postgres/backend/frontend are bound only to 127.0.0.1; Redis is unpublished. Named project volumes persist and all three project CIDRs overlap zero other Docker networks. Targeted Stop is compose stop only and validates project/proxy ownership; it does not remove volumes/networks. Start protects candidate/source/image/seed-target checks. Retry block synthetic test PASS: two simulated transient request errors followed by HTTP 200 on attempt 3. This is control-flow simulation only; R39 runtime did not exercise the new retry; clone remains active.
+Authenticated plan source: `/api/proxy/plans?includeInactive=false` via protected SUPER_ADMIN session returned HTTP 200, BASIC monthly price 59, active BASIC count 1, active plan count 4. Sanitized PostgreSQL aggregate matched (4,1,1). Read-only; no checkout/provider call.
+
+Natural cron evidence on candidate 5ab9c054 / image `pubsystem-backend:op41-5ab9c054`: two sanitized completion events at 2026-12-06T22:00:00.077562287Z and 2026-12-06T23:00:00.083955160Z. Safe log parsing could not determine mode/scannedCount/failedCount. Protected config key absent plus source predicate `TRIAL_LIFECYCLE_AUTOMATION_ENABLED === 'true'` establishes observe-only default; no transition executed. Advisory lock skip path exists; no TTL lease or immediate retry. Scheduler is hourly; job catches errors but does not retry same tick. No trigger, restart, provider call or persistent mutation. Tick runtime PASS; lease/retry runtime proof unavailable.
+
+Opt-in HTTPS proxy-port patch — 2026-12-07T01:24Z
+Worktree/branch: `.worktrees/op41-proxy-port-parameter` / `op41/proxy-port-parameter`, based on `9f28d94dcf3a0bcee904cd768dce7fabc547878d`
+Static test: `pwsh -NoLogo -NoProfile -File artifacts/op41/lab-v2/Test-Op41LabProxyPort.ps1` PASS; all PowerShell files parsed; default/custom localhost origin, origin mismatch/noncanonical origin, package wiring, proxy pin, upstreams, loopback bind, BFF/probe URLs, and port collision guard checked.
+Diff check: `git diff --check` PASS. No config generation, Docker, browser, active lab or provider interaction. Runtime custom-port proof PENDING final C/E SHA freeze.
+Proxy source predecessor SHA256: `25AA32B1132C1B712387B6931213B7B9961F41E49A2BD55CA1D553E7C6A2510F`; package-local parameterized proxy SHA256: `3B229A993F3B245BF4F7905CB33E136227E8B84186162059FAA83D0B518EAEA5`.
+Delta SHA256:
+5D5D154C4F3D9845B3C1CF4AADE33015591DC75350E731B1110728890776C384  Check-Op41LabLogin.ps1
+531B794E8022F2D855D163B765A9E3AF5C381B276294FA7846BF9669D3F903EC  LAUNCHER_ROLLBACK_AUDIT.md
+AF7526829B1DEC7879A648F8649C0C5C1EAC7028A3EAE50E6E603C16D0BE926D  New-Op41Lab.ps1
+98EACF9399F24A83A1E3FF926972173CBC2285E59B55696E541D15E4D46A016F  Provision-Op41LabTenant.ps1
+8096D7B379BB3CD866AF19971A7027831BE2CF391C253B70E6C42C6434112129  README.md
+5D2E71DF2667015EF3E0155DB3808C2A35FF9CE46FC7A50E6F3917B93395EC9D  Start-Op41LabFrontend.ps1
+699CEEC0736BCA55AA0B5DBED285A7BC2F17629022521F1E99F5744E48418D07  Stop-Op41Lab.ps1
+3B229A993F3B245BF4F7905CB33E136227E8B84186162059FAA83D0B518EAEA5  Local-Op41HttpsProxy.ps1
+1F6B2A3A2CBEB17DEAF5D1837BFEF95BDB1A0DA5819BEA61B1661A7BBC823E93  Op41LabProxyConfig.ps1
+D7FE27FDFC766E91986C5F131BA87EE6D8BF1E6C1F1E9C2AC64987058A3C083E  Test-Op41LabProxyPort.ps1
