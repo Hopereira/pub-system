@@ -350,4 +350,11 @@
   - [NOT_RUN] concurrent-writer/single-writer test — No competing closeout writers or race test were run.
   - [NOT_RUN] fresh-session recovery — No new-session recovery rehearsal was run.
 
+### OP56-RESTORE-20261226
+
+- **Evidência sintética reutilizada:** `backend/test/integration/tenant-recovery-restore-synthetic.postgres.spec.ts` passou no hosted `CI/CD Pipeline` run `51972149437`, exact main SHA `1fa00e4266506e07ddfabb8ade28fb4ea405aeb8`; Backend / PostgreSQL integration tests PASS. Cobertura: rollback, subset declarado do executor, snapshot de tenant B em todas as tabelas públicas com `tenant_id`, finanças imutáveis, registros não suportados, compatibilidade de migrations e fencing. Storage do teste é temporário local sintético.
+- **#496 — PARTIAL:** não repetir o CI verde. A prova cobre apenas o subset suportado (11 entidades), não toda a matriz de dados/artefatos de tenant; não comprova restore de objetos externos nem todas as falhas de storage/financeiras exigidas pelo aceite. O módulo runtime segue fora do `AppModule` atual. Fechar somente com cobertura completa e A restaurado enquanto B e artefatos aplicáveis ficam inalterados, com negativos completos e evidência SQL/manifesto.
+- **#497 — NOT CERTIFIED:** o CI sintético não cobre restore integral de plataforma/cluster, todos os tenants e objetos externos; faltam comparação completa de hashes/contagens/FKs, recuperação de chaves/artefatos/offsite, migrations e replay operacional, negativos reais, RPO/RTO medidos e runbook de cutover/rollback aprovado.
+- **Ação:** nenhuma nova execução de teste ou restore. Reusar a evidência exata acima e manter #496/#497 abertas.
+
 <!-- APPEND-SESSIONS-BELOW -->
