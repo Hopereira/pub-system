@@ -1,6 +1,6 @@
 {
   "schema": "op41-r6-container-freeze-v1",
-  "state": "RUNTIME_R6_PENDING_OWNER_AUTHORIZATION",
+  "state": "RUNTIME_R6_OWNER_AUTHORIZED_PENDING_SINGLE_EXECUTION",
   "candidate": {
     "branch": "codex/prod15-socket-efc2",
     "commit": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
@@ -50,13 +50,13 @@
     "candidate": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9 clean; tree 539be92230bc62b161bca0c1d0529a2a14416d43; exact hosted PR CI run 51644369164 passed five required checks.",
     "lock": "matches expected SHA256",
     "postgresAuth": "static: SCRAM, NOINHERIT role flags, exact table and column ACL matrix with extra grants denied, role memberships denied, and postgres invalid-password control; not runtime executed",
-    "actionsWorkflow": "No R6 attempt for this refreshed candidate. Previous authorization was consumed by run 51577759243 before runner assignment; no Auth runtime evidence.",
+    "actionsWorkflow": "No R6 attempt has run under the fresh owner authorization issued 2026-12-24T19:19:12Z; previous authorization was consumed by run 51577759243 before runner assignment. No Auth runtime evidence yet.",
     "coordinatorSelftest": "NOT RUN for the OP54 SHA-pin and manifest delta; no local tests were authorized.",
     "buildManifestBuilder": "records exact Buildx version from reviewed local/hosted allowlist",
     "diagnosticDelta": "allowlisted stage/category and output SHA only; GUID filename; no RunId, exception/process text; Git safe.directory scoped and exit code captured immediately; --pull=false Boolean required; Gate7 static review approved; runtime scope remains closed",
     "networkBoundary": "build pulls/npm install occur before run; migration container is pinned to PostgreSQL only with no loopback; Jest to PostgreSQL plus Redis and exact loopback relays on internal isolated runtime network",
-    "runtimeApprovalGuard": "PASS: this proposal remains runtimeApproved=false and approvalScope=NONE until a fresh owner authorization is recorded.",
-    "execute": "PENDING: requires independent review, current hosted resource/budget preflight, and fresh explicit owner authorization; do not dispatch or retry."
+    "runtimeApprovalGuard": "PASS: fresh owner authorization is bound to exact candidate/ref/lock for one attempt; runtime not yet executed; retryAllowed=false.",
+    "execute": "OWNER AUTHORIZED, NOT YET EXECUTED: one workflow_dispatch attempt only, after current queue/runner check; any result consumes authorization and retry is prohibited."
   },
   "buildContext": {
     "testFiles": [
@@ -79,9 +79,9 @@
     "lastHostFreeMemoryGiB": "4.88 GiB at runtime attempt; below 6 GiB required"
   },
   "approvals": {
-    "gate7ReviewManifest": "APPROVED by independent Gate 7 static review on commit 8ed455994474ce65a75251fddec5e03c6ca5d5c4; owner runtime authorization is pending.",
+    "gate7ReviewManifest": "APPROVED by independent reviewer op52_database for exact candidate 066d4ad and all refreshed frozen hashes.",
     "build": "NOT RUN for candidate 066d4ad; hosted CI passed but is not R6 image-build evidence.",
-    "execute": "PENDING fresh owner authorization; prior run 51577759243 consumed the previous one-run authorization before runner assignment.",
+    "execute": "OWNER AUTHORIZED at 2026-12-24T19:19:12Z: one RUNTIME_R6 attempt, 75 minutes, USD 0.45 included Actions compute, USD 0 additional budget, no paid runner, hard overage block. Not yet executed; no retry.",
     "publish": "Authorized through PR #526 after R6 and CI certification"
   },
   "hostToolPins": {
@@ -224,6 +224,22 @@
       "ciConclusion": "SUCCESS",
       "capturedAt": "2026-12-24",
       "note": "Hosted PR CI evidence only; this does not certify R6 runtime."
+    },
+    {
+      "candidate": {
+        "branch": "codex/prod15-socket-efc2",
+        "commit": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
+        "worktreeClean": true,
+        "dirtyFiles": [],
+        "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
+        "tree": "539be92230bc62b161bca0c1d0529a2a14416d43"
+      },
+      "status": "OWNER_AUTHORIZED_PENDING_SINGLE_R6_EXECUTION",
+      "authorizationIssuedAt": "2026-12-24T19:19:12Z",
+      "previousConsumedRun": "51577759243",
+      "authorization": "Owner explicitly authorized one RUNTIME_R6 attempt, maximum 75 minutes, USD 0.45 included Actions compute, USD 0 additional budget, no paid runner, and hard overage block, restricted to this exact candidate ref/SHA/lock. This one-shot has not run; any outcome consumes it and retry is not authorized.",
+      "runtimeStarted": false,
+      "capturedAt": "2026-12-24"
     }
   ],
   "runtimeAuthorization": {
@@ -327,24 +343,33 @@
     }
   },
   "runtimeAuthorizationProposal": {
-    "status": "PENDING_INDEPENDENT_REVIEW_AND_OWNER_AUTHORIZATION",
+    "status": "OWNER_AUTHORIZED_PENDING_EXECUTION",
+    "issuedAt": "2026-12-24T19:19:12Z",
+    "maxRuns": 1,
+    "timeoutMinutes": 75,
+    "computeCreditUsdCap": 0.45,
+    "additionalBudgetUsd": 0,
+    "paidRunnerAllowed": false,
+    "overageBlocked": true,
     "candidateRef": "refs/heads/codex/prod15-socket-efc2",
     "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
     "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
-    "approvalScope": "NONE",
-    "runtimeApproved": false,
+    "reviewedHarnessCommit": "5674bb52f874d52c236fcfe4c28635024aaa2517",
+    "ownerConfirmed": true,
+    "approvalScope": "RUNTIME_R6",
+    "runtimeApproved": true,
     "runsUsed": 0,
     "retryAllowed": false,
-    "requiredOwnerInputs": [
-      "fresh issuedAt after prior run 51577759243",
-      "one RUNTIME_R6 workflow_dispatch attempt for exact ref/SHA/lock",
-      "75-minute max timeout confirmation",
-      "included Actions compute cap confirmation",
-      "additional budget cap (proposed USD 0)",
-      "paid-runner permission (proposed false)",
-      "hard overage block confirmation",
-      "current queue and no-prior-dispatch confirmation"
-    ],
-    "executionCondition": "Keep closed until independent review is APPROVED, fresh owner authorization is recorded, and hosted resource/budget preflight passes."
+    "authorization": "Owner explicitly authorized one RUNTIME_R6 attempt, maximum 75 minutes, USD 0.45 included Actions compute, USD 0 additional budget, no paid runner, and hard overage block, restricted to this exact candidate ref/SHA/lock. This one-shot has not run; any outcome consumes it and retry is not authorized.",
+    "reviewedBy": "Independent Gate 7 reviewer: op52_database",
+    "executionCondition": "One workflow_dispatch attempt only. Immediately before dispatch, recheck that no newer workflow_dispatch consumed this authorization and confirm hosted queue/resources; the 2026-12-24T19:20:58Z snapshot had zero queued and zero in-progress repository runs. The workflow itself must pass its fixed candidate/hash/resource gates. Any outcome consumes authorization; no retry."
+  },
+  "preDispatchQueueSnapshot": {
+    "checkedAt": "2026-12-24T19:20:58Z",
+    "r6WorkflowDispatchesSincePriorConsumedRun": 0,
+    "queuedRepositoryRuns": 0,
+    "inProgressRepositoryRuns": 0,
+    "inProgressRun": null,
+    "interpretation": "No queued or in-progress repository runs were returned at this snapshot. This does not reserve or guarantee future GitHub-hosted runner capacity; repeat the queue check immediately before any dispatch."
   }
 }
