@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-27",
   "description": "Allowlist de usos intencionais de queries potencialmente unsafe para multi-tenant. Todo novo uso fora desta lista falha no CI.",
   "rules": [
     {
@@ -138,6 +138,16 @@
       "justification": "SET LOCAL app.current_tenant_id para PostgreSQL RLS — infraestrutura de isolamento. UUID sanitizado antes de interpolação.",
       "owner": "backend",
       "reviewedAt": "2026-05-24"
+    },
+    {
+      "file": "src/common/tenant/tenant-rls-unit-of-work.ts",
+      "exactFile": true,
+      "pattern": "queryRunner.query",
+      "source": "await queryRunner.query(",
+      "reason": "RLS_INFRASTRUCTURE",
+      "justification": "Define app.current_tenant_id por parâmetro bind como SET LOCAL via set_config(..., true), após BEGIN e antes da callback; todas as queries da unidade usam o mesmo EntityManager/QueryRunner. Não concede escopo privilegiado.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-27"
     },
     {
       "file": "src/health/health.controller.ts",

@@ -6,6 +6,7 @@ import { PedidoStatus } from '../pedido/enums/pedido-status.enum';
 import { TipoMedalha } from './enums/tipo-medalha.enum';
 import { DataSource, In, QueryRunner } from 'typeorm';
 import { Funcionario } from '../funcionario/entities/funcionario.entity';
+import { withTenantRlsTransaction } from '../../common/tenant/tenant-rls-unit-of-work';
 
 @Injectable()
 export class MedalhaService {
@@ -162,20 +163,9 @@ export class MedalhaService {
     if (!tenantId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId)) {
       throw new ForbiddenException('Tenant válido obrigatório para consultar medalhas.');
     }
-    const runner = this.dataSource.createQueryRunner();
-    try {
-      await runner.connect();
-      await runner.startTransaction();
-      await runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
-      const result = await operation(runner);
-      await runner.commitTransaction();
-      return result;
-    } catch (error) {
-      if (runner.isTransactionActive) await runner.rollbackTransaction();
-      throw error;
-    } finally {
-      await runner.release();
-    }
+    return withTenantRlsTransaction(this.dataSource, tenantId, async (_manager, runner) =>
+      operation(runner),
+    );
   }
 
   private async assertEmployeeBelongsToTenant(
