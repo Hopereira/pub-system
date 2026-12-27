@@ -77,7 +77,10 @@ unique_pair="$(psql_test -Atc "SELECT EXISTS (SELECT 1 FROM information_schema.t
   exit 1
 }
 
-tenant_count="$(psql_test -v tenant_slug="${E2E_TENANT_SLUG:?E2E_TENANT_SLUG is required}" -Atc "SELECT count(*) FROM tenants WHERE slug = :'tenant_slug';")"
+tenant_count="$(psql_test -v tenant_slug="${E2E_TENANT_SLUG:?E2E_TENANT_SLUG is required}" -At <<'SQL'
+SELECT count(*) FROM tenants WHERE slug = :'tenant_slug';
+SQL
+)"
 [[ "$tenant_count" == '1' ]] || {
   echo '::error::E2E tenant fixture is missing or duplicated'
   exit 1
@@ -86,7 +89,10 @@ tenant_count="$(psql_test -v tenant_slug="${E2E_TENANT_SLUG:?E2E_TENANT_SLUG is 
 for role in SUPERADMIN ADMIN GERENTE GARCOM BARTENDER CAIXA COZINHEIRO; do
   email_var="E2E_${role}_EMAIL"
   email="${!email_var:?Missing E2E identity email}"
-  user_count="$(psql_test -v e2e_email="$email" -Atc "SELECT count(*) FROM funcionarios WHERE email = :'e2e_email';")"
+  user_count="$(psql_test -v e2e_email="$email" -At <<'SQL'
+SELECT count(*) FROM funcionarios WHERE email = :'e2e_email';
+SQL
+)"
   [[ "$user_count" == '1' ]] || {
     echo "::error::E2E $role fixture is missing or duplicated"
     exit 1
