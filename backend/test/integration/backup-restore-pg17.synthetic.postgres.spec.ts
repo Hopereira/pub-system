@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { Client } from 'pg';
-import { In } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import {
   Tenant,
   TenantPlano,
@@ -17,10 +17,11 @@ import {
   BackupRestoreTestService,
   BackupRestoreTestStatus,
 } from '../../src/modulos/backup-monitor/backup-restore-test.service';
+import { createPostgresIntegrationDataSourceOptions } from '../helpers/postgres-integration-context';
 import {
-  createPostgresIntegrationContext,
-  PostgresIntegrationContext,
-} from '../helpers/postgres-integration-context';
+  createIsolatedPostgresTestDatabase,
+  IsolatedPostgresTestDatabase,
+} from '../helpers/isolated-postgres-test-database';
 
 function execFileAsync(
   command: string,
@@ -49,7 +50,8 @@ function urlForDatabase(baseUrl: string, database: string): string {
 describe('synthetic PostgreSQL 17 backup restore', () => {
   jest.setTimeout(180_000);
 
-  let context: PostgresIntegrationContext;
+  let isolated: IsolatedPostgresTestDatabase | undefined;
+  let source: DataSource | undefined;
   let backupDir: string;
   let record: BackupRecord | undefined;
   let service: BackupRestoreTestService;
@@ -60,11 +62,8 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
   const originalEnvironment: Record<string, string | undefined> = {};
 
   beforeAll(async () => {
-    context = await createPostgresIntegrationContext();
-    backupDir = mkdtempSync(
-      path.join(process.env.RUNNER_TEMP ?? tmpdir(), 'pubsystem-pg17-restore-'),
-    );
     for (const key of [
+      'DB_DATABASE',
       'BACKUP_DIR',
       'BACKUP_RESTORE_TEST_ENABLED',
       'BACKUP_RESTORE_TEST_DATABASE_URL',
@@ -73,7 +72,21 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     ])
       originalEnvironment[key] = process.env[key];
 
-    const server = await context.observer.query(
+    isolated = await createIsolatedPostgresTestDatabase('op60_restore');
+    await isolated.dataSource.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
+    await isolated.dataSource.query('CREATE EXTENSION IF NOT EXISTS "pgcrypto"');
+    process.env.DB_DATABASE = isolated.databaseName;
+    const sourceOptions = createPostgresIntegrationDataSourceOptions(process.env);
+    source = new DataSource({ ...sourceOptions, synchronize: true });
+    await source.initialize();
+    await source.query(
+      'CREATE TABLE IF NOT EXISTS migrations (id SERIAL PRIMARY KEY, timestamp BIGINT NOT NULL, name VARCHAR NOT NULL)',
+    );
+    backupDir = mkdtempSync(
+      path.join(process.env.RUNNER_TEMP ?? tmpdir(), 'pubsystem-pg17-restore-'),
+    );
+
+    const server = await source.query(
       'SELECT current_setting($1)::text AS version',
       ['server_version'],
     );
@@ -84,7 +97,7 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     const unique = randomUUID().replaceAll('-', '').slice(0, 12);
     const tenants = await Promise.all(
       ['a', 'b'].map((suffix) =>
-        context.observer.getRepository(Tenant).save({
+        source!.getRepository(Tenant).save({
           nome: `Synthetic restore tenant ${suffix} ${unique}`,
           slug: `synthetic-restore-${suffix}-${unique}`,
           status: TenantStatus.ATIVO,
@@ -96,7 +109,7 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
 
     const customers = await Promise.all(
       tenants.map((tenant, index) =>
-        context.observer.getRepository(Cliente).save({
+        source!.getRepository(Cliente).save({
           tenantId: tenant.id,
           cpf: `${index + 1}${unique.slice(0, 10)}`,
           nome: `Synthetic customer ${index + 1} ${unique}`,
@@ -106,7 +119,7 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     customerIds.push(...customers.map((customer) => customer.id));
 
     for (const table of ['migrations', 'tenants', 'plans']) {
-      const rows = await context.observer.query(
+      const rows = await source.query(
         `SELECT COUNT(*)::int AS count FROM "${table}"`,
       );
       sourceTableCounts[table] = Number(rows[0].count);
@@ -140,7 +153,7 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
       .update(readFileSync(filePath))
       .digest('hex');
 
-    record = await context.observer.getRepository(BackupRecord).save({
+    record = await source.getRepository(BackupRecord).save({
       fileName,
       filePath,
       relativePath: fileName,
@@ -169,22 +182,22 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     process.env.BACKUP_RESTORE_TEST_TIMEOUT_SECONDS = '120';
     process.env.BACKUP_RESTORE_TEST_MAX_BACKUP_SIZE_MB = '512';
     service = new BackupRestoreTestService(
-      context.observer.getRepository(BackupRecord),
-      context.observer.getRepository(BackupValidationEvent),
+      source.getRepository(BackupRecord),
+      source.getRepository(BackupValidationEvent),
     );
   });
 
   afterAll(async () => {
     try {
-      if (record && context)
-        await context.observer
+      if (record && source)
+        await source
           .getRepository(BackupRecord)
           .delete({ id: record.id });
-      if (tenantIds.length > 0 && context) {
-        await context.observer
+      if (tenantIds.length > 0 && source) {
+        await source
           .getRepository(Cliente)
           .delete({ id: In(customerIds) });
-        await context.observer
+        await source
           .getRepository(Tenant)
           .delete({ id: In(tenantIds) });
       }
@@ -193,14 +206,16 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
-      if (context) await context.cleanup();
+      if (source?.isInitialized) await source.destroy();
+      await isolated?.cleanup();
       if (backupDir) rmSync(backupDir, { recursive: true, force: true });
     }
   });
 
   it('restores two synthetic tenants, checks essential table counts, records duration, and drops the temporary database', async () => {
     expect(restoreDbUrl).toBeTruthy();
-    const before = await context.observer.query(
+    if (!source) throw new Error('Synthetic restore source database was not initialized.');
+    const before = await source.query(
       "SELECT datname FROM pg_database WHERE datname LIKE 'restore_test_%' ORDER BY datname",
     );
 
@@ -254,19 +269,19 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     expect(result.durationMs).toBeGreaterThanOrEqual(0);
     expect(result.sanityCounts).toEqual(sourceTableCounts);
 
-    const persisted = await context.observer
+    const persisted = await source
       .getRepository(BackupRecord)
       .findOneByOrFail({ id: record!.id });
     expect(persisted.restoreTestStatus).toBe(BackupRestoreTestStatus.PASSED);
     expect(persisted.lastRestoreTestAt).toBeInstanceOf(Date);
-    const events = await context.observer
+    const events = await source
       .getRepository(BackupValidationEvent)
       .findBy({ backupRecordId: record!.id });
     expect(events.map((event) => event.eventType)).toContain(
       'restore_test_passed',
     );
 
-    const after = await context.observer.query(
+    const after = await source.query(
       "SELECT datname FROM pg_database WHERE datname LIKE 'restore_test_%' ORDER BY datname",
     );
     expect(after).toEqual(before);
