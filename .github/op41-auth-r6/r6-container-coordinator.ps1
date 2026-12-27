@@ -23,7 +23,7 @@ $FailureStage = 'startup'
 $BuildFailureCategory = 'unclassified'
 $BuildFailureOutputSha256 = $null
 $RuntimeEvidenceHashes = @{}
-$RuntimeFailureStages = @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_preflight', 'network_create', 'postgres_start', 'postgres_ready', 'redis_start', 'redis_ready', 'role_setup', 'migration_seed', 'runtime_grants', 'app_module', 'network_membership', 'evidence_copy')
+$RuntimeFailureStages = @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_name_list', 'container_name_check', 'docker_network_list', 'docker_network_inspect', 'host_route_inventory', 'subnet_selection', 'address_plan', 'random_material', 'evidence_directory', 'network_create', 'postgres_start', 'postgres_ready', 'redis_start', 'redis_ready', 'role_setup', 'migration_seed', 'runtime_grants', 'app_module', 'network_membership', 'evidence_copy')
 $Backend = if ($CandidateRoot) { Join-Path $CandidateRoot 'backend' } else { $null }
 $ExpectedLockSha = '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC'
 $NodeBase = 'public.ecr.aws/docker/library/node@sha256:afdf98210b07b586eb71fa22ba2e432e058e4cd1304d31ed60888755b8c865fb'
@@ -218,7 +218,9 @@ function Convert-UInt64ToIPv4([uint64]$Number) {
 
 function Get-UsedCidrs {
   $used = [System.Collections.Generic.List[string]]::new()
+  $script:FailureStage = 'docker_network_list'
   $networkIds = (Invoke-Docker @('network', 'ls', '-q') 'Docker network list').Split([Environment]::NewLine, [StringSplitOptions]::RemoveEmptyEntries)
+  $script:FailureStage = 'docker_network_inspect'
   foreach ($id in $networkIds) {
     $raw = Invoke-Docker @('network', 'inspect', '--format={{json .IPAM.Config}}', $id) 'Docker network subnet query'
     if ($raw -and $raw -ne 'null') {
@@ -227,6 +229,7 @@ function Get-UsedCidrs {
       }
     }
   }
+  $script:FailureStage = 'host_route_inventory'
   if ($IsWindows) {
     $routes = @(Get-NetRoute -AddressFamily IPv4 -ErrorAction Stop | Where-Object { $_.DestinationPrefix -and $_.DestinationPrefix -notlike '0.0.0.0/0' })
     foreach ($route in $routes) {
@@ -246,6 +249,7 @@ function Get-UsedCidrs {
 
 function Select-NonOverlappingSubnet {
   $used = @(Get-UsedCidrs)
+  $script:FailureStage = 'subnet_selection'
   $candidates = @('172.29.240.0/28', '172.29.240.16/28', '172.29.240.32/28', '172.29.240.48/28', '172.29.240.64/28', '172.29.240.80/28')
   foreach ($candidate in $candidates) {
     $overlaps = $false
@@ -279,9 +283,11 @@ function Assert-Resources([string]$Purpose) {
 function Get-RunName([string]$Suffix) { return "op41-auth-r6-$RunId-$Suffix" }
 
 function Assert-NamesUnused([string]$NetworkName, [string[]]$ContainerNames) {
+  $script:FailureStage = 'network_name_list'
   $networks = Invoke-Docker @('network', 'ls', '--format={{.Name}}') 'network name collision check'
   if ($networks.Split([Environment]::NewLine) -contains $NetworkName) { Stop-R6 'planned network name already exists; preserving it.' }
   foreach ($name in $ContainerNames) {
+    $script:FailureStage = 'container_name_check'
     $found = Invoke-Docker @('ps', '-aq', '--filter', "name=^/$name$") 'container name collision check'
     if ($found) { Stop-R6 'planned container name already exists; preserving it.' }
   }
@@ -523,7 +529,7 @@ function Invoke-Run {
     Stop-R6 'runner image labels do not match the candidate provenance.'
   }
 
-  $script:FailureStage = 'network_preflight'
+  $script:FailureStage = 'network_name_list'
   $networkName = Get-RunName 'net'
   $pgName = Get-RunName 'pg'
   $redisName = Get-RunName 'redis'
@@ -531,12 +537,14 @@ function Invoke-Run {
   $appName = Get-RunName 'app'
   Assert-NamesUnused -NetworkName $networkName -ContainerNames @($pgName, $redisName, $migrationName, $appName)
   $subnet = Select-NonOverlappingSubnet
+  $script:FailureStage = 'address_plan'
   $pgIp = Get-AddressInSubnet $subnet 2
   $redisIp = Get-AddressInSubnet $subnet 3
   $migrationIp = Get-AddressInSubnet $subnet 4
   $appIp = Get-AddressInSubnet $subnet 5
   $dbName = "op41_auth_r6_${RunId}_test"
   $migrationUser = "op41_mig_$RunId"
+  $script:FailureStage = 'random_material'
   $runtimeUser = "op41_rt_$RunId"
   $migrationPassword = New-RandomSecret
   $runtimePassword = New-RandomSecret
@@ -550,6 +558,7 @@ function Invoke-Run {
   $fixtureManifest = $null
   $status = 'started'
   $stageHashes = $script:RuntimeEvidenceHashes
+  $script:FailureStage = 'evidence_directory'
   $evidenceDirectory = Join-Path $ArtifactRoot "evidence-r6-container-$RunId"
   if (Test-Path -LiteralPath $evidenceDirectory) { Stop-R6 'evidence directory already exists; preserving it.' }
   New-Item -ItemType Directory -Path $evidenceDirectory | Out-Null
@@ -820,7 +829,7 @@ try {
   if (($Mode -eq 'run' -or $runtimeDiagnosticSimulation) -and $FailureStage -in $RuntimeFailureStages) {
     $diagnosticSuffix = [Guid]::NewGuid().ToString('N')
     $diagnosticPath = Join-Path $ArtifactRoot "r6-runtime-diagnostic-$diagnosticSuffix.json"
-    $runtimeCategory = if ($FailureStage -in @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_preflight')) { 'preflight' }
+    $runtimeCategory = if ($FailureStage -in @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_name_list', 'container_name_check', 'docker_network_list', 'docker_network_inspect', 'host_route_inventory', 'subnet_selection', 'address_plan', 'random_material', 'evidence_directory')) { 'preflight' }
       elseif ($FailureStage -in @('network_create', 'postgres_start', 'postgres_ready', 'redis_start', 'redis_ready')) { 'ephemeral_infrastructure' }
       elseif ($FailureStage -in @('role_setup', 'migration_seed', 'runtime_grants', 'app_module')) { 'auth_runtime' }
       else { 'evidence' }

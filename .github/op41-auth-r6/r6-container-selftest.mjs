@@ -16,7 +16,7 @@ const relay = read('r6-container-redis-relay.mjs');
 const respRelay = read('r6-redis-relay.mjs');
 const egressGuard = read('r6-container-egress-guard.cjs');
 const coordinator = read('r6-container-coordinator.ps1');
-const workflow = readFileSync(join(root, '../workflows/op41-auth-r6-isolated.yml'), 'utf8');
+const workflow = readFileSync(join(root, '../workflows/op41-auth-r6-isolated.yml'), 'utf8').replace(/\r\n/g, '\n');
 
 assert.match(coordinator, /\[string\]\$ExpectedSourceSha = '066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9'/);
 assert.match(coordinator, /\$DockerContext = 'default'/);
@@ -56,6 +56,31 @@ const diagnosticWriter = failureHandler.slice(0, failureHandler.indexOf('[Consol
 assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not enter diagnostic fields or paths');
 assert.match(diagnosticWriter, /stage = \$FailureStage; category = \$runtimeCategory; exitCode = 1/);
 assert.match(coordinator, /\$RuntimeFailureStages = @\('review'.*?'evidence_copy'\)/s);
+const preflightStages = ['network_name_list', 'container_name_check', 'docker_network_list', 'docker_network_inspect', 'host_route_inventory', 'subnet_selection', 'address_plan', 'random_material', 'evidence_directory'];
+for (const stage of preflightStages) {
+  assert.match(coordinator, new RegExp(`'${stage}'`), `missing allowlisted preflight diagnostic stage: ${stage}`);
+}
+assert.match(coordinator, /'network_name_list', 'container_name_check', 'docker_network_list', 'docker_network_inspect', 'host_route_inventory', 'subnet_selection', 'address_plan', 'random_material', 'evidence_directory'\)\) \{ 'preflight' \}/);
+for (const stage of preflightStages) {
+  const beforePreflightProbe = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
+  const preflightProbe = spawnSync('pwsh', [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(root, 'r6-container-coordinator.ps1'),
+    '-Mode', 'selftest', '-SimulateRuntimeFailureStage', stage,
+  ], { cwd: root, encoding: 'utf8', timeout: 30000 });
+  const preflightDiagnostics = readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name) && !beforePreflightProbe.has(name));
+  try {
+    assert.equal(preflightProbe.status, 1, `preflight diagnostic seam must remain selftest-only for ${stage}`);
+    assert.equal(preflightDiagnostics.length, 1, `preflight failure must write one sanitized diagnostic for ${stage}`);
+    const diagnostic = JSON.parse(readFileSync(join(root, preflightDiagnostics[0]), 'utf8'));
+    assert.equal(diagnostic.stage, stage);
+    assert.equal(diagnostic.category, 'preflight');
+    assert.equal(diagnostic.preflightResult, 'FAILED');
+    assert.deepEqual(Object.keys(diagnostic).sort(), ['candidateSha', 'category', 'evidenceSha256', 'exitCode', 'lockSha256', 'mode', 'preflightResult', 'recordedAtUtc', 'stage'].sort());
+    assert.doesNotMatch(JSON.stringify(diagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
+  } finally {
+    for (const name of preflightDiagnostics) unlinkSync(join(root, name));
+  }
+}
 assert.match(coordinator, /candidateSha = \$ExpectedSourceSha; lockSha256 = \$ExpectedLockSha/);
 assert.match(coordinator, /preflightResult = \$preflightResult; evidenceSha256 = \$evidenceHashes/);
 assert.match(workflow, /r6-runtime-diagnostic-\*\.json/);
