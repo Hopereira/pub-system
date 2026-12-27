@@ -62,6 +62,8 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
   const originalEnvironment: Record<string, string | undefined> = {};
 
   beforeAll(async () => {
+    if (!restoreDbUrl) return;
+
     for (const key of [
       'DB_DATABASE',
       'BACKUP_DIR',
@@ -212,7 +214,10 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     }
   });
 
-  it('restores two synthetic tenants, checks essential table counts, records duration, and drops the temporary database', async () => {
+  const restoreTest = restoreDbUrl ? it : it.skip;
+  const restoreTestName =
+    'restores two synthetic tenants, checks essential table counts, records duration, and drops the temporary database';
+  restoreTest(restoreTestName, async () => {
     expect(restoreDbUrl).toBeTruthy();
     if (!source) throw new Error('Synthetic restore source database was not initialized.');
     const before = await source.query(
