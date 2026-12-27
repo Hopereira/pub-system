@@ -32,18 +32,22 @@ const CLEANUP_TIMEOUT_MS = 5_000;
 const JOURNEY_TIMEOUT_MS = 180_000;
 
 function sanitizeFailure(error: unknown): Pick<SanitizedFailure, 'errorName' | 'message'> {
-  const errorName = error instanceof Error ? error.name : 'UnknownError';
-  const rawMessage = error instanceof Error ? error.message : String(error);
-  const message = rawMessage
-    .replace(/\s+/g, ' ')
-    .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
-    .replace(/\b(password|senha|token|authorization)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]')
-    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[jwt]')
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[id]')
-    .replace(/https?:\/\/[^\s)]+/gi, '[url]')
-    .replace(/Produto E2E Fluxo Caixa [^\s"']+/gi, '[synthetic-product]')
-    .slice(0, 320);
+  const rawName = error instanceof Error ? error.name : '';
+  const rawMessage = error instanceof Error ? error.message : '';
+  const errorName = rawName === 'TimeoutError'
+    ? 'TimeoutError'
+    : rawName === 'AssertionError'
+      ? 'AssertionError'
+      : error instanceof Error
+        ? 'Error'
+        : 'UnknownError';
+  const message = /timeout|timed out|exceeded.*time/i.test(rawMessage)
+    ? 'operation_timeout'
+    : /strict mode|locator|expect|expected|received/i.test(rawMessage)
+      ? 'locator_or_assertion_failure'
+      : /net::|econn|socket|navigation/i.test(rawMessage)
+        ? 'browser_or_network_failure'
+        : 'operation_failed';
   return { errorName, message };
 }
 
