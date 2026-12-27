@@ -2,6 +2,12 @@ name: Authenticated Playwright (isolated test data)
 
 on:
   workflow_dispatch:
+    inputs:
+      focus_cash_journey:
+        description: Run only the post-order cash reconciliation journey
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,15 +77,18 @@ jobs:
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
-      - name: Create disposable test schema
+      - name: Initialize disposable test database through migrations
+        env:
+          DB_BOOTSTRAP_CONFIRM: localhost:5432/pub_system_test
         run: |
           set -euo pipefail
           PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" \
             -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
           npm --prefix backend run build
-          npm --prefix backend run typeorm:schema:sync
-          actual_db="$(PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" -Atc 'SELECT current_database();')"
-          test "$actual_db" = "pub_system_test"
+          npm --prefix backend run migration:run
+
+      - name: Verify migrated legal tables and document fixtures
+        run: npm --prefix backend run db:check:legal
 
       - name: Generate ephemeral E2E identities
         shell: bash
@@ -105,6 +114,9 @@ jobs:
       - name: Seed disposable E2E identities
         run: npm --prefix backend run seed:e2e
 
+      - name: Verify synthetic schema, runtime role, and E2E fixtures
+        run: bash backend/scripts/verify-authenticated-playwright-bootstrap.sh
+
       - name: Start API
         working-directory: backend
         run: |
@@ -128,7 +140,12 @@ jobs:
       - name: Run authenticated role-entry, public QR, and commercial UI specs
         id: authenticated-playwright
         working-directory: frontend
-        run: npx playwright test --project=chromium --retries=0 e2e/specs/authenticated-role-entry.spec.ts e2e/specs/public-customer-qr.spec.ts e2e/specs/garcom-product-order.spec.ts e2e/specs/post-order-cash-reconciliation.spec.ts --reporter=line
+        run: |
+          if [[ "${{ inputs.focus_cash_journey }}" == "true" ]]; then
+            npx playwright test --project=chromium --retries=0 e2e/specs/post-order-cash-reconciliation.spec.ts --reporter=line
+          else
+            npx playwright test --project=chromium --retries=0 e2e/specs/authenticated-role-entry.spec.ts e2e/specs/public-customer-qr.spec.ts e2e/specs/garcom-product-order.spec.ts e2e/specs/post-order-cash-reconciliation.spec.ts --reporter=line
+          fi
 
       - name: Upload sanitized cash journey failure milestones
         if: failure() && hashFiles('frontend/test-results/**/sanitized-journey-progress.json') != ''
