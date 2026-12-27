@@ -87,15 +87,22 @@ jobs:
         run: |
           set -euo pipefail
           bash backend/scripts/verify-authenticated-playwright-bootstrap.sh --preflight
+          admin_password="$DB_PASSWORD"
           runtime_password="$(openssl rand -hex 24)"
+          migration_password="$(openssl rand -hex 24)"
           echo "::add-mask::$runtime_password"
-          PGPASSWORD="$DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d postgres \
-            -c "CREATE ROLE pubsys_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD '$runtime_password';"
-          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" \
+          echo "::add-mask::$migration_password"
+          PGPASSWORD="$admin_password" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U postgres -d "$DB_DATABASE" \
             -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
+          export POSTGRES_USER=postgres POSTGRES_DB="$DB_DATABASE"
+          export DB_USER=pubsys_app DB_PASSWORD="$runtime_password" DB_MIGRATION_USER=pubsys_migrator DB_MIGRATION_PASSWORD="$migration_password"
+          export PGHOST="$DB_HOST" PGPORT="$DB_PORT"
+          PGPASSWORD="$admin_password" bash scripts/db/initialize-micro-roles.sh
+          export DB_USER=pubsys_migrator DB_PASSWORD="$migration_password"
           npm --prefix backend run build
           npm --prefix backend run migration:run
           npm --prefix backend run db:check:legal
+          export DB_USER=pubsys_app DB_PASSWORD="$runtime_password"
           echo "DB_USER=pubsys_app" >> "$GITHUB_ENV"
           echo "DB_PASSWORD=$runtime_password" >> "$GITHUB_ENV"
 
