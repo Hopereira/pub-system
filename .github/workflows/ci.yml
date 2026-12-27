@@ -219,7 +219,7 @@ jobs:
           E2E_TENANT_SLUG: op63-ci-authenticated
         run: |
           set -euo pipefail
-          bash ../scripts/verify-authenticated-playwright-bootstrap.sh --preflight
+          bash scripts/verify-authenticated-playwright-bootstrap.sh --preflight
           PGPASSWORD="$DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d postgres \
             -c 'CREATE DATABASE pub_system_playwright_test;'
           PGPASSWORD="$DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_DATABASE" \
@@ -243,7 +243,7 @@ jobs:
             export "E2E_${role}_EMAIL" "E2E_${role}_PASSWORD"
           done
           npm run seed:e2e
-          bash ../scripts/verify-authenticated-playwright-bootstrap.sh
+          bash scripts/verify-authenticated-playwright-bootstrap.sh
   # ============================================
   # JOB 1.5: Multi-Tenant Isolation Tests
   # ============================================
