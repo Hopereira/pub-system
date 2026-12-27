@@ -61,23 +61,25 @@ for (const stage of preflightStages) {
   assert.match(coordinator, new RegExp(`'${stage}'`), `missing allowlisted preflight diagnostic stage: ${stage}`);
 }
 assert.match(coordinator, /'network_name_list', 'container_name_check', 'docker_network_list', 'docker_network_inspect', 'host_route_inventory', 'subnet_selection', 'address_plan', 'random_material', 'evidence_directory'\)\) \{ 'preflight' \}/);
-const beforeHostRouteProbe = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
-const hostRouteProbe = spawnSync('pwsh', [
-  '-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(root, 'r6-container-coordinator.ps1'),
-  '-Mode', 'selftest', '-SimulateRuntimeFailureStage', 'host_route_inventory',
-], { cwd: root, encoding: 'utf8', timeout: 30000 });
-const hostRouteDiagnostics = readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name) && !beforeHostRouteProbe.has(name));
-try {
-  assert.equal(hostRouteProbe.status, 1, 'preflight diagnostic seam must remain selftest-only');
-  assert.equal(hostRouteDiagnostics.length, 1, 'preflight failure must write one sanitized diagnostic');
-  const diagnostic = JSON.parse(readFileSync(join(root, hostRouteDiagnostics[0]), 'utf8'));
-  assert.equal(diagnostic.stage, 'host_route_inventory');
-  assert.equal(diagnostic.category, 'preflight');
-  assert.equal(diagnostic.preflightResult, 'FAILED');
-  assert.deepEqual(Object.keys(diagnostic).sort(), ['candidateSha', 'category', 'evidenceSha256', 'exitCode', 'lockSha256', 'mode', 'preflightResult', 'recordedAtUtc', 'stage'].sort());
-  assert.doesNotMatch(JSON.stringify(diagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
-} finally {
-  for (const name of hostRouteDiagnostics) unlinkSync(join(root, name));
+for (const stage of preflightStages) {
+  const beforePreflightProbe = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
+  const preflightProbe = spawnSync('pwsh', [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(root, 'r6-container-coordinator.ps1'),
+    '-Mode', 'selftest', '-SimulateRuntimeFailureStage', stage,
+  ], { cwd: root, encoding: 'utf8', timeout: 30000 });
+  const preflightDiagnostics = readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name) && !beforePreflightProbe.has(name));
+  try {
+    assert.equal(preflightProbe.status, 1, `preflight diagnostic seam must remain selftest-only for ${stage}`);
+    assert.equal(preflightDiagnostics.length, 1, `preflight failure must write one sanitized diagnostic for ${stage}`);
+    const diagnostic = JSON.parse(readFileSync(join(root, preflightDiagnostics[0]), 'utf8'));
+    assert.equal(diagnostic.stage, stage);
+    assert.equal(diagnostic.category, 'preflight');
+    assert.equal(diagnostic.preflightResult, 'FAILED');
+    assert.deepEqual(Object.keys(diagnostic).sort(), ['candidateSha', 'category', 'evidenceSha256', 'exitCode', 'lockSha256', 'mode', 'preflightResult', 'recordedAtUtc', 'stage'].sort());
+    assert.doesNotMatch(JSON.stringify(diagnostic), /RunId|Exception|Password|Token|Secret|StdOut|StdErr/i);
+  } finally {
+    for (const name of preflightDiagnostics) unlinkSync(join(root, name));
+  }
 }
 assert.match(coordinator, /candidateSha = \$ExpectedSourceSha; lockSha256 = \$ExpectedLockSha/);
 assert.match(coordinator, /preflightResult = \$preflightResult; evidenceSha256 = \$evidenceHashes/);
