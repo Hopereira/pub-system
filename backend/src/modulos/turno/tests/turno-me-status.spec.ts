@@ -8,11 +8,13 @@ import { OPERATIONAL_SESSION_DURATION_MS } from '../../../auth/helpers/employee-
 const mockFuncionarioRepo = {
   findOne: jest.fn(),
   save: jest.fn(),
+  rawRepository: { findOne: jest.fn() },
 };
 
 const mockGateway = {
   emitCheckIn: jest.fn(),
   emitCheckOut: jest.fn(),
+  emitFuncionariosAtualizados: jest.fn(),
 };
 
 const makeCheckIn = (hoursAgo: number): Date => {
@@ -35,6 +37,7 @@ describe('TurnoService.getMeuStatus', () => {
     turnoRepo = {
       findOne: jest.fn(),
       find: jest.fn().mockResolvedValue([]),
+      create: jest.fn((turno) => turno),
       save: jest.fn(),
       update: jest.fn(),
       findTurnoAtivo: jest.fn(),
@@ -149,5 +152,55 @@ describe('TurnoService.getMeuStatus', () => {
     const result = await service.getMeuStatus('func-1', 'GARCOM');
     expect((result as any).funcionario).toBeUndefined();
     expect(result.turnoId).toBe('turno-1');
+  });
+
+  describe('tenant-scoped gateway events', () => {
+    const employee = {
+      id: 'func-1',
+      tenantId: 'tenant-a',
+      nome: 'Garcom A',
+      cargo: 'GARCOM',
+    };
+
+    it('passes the employee tenant to check-in and active-list events', async () => {
+      mockFuncionarioRepo.rawRepository.findOne.mockResolvedValue(employee);
+      mockFuncionarioRepo.findOne.mockResolvedValue(employee);
+      mockFuncionarioRepo.save.mockResolvedValue(employee);
+      turnoRepo.findOne.mockResolvedValue(null);
+      turnoRepo.save.mockImplementation(async (turno) => ({ id: 'turno-1', ...turno }));
+
+      await service.checkIn({ funcionarioId: employee.id } as any);
+
+      expect(mockGateway.emitCheckIn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: employee.tenantId,
+          funcionario: expect.objectContaining({ id: employee.id }),
+        }),
+        employee.tenantId,
+      );
+      expect(mockGateway.emitFuncionariosAtualizados).toHaveBeenCalledWith(employee.tenantId);
+    });
+
+    it('passes the active turn employee tenant to check-out and active-list events', async () => {
+      const activeTurno = {
+        id: 'turno-1',
+        funcionarioId: employee.id,
+        checkIn: makeCheckIn(1),
+        ativo: true,
+        checkOut: null,
+        funcionario: { ...employee },
+      };
+      turnoRepo.findOne.mockResolvedValue(activeTurno);
+      turnoRepo.save.mockImplementation(async (turno) => turno);
+      mockFuncionarioRepo.save.mockResolvedValue(employee);
+
+      await service.checkOut({ funcionarioId: employee.id } as any);
+
+      expect(mockGateway.emitCheckOut).toHaveBeenCalledWith(
+        expect.objectContaining({ funcionario: expect.objectContaining({ id: employee.id }) }),
+        employee.tenantId,
+      );
+      expect(mockGateway.emitFuncionariosAtualizados).toHaveBeenCalledWith(employee.tenantId);
+    });
   });
 });

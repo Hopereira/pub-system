@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { Reflector } from '@nestjs/core';
+import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { TurnoController } from './turno.controller';
 import { TurnoService } from './turno.service';
 import { RolesGuard } from '../../auth/guards/roles.guard';
@@ -111,6 +112,10 @@ describe('TurnoController', () => {
   // ─── POST /turnos/check-out ─────────────────────────────────────────────────
   describe('POST /turnos/check-out — @Roles(todos os cargos operacionais)', () => {
     const handler = TurnoController.prototype.checkOut;
+
+    it('returns the documented HTTP 200 status', () => {
+      expect(reflector.get<number>(HTTP_CODE_METADATA, handler)).toBe(200);
+    });
 
     it('deve incluir todos os cargos operacionais nas roles de check-out', () => {
       const roles = reflector.get<Cargo[]>(ROLES_KEY, handler);

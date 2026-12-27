@@ -9,6 +9,7 @@ import * as request from 'supertest';
 import { DataSource, QueryRunner } from 'typeorm';
 import { JwtAuthGuard } from '../../src/auth/guards/jwt-auth.guard';
 import { JwtStrategy } from '../../src/auth/strategies/jwt.strategy';
+import { RefreshTokenService } from '../../src/auth/refresh-token.service';
 import { TenantContextService } from '../../src/common/tenant/tenant-context.service';
 import { EnableCookiePreferencesTenantRls1797379300000 } from '../../src/database/migrations/1797379300000-EnableCookiePreferencesTenantRls';
 import { grantRuntimeApplicationTablePrivileges } from '../../src/database/runtime-role-privileges';
@@ -113,6 +114,7 @@ describe('cookie consent HTTP route with the restricted runtime role', () => {
     await grantRuntimeApplicationTablePrivileges(setupDataSource, runtimeRole);
     runtimeDataSource = createDataSource(runtimeRole, runtimePassword, isolatedDatabase);
     await runtimeDataSource.initialize();
+    const refreshTokenService = { isActiveAccessSession: jest.fn().mockResolvedValue(true) };
 
     appRef = await Test.createTestingModule({
       imports: [PassportModule, JwtModule.register({ secret: JWT_SECRET })],
@@ -123,6 +125,7 @@ describe('cookie consent HTTP route with the restricted runtime role', () => {
         JwtStrategy,
         { provide: DataSource, useValue: runtimeDataSource },
         { provide: ConfigService, useValue: { getOrThrow: () => JWT_SECRET } },
+        { provide: RefreshTokenService, useValue: refreshTokenService },
         { provide: TenantContextService, useValue: { getTenantIdOrNull: () => null } },
       ],
     }).compile();
@@ -161,6 +164,7 @@ describe('cookie consent HTTP route with the restricted runtime role', () => {
   it('authenticates, appends consent through LegalService, and reads it under tenant RLS', async () => {
     const jwt = app.get(JwtService).sign({
       sub: userA,
+      sid: '00000000-0000-4000-8000-000000000001',
       tenantId: tenantA,
       cargo: 'ADMIN',
       email: 'cookie-test@example.invalid',
@@ -176,6 +180,12 @@ describe('cookie consent HTTP route with the restricted runtime role', () => {
       .set('Authorization', `Bearer ${jwt}`)
       .send({ essential: true, functional: true, analytics: false, marketing: true, consentVersion: '1.0' })
       .expect(201);
+
+    expect(appRef.get(RefreshTokenService).isActiveAccessSession).toHaveBeenCalledWith(
+      '00000000-0000-4000-8000-000000000001',
+      userA,
+      tenantA,
+    );
 
     expect(response.body).toMatchObject({
       tenant_id: tenantA,

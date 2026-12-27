@@ -3,15 +3,15 @@ import {
   UnauthorizedException,
   Logger,
   NotFoundException,
-  ForbiddenException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan } from 'typeorm';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntityManager, Repository, LessThan, MoreThan, IsNull } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { normalizeCargo } from '../modulos/funcionario/enums/cargo.enum';
+import { SocketSessionRegistry } from './socket-session-registry';
 import * as crypto from 'crypto';
 
 /**
@@ -25,10 +25,10 @@ export class RefreshTokenService {
   private readonly logger = new Logger(RefreshTokenService.name);
 
   constructor(
-    @InjectRepository(RefreshToken)
-    private readonly refreshTokenRepository: Repository<RefreshToken>,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly socketSessionRegistry: SocketSessionRegistry,
   ) {}
 
   /**
@@ -44,21 +44,15 @@ export class RefreshTokenService {
     userAgent?: string,
     tenantId?: string,
   ): Promise<RefreshToken> {
-    const token = crypto.randomBytes(64).toString('hex');
-
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
-
-    const refreshToken = this.refreshTokenRepository.create({
-      token,
-      funcionario,
-      ipAddress,
-      userAgent,
-      expiresAt,
-      tenantId,
-    });
-
-    await this.refreshTokenRepository.save(refreshToken);
+    const refreshToken = await this.dataSource.transaction((manager) =>
+      this.persistRefreshTokenInTransaction(
+        manager,
+        funcionario,
+        ipAddress,
+        userAgent,
+        tenantId,
+      ),
+    );
 
     this.logger.log(
       `🔑 Refresh token gerado para usuário ${funcionario.email}${tenantId ? ` [tenant: ${tenantId}]` : ''}`,
@@ -68,14 +62,50 @@ export class RefreshTokenService {
   }
 
   /**
+   * Persists a login session and signs its access token before releasing the
+   * per-user transaction lock, so logout-all cannot land between those steps.
+   */
+  async generateLoginSession(
+    funcionario: Funcionario,
+    ipAddress: string,
+    userAgent: string | undefined,
+    tenantId: string | null | undefined,
+    signAccessToken: (refreshToken: RefreshToken) => string,
+  ): Promise<{ refreshToken: RefreshToken; accessToken: string }> {
+    const session = await this.dataSource.transaction(async (manager) => {
+      const refreshToken = await this.persistRefreshTokenInTransaction(
+        manager,
+        funcionario,
+        ipAddress,
+        userAgent,
+        tenantId,
+      );
+      return { refreshToken, accessToken: signAccessToken(refreshToken) };
+    });
+
+    this.logger.log(
+      `🔑 Refresh token gerado para usuário ${funcionario.email}${tenantId ? ` [tenant: ${tenantId}]` : ''}`,
+    );
+
+    return session;
+  }
+
+  /**
    * Valida e retorna um refresh token
    * @param token - Token string
    * @param tenantId - ID do tenant para validação de isolamento (opcional)
    */
   async validateRefreshToken(token: string, tenantId?: string): Promise<RefreshToken> {
-    const refreshToken = await this.refreshTokenRepository.findOne({
-      where: { token },
-      relations: ['funcionario'],
+    const expectedTenantId = tenantId ?? null;
+    const refreshToken = await this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, expectedTenantId);
+      return manager.getRepository(RefreshToken).findOne({
+        where: {
+          token,
+          tenantId: expectedTenantId === null ? IsNull() : expectedTenantId,
+        },
+        relations: ['funcionario'],
+      });
     });
 
     if (!refreshToken) {
@@ -84,18 +114,6 @@ export class RefreshTokenService {
 
     if (!refreshToken.isActive) {
       throw new UnauthorizedException('Refresh token expirado ou revogado');
-    }
-
-    // Validação de isolamento por tenant
-    if (tenantId && refreshToken.tenantId && refreshToken.tenantId !== tenantId) {
-      this.logger.warn(
-        `🚫 Tentativa de uso de refresh token cross-tenant! ` +
-        `Token tenant: ${refreshToken.tenantId}, Request tenant: ${tenantId}, ` +
-        `User: ${refreshToken.funcionario?.email}`,
-      );
-      throw new ForbiddenException(
-        'Refresh token não pertence a este estabelecimento',
-      );
     }
 
     return refreshToken;
@@ -114,36 +132,71 @@ export class RefreshTokenService {
   ): Promise<{ access_token: string; refresh_token?: string; tenant_id?: string }> {
     const refreshToken = await this.validateRefreshToken(token, tenantId);
 
-    const cargo = normalizeCargo(refreshToken.funcionario.cargo);
-
-    const payload = {
-      sub: refreshToken.funcionario.id,
-      email: refreshToken.funcionario.email,
-      cargo: normalizeCargo(refreshToken.funcionario.cargo),
-      tenantId: refreshToken.tenantId, // Incluir tenantId no JWT
-    };
-
-    const accessToken = this.jwtService.sign(payload, {
-      expiresIn: '1h',
-    });
-
     const rotateRefreshToken = this.configService.get(
       'ROTATE_REFRESH_TOKEN',
       'true',
     );
 
+    const activeSessionId = refreshToken.id;
+
     if (rotateRefreshToken === 'true') {
-      await this.revokeToken(refreshToken, ipAddress, 'Rotacionado');
+      const rotation = await this.dataSource.transaction(async (manager) => {
+        await this.setTenantLocalContext(manager, refreshToken.tenantId);
+        await this.lockRefreshSessions(manager, refreshToken.funcionario.id);
+        const repository = manager.getRepository(RefreshToken);
+        const newRefreshToken = this.createRefreshTokenEntity(
+          repository,
+          refreshToken.funcionario,
+          ipAddress,
+          refreshToken.userAgent,
+          refreshToken.tenantId,
+        );
+        const persistedNewRefreshToken = await repository.save(newRefreshToken);
 
-      const newRefreshToken = await this.generateRefreshToken(
-        refreshToken.funcionario,
-        ipAddress,
-        refreshToken.userAgent,
-        refreshToken.tenantId, // Manter o mesmo tenantId
-      );
+        // Create and sign the replacement inside the transaction. The final
+        // conditional update consumes the old row only once; a losing
+        // concurrent rotation throws and rolls its replacement back.
+        const accessToken = this.jwtService.sign(
+          {
+            sub: refreshToken.funcionario.id,
+            email: refreshToken.funcionario.email,
+            cargo: normalizeCargo(refreshToken.funcionario.cargo),
+            tenantId: refreshToken.tenantId,
+            sid: persistedNewRefreshToken.id,
+          },
+          { expiresIn: '1h' },
+        );
 
-      refreshToken.replacedByToken = newRefreshToken.id;
-      await this.refreshTokenRepository.save(refreshToken);
+        const revokedAt = new Date();
+        const revokeResult = await repository.update(
+          {
+            id: refreshToken.id,
+            token,
+            funcionario: { id: refreshToken.funcionario.id },
+            revoked: false,
+            expiresAt: MoreThan(revokedAt),
+            tenantId: refreshToken.tenantId ?? IsNull(),
+          },
+          {
+            revoked: true,
+            revokedAt,
+            revokedByIp: ipAddress,
+            replacedByToken: persistedNewRefreshToken.id,
+          },
+        );
+        if (revokeResult.affected !== 1) {
+          throw new UnauthorizedException('Refresh token expirado, revogado ou já utilizado');
+        }
+
+        return { revokedAt, newRefreshToken: persistedNewRefreshToken, accessToken };
+      });
+
+      refreshToken.revoked = true;
+      refreshToken.revokedAt = rotation.revokedAt;
+      refreshToken.revokedByIp = ipAddress;
+      refreshToken.replacedByToken = rotation.newRefreshToken.id;
+      const accessToken = rotation.accessToken;
+      this.socketSessionRegistry.disconnectSession(refreshToken.id);
 
       this.logger.log(
         `🔄 Access token renovado e refresh token rotacionado para ${refreshToken.funcionario.email}` +
@@ -152,10 +205,43 @@ export class RefreshTokenService {
 
       return {
         access_token: accessToken,
-        refresh_token: newRefreshToken.token,
+        refresh_token: rotation.newRefreshToken.token,
         tenant_id: refreshToken.tenantId,
       };
     }
+
+    const accessToken = await this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, refreshToken.tenantId);
+      await this.lockRefreshSessions(manager, refreshToken.funcionario.id);
+      const repository = manager.getRepository(RefreshToken);
+      const currentSession = await repository.findOne({
+        where: {
+          id: activeSessionId,
+          token,
+          funcionario: { id: refreshToken.funcionario.id },
+          tenantId: refreshToken.tenantId ?? IsNull(),
+          revoked: false,
+          expiresAt: MoreThan(new Date()),
+        },
+        relations: ['funcionario'],
+      });
+
+      if (!currentSession) {
+        throw new UnauthorizedException('Refresh token expirado, revogado ou já utilizado');
+      }
+
+      const payload = {
+        sub: currentSession.funcionario.id,
+        email: currentSession.funcionario.email,
+        cargo: normalizeCargo(currentSession.funcionario.cargo),
+        tenantId: currentSession.tenantId,
+      };
+
+      return this.jwtService.sign(
+        { ...payload, sid: currentSession.id },
+        { expiresIn: '1h' },
+      );
+    });
 
     this.logger.log(
       `🔄 Access token renovado para ${refreshToken.funcionario.email}` +
@@ -166,6 +252,33 @@ export class RefreshTokenService {
   }
 
   /**
+   * Checks that a signed access token still belongs to an active refresh session.
+   * The access-token sid is the primary key of the persisted refresh-token row.
+   */
+  async isActiveAccessSession(
+    sessionId: string,
+    funcionarioId: string,
+    tenantId: string | null,
+  ): Promise<boolean> {
+    if (!sessionId || !funcionarioId || tenantId === undefined) return false;
+
+    return this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, tenantId);
+      const activeSession = await manager.getRepository(RefreshToken).findOne({
+        where: {
+          id: sessionId,
+          funcionario: { id: funcionarioId },
+          tenantId: tenantId === null ? IsNull() : tenantId,
+          revoked: false,
+          expiresAt: MoreThan(new Date()),
+        },
+        select: { id: true },
+      });
+      return Boolean(activeSession);
+    });
+  }
+
+  /**
    * Revoga um refresh token
    */
   async revokeToken(
@@ -173,11 +286,60 @@ export class RefreshTokenService {
     ipAddress: string,
     reason?: string,
   ): Promise<void> {
-    refreshToken.revoked = true;
-    refreshToken.revokedAt = new Date();
-    refreshToken.revokedByIp = ipAddress;
+    const funcionarioId = refreshToken.funcionario?.id;
+    if (!funcionarioId) throw new NotFoundException('Sessão sem funcionário associado');
 
-    await this.refreshTokenRepository.save(refreshToken);
+    const revokedSessionIds = await this.dataSource.transaction(async (manager) => {
+      const tenantScope = refreshToken.tenantId ?? IsNull();
+      await this.setTenantLocalContext(manager, refreshToken.tenantId ?? null);
+      await this.lockRefreshSessions(manager, funcionarioId);
+      const repository = manager.getRepository(RefreshToken);
+      let current = await repository.findOne({
+        where: {
+          id: refreshToken.id,
+          funcionario: { id: funcionarioId },
+          tenantId: tenantScope,
+        },
+        relations: ['funcionario'],
+      });
+      if (!current) throw new NotFoundException('Sessão não encontrada');
+
+      const sessionIds: string[] = [];
+      const visited = new Set<string>();
+      while (current && !visited.has(current.id)) {
+        visited.add(current.id);
+        sessionIds.push(current.id);
+        if (!current.replacedByToken) break;
+        current = await repository.findOne({
+          where: {
+            id: current.replacedByToken,
+            funcionario: { id: funcionarioId },
+            tenantId: tenantScope,
+          },
+          relations: ['funcionario'],
+        });
+      }
+
+      const revokedAt = new Date();
+      const changedIds: string[] = [];
+      for (const sessionId of sessionIds) {
+        const result = await repository.update(
+          {
+            id: sessionId,
+            funcionario: { id: funcionarioId },
+            tenantId: tenantScope,
+            revoked: false,
+          },
+          { revoked: true, revokedAt, revokedByIp: ipAddress },
+        );
+        if (result.affected === 1) changedIds.push(sessionId);
+      }
+      return changedIds;
+    });
+
+    for (const sessionId of revokedSessionIds) {
+      this.socketSessionRegistry.disconnectSession(sessionId);
+    }
 
     this.logger.log(
       `🗑️ Refresh token revogado para ${refreshToken.funcionario.email}. Motivo: ${reason || 'Não especificado'}`,
@@ -190,11 +352,20 @@ export class RefreshTokenService {
   async revokeTokenByString(
     token: string,
     ipAddress: string,
+    funcionarioId: string,
+    tenantId: string | null,
     reason?: string,
   ): Promise<void> {
-    const refreshToken = await this.refreshTokenRepository.findOne({
-      where: { token },
-      relations: ['funcionario'],
+    if (typeof token !== 'string' || !token.trim() || !funcionarioId) {
+      throw new UnauthorizedException('Escopo de sessão inválido');
+    }
+    const tenantScope = tenantId === null ? IsNull() : tenantId;
+    const refreshToken = await this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, tenantId);
+      return manager.getRepository(RefreshToken).findOne({
+        where: { token, funcionario: { id: funcionarioId }, tenantId: tenantScope },
+        relations: ['funcionario'],
+      });
     });
 
     if (!refreshToken) {
@@ -209,22 +380,46 @@ export class RefreshTokenService {
    */
   async revokeAllUserTokens(
     funcionarioId: string,
+    tenantId: string | null,
     ipAddress: string,
   ): Promise<void> {
-    const tokens = await this.refreshTokenRepository.find({
-      where: {
-        funcionario: { id: funcionarioId },
-        revoked: false,
-      },
-      relations: ['funcionario'],
+    const revokedSessionIds = await this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, tenantId);
+      await this.lockRefreshSessions(manager, funcionarioId);
+      const repository = manager.getRepository(RefreshToken);
+      const tenantScope = tenantId === null ? IsNull() : tenantId;
+      const activeSessions = await repository.find({
+        where: {
+          funcionario: { id: funcionarioId },
+          tenantId: tenantScope,
+          revoked: false,
+        },
+        select: { id: true },
+      });
+
+      const revokedAt = new Date();
+      const changedIds: string[] = [];
+      for (const session of activeSessions) {
+        const result = await repository.update(
+          {
+            id: session.id,
+            funcionario: { id: funcionarioId },
+            tenantId: tenantScope,
+            revoked: false,
+          },
+          { revoked: true, revokedAt, revokedByIp: ipAddress },
+        );
+        if (result.affected === 1) changedIds.push(session.id);
+      }
+      return changedIds;
     });
 
-    for (const token of tokens) {
-      await this.revokeToken(token, ipAddress, 'Logout de todas as sessões');
+    for (const sessionId of revokedSessionIds) {
+      this.socketSessionRegistry.disconnectSession(sessionId);
     }
 
     this.logger.log(
-      `🗑️ Todos os refresh tokens revogados para usuário ${funcionarioId}. Total: ${tokens.length}`,
+      `🗑️ Todos os refresh tokens revogados para usuário ${funcionarioId}. Total: ${revokedSessionIds.length}`,
     );
   }
 
@@ -234,12 +429,13 @@ export class RefreshTokenService {
   async cleanupExpiredTokens(): Promise<number> {
     const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const [expiredResult, revokedResult] = await Promise.all([
-      this.refreshTokenRepository.delete({ expiresAt: LessThan(new Date()) }),
-      this.refreshTokenRepository.delete({ revoked: true, revokedAt: LessThan(cutoff24h) }),
-    ]);
-
-    const count = (expiredResult.affected || 0) + (revokedResult.affected || 0);
+    const count = await this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, null);
+      const repository = manager.getRepository(RefreshToken);
+      const expiredResult = await repository.delete({ expiresAt: LessThan(new Date()) });
+      const revokedResult = await repository.delete({ revoked: true, revokedAt: LessThan(cutoff24h) });
+      return (expiredResult.affected || 0) + (revokedResult.affected || 0);
+    });
 
     if (count > 0) {
       this.logger.log(`🧹 ${count} refresh tokens removidos (expirados ou revogados >24h)`);
@@ -251,15 +447,23 @@ export class RefreshTokenService {
   /**
    * Lista sessões ativas de um usuário
    */
-  async getUserActiveSessions(funcionarioId: string): Promise<RefreshToken[]> {
-    return this.refreshTokenRepository.find({
-      where: {
-        funcionario: { id: funcionarioId },
-        revoked: false,
-      },
-      order: {
-        createdAt: 'DESC',
-      },
+  async getUserActiveSessions(
+    funcionarioId: string,
+    tenantId: string | null,
+  ): Promise<RefreshToken[]> {
+    return this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, tenantId);
+      return manager.getRepository(RefreshToken).find({
+        where: {
+          funcionario: { id: funcionarioId },
+          tenantId: tenantId === null ? IsNull() : tenantId,
+          revoked: false,
+          expiresAt: MoreThan(new Date()),
+        },
+        order: {
+          createdAt: 'DESC',
+        },
+      });
     });
   }
 
@@ -269,21 +473,92 @@ export class RefreshTokenService {
   async revokeSessionById(
     sessionId: string,
     funcionarioId: string,
+    tenantId: string | null,
     ipAddress: string,
   ): Promise<void> {
-    const session = await this.refreshTokenRepository.findOne({
-      where: { id: sessionId },
-      relations: ['funcionario'],
+    const session = await this.dataSource.transaction(async (manager) => {
+      await this.setTenantLocalContext(manager, tenantId);
+      return manager.getRepository(RefreshToken).findOne({
+        where: {
+          id: sessionId,
+          funcionario: { id: funcionarioId },
+          tenantId: tenantId === null ? IsNull() : tenantId,
+        },
+        relations: ['funcionario'],
+      });
     });
 
     if (!session) {
       throw new NotFoundException('Sessão não encontrada');
     }
 
-    if (session.funcionario.id !== funcionarioId) {
-      throw new UnauthorizedException('Sessão não pertence ao usuário');
-    }
-
     await this.revokeToken(session, ipAddress, 'Revogado pelo usuário');
+  }
+
+  private createRefreshTokenEntity(
+    repository: Repository<RefreshToken>,
+    funcionario: Funcionario,
+    ipAddress: string,
+    userAgent: string | undefined,
+    tenantId?: string,
+  ): RefreshToken {
+    const token = crypto.randomBytes(64).toString('hex');
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
+
+    return repository.create({
+      token,
+      funcionario,
+      ipAddress,
+      userAgent,
+      expiresAt,
+      tenantId,
+    });
+  }
+
+  private async persistRefreshTokenInTransaction(
+    manager: EntityManager,
+    funcionario: Funcionario,
+    ipAddress: string,
+    userAgent: string | undefined,
+    tenantId: string | null | undefined,
+  ): Promise<RefreshToken> {
+    await this.setTenantLocalContext(manager, tenantId ?? null);
+    await this.lockRefreshSessions(manager, funcionario.id);
+    const repository = manager.getRepository(RefreshToken);
+    return repository.save(
+      this.createRefreshTokenEntity(
+        repository,
+        funcionario,
+        ipAddress,
+        userAgent,
+        tenantId,
+      ),
+    );
+  }
+
+  /**
+   * Serializes refresh-session creation, rotation and revocation for one user.
+   * The transaction advisory lock works across app processes without adding
+   * schema state or depending on tenant RLS visibility of the user row.
+   */
+  private async lockRefreshSessions(
+    manager: EntityManager,
+    funcionarioId: string,
+  ): Promise<void> {
+    await manager.query(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      [`pubsystem:auth-refresh-session:${funcionarioId}`],
+    );
+  }
+
+  private async setTenantLocalContext(
+    manager: EntityManager,
+    tenantId: string | null,
+  ): Promise<void> {
+    await manager.query(
+      "SELECT set_config('app.current_tenant_id', $1, true)",
+      [tenantId ?? ''],
+    );
   }
 }

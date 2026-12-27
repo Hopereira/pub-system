@@ -170,13 +170,11 @@ export class AuthController {
   @ApiOperation({ summary: 'Fazer logout e revogar refresh token' })
   @ApiResponse({ status: 200, description: 'Logout realizado com sucesso.' })
   async logout(
-    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @CurrentUser() user: any,
     @Ip() ipAddress: string,
   ) {
-    const refreshToken = req.cookies?.['refresh_token'];
-    await this.authService.logout(refreshToken, ipAddress, user);
+    await this.authService.logout(ipAddress, user);
     res.clearCookie('refresh_token', { path: '/auth' });
     res.clearCookie('access_token', { path: '/' });
     return { message: 'Logout realizado com sucesso' };
@@ -192,7 +190,7 @@ export class AuthController {
     @CurrentUser() user: any,
     @Ip() ipAddress: string,
   ) {
-    await this.authService.logoutAll(user.sub, ipAddress);
+    await this.authService.logoutAll(user.sub, user.tenantId, ipAddress);
     return { message: 'Logout de todas as sessões realizado com sucesso' };
   }
 
@@ -205,6 +203,7 @@ export class AuthController {
   async getSessions(@CurrentUser() user: any) {
     const sessions = await this.refreshTokenService.getUserActiveSessions(
       user.sub,
+      user.tenantId,
     );
 
     return sessions.map((session) => ({
@@ -231,6 +230,7 @@ export class AuthController {
     await this.refreshTokenService.revokeSessionById(
       sessionId,
       user.sub,
+      user.tenantId,
       ipAddress,
     );
     return { message: 'Sessão revogada com sucesso' };

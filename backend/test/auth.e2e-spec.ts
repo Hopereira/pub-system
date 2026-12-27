@@ -12,7 +12,9 @@ import { AppModule } from '../src/app.module';
  * Requer banco PostgreSQL e Redis rodando.
  * Env vars: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_DATABASE, JWT_SECRET, REDIS_HOST
  */
-const ADMIN_EMAIL = process.env.CI_ADMIN_EMAIL || 'admin@admin.com';
+const ADMIN_EMAIL = process.env.CI_ADMIN_EMAIL
+  ? process.env.CI_ADMIN_EMAIL.replace('@', '+auth-e2e@')
+  : 'admin+auth-e2e@admin.com';
 const ADMIN_PASSWORD = process.env.CI_ADMIN_PASSWORD || 'admin123';
 
 describe('Auth (e2e)', () => {

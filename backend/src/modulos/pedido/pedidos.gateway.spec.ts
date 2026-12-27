@@ -1,4 +1,5 @@
 import { PedidosGateway } from './pedidos.gateway';
+import { SocketSessionRegistry } from '../../auth/socket-session-registry';
 
 type TestClient = {
   id: string;
@@ -29,7 +30,12 @@ describe('PedidosGateway public capability lifecycle', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     tokenService = { verify: jest.fn() };
-    gateway = new PedidosGateway({} as any, tokenService as any);
+    gateway = new PedidosGateway(
+      {} as any,
+      tokenService as any,
+      { isActiveAccessSession: jest.fn() } as any,
+      new SocketSessionRegistry(),
+    );
   });
 
   afterEach(() => {

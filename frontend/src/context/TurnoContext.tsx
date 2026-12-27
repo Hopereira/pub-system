@@ -13,7 +13,7 @@ import { toast } from 'sonner';
 import { useAuth } from './AuthContext';
 import turnoService from '@/services/turnoService';
 import { TurnoFuncionario, TurnoMeStatus } from '@/types/turno';
-import { socket } from '@/lib/socket';
+import { useSocket } from '@/context/SocketContext';
 import { logger } from '@/lib/logger';
 
 const POLLING_INTERVAL_MS = 15 * 60 * 1000; // 15 minutos
@@ -35,6 +35,7 @@ const TurnoContext = createContext<TurnoContextData>({} as TurnoContextData);
 
 export function TurnoProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const { subscribe, unsubscribe } = useSocket();
   const [turnoAtivo, setTurnoAtivo] = useState<TurnoFuncionario | null>(null);
   const [verificando, setVerificando] = useState(true);
   const [turnoStatus, setTurnoStatus] = useState<TurnoMeStatus | null>(null);
@@ -204,19 +205,19 @@ export function TurnoProvider({ children }: { children: ReactNode }) {
       verificarTurno();
     };
 
-    socket.on('funcionario_check_in', handleCheckIn);
-    socket.on('funcionario_check_out', handleCheckOut);
-    socket.on('funcionarios_ativos_atualizado', handleFuncionariosAtualizado);
+    subscribe('funcionario_check_in', handleCheckIn);
+    subscribe('funcionario_check_out', handleCheckOut);
+    subscribe('funcionarios_ativos_atualizado', handleFuncionariosAtualizado);
 
     logger.log('🎧 Listeners de turno registrados', { module: 'TurnoContext' });
 
     return () => {
-      socket.off('funcionario_check_in', handleCheckIn);
-      socket.off('funcionario_check_out', handleCheckOut);
-      socket.off('funcionarios_ativos_atualizado', handleFuncionariosAtualizado);
+      unsubscribe('funcionario_check_in', handleCheckIn);
+      unsubscribe('funcionario_check_out', handleCheckOut);
+      unsubscribe('funcionarios_ativos_atualizado', handleFuncionariosAtualizado);
       logger.log('🔇 Listeners de turno removidos', { module: 'TurnoContext' });
     };
-  }, [user?.id, verificarTurno, revalidarStatus]);
+  }, [user?.id, subscribe, unsubscribe, verificarTurno, revalidarStatus]);
 
   const temCheckIn = !!turnoAtivo && turnoAtivo.ativo && !turnoAtivo.checkOut;
 

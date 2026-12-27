@@ -160,8 +160,8 @@ export class TurnoService {
         nome: funcionario.nome,
         cargo: funcionario.cargo,
       },
-    });
-    this.turnoGateway.emitFuncionariosAtualizados();
+    }, funcionario.tenantId);
+    this.turnoGateway.emitFuncionariosAtualizados(funcionario.tenantId);
 
     return turnoSalvo;
   }
@@ -214,8 +214,8 @@ export class TurnoService {
         nome: turno.funcionario.nome,
         cargo: turno.funcionario.cargo,
       },
-    });
-    this.turnoGateway.emitFuncionariosAtualizados();
+    }, turno.funcionario.tenantId);
+    this.turnoGateway.emitFuncionariosAtualizados(turno.funcionario.tenantId);
 
     return turnoAtualizado;
   }

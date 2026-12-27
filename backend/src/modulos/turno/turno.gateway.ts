@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, OnModuleDestroy } from '@nestjs/common';
 import {
   OnGatewayConnection,
   OnGatewayDisconnect,
@@ -9,6 +9,9 @@ import {
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { BaseTenantGateway } from '../../common/tenant/gateways/base-tenant.gateway';
+import { RefreshTokenService } from '../../auth/refresh-token.service';
+import { SocketSessionRegistry } from '../../auth/socket-session-registry';
+import { registerSocketSessionAuthorization } from '../../auth/socket-session-auth';
 
 @WebSocketGateway({
   cors: {
@@ -25,33 +28,50 @@ import { BaseTenantGateway } from '../../common/tenant/gateways/base-tenant.gate
 })
 export class TurnoGateway
   extends BaseTenantGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
 {
   @WebSocketServer()
   server: Server;
 
   protected readonly logger = new Logger(TurnoGateway.name);
+  private unregisterSessionServer?: () => void;
 
-  constructor(jwtService: JwtService) {
+  constructor(
+    jwtService: JwtService,
+    private readonly refreshTokenService: RefreshTokenService,
+    private readonly socketSessionRegistry: SocketSessionRegistry,
+  ) {
     super();
     this.jwtService = jwtService;
   }
 
   afterInit(server: Server) {
+    this.server = server;
+    this.unregisterSessionServer = registerSocketSessionAuthorization(
+      server,
+      this.jwtService,
+      this.refreshTokenService,
+      this.socketSessionRegistry,
+      this.logger,
+    );
     this.logger.log('🔌 Gateway de Turnos inicializado com isolamento por tenant!');
   }
 
-  handleConnection(client: Socket, ...args: any[]) {
-    const tenantId = this.joinTenantRoom(client);
+  async handleConnection(client: Socket, ...args: any[]) {
+    const tenantId = await this.joinAuthenticatedTenantRoom(client, this.refreshTokenService);
     if (tenantId) {
       this.logger.log(`✅ Cliente ${client.id} conectado ao TurnoGateway | Tenant: ${tenantId}`);
     }
-    // Sem tenantId → BaseTenantGateway já desconectou o cliente
   }
 
   handleDisconnect(client: Socket) {
     this.leaveTenantRoom(client);
     this.logger.log(`❌ Cliente desconectado do TurnoGateway: ${client.id}`);
+  }
+
+  onModuleDestroy() {
+    this.unregisterSessionServer?.();
+    this.unregisterSessionServer = undefined;
   }
 
   /**

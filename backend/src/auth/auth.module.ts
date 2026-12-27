@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -17,11 +17,12 @@ import { TurnoFuncionario } from '../modulos/turno/entities/turno-funcionario.en
 import { PasswordResetService } from './password-reset.service';
 import { PasswordResetController } from './password-reset.controller';
 import { EmployeeSessionGuard } from './guards/employee-session.guard';
+import { SocketSessionRegistry } from './socket-session-registry';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([RefreshToken, PasswordReset, Funcionario, TurnoFuncionario]),
-    FuncionarioModule,
+    forwardRef(() => FuncionarioModule),
     PassportModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
@@ -32,8 +33,8 @@ import { EmployeeSessionGuard } from './guards/employee-session.guard';
       }),
     }),
   ],
-  providers: [AuthService, RefreshTokenService, RefreshTokenCleanupService, PasswordResetService, JwtStrategy, EmployeeSessionGuard],
+  providers: [AuthService, RefreshTokenService, RefreshTokenCleanupService, PasswordResetService, JwtStrategy, EmployeeSessionGuard, SocketSessionRegistry],
   controllers: [AuthController, CreateSuperAdminController, PasswordResetController],
-  exports: [AuthService, RefreshTokenService, PasswordResetService, EmployeeSessionGuard],
+  exports: [AuthService, RefreshTokenService, PasswordResetService, EmployeeSessionGuard, SocketSessionRegistry],
 })
 export class AuthModule {}

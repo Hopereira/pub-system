@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { JwtStrategy } from '../../auth/strategies/jwt.strategy';
+import { RefreshTokenService } from '../../auth/refresh-token.service';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 import { LegalService } from './legal.service';
 import { CookieConsentController } from './cookie-consent.controller';
@@ -133,6 +134,8 @@ describe('CookieConsentController authenticated HTTP tenant boundary', () => {
   const tenantA = '973941fc-079f-4f3c-ad16-0bc0d7a3a5e1';
   const tenantB = '973941fc-079f-4f3c-ad16-0bc0d7a3a5e2';
   const userA = '973941fc-079f-4f3c-ad16-0bc0d7a3a5e3';
+  const sessionId = '973941fc-079f-4f3c-ad16-0bc0d7a3a5e4';
+  const isActiveAccessSession = jest.fn().mockResolvedValue(true);
   const recordCookieConsent = jest.fn().mockResolvedValue({ id: 'synthetic-consent' });
   const getLatestCookieConsent = jest.fn().mockResolvedValue(null);
   const getTenantIdOrNull = jest.fn();
@@ -147,6 +150,7 @@ describe('CookieConsentController authenticated HTTP tenant boundary', () => {
         JwtStrategy,
         { provide: LegalService, useValue: { recordCookieConsent, getLatestCookieConsent } },
         { provide: ConfigService, useValue: { getOrThrow: () => JWT_SECRET } },
+        { provide: RefreshTokenService, useValue: { isActiveAccessSession } },
         { provide: TenantContextService, useValue: { getTenantIdOrNull } },
       ],
     }).compile();
@@ -161,7 +165,7 @@ describe('CookieConsentController authenticated HTTP tenant boundary', () => {
 
   it('denies mismatched JWT tenant and context before calling LegalService', async () => {
     getTenantIdOrNull.mockReturnValue(tenantB);
-    const jwt = app.get(JwtService).sign({ sub: userA, tenantId: tenantA, cargo: 'ADMIN' });
+    const jwt = app.get(JwtService).sign({ sub: userA, sid: sessionId, tenantId: tenantA, cargo: 'ADMIN' });
     const preferences = {
       essential: true, functional: true, analytics: false, marketing: false, consentVersion: '1.0',
     };
@@ -181,11 +185,12 @@ describe('CookieConsentController authenticated HTTP tenant boundary', () => {
       .expect(201);
     expect(recordCookieConsent).toHaveBeenCalledTimes(1);
     expect(recordCookieConsent).toHaveBeenCalledWith(expect.objectContaining({ tenantId: tenantA, userId: userA }));
+    expect(isActiveAccessSession).toHaveBeenCalledWith(sessionId, userA, tenantA);
   });
 
   it('requires JWT and scopes GET to the authenticated account', async () => {
     getTenantIdOrNull.mockReturnValue(tenantA);
-    const jwt = app.get(JwtService).sign({ sub: userA, tenantId: tenantA, cargo: 'ADMIN' });
+    const jwt = app.get(JwtService).sign({ sub: userA, sid: sessionId, tenantId: tenantA, cargo: 'ADMIN' });
 
     await request(app.getHttpServer()).get('/legal/cookie-consent').expect(401);
     await request(app.getHttpServer())

@@ -16,7 +16,9 @@ import { AppModule } from '../src/app.module';
  * 4. Logout limpa ambos os cookies
  * 5. Refresh renova o cookie access_token
  */
-const ADMIN_EMAIL = process.env.CI_ADMIN_EMAIL || 'admin@admin.com';
+const ADMIN_EMAIL = process.env.CI_ADMIN_EMAIL
+  ? process.env.CI_ADMIN_EMAIL.replace('@', '+security-e2e@')
+  : 'admin+security-e2e@admin.com';
 const ADMIN_PASSWORD = process.env.CI_ADMIN_PASSWORD || 'admin123';
 
 describe('Security Hardening Sprint 1 (e2e)', () => {
