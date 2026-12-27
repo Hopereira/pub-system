@@ -8,6 +8,8 @@ import {
 import { DataSource, EntityManager } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { COOKIE_CONSENT_VERSION } from './dto/record-cookie-consent.dto';
+import { withTenantRlsTransaction } from '../../common/tenant/tenant-rls-unit-of-work';
+import { isValidTenantId } from '../../common/tenant/tenant.types';
 
 export interface SaveLegalAcceptanceDto {
   tenantId: string | null;
@@ -158,15 +160,11 @@ export class LegalService {
     ) {
       throw new BadRequestException('As preferências de cookies são inválidas.');
     }
-    if (!input.tenantId || !input.userId) {
+    if (!isValidTenantId(input.tenantId) || !input.userId) {
       throw new ForbiddenException('O consentimento exige usuário e tenant autenticados.');
     }
 
-    return this.dataSource.transaction(async (manager: EntityManager) => {
-      await manager.query(
-        `SELECT set_config('app.current_tenant_id', $1, true)`,
-        [input.tenantId],
-      );
+    return withTenantRlsTransaction(this.dataSource, input.tenantId, async (manager) => {
       const [record] = await manager.query(
         `INSERT INTO cookie_preferences
           (tenant_id, user_id, session_id, essential, functional, analytics, marketing,
@@ -191,15 +189,11 @@ export class LegalService {
   }
 
   async getLatestCookieConsent(input: { tenantId: string; userId: string }) {
-    if (!input.tenantId || !input.userId) {
+    if (!isValidTenantId(input.tenantId) || !input.userId) {
       throw new ForbiddenException('O consentimento exige usuário e tenant autenticados.');
     }
 
-    return this.dataSource.transaction(async (manager: EntityManager) => {
-      await manager.query(
-        `SELECT set_config('app.current_tenant_id', $1, true)`,
-        [input.tenantId],
-      );
+    return withTenantRlsTransaction(this.dataSource, input.tenantId, async (manager) => {
       const [record] = await manager.query(
         `SELECT id, tenant_id, user_id, session_id, essential, functional, analytics,
                 marketing, consent_version, created_at

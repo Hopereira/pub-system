@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'crypto';
 import { DataSource, QueryRunner } from 'typeorm';
+import { LegalService } from '../../src/modulos/legal/legal.service';
 import { assertSafeTestDatabase } from '../helpers/assert-safe-test-database';
 import { EnableCookiePreferencesTenantRls1797379300000 } from '../../src/database/migrations/1797379300000-EnableCookiePreferencesTenantRls';
 import {
@@ -77,6 +78,7 @@ describe('cookie_preferences PostgreSQL tenant RLS', () => {
   let preferenceA: string;
   let preferenceB: string;
   let preferenceWithoutTenant: string;
+  const serviceCreatedPreferenceIds: string[] = [];
 
   beforeAll(async () => {
     sourceDataSource = createDataSource(process.env.DB_USER, process.env.DB_PASSWORD);
@@ -260,7 +262,7 @@ describe('cookie_preferences PostgreSQL tenant RLS', () => {
     if (setupDataSource?.isInitialized && (preferenceA || preferenceB)) {
       await setupDataSource.query(
         'DELETE FROM public.cookie_preferences WHERE id = ANY($1::uuid[])',
-        [[preferenceA, preferenceB, preferenceWithoutTenant].filter(Boolean)],
+        [[preferenceA, preferenceB, preferenceWithoutTenant, ...serviceCreatedPreferenceIds].filter(Boolean)],
       );
     }
     if (setupDataSource?.isInitialized && runtimeRoleCreated) {
@@ -384,5 +386,47 @@ describe('cookie_preferences PostgreSQL tenant RLS', () => {
       if (runner.isTransactionActive) await runner.rollbackTransaction();
       await runner.release();
     }
+  });
+
+  it('uses the shared tenant transaction for authenticated cookie consent reads and writes', async () => {
+    const service = new LegalService(runtimeDataSource, {} as any);
+
+    const existingA = await service.getLatestCookieConsent({ tenantId: tenantA, userId: userA });
+    const existingB = await service.getLatestCookieConsent({ tenantId: tenantB, userId: userB });
+    const crossTenantRead = await service.getLatestCookieConsent({ tenantId: tenantA, userId: userB });
+
+    expect(existingA?.id).toBe(preferenceA);
+    expect(existingA?.tenant_id).toBe(tenantA);
+    expect(existingB?.id).toBe(preferenceB);
+    expect(existingB?.tenant_id).toBe(tenantB);
+    expect(crossTenantRead).toBeNull();
+    await expect(service.getLatestCookieConsent({ tenantId: '', userId: userA })).rejects.toThrow();
+
+    const recordedA = await service.recordCookieConsent({
+      tenantId: tenantA,
+      userId: userA,
+      essential: true,
+      functional: true,
+      analytics: false,
+      marketing: false,
+      consentVersion: '1.0',
+      ipAddress: null,
+    });
+    const recordedB = await service.recordCookieConsent({
+      tenantId: tenantB,
+      userId: userB,
+      essential: true,
+      functional: false,
+      analytics: false,
+      marketing: false,
+      consentVersion: '1.0',
+      ipAddress: null,
+    });
+    serviceCreatedPreferenceIds.push(recordedA.id, recordedB.id);
+
+    expect(recordedA.tenant_id).toBe(tenantA);
+    expect(recordedA.user_id).toBe(userA);
+    expect(recordedB.tenant_id).toBe(tenantB);
+    expect(recordedB.user_id).toBe(userB);
   });
 });
