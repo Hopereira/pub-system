@@ -81,8 +81,8 @@ SUPER_ADMIN (Plataforma)
 
 | Ação | SUPER_ADMIN | ADMIN | GERENTE | CAIXA | GARCOM | COZINHEIRO |
 |------|:-----------:|:-----:|:-------:|:-----:|:------:|:----------:|
-| Relatório geral pedidos | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Tempos de pedidos | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Relatório geral pedidos (somente leitura, tenant próprio, feature `analytics`) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Tempos de pedidos | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Performance garçons | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Performance ambientes | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Produtos mais vendidos | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
@@ -217,3 +217,4 @@ if (isGerencialRole(user)) {
 ---
 
 **Este documento é a fonte única de verdade para permissões do sistema.**
+

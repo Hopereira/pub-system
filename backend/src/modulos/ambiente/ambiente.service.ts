@@ -54,10 +54,10 @@ export class AmbienteService {
   /**
    * Gera chave de cache com namespace do tenant
    */
-  private getCacheKey(params: string): string | null {
+  private async getCacheKey(params: string): Promise<string | null> {
     const tenantId = this.getTenantId();
     if (!tenantId) return null;
-    return `ambientes:${tenantId}:${params}`;
+    return this.cacheInvalidationService.generateCacheKey('ambientes', params, tenantId);
   }
 
   async create(createAmbienteDto: CreateAmbienteDto): Promise<Ambiente> {
@@ -116,7 +116,7 @@ export class AmbienteService {
 
   // --- MÉTODO 'findAll' CORRIGIDO ---
   async findAll(): Promise<any[]> {
-    const cacheKey = this.getCacheKey('all');
+    const cacheKey = await this.getCacheKey('all');
 
     // Tentar buscar do cache (apenas se tenant disponível)
     if (cacheKey) {

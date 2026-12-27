@@ -59,8 +59,11 @@ export class CaixaController {
   @ApiResponse({ status: 201, description: 'Caixa fechado com sucesso' })
   @ApiResponse({ status: 400, description: 'Dados inválidos ou caixa não encontrado' })
   @ApiResponse({ status: 401, description: 'Não autenticado' })
-  async fecharCaixa(@Body() dto: CreateFechamentoCaixaDto) {
-    return await this.caixaService.fecharCaixa(dto);
+  async fecharCaixa(
+    @Body() dto: CreateFechamentoCaixaDto,
+    @CurrentUser() currentUser: { id: string; cargo: string },
+  ) {
+    return await this.caixaService.fecharCaixa(dto, currentUser);
   }
 
   /**

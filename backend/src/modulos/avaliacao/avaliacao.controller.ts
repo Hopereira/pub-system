@@ -88,7 +88,7 @@ export class AvaliacaoController {
 
   @Get('estatisticas/hoje')
   @UseGuards(RolesGuard)
-  @Roles(Cargo.ADMIN, Cargo.CAIXA, Cargo.GARCOM, Cargo.COZINHA, Cargo.COZINHEIRO, Cargo.BARTENDER)
+  @Roles(Cargo.ADMIN, Cargo.GERENTE, Cargo.CAIXA, Cargo.GARCOM, Cargo.COZINHA, Cargo.COZINHEIRO, Cargo.BARTENDER)
   @ApiOperation({ summary: 'Obter estatísticas de satisfação do dia' })
   @ApiResponse({
     status: 200,

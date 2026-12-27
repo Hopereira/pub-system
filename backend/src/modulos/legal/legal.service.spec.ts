@@ -6,11 +6,14 @@ import { ForbiddenException } from '@nestjs/common';
 
 const mockDataSource = {
   query: jest.fn(),
+  transaction: jest.fn(),
 };
 
 const mockConfigService = {
   get: jest.fn(),
 };
+
+const manager = { query: jest.fn() };
 
 describe('LegalService', () => {
   let service: LegalService;
@@ -91,6 +94,156 @@ describe('LegalService', () => {
           source: 'public_registration',
         }),
       ).resolves.not.toThrow();
+    });
+  });
+
+  describe('latest account cookie consent', () => {
+    it('sets transaction-local tenant context and returns the latest account-scoped record', async () => {
+      const expected = { user_id: 'user-a', tenant_id: 'tenant-a', session_id: null };
+      manager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([expected]);
+      mockDataSource.transaction.mockImplementation(async (callback: (value: typeof manager) => unknown) => callback(manager));
+
+      await expect(service.getLatestCookieConsent({ tenantId: 'tenant-a', userId: 'user-a' })).resolves.toEqual(expected);
+
+      expect(manager.query).toHaveBeenNthCalledWith(1,
+        `SELECT set_config('app.current_tenant_id', $1, true)`, ['tenant-a']);
+      expect(manager.query).toHaveBeenNthCalledWith(2, expect.stringContaining('session_id IS NULL'), ['tenant-a', 'user-a']);
+      expect(manager.query.mock.calls[1][0]).toContain('ORDER BY created_at DESC, id DESC');
+    });
+
+    it('returns null when this account has no stored consent', async () => {
+      manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+      mockDataSource.transaction.mockImplementation(async (callback: (value: typeof manager) => unknown) => callback(manager));
+
+      await expect(service.getLatestCookieConsent({ tenantId: 'tenant-a', userId: 'user-a' })).resolves.toBeNull();
+    });
+  });
+
+  describe('authenticated legal acceptance', () => {
+    beforeEach(() => {
+      manager.query.mockReset();
+      mockDataSource.transaction.mockReset();
+      mockDataSource.transaction.mockImplementation((callback: (manager: any) => unknown) => callback(manager));
+    });
+
+    it('records current versions atomically with tenant and audit evidence', async () => {
+      mockConfigService.get.mockReturnValue('true');
+      manager.query
+        .mockResolvedValueOnce([
+          { id: 'terms-11', type: 'TERMS_OF_USE', version: '1.1' },
+          { id: 'privacy-11', type: 'PRIVACY_POLICY', version: '1.1' },
+        ])
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined);
+
+      const result = await service.acceptCurrentDocuments({
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+        userEmail: 'user@example.test',
+        ipAddress: '192.0.2.15',
+        userAgent: 'synthetic-test',
+      });
+
+      expect(result.termsVersion).toBe('1.1');
+      expect(result.privacyVersion).toBe('1.1');
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(manager.query).toHaveBeenCalledTimes(3);
+      expect(manager.query.mock.calls[1][1]).toEqual(expect.arrayContaining([
+        'tenant-1', 'user-1', 'user@example.test', 'terms-11', 'TERMS_OF_USE', '1.1',
+        '192.0.2.15', 'synthetic-test',
+      ]));
+      expect(manager.query.mock.calls[2][1]).toEqual(expect.arrayContaining([
+        'tenant-1', 'user-1', 'user@example.test', 'privacy-11', 'PRIVACY_POLICY', '1.1',
+      ]));
+      expect(manager.query.mock.calls[1][0]).toContain("'authenticated_reaccept'");
+    });
+
+    it('does not write if an active document version is missing', async () => {
+      mockConfigService.get.mockReturnValue('true');
+      manager.query.mockResolvedValueOnce([{ id: 'terms-11', type: 'TERMS_OF_USE', version: '1.1' }]);
+
+      await expect(service.acceptCurrentDocuments({
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+        userEmail: null,
+        ipAddress: null,
+        userAgent: null,
+      })).rejects.toThrow('As versões legais vigentes não estão disponíveis.');
+
+      expect(manager.query).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects authenticated acceptance when persistence is disabled', async () => {
+      mockConfigService.get.mockReturnValue('false');
+
+      await expect(service.acceptCurrentDocuments({
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+        userEmail: null,
+        ipAddress: null,
+        userAgent: null,
+      })).rejects.toThrow(ForbiddenException);
+
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recordCookieConsent', () => {
+    const input = {
+      tenantId: 'tenant-a',
+      userId: 'user-a',
+      essential: true as const,
+      functional: false,
+      analytics: true,
+      marketing: false,
+      consentVersion: '1.0',
+      ipAddress: '192.0.2.15',
+    };
+
+    beforeEach(() => {
+      manager.query.mockReset();
+      mockDataSource.transaction.mockReset();
+      mockDataSource.transaction.mockImplementation((callback: (manager: any) => unknown) => callback(manager));
+    });
+
+    it('appends account-scoped consent with no session identity', async () => {
+      const record = {
+        id: 'consent-a',
+        tenant_id: 'tenant-a',
+        user_id: 'user-a',
+        session_id: null,
+        consent_version: '1.0',
+      };
+      manager.query
+        .mockResolvedValueOnce([{ set_config: 'tenant-a' }])
+        .mockResolvedValueOnce([record]);
+
+      await expect(service.recordCookieConsent(input)).resolves.toEqual(record);
+
+      expect(manager.query).toHaveBeenNthCalledWith(
+        1,
+        "SELECT set_config('app.current_tenant_id', $1, true)",
+        ['tenant-a'],
+      );
+      const [insertSql, insertValues] = manager.query.mock.calls[1];
+      expect(insertSql).toContain('INSERT INTO cookie_preferences');
+      expect(insertSql).toContain('VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8)');
+      expect(insertSql).toContain('RETURNING id');
+      expect(insertSql).not.toMatch(/\bUPDATE\b|ON CONFLICT/i);
+      expect(insertValues).toEqual([
+        'tenant-a', 'user-a', true, false, true, false, '1.0', '192.0.2.15',
+      ]);
+    });
+
+    it.each([
+      ['unsupported version', { ...input, consentVersion: '2.0' }],
+      ['non-boolean analytics', { ...input, analytics: 'true' as any }],
+      ['essential disabled', { ...input, essential: false as any }],
+    ])('rejects %s before database access', async (_label, invalidInput) => {
+      await expect(service.recordCookieConsent(invalidInput as any)).rejects.toThrow();
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
     });
   });
 
@@ -204,3 +357,4 @@ describe('LegalService', () => {
     });
   });
 });
+

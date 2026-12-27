@@ -89,7 +89,8 @@ export class LegalVersionsHelper {
    */
   async getForceReacceptConfig(): Promise<LegalForceReacceptConfig> {
     const enabled =
-      this.configService.get<string>('LEGAL_FORCE_REACCEPT', 'false') === 'true';
+      this.configService.get<string>('LEGAL_FORCE_REACCEPT', 'false') === 'true'
+      && this.configService.get<string>('LEGAL_ACCEPTANCE_V2_ENABLED', 'false') === 'true';
 
     if (!enabled) {
       return {
@@ -112,3 +113,4 @@ export class LegalVersionsHelper {
     };
   }
 }
+

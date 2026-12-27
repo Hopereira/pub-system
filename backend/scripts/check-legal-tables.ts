@@ -96,7 +96,7 @@ async function checkLegalTables(): Promise<void> {
     process.exit(0);
   } else {
     console.log(
-      '\n❌ Tabelas LGPD incompletas. Execute: npm run typeorm:migration:run\n',
+      '\n❌ Tabelas LGPD incompletas. Execute: npm run migration:run\n',
     );
     process.exit(1);
   }

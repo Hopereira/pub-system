@@ -94,7 +94,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/dashboard/admin/configuracoes/slug', label: 'Slug e URL Pública', icon: Link2, roles: ['ADMIN'], feature: Feature.SLUG_URL },
   { href: '/dashboard/admin/configuracoes/backup', label: 'Exportação de dados', icon: Download, roles: ['ADMIN'], feature: Feature.BACKUP_EXPORT },
   { href: '/dashboard/admin/configuracoes/midias', label: 'Mídias e Fotos', icon: ImageIcon, roles: ['ADMIN'], feature: Feature.MEDIA_MANAGER },
-  { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN'], feature: Feature.ANALYTICS },
+  { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN', 'GERENTE'], feature: Feature.ANALYTICS },
   { href: '/dashboard/configuracoes/plano', label: 'Meu Plano', icon: Crown, roles: ['ADMIN'] },
 
   // --- Suporte e Perfil (todos os roles tenant) ---
@@ -265,3 +265,4 @@ export function MobileMenu() {
     </Sheet>
   );
 }
+

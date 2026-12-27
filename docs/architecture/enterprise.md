@@ -93,8 +93,8 @@ CREATE POLICY tenant_isolation_policy ON "tabela"
 # Desativar middleware (sem alterar banco)
 RLS_ENABLED=false
 
-# OU reverter migration (remove policies + desabilita RLS)
-npm run typeorm:migration:revert
+# Preserve o schema; após revisão, aplique uma migration corretiva forward-only.
+# Não execute down migrations.
 ```
 
 ---
@@ -270,7 +270,7 @@ docker restart pub-backend
 |---|---|
 | RLS bloqueando queries | `RLS_ENABLED=false` + restart |
 | Sentry overhead | Remover `SENTRY_DSN` + restart |
-| Migration RLS falhou | `npm run typeorm:migration:revert` |
+| Migration RLS falhou | `# Não execute down migrations.` |
 | Deploy quebrou | CI executa `scripts/rollback.sh --force` automaticamente |
 
 ---

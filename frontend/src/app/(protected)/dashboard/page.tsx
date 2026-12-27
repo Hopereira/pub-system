@@ -97,7 +97,7 @@ export default function DashboardPage() {
     try {
       const hasAnalytics = hasFeature(Feature.ANALYTICS);
       const hasCaixaAvancado = hasFeature(Feature.CAIXA_AVANCADO);
-      const canLoadFullAnalytics = normalizedRole === 'ADMIN' && hasAnalytics;
+      const canLoadFullAnalytics = ['ADMIN', 'GERENTE'].includes(normalizedRole) && hasAnalytics;
       // Busca dados do dia atual
       const hoje = new Date();
       hoje.setHours(0, 0, 0, 0);
@@ -308,7 +308,7 @@ export default function DashboardPage() {
     'neutral';
   const isManagerialUser = ['ADMIN', 'GERENTE'].includes(normalizedRole);
   const canSeeRankingCard = isManagerialUser && hasFeature(Feature.ANALYTICS);
-  const canSeeFullReports = normalizedRole === 'ADMIN' && hasFeature(Feature.ANALYTICS);
+  const canSeeFullReports = ['ADMIN', 'GERENTE'].includes(normalizedRole) && hasFeature(Feature.ANALYTICS);
 
   return (
     <RoleGuard allowedRoles={['ADMIN', 'GERENTE', 'CAIXA']}>
@@ -591,3 +591,4 @@ export default function DashboardPage() {
     </RoleGuard>
   );
 }
+

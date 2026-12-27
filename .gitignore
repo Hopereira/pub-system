@@ -13,9 +13,11 @@
 .env
 .env.*
 !.env.example
+!.env.*.example
 backend/.env
 backend/.env.*
 !backend/.env.example
+!backend/.env.*.example
 frontend/.env.local
 frontend/.env.production
 
@@ -77,6 +79,7 @@ secrets.yml
 
 # Backups de banco de dados
 *.sql
+!backend/src/database/bootstrap/v1-entity-snapshot-08e204.sql
 *.sql.gz
 *.dump
 *.bak

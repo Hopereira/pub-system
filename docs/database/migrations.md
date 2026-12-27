@@ -29,10 +29,10 @@ npm run typeorm:migration:generate -- -n NomeDaMigration
 npm run typeorm:migration:create -- -n NomeDaMigration
 
 # Executar migrations pendentes
-npm run typeorm:migration:run
+npm run migration:run
 
-# Reverter a ultima migration
-npm run typeorm:migration:revert
+# Alterações de schema são forward-only; use uma migration corretiva revisada.
+# Não execute down nem apague histórico de migrations.
 
 # Verificar status
 npm run typeorm:migration:show
@@ -43,7 +43,7 @@ npm run typeorm:migration:show
 1. Alterar a entidade (`.entity.ts`)
 2. Gerar migration automatica: `npm run typeorm:migration:generate`
 3. Revisar o SQL gerado na migration
-4. Executar: `npm run typeorm:migration:run`
+4. Executar: `npm run migration:run`
 5. Commitar a migration junto com a entidade
 
 ## Producao

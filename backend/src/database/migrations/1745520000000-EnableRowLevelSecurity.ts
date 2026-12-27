@@ -15,37 +15,37 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *   em cada transação para ativar o filtro.
  * - Sem o subscriber, RLS não filtra nada (seguro para rollback).
  */
+// Exported so the PostgreSQL integration proof follows the migration's actual target set.
+export const ENABLE_RLS_TENANT_TABLES = [
+  'funcionarios',
+  'empresas',
+  'ambientes',
+  'mesas',
+  'produtos',
+  'clientes',
+  'comandas',
+  'comanda_agregados',
+  'pedidos',
+  'itens_pedido',
+  'retirada_itens',
+  'eventos',
+  'paginas_evento',
+  'pontos_entrega',
+  'avaliacoes',
+  'medalhas',
+  'medalhas_garcom',
+  'turnos_funcionario',
+  'aberturas_caixa',
+  'fechamentos_caixa',
+  'sangrias',
+  'movimentacoes_caixa',
+  'audit_logs',
+  'refresh_tokens',
+  'layouts_estabelecimento',
+] as const;
+
 export class EnableRowLevelSecurity1745520000000 implements MigrationInterface {
   name = 'EnableRowLevelSecurity1745520000000';
-
-  // Todas as tabelas que possuem coluna tenant_id
-  private readonly tenantTables = [
-    'funcionarios',
-    'empresas',
-    'ambientes',
-    'mesas',
-    'produtos',
-    'clientes',
-    'comandas',
-    'comanda_agregados',
-    'pedidos',
-    'itens_pedido',
-    'retirada_itens',
-    'eventos',
-    'paginas_evento',
-    'pontos_entrega',
-    'avaliacoes',
-    'medalhas',
-    'medalhas_garcom',
-    'turnos_funcionario',
-    'aberturas_caixa',
-    'fechamentos_caixa',
-    'sangrias',
-    'movimentacoes_caixa',
-    'audit_logs',
-    'refresh_tokens',
-    'layouts_estabelecimento',
-  ];
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     // 1. Garantir que a variável de sessão tenha um default seguro
@@ -59,7 +59,7 @@ export class EnableRowLevelSecurity1745520000000 implements MigrationInterface {
       END $$;
     `);
 
-    for (const table of this.tenantTables) {
+    for (const table of ENABLE_RLS_TENANT_TABLES) {
       // Verificar se a tabela existe antes de aplicar RLS
       const tableExists = await queryRunner.query(`
         SELECT EXISTS (
@@ -129,7 +129,7 @@ export class EnableRowLevelSecurity1745520000000 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    for (const table of this.tenantTables) {
+    for (const table of ENABLE_RLS_TENANT_TABLES) {
       const tableExists = await queryRunner.query(`
         SELECT EXISTS (
           SELECT 1 FROM information_schema.tables

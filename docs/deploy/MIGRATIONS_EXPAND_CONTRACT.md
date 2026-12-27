@@ -335,7 +335,7 @@ export class TemplateExpandPhase implements MigrationInterface {
 - [ ] Nova estrutura é nullable ou tem default
 - [ ] Código novo faz dual-write (old + new)
 - [ ] Testes passam com dual-write
-- [ ] Rollback testado: `typeorm migration:revert` não quebra
+- [ ] Migration corretiva forward-only revisada e exercitada em ambiente sintético
 
 ### Deploy Expand
 
@@ -372,7 +372,7 @@ Se uma migration EXPAND causar problema grave em produção:
 # 4. Corrigir código e fazer novo deploy quando pronto via CI
 ```
 
-⚠️ **Importante:** Nunca fazer `migration:revert` em produção sem aprovação do DBA/SRE. Pode perder dados se já houver writes na nova estrutura.
+⚠️ **Importante:** Migrations são forward-only. Para corrigir uma falha, mantenha a estrutura compatível e aplique uma migration corretiva revisada; recuperação de dados segue o plano de backup aprovado.
 
 ---
 

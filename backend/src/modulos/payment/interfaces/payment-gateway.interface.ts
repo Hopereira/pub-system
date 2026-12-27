@@ -100,6 +100,16 @@ export interface WebhookData {
   subscriptionId?: string;
   externalReference?: string;
   providerEventId?: string;
+  authorizedPayment?: {
+    id: string;
+    status: string;
+    summarized?: string;
+    lastModified?: string;
+    amount?: number;
+    currency?: string;
+    paymentId?: string;
+    paymentStatus?: string;
+  };
   status: string;
   rawStatus?: string;
   statusResolution?: ProviderStatusResolution;

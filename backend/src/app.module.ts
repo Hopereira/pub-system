@@ -173,6 +173,9 @@ import { ExternalAlertsModule } from './modulos/external-alerts/external-alerts.
 
         // LGPD Legal Acceptance V2 (feature flag)
         LEGAL_ACCEPTANCE_V2_ENABLED: Joi.string().valid('true', 'false').default('false'),
+        LEGAL_FORCE_REACCEPT: Joi.string().valid('true', 'false').default('false'),
+        LEGAL_FORCE_REACCEPT_TERMS_VERSION: Joi.string().optional(),
+        LEGAL_FORCE_REACCEPT_PRIVACY_VERSION: Joi.string().optional(),
 
         // Public Comanda Token (WebSocket público por comanda — Fase 13)
         // Obrigatório em produção com mínimo 32 caracteres. Em dev usa fallback com aviso.
@@ -317,3 +320,4 @@ export class AppModule implements NestModule {
     consumer.apply(TenantRlsMiddleware).forRoutes('*');
   }
 }
+

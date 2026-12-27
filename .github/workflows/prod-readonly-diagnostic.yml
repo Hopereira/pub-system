@@ -24,23 +24,34 @@ jobs:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           missing=0
           [ -n "$ORACLE_HOST" ] || missing=1
           [ -n "$ORACLE_USER" ] || missing=1
           [ -n "$ORACLE_SSH_KEY" ] || missing=1
+          [ -n "$ORACLE_KNOWN_HOSTS" ] || missing=1
           if [ "$missing" -ne 0 ]; then
             echo '{"auditStatus":"AUDIT_FAILED","sourceAvailable":false,"blockingReasons":["SOURCE_UNAVAILABLE"]}'
             exit 1
           fi
 
-      - name: Write SSH key
+      - name: Prepare pinned SSH material
         env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > ~/.ssh/oracle_known_hosts
+          chmod 600 ~/.ssh/oracle_known_hosts
+          if ! ssh-keygen -F "$ORACLE_HOST" -f ~/.ssh/oracle_known_hosts >/dev/null 2>&1; then
+            echo "Pinned SSH host key missing for configured host."
+            exit 1
+          fi
           printf '%s\n' "$ORACLE_SSH_KEY" > ~/.ssh/oracle.key
           chmod 600 ~/.ssh/oracle.key
 
@@ -53,17 +64,6 @@ jobs:
             echo "tcp_22=reachable"
           else
             echo "tcp_22=unreachable"
-          fi
-
-      - name: SSH keyscan (best-effort, non-blocking)
-        env:
-          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
-        run: |
-          set -euo pipefail
-          if ! timeout 15 ssh-keyscan -T 10 -H "$ORACLE_HOST" >> ~/.ssh/known_hosts 2>/dev/null; then
-            echo "ssh_keyscan=unavailable"
-          else
-            echo "ssh_keyscan=available"
           fi
 
       - name: Run structured read-only backup audit
@@ -79,8 +79,10 @@ jobs:
           trap cleanup EXIT
 
           set +e
-          ssh -i ~/.ssh/oracle.key \
-            -o StrictHostKeyChecking=no \
+          ssh -i "$HOME/.ssh/oracle.key" \
+            -o UserKnownHostsFile="$HOME/.ssh/oracle_known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            -o IdentitiesOnly=yes \
             -o ConnectTimeout=15 \
             -o ConnectionAttempts=1 \
             -o ServerAliveInterval=5 \
@@ -446,4 +448,4 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          rm -f ~/.ssh/oracle.key
+          rm -f ~/.ssh/oracle.key ~/.ssh/oracle_known_hosts

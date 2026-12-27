@@ -186,7 +186,7 @@ ALTER TABLE products RENAME COLUMN price_decimal TO price;
 **Situação:** Deploy com migration destrutiva já rodou em produção.
 
 **O que NÃO fazer:**
-- ❌ Não rodar `migration:revert` automaticamente
+- ❌ Não reverter o schema; use migrations corretivas forward-only
 - ❌ Não restaurar banco para estado anterior
 - ❌ Não fazer `DROP COLUMN` em coluna populada
 

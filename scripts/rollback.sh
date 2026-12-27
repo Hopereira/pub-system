@@ -2,6 +2,7 @@
 # =============================================================================
 # Rollback — Pub System
 # Uso: ./scripts/rollback.sh [--db-only <backup_file>] [--code-only] [--force]
+# Code rollback also requires --image-ref <repository@sha256:digest> for the previous commit.
 # Executar na Oracle VM: cd ~/pub-system && ./scripts/rollback.sh
 #
 # Modos (ZD2: code-only por padrao):
@@ -27,6 +28,8 @@ MODE="code-only"
 BACKUP_FILE=""
 FORCE=false
 DOCKER_ENV_FILE=""
+ROLLBACK_IMAGE_REF=""
+ROLLBACK_IMAGE_REF_ARG=""
 
 # Cores
 RED='\033[0;31m'
@@ -65,6 +68,10 @@ while [[ $# -gt 0 ]]; do
             MODE="full"
             shift
             ;;
+        --image-ref)
+            ROLLBACK_IMAGE_REF_ARG="${2:-}"
+            shift 2
+            ;;
         --force)
             FORCE=true
             shift
@@ -77,6 +84,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --db-only <file>     Restaurar apenas o banco (CUIDADO: perda de dados)"
             echo "  --code-only          Reverter apenas o codigo (git) — mesmo que sem flag"
             echo "  --full               Rollback completo (codigo + banco) — EVITAR"
+            echo "  --image-ref <ref>    Imagem local imutavel com digest e revision do commit-alvo"
             echo "  --force              Sem confirmacao"
             echo ""
             echo "Exemplos:"
@@ -99,8 +107,19 @@ if [ -f "${PROJECT_DIR}/.env" ]; then
     set +a
 fi
 
-DB_USER="${DB_USER:-postgres}"
-DB_DATABASE="${DB_DATABASE:-pub_system_db}"
+ROLLBACK_IMAGE_REF="$ROLLBACK_IMAGE_REF_ARG"
+
+if [ -z "${DB_DATABASE:-}" ]; then
+    log_error "Rollback requires explicit DB_DATABASE"
+    exit 1
+fi
+
+if [[ "$MODE" == "code-only" || "$MODE" == "full" ]]; then
+    if [[ ! "$ROLLBACK_IMAGE_REF" =~ @sha256:[0-9a-f]{64}$ ]]; then
+        log_error "Code rollback requires --image-ref <repository@sha256:digest>"
+        exit 1
+    fi
+fi
 
 # =============================================================================
 # FUNCOES
@@ -228,6 +247,63 @@ rebuild_container() {
 
     cd "$PROJECT_DIR"
 
+    # Validate the immutable rollback artifact, target revision, and runtime
+    # credentials before stopping the currently serving container.
+    local IMAGE="${ROLLBACK_IMAGE_REF:-}"
+    if [[ ! "$IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]; then
+        log_error "ROLLBACK_IMAGE_REF must be an immutable image digest for the checked-out rollback revision"
+        exit 1
+    fi
+    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+        log_error "Rollback image digest is not present locally; refusing an implicit pull"
+        exit 1
+    fi
+    local TARGET_REVISION
+    TARGET_REVISION=$(git rev-parse HEAD)
+    local IMAGE_REVISION
+    IMAGE_REVISION=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")
+    if [ -z "$IMAGE_REVISION" ] || [ "$IMAGE_REVISION" != "$TARGET_REVISION" ]; then
+        log_error "Rollback image revision does not match the checked-out code revision"
+        exit 1
+    fi
+    local DB_USER_VAL="${DB_USER:-}"
+    local DB_PASS_VAL="${DB_PASSWORD:-}"
+    local DB_NAME_VAL="$DB_DATABASE"
+    if [ -z "$DB_USER_VAL" ] || [ -z "$DB_PASS_VAL" ]; then
+        log_error "Rollback requires dedicated runtime DB_USER and DB_PASSWORD; bootstrap/migration credentials are not accepted"
+        exit 1
+    fi
+    if [ "$DB_USER_VAL" = "${POSTGRES_USER:-}" ] || [ "$DB_USER_VAL" = "${DB_MIGRATION_USER:-}" ]; then
+        log_error "Rollback DB_USER must be distinct from bootstrap and migration roles"
+        exit 1
+    fi
+
+    DOCKER_ENV_FILE=$(mktemp "${PROJECT_DIR}/.docker-runtime-env.XXXXXX")
+    python3 "${SCRIPT_DIR}/update-env-safe.py" render-docker-env \
+        --env-file "${PROJECT_DIR}/.env" \
+        --output "${DOCKER_ENV_FILE}" \
+        --role runtime
+
+    # Validate the database network before touching the currently serving app.
+    docker network inspect pub-network >/dev/null 2>&1 || docker network create pub-network >/dev/null
+    if ! docker inspect --format '{{json .NetworkSettings.Networks}}' pub-postgres 2>/dev/null | grep -q '"pub-network"'; then
+        if ! docker network connect --alias postgres pub-network pub-postgres; then
+            log_error "PostgreSQL is unavailable on pub-network; preserving the active backend"
+            exit 1
+        fi
+    fi
+
+    local port_container
+    while IFS= read -r port_container; do
+        [ -z "$port_container" ] && continue
+        if [ "$port_container" != "pub-backend" ] \
+            && [ "$port_container" != "pub-backend-candidate" ] \
+            && [ "$port_container" != "pub-backend-current" ]; then
+            log_error "Port 3000 is held by an unrecognized container; preserving it and the active backend"
+            exit 1
+        fi
+    done < <(docker ps --format '{{.Names}}' --filter 'publish=3000' 2>/dev/null)
+
     # Parar todos os containers backend (inclusive do candidate pattern do CI)
     log_info "Parando containers..."
     docker rm -f pub-backend 2>/dev/null || true
@@ -235,38 +311,10 @@ rebuild_container() {
     docker rm -f pub-backend-current 2>/dev/null || true
 
     # Garantir que a porta 3000 esta livre (matar qualquer container na porta)
-    local port_container
-    port_container=$(docker ps --format '{{.Names}}' --filter 'publish=3000' 2>/dev/null | head -1)
-    if [ -n "$port_container" ]; then
-        log_warn "Container '$port_container' ainda usando porta 3000, removendo..."
-        docker rm -f "$port_container" 2>/dev/null || true
-    fi
     sleep 2
-
-    # Garantir rede e alias postgres
-    docker network inspect pub-network &>/dev/null || docker network create pub-network
-    docker network connect --alias postgres pub-network pub-postgres 2>/dev/null || true
-
-    # Escolher imagem disponivel — nao fazer build no rollback (lento e falivel)
-    # Prefere pub-backend:latest (ultima enviada pelo CI) ou pub-backend:rollback se existir
-    local IMAGE="pub-backend:latest"
-    if ! docker image inspect "$IMAGE" &>/dev/null; then
-        log_error "Imagem $IMAGE nao encontrada — rollback de imagem impossivel"
-        exit 1
-    fi
-    log_info "Usando imagem: $IMAGE"
-
-    # Resolver variaveis DB (suporta POSTGRES_* e DB_*)
-    local DB_USER_VAL="${DB_USER:-${POSTGRES_USER:-pubuser}}"
-    local DB_PASS_VAL="${DB_PASSWORD:-${POSTGRES_PASSWORD:-}}"
-    local DB_NAME_VAL="${DB_DATABASE:-${POSTGRES_DB:-pubsystem}}"
 
     # Iniciar container com docker run direto (sem docker compose)
     log_info "Iniciando container..."
-    DOCKER_ENV_FILE=$(mktemp "${PROJECT_DIR}/.docker-runtime-env.XXXXXX")
-    python3 "${SCRIPT_DIR}/update-env-safe.py" render-docker-env \
-        --env-file "${PROJECT_DIR}/.env" \
-        --output "${DOCKER_ENV_FILE}"
     docker run -d --name pub-backend \
         --network pub-network \
         -p 3000:3000 \
@@ -282,7 +330,8 @@ rebuild_container() {
         -v "${PROJECT_DIR}/backups:/backups" \
         -e BACKUP_DIR=/backups \
         --restart unless-stopped \
-        "$IMAGE"
+        --pull never \
+        "$IMAGE" app
 }
 
 health_check() {

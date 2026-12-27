@@ -5,7 +5,11 @@
   "compilerOptions": {
     "deleteOutDir": true,
     "assets": [
-      "public"
+      "public",
+      {
+        "include": "database/bootstrap/**/*.sql",
+        "outDir": "dist/src"
+      }
     ],
     "watchAssets": true
   }

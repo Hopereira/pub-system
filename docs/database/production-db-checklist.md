@@ -3,7 +3,7 @@
 ## Antes de cada deploy
 
 - [ ] **Backup**: `scripts/backup-db.sh` executado com sucesso
-- [ ] **Migrations pendentes**: verificar `npm run typeorm -- migration:show`
+- [ ] **Migrations pendentes**: verificar `npm run typeorm:migration:show`
 - [ ] **Impacto**: listar tabelas afetadas pela migration
 - [ ] **Locks possíveis**: verificar se migration cria index em tabela grande
 - [ ] **Tempo estimado**: avaliar tamanho da tabela (< 1M rows → rápido, > 10M → planejar)
@@ -23,13 +23,13 @@
 
 ```bash
 # Verificar migrations pendentes
-npm run typeorm -- migration:show
+npm run typeorm:migration:show
 
 # Executar migrations
-npm run typeorm:migration:run
+npm run migration:run:prod
 
-# Reverter última migration
-npm run typeorm -- migration:revert
+# Schema changes are forward-only; use a reviewed corrective migration.
+# Do not run down migrations or delete applied history.
 
 # Backup antes do deploy
 bash scripts/backup-db.sh

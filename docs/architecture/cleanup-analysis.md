@@ -75,7 +75,7 @@ O README cita `tests/` como "testes de carga" — é mantido mas pequeno. Verifi
 
 Confirmação:
 - `data-source.ts`: `migrations: [path.join(__dirname, 'migrations', ...)]` onde `__dirname` = `src/database`
-- `typeorm:migration:run`: usa `-d src/database/data-source.ts`
+- `typeorm:migration:run`: chama o runner seguro; `typeorm:migration:generate` e `typeorm:migration:show` são aliases explícitos do CLI
 - `run-migrations.ts`: usa `path.join(__dirname, 'database', 'migrations')`
 
 | Arquivo | Status |

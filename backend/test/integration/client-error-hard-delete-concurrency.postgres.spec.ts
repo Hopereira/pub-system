@@ -35,6 +35,7 @@ type Fixture = {
   notificationIds: Set<string>;
   incidentIds: Set<string>;
   incidentSourceIds: Set<string>;
+  additionalTenantIds: Set<string>;
 };
 
 const actor = {
@@ -47,9 +48,15 @@ describe('ClientErrorsService / TenantDeletionService (PostgreSQL concurrency)',
   let fixture: Fixture;
   let cleanupStatements: string[];
   let controller: QueryRunner | undefined;
+  let deadlocksAtStart = 0;
+  let deletedTenantsChecked = 0;
+  let postDeleteWrites = 0;
+  let tenantBExpected = 0;
+  let tenantBPreserved = 0;
 
   beforeAll(async () => {
     context = await createPostgresIntegrationContext();
+    deadlocksAtStart = await readDatabaseDeadlocks();
   });
 
   beforeEach(async () => {
@@ -66,10 +73,31 @@ describe('ClientErrorsService / TenantDeletionService (PostgreSQL concurrency)',
       }
     } finally {
       controller = undefined;
+      const tenantIds = Array.from(fixture.tenantIds);
+      if (tenantIds.length) {
+        const existingTenants = await context.observer.query(
+          'SELECT id FROM tenants WHERE id = ANY($1::uuid[])',
+          [tenantIds],
+        );
+        const existingIds = new Set(existingTenants.map((row: { id: string }) => row.id));
+        const deletedIds = tenantIds.filter((id) => !existingIds.has(id));
+        if (deletedIds.length) {
+          deletedTenantsChecked += deletedIds.length;
+          postDeleteWrites += await countTenantScopedClientErrorRows(deletedIds);
+        }
+      }
+      const additionalTenantIds = Array.from(fixture.additionalTenantIds);
+      if (additionalTenantIds.length) {
+        tenantBExpected += additionalTenantIds.length;
+        const preservedTenants = await context.observer.query(
+          'SELECT id FROM tenants WHERE id = ANY($1::uuid[])',
+          [additionalTenantIds],
+        );
+        tenantBPreserved += preservedTenants.length;
+      }
       for (const statement of cleanupStatements) {
         await context.observer.query(statement);
       }
-      const tenantIds = Array.from(fixture.tenantIds);
       const notificationIds = Array.from(fixture.notificationIds);
       const incidentIds = Array.from(fixture.incidentIds);
       const incidentSourceIds = Array.from(fixture.incidentSourceIds);
@@ -151,7 +179,17 @@ describe('ClientErrorsService / TenantDeletionService (PostgreSQL concurrency)',
   });
 
   afterAll(async () => {
-    await context.cleanup();
+    try {
+      const deadlocks = (await readDatabaseDeadlocks()) - deadlocksAtStart;
+      const aggregate = { deadlocks, postDeleteWrites, deletedTenantsChecked, tenantBPreserved, tenantBExpected };
+      process.stdout.write(`[OP503_AGGREGATE] ${JSON.stringify(aggregate)}\n`);
+      expect(deletedTenantsChecked).toBeGreaterThan(0);
+      expect(deadlocks).toBe(0);
+      expect(postDeleteWrites).toBe(0);
+      expect(tenantBPreserved).toBe(tenantBExpected);
+    } finally {
+      await context.cleanup();
+    }
   });
 
   it('report-first: serializes the real report write, then anonymizes it after hard delete', async () => {
@@ -1037,6 +1075,7 @@ describe('ClientErrorsService / TenantDeletionService (PostgreSQL concurrency)',
       notificationIds: new Set<string>(),
       incidentIds: new Set<string>(),
       incidentSourceIds: new Set<string>(),
+      additionalTenantIds: new Set<string>(),
     };
   }
 
@@ -1051,6 +1090,7 @@ describe('ClientErrorsService / TenantDeletionService (PostgreSQL concurrency)',
       scheduledDeletionAt: new Date(Date.now() - 60_000),
     });
     fixture.tenantIds.add(tenant.id);
+    fixture.additionalTenantIds.add(tenant.id);
     return tenant;
   }
 
@@ -1205,6 +1245,26 @@ describe('ClientErrorsService / TenantDeletionService (PostgreSQL concurrency)',
         AND NOT EXISTS (SELECT 1 FROM tenants t WHERE t.id = cer.tenant_id)
     `, [tenantId]);
     return rows[0].count;
+  }
+
+  async function readDatabaseDeadlocks(): Promise<number> {
+    const rows = await context.observer.query(
+      'SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()',
+    );
+    if (rows.length !== 1) throw new Error('PostgreSQL deadlock statistics are unavailable');
+    return Number(rows[0].deadlocks);
+  }
+
+  async function countTenantScopedClientErrorRows(tenantIds: string[]): Promise<number> {
+    const rows = await context.observer.query(`
+      SELECT
+        (SELECT COUNT(*) FROM client_error_reports WHERE tenant_id = ANY($1::uuid[]))
+        + (SELECT COUNT(*) FROM incident_affected_tenants WHERE tenant_id = ANY($1::uuid[]))
+        + (SELECT COUNT(*) FROM super_admin_notifications WHERE tenant_id = ANY($1::uuid[]))
+        + (SELECT COUNT(*) FROM tenant_timeline_events WHERE tenant_id = ANY($1::uuid[]))
+        AS count
+    `, [tenantIds]);
+    return Number(rows[0].count);
   }
 });
 

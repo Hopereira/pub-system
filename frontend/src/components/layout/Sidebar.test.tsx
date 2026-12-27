@@ -128,7 +128,7 @@ describe('Sidebar permissões do GERENTE', () => {
     expect(screen.queryByRole('link', { name: /slug e url pública/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /exportação de dados/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /meu plano/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /relatórios/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /relatórios/i })).toHaveAttribute('href', '/dashboard/relatorios');
   });
 
   it('respeita features do plano para GERENTE', () => {
@@ -143,5 +143,7 @@ describe('Sidebar permissões do GERENTE', () => {
     expect(screen.queryByRole('link', { name: /agenda de eventos/i })).not.toBeInTheDocument();
     expect(screen.queryByText('Páginas de Boas-Vindas')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /páginas de boas-vindas/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /relatórios/i })).not.toBeInTheDocument();
   });
 });
+

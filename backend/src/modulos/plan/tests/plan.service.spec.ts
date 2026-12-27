@@ -34,10 +34,10 @@ describe('PlanService — fonte unica de plans e cache', () => {
     await (service as any).syncDefaultPlans();
 
     expect(repo.save).toHaveBeenCalledTimes(4);
-    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'FREE' }));
-    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'BASIC' }));
-    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'PRO' }));
-    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'ENTERPRISE' }));
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'FREE', priceMonthly: 0, priceYearly: 0 }));
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'BASIC', priceMonthly: 59, priceYearly: 599 }));
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'PRO', priceMonthly: 129, priceYearly: 1299 }));
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'ENTERPRISE', priceMonthly: 399, priceYearly: 3999 }));
   });
 
   it('PATCH /plans/:id deve invalidar cache de features', async () => {

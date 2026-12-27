@@ -143,13 +143,14 @@ describe('Dashboard RelatoriosPage', () => {
     expect(cta).toHaveAttribute('href', '/garcom/ranking');
   });
 
-  it('GERENTE com analytics nao acessa relatorios completos', async () => {
+  it('GERENTE com analytics acessa relatórios consolidados em leitura', async () => {
     mockUser = { id: 'gerente-1', cargo: 'GERENTE', nome: 'Gerente Teste' };
 
     render(<RelatoriosPage />);
 
-    expect(await screen.findByText('Acesso Negado')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Ver ranking completo' })).not.toBeInTheDocument();
+    expect(await screen.findByText('Operacional')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ver ranking completo' })).toHaveAttribute('href', '/garcom/ranking');
+    await waitFor(() => expect(getRelatorioGeral).toHaveBeenCalled());
   });
 
   it('GARCOM nao acessa relatorios completos', async () => {
@@ -179,3 +180,4 @@ describe('Dashboard RelatoriosPage', () => {
     expect(screen.queryByRole('link', { name: 'Ver ranking completo' })).not.toBeInTheDocument();
   });
 });
+

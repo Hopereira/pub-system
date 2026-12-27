@@ -1,0 +1,32 @@
+name: Agent Shared Memory Policy
+
+on:
+  pull_request:
+    paths:
+      - AGENTS.md
+      - .agents/README.md
+      - .agents/core/Agents.md
+      - .agents/templates/agent-memory-closeout.example.json
+      - docs/current/RELATORIO_OPERACIONAL_CONTINUO.md
+      - scripts/agent_memory.py
+      - scripts/tests/test_agent_memory.py
+      - .github/workflows/agent-memory-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  shared-memory-policy:
+    name: Shared memory integrity and helper tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile memory helper
+        run: python3 -m py_compile scripts/agent_memory.py
+      - name: Validate required memory and markers
+        run: python3 scripts/agent_memory.py check
+      - name: Test closeout, duplicate ID, sanitization, atomic write, and lock
+        run: python3 -m unittest discover -s scripts/tests -p 'test_agent_memory.py' -v

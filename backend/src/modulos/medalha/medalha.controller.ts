@@ -39,7 +39,7 @@ export class MedalhaController {
   @ApiResponse({ status: 403, description: 'Sem permissão' })
   async getMedalhasGarcom(@Param('garcomId') garcomId: string, @Request() req?: any) {
     this.assertGarcomCanAccessFuncionario(req?.user, garcomId);
-    return this.medalhaService.getMedalhasGarcom(garcomId);
+    return this.medalhaService.getMedalhasGarcom(garcomId, req?.user?.tenantId);
   }
 
   // ✅ CORREÇÃO DE SEGURANÇA: Adicionado @Roles
@@ -51,7 +51,7 @@ export class MedalhaController {
   @ApiResponse({ status: 403, description: 'Sem permissão' })
   async getProgressoMedalhas(@Param('garcomId') garcomId: string, @Request() req?: any) {
     this.assertGarcomCanAccessFuncionario(req?.user, garcomId);
-    return this.medalhaService.getProgressoMedalhas(garcomId);
+    return this.medalhaService.getProgressoMedalhas(garcomId, req?.user?.tenantId);
   }
 
   // ✅ CORREÇÃO DE SEGURANÇA: Adicionado @Roles
@@ -63,6 +63,6 @@ export class MedalhaController {
   @ApiResponse({ status: 403, description: 'Sem permissão' })
   async verificarNovasMedalhas(@Param('garcomId') garcomId: string, @Request() req?: any) {
     this.assertGarcomCanAccessFuncionario(req?.user, garcomId);
-    return this.medalhaService.verificarNovasMedalhas(garcomId);
+    return this.medalhaService.verificarNovasMedalhas(garcomId, req?.user?.tenantId);
   }
 }

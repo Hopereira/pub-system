@@ -36,6 +36,19 @@ describe('ComandaService', () => {
     findOne: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
+    createQueryBuilder: jest.fn(),
+  };
+
+  const mockTenantQueryRunner = {
+    connect: jest.fn(),
+    startTransaction: jest.fn(),
+    query: jest.fn(),
+    manager: mockTransactionManager,
+    commitTransaction: jest.fn(),
+    rollbackTransaction: jest.fn(),
+    release: jest.fn(),
+    isTransactionActive: true,
+    isReleased: false,
   };
 
   const mockComandaRepository = {
@@ -61,6 +74,9 @@ describe('ComandaService', () => {
       manager: {
         transaction: jest.fn((cb) => cb(mockTransactionManager)),
         createQueryBuilder: jest.fn(),
+        connection: {
+          createQueryRunner: jest.fn(() => mockTenantQueryRunner),
+        },
       },
     },
   };
@@ -111,6 +127,7 @@ describe('ComandaService', () => {
 
   const mockPedidosGateway = {
     emitComandaAtualizada: jest.fn(),
+    emitCaixaAtualizado: jest.fn(),
     emitNovoPedido: jest.fn(),
     emitNovaComanda: jest.fn(),
   };
@@ -118,6 +135,12 @@ describe('ComandaService', () => {
   const mockCaixaService = {
     getCaixaAbertoAtual: jest.fn(),
     registrarVenda: jest.fn(),
+  };
+  const mockCacheInvalidationService = {
+    generateCacheKey: jest.fn(async (entity: string, params: string, tenantId: string) => `${entity}:${tenantId}:epoch:local:0:${params}`),
+    invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(),
+    invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(),
+    invalidateMultiple: jest.fn(),
   };
 
   // Mock data
@@ -244,7 +267,7 @@ describe('ComandaService', () => {
         },
         {
           provide: CacheInvalidationService,
-          useValue: { invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() },
+          useValue: mockCacheInvalidationService,
         },
         {
           provide: TenantContextService,
@@ -691,7 +714,7 @@ describe('ComandaService', () => {
           { provide: PedidosGateway, useValue: mockPedidosGateway },
           { provide: CaixaService, useValue: mockCaixaService },
           { provide: CACHE_MANAGER, useValue: { get: jest.fn(), set: jest.fn(), del: jest.fn() } },
-          { provide: CacheInvalidationService, useValue: { invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() } },
+          { provide: CacheInvalidationService, useValue: { generateCacheKey: jest.fn(async (entity: string, params: string, tenantId: string) => `${entity}:${tenantId}:epoch:local:0:${params}`), invalidateAmbientes: jest.fn(), invalidateProdutos: jest.fn(), invalidateMesas: jest.fn(), invalidateComandas: jest.fn(), invalidatePedidos: jest.fn(), invalidatePattern: jest.fn(), invalidateMultiple: jest.fn() } },
           { provide: TenantContextService, useValue: { getTenantId: jest.fn().mockImplementation(() => { throw new Error('no tenant'); }), hasTenant: jest.fn().mockReturnValue(false) } },
           { provide: REQUEST, useValue: {} },
         ],
@@ -843,6 +866,26 @@ describe('ComandaService', () => {
   // ============================================
   describe('fecharComanda', () => {
     const fecharDto = { formaPagamento: FormaPagamento.PIX };
+    const operadorAdmin = { id: 'admin-uuid', cargo: 'ADMIN' };
+    const makeComandaQuery = (comanda: any) => {
+      const query = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(comanda),
+      };
+      mockTransactionManager.createQueryBuilder.mockReturnValue(query);
+      return query;
+    };
+    const prepareClose = (comanda: any, caixa: any = mockCaixaAberto) => {
+      mockTransactionManager.findOne.mockReset();
+      mockTransactionManager.findOne
+        .mockResolvedValueOnce(comanda)
+        .mockResolvedValueOnce(caixa);
+      makeComandaQuery(comanda);
+      mockTransactionManager.save.mockImplementation(async (_target, entity) => entity ?? _target);
+      mockCaixaService.getCaixaAbertoAtual.mockResolvedValue(caixa);
+      mockCaixaService.registrarVenda.mockResolvedValue({});
+    };
 
     it('deve fechar comanda com sucesso', async () => {
       const comandaAberta = {
@@ -851,18 +894,38 @@ describe('ComandaService', () => {
         pedidos: [mockPedido],
       };
 
-      mockComandaRepository.findOne.mockResolvedValue(comandaAberta);
-      mockCaixaService.getCaixaAbertoAtual.mockResolvedValue(mockCaixaAberto);
-      mockCaixaService.registrarVenda.mockResolvedValue({});
-      mockComandaRepository.save.mockResolvedValue({
-        ...comandaAberta,
-        status: ComandaStatus.FECHADA,
-      });
+      prepareClose(comandaAberta);
 
-      const result = await service.fecharComanda(mockComanda.id, fecharDto);
+      const result = await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
 
       expect(result.status).toBe(ComandaStatus.FECHADA);
+      expect(result.dataFechamento).toBeInstanceOf(Date);
+      expect(mockTransactionManager.save).toHaveBeenCalledWith(
+        Comanda,
+        expect.objectContaining({
+          status: ComandaStatus.FECHADA,
+          dataFechamento: expect.any(Date),
+        }),
+      );
+      expect(mockTenantQueryRunner.query).toHaveBeenCalledWith(
+        "SELECT set_config('app.current_tenant_id', $1, true)",
+        ['tenant-uuid'],
+      );
+      expect(mockTenantQueryRunner.startTransaction.mock.invocationCallOrder[0])
+        .toBeLessThan(mockTenantQueryRunner.query.mock.invocationCallOrder[0]);
+      expect(mockTenantQueryRunner.query.mock.invocationCallOrder[0])
+        .toBeLessThan(mockTransactionManager.findOne.mock.invocationCallOrder[0]);
+      expect(mockTenantQueryRunner.commitTransaction).toHaveBeenCalledTimes(1);
+      expect(mockTenantQueryRunner.release).toHaveBeenCalledTimes(1);
       expect(mockCaixaService.registrarVenda).toHaveBeenCalled();
+      expect(mockCaixaService.registrarVenda).toHaveBeenCalledWith(
+        expect.objectContaining({ comandaId: mockComanda.id }),
+        expect.objectContaining({ tenantId: 'tenant-uuid' }),
+      );
+      expect(mockPedidosGateway.emitCaixaAtualizado).toHaveBeenCalledWith(
+        mockCaixaAberto.id,
+        'tenant-uuid',
+      );
       expect(mockPedidosGateway.emitComandaAtualizada).toHaveBeenCalled();
     });
 
@@ -874,61 +937,204 @@ describe('ComandaService', () => {
         pedidos: [mockPedido],
       };
 
-      mockComandaRepository.findOne.mockResolvedValue(comandaComMesa);
-      mockCaixaService.getCaixaAbertoAtual.mockResolvedValue(mockCaixaAberto);
-      mockCaixaService.registrarVenda.mockResolvedValue({});
-      mockMesaRepository.save.mockResolvedValue({
-        ...mockMesa,
-        status: MesaStatus.LIVRE,
-      });
-      mockComandaRepository.save.mockResolvedValue({
-        ...comandaComMesa,
-        status: ComandaStatus.FECHADA,
-      });
+      prepareClose(comandaComMesa);
 
-      await service.fecharComanda(mockComanda.id, fecharDto);
+      await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
 
-      expect(mockMesaRepository.save).toHaveBeenCalledWith(
+      expect(mockTransactionManager.save).toHaveBeenCalledWith(
+        expect.anything(),
         expect.objectContaining({ status: MesaStatus.LIVRE }),
       );
     });
 
+    it('exige turno ativo do próprio caixa dentro da transação', async () => {
+      const comandaAberta = { ...mockComanda, status: ComandaStatus.ABERTA, pedidos: [mockPedido] };
+      const caixaDoOperador = {
+        ...mockCaixaAberto,
+        tenantId: 'tenant-uuid',
+        funcionarioId: 'cashier-uuid',
+        turnoFuncionarioId: 'shift-uuid',
+      };
+      prepareClose(comandaAberta, caixaDoOperador);
+      mockTransactionManager.findOne.mockReset()
+        .mockResolvedValueOnce(comandaAberta)
+        .mockResolvedValueOnce(caixaDoOperador)
+        .mockResolvedValueOnce(null);
+
+      await expect(service.fecharComanda(mockComanda.id, fecharDto, {
+        id: 'cashier-uuid', cargo: 'CAIXA',
+      })).rejects.toThrow(/turno ativo/);
+      expect(mockTransactionManager.findOne).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 'shift-uuid', tenantId: 'tenant-uuid', funcionarioId: 'cashier-uuid',
+            ativo: true, checkOut: expect.anything(),
+          }),
+          lock: { mode: 'pessimistic_write' },
+        }),
+      );
+      expect(mockCaixaService.registrarVenda).not.toHaveBeenCalled();
+    });
+
+    it('aceita retry do mesmo operador quando a venda já foi confirmada', async () => {
+      const originalDataFechamento = new Date('2026-12-15T14:30:00.000Z');
+      const comandaFechada = {
+        ...mockComanda,
+        status: ComandaStatus.FECHADA,
+        dataFechamento: originalDataFechamento,
+        pedidos: [mockPedido],
+      };
+      const movement = {
+        tenantId: 'tenant-uuid', comandaId: mockComanda.id, tipo: 'VENDA',
+        formaPagamento: FormaPagamento.PIX, aberturaCaixaId: mockCaixaAberto.id,
+        funcionarioId: operadorAdmin.id, valor: '50.00',
+        descricao: `Venda - Comanda ${mockComanda.id}`,
+      };
+      mockTransactionManager.findOne.mockReset()
+        .mockResolvedValueOnce(comandaFechada)
+        .mockResolvedValueOnce(movement);
+      makeComandaQuery(comandaFechada);
+
+      const result = await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
+
+      expect(result.status).toBe(ComandaStatus.FECHADA);
+      expect(result.dataFechamento).toBe(originalDataFechamento);
+      expect(mockCaixaService.registrarVenda).not.toHaveBeenCalled();
+      expect(mockTransactionManager.save).not.toHaveBeenCalled();
+      expect(mockTransactionManager.createQueryBuilder).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['valor', { valor: '49.99' }],
+      ['descrição', { descricao: 'Outro motivo' }],
+    ])('não confirma retry com mesma forma, mas %s divergente', async (_label, mismatch) => {
+      const comandaFechada = { ...mockComanda, status: ComandaStatus.FECHADA, pedidos: [mockPedido] };
+      const movement = {
+        tenantId: 'tenant-uuid', comandaId: mockComanda.id, tipo: 'VENDA',
+        formaPagamento: FormaPagamento.PIX, aberturaCaixaId: mockCaixaAberto.id,
+        funcionarioId: operadorAdmin.id, valor: '50.00',
+        descricao: `Venda - Comanda ${mockComanda.id}`,
+        ...mismatch,
+      };
+      mockTransactionManager.findOne.mockReset()
+        .mockResolvedValueOnce(comandaFechada)
+        .mockResolvedValueOnce(movement);
+      makeComandaQuery(comandaFechada);
+
+      await expect(service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin))
+        .rejects.toThrow(BadRequestException);
+      expect(mockTransactionManager.createQueryBuilder).toHaveBeenCalled();
+      expect(mockCaixaService.registrarVenda).not.toHaveBeenCalled();
+    });
+
+    it('reaplica efeitos pós-commit no retry sem registrar uma segunda venda', async () => {
+      const comandaAberta = { ...mockComanda, status: ComandaStatus.ABERTA, pedidos: [mockPedido] };
+      prepareClose(comandaAberta);
+      mockPedidosGateway.emitCaixaAtualizado.mockImplementationOnce(() => { throw new Error('socket transient'); });
+      mockPedidosGateway.emitComandaAtualizada.mockImplementationOnce(() => { throw new Error('socket transient'); });
+      mockCacheInvalidationService.invalidateComandas.mockRejectedValueOnce(new Error('cache transient'));
+
+      await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
+
+      const comandaFechada = { ...comandaAberta, status: ComandaStatus.FECHADA };
+      mockTransactionManager.findOne.mockReset()
+        .mockResolvedValueOnce(comandaFechada)
+        .mockResolvedValueOnce({
+          tenantId: 'tenant-uuid', comandaId: mockComanda.id, tipo: 'VENDA',
+          formaPagamento: FormaPagamento.PIX, aberturaCaixaId: mockCaixaAberto.id,
+          funcionarioId: operadorAdmin.id, valor: '50.00',
+          descricao: `Venda - Comanda ${mockComanda.id}`,
+        });
+      makeComandaQuery(comandaFechada);
+
+      await service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin);
+
+      expect(mockCaixaService.registrarVenda).toHaveBeenCalledTimes(1);
+      expect(mockPedidosGateway.emitCaixaAtualizado).toHaveBeenCalledTimes(2);
+      expect(mockPedidosGateway.emitComandaAtualizada).toHaveBeenCalledTimes(2);
+      expect(mockCacheInvalidationService.invalidateComandas).toHaveBeenCalledTimes(2);
+    });
+
+    it('não revela comanda fechada a outro operador de caixa', async () => {
+      const comandaFechada = { ...mockComanda, status: ComandaStatus.FECHADA };
+      mockTransactionManager.findOne.mockReset()
+        .mockResolvedValueOnce(comandaFechada)
+        .mockResolvedValueOnce(null);
+      await expect(service.fecharComanda(mockComanda.id, fecharDto, {
+        id: 'other-cashier', cargo: 'CAIXA',
+      })).rejects.toThrow(NotFoundException);
+      expect(mockTransactionManager.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it('não revela comanda já paga a operador de caixa sem venda autorizada', async () => {
+      mockTransactionManager.findOne.mockReset().mockResolvedValueOnce({
+        ...mockComanda, status: ComandaStatus.PAGA,
+      });
+      await expect(service.fecharComanda(mockComanda.id, fecharDto, {
+        id: 'other-cashier', cargo: 'CAIXA',
+      })).rejects.toThrow(NotFoundException);
+    });
+
+    it('não transforma falha de evento/cache pós-commit em falha do fechamento', async () => {
+      const comandaAberta = { ...mockComanda, status: ComandaStatus.ABERTA, pedidos: [mockPedido] };
+      prepareClose(comandaAberta);
+      mockPedidosGateway.emitCaixaAtualizado.mockImplementation(() => { throw new Error('socket offline'); });
+      mockCacheInvalidationService.invalidateComandas.mockRejectedValue(new Error('cache offline'));
+      await expect(service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin))
+        .resolves.toMatchObject({ status: ComandaStatus.FECHADA });
+      expect(mockCaixaService.registrarVenda).toHaveBeenCalledTimes(1);
+      mockPedidosGateway.emitCaixaAtualizado.mockReset();
+      mockCacheInvalidationService.invalidateComandas.mockReset();
+    });
+
     it('deve lançar erro se comanda não existir', async () => {
-      mockComandaRepository.findOne.mockResolvedValue(null);
+      mockTransactionManager.findOne.mockReset().mockResolvedValueOnce(null);
 
       await expect(
-        service.fecharComanda('id-invalido', fecharDto),
+        service.fecharComanda('id-invalido', fecharDto, operadorAdmin),
       ).rejects.toThrow(NotFoundException);
+      expect(mockTenantQueryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
+      expect(mockTenantQueryRunner.release).toHaveBeenCalledTimes(1);
+    });
+
+    it('falha fechada sem executar queries de domínio quando SET LOCAL falha', async () => {
+      mockTenantQueryRunner.query.mockRejectedValueOnce(new Error('set local failed'));
+
+      await expect(
+        service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin),
+      ).rejects.toThrow('set local failed');
+
+      expect(mockTransactionManager.findOne).not.toHaveBeenCalled();
+      expect(mockTenantQueryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
+      expect(mockTenantQueryRunner.release).toHaveBeenCalledTimes(1);
     });
 
     it('deve lançar erro se comanda já estiver fechada', async () => {
-      mockComandaRepository.findOne.mockResolvedValue({
+      const comandaFechada = {
         ...mockComanda,
         status: ComandaStatus.FECHADA,
-      });
+      };
+      mockTransactionManager.findOne.mockReset().mockResolvedValue(comandaFechada);
 
       await expect(
-        service.fecharComanda(mockComanda.id, fecharDto),
+        service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin),
       ).rejects.toThrow(BadRequestException);
-      await expect(
-        service.fecharComanda(mockComanda.id, fecharDto),
-      ).rejects.toThrow('Apenas comandas com status ABERTA podem ser fechadas.');
     });
 
     it('deve lançar erro se não houver caixa aberto', async () => {
-      mockComandaRepository.findOne.mockResolvedValue({
+      const comandaAberta = {
         ...mockComanda,
         status: ComandaStatus.ABERTA,
         pedidos: [mockPedido],
-      });
-      mockCaixaService.getCaixaAbertoAtual.mockResolvedValue(null);
+      };
+      mockTransactionManager.findOne.mockReset()
+        .mockResolvedValueOnce(comandaAberta)
+        .mockResolvedValueOnce(null);
 
       await expect(
-        service.fecharComanda(mockComanda.id, fecharDto),
+        service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin),
       ).rejects.toThrow(BadRequestException);
-      await expect(
-        service.fecharComanda(mockComanda.id, fecharDto),
-      ).rejects.toThrow(/Não há caixa aberto/);
     });
 
     it('deve validar valor pago para pagamento em DINHEIRO', async () => {
@@ -937,36 +1143,38 @@ describe('ComandaService', () => {
         valorPago: 30, // Menor que o total
       };
 
-      mockComandaRepository.findOne.mockResolvedValue({
+      const comandaAberta = {
         ...mockComanda,
         status: ComandaStatus.ABERTA,
         pedidos: [mockPedido], // Total = 50
-      });
+      };
+      mockTransactionManager.findOne.mockReset().mockResolvedValue(comandaAberta);
       mockCaixaService.getCaixaAbertoAtual.mockResolvedValue(mockCaixaAberto);
 
       await expect(
-        service.fecharComanda(mockComanda.id, dtoDinheiro),
+        service.fecharComanda(mockComanda.id, dtoDinheiro, operadorAdmin),
       ).rejects.toThrow(BadRequestException);
       await expect(
-        service.fecharComanda(mockComanda.id, dtoDinheiro),
+        service.fecharComanda(mockComanda.id, dtoDinheiro, operadorAdmin),
       ).rejects.toThrow(/Valor pago.*é menor que o total/);
     });
 
     it('deve exigir valor pago para pagamento em DINHEIRO', async () => {
       const dtoDinheiro = { formaPagamento: FormaPagamento.DINHEIRO };
 
-      mockComandaRepository.findOne.mockResolvedValue({
+      const comandaAberta = {
         ...mockComanda,
         status: ComandaStatus.ABERTA,
         pedidos: [mockPedido],
-      });
+      };
+      mockTransactionManager.findOne.mockReset().mockResolvedValue(comandaAberta);
       mockCaixaService.getCaixaAbertoAtual.mockResolvedValue(mockCaixaAberto);
 
       await expect(
-        service.fecharComanda(mockComanda.id, dtoDinheiro),
+        service.fecharComanda(mockComanda.id, dtoDinheiro, operadorAdmin),
       ).rejects.toThrow(BadRequestException);
       await expect(
-        service.fecharComanda(mockComanda.id, dtoDinheiro),
+        service.fecharComanda(mockComanda.id, dtoDinheiro, operadorAdmin),
       ).rejects.toThrow(/Valor pago é obrigatório/);
     });
 
@@ -976,13 +1184,12 @@ describe('ComandaService', () => {
         id: 'caixa-uuid',
         status: 'ABERTO',
       };
-      mockCaixaService.getCaixaAbertoAtual.mockResolvedValue(mockCaixaAberto);
-
-      // Mock: Comanda ABERTA
-      mockComandaRepository.findOne.mockResolvedValue({
+      // Mock: Comanda ABERTA e abertura bloqueada no contexto transacional
+      const comandaAberta = {
         ...mockComanda,
         status: ComandaStatus.ABERTA,
-      });
+      };
+      prepareClose(comandaAberta);
 
       // Mock: registrarVenda FALHA
       mockCaixaService.registrarVenda.mockRejectedValue(
@@ -991,11 +1198,15 @@ describe('ComandaService', () => {
 
       // Tenta fechar comanda
       await expect(
-        service.fecharComanda(mockComanda.id, fecharDto),
+        service.fecharComanda(mockComanda.id, fecharDto, operadorAdmin),
       ).rejects.toThrow(/Não foi possível registrar a venda no caixa/);
 
       // Verifica que save NÃO foi chamado (comanda permanece ABERTA)
       expect(mockComandaRepository.save).not.toHaveBeenCalled();
+      expect(mockTransactionManager.save).not.toHaveBeenCalledWith(
+        Comanda,
+        expect.objectContaining({ dataFechamento: expect.any(Date) }),
+      );
     });
   });
 
@@ -1005,27 +1216,37 @@ describe('ComandaService', () => {
   describe('update', () => {
     it('deve atualizar comanda', async () => {
       const updateDto = { status: ComandaStatus.FECHADA };
-      mockComandaRepository.preload.mockResolvedValue({
-        ...mockComanda,
-        ...updateDto,
-      });
-      mockComandaRepository.save.mockResolvedValue({
-        ...mockComanda,
-        ...updateDto,
-      });
+      mockComandaRepository.findOne.mockResolvedValue({ ...mockComanda });
+      mockComandaRepository.save.mockImplementation((comanda) => Promise.resolve(comanda));
 
       const result = await service.update(mockComanda.id, updateDto);
 
       expect(result.status).toBe(ComandaStatus.FECHADA);
+      expect(result.tenantId).toBe('tenant-uuid');
+      expect(mockComandaRepository.findOne).toHaveBeenCalledWith({
+        where: { id: mockComanda.id, tenantId: 'tenant-uuid' },
+      });
       expect(mockPedidosGateway.emitComandaAtualizada).toHaveBeenCalled();
     });
 
     it('deve lançar NotFoundException se comanda não existir', async () => {
-      mockComandaRepository.preload.mockResolvedValue(null);
+      mockComandaRepository.findOne.mockResolvedValue(null);
 
       await expect(service.update('id-invalido', {})).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('deve negar atualização quando não há tenant resolvido', async () => {
+      mockTenantContext.getTenantId.mockReturnValueOnce(null);
+      mockRequest.tenant = undefined;
+      mockRequest.user = undefined;
+
+      await expect(service.update(mockComanda.id, {})).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockComandaRepository.findOne).not.toHaveBeenCalled();
+      expect(mockComandaRepository.save).not.toHaveBeenCalled();
     });
   });
 

@@ -4,6 +4,7 @@ import * as request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import * as bcrypt from 'bcrypt';
+import { assertSafeTestDatabase } from './helpers/assert-safe-test-database';
 
 process.env.JWT_SECRET =
   process.env.JWT_SECRET ||
@@ -64,6 +65,13 @@ describe('Cliente público por CPF — boundary de projeção (e2e)', () => {
   const tenantBSlug = `cliente-public-b-${slugSuffix}`;
 
   beforeAll(async () => {
+    assertSafeTestDatabase({
+      nodeEnv: process.env.NODE_ENV,
+      host: process.env.DB_HOST,
+      database: process.env.DB_DATABASE,
+      databaseUrl: process.env.DATABASE_URL,
+    });
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();

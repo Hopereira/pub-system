@@ -151,10 +151,10 @@ Roles são **conjuntos de capabilities**. O mesmo endpoint pode ser autorizado p
 | `analytics.produtos_mais_vendidos` | `GET /analytics/produtos/mais-vendidos` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `analytics.garcons_ranking` | `GET /analytics/garcons/ranking` | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
 | `analytics.garcons_estatisticas` | `GET /analytics/garcons/:id/estatisticas` | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
-| `analytics.pedidos_relatorio` | `GET /analytics/pedidos/relatorio-geral` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `analytics.pedidos_relatorio` | `GET /analytics/pedidos/relatorio-geral` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `analytics.pedidos_tempos` | `GET /analytics/pedidos/tempos` | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
 
-> **⚠️ DIVERGÊNCIA DETECTADA:** `analytics.pedidos_relatorio` está em `PedidoAnalyticsController` com `@Roles(ADMIN)` apenas — **GERENTE não tem acesso** apesar do que `API.md` dizia antes da Sprint 1.6. `analytics.pedidos_tempos` permite `GARCOM`.  
+> **Contrato ratificado pelo proprietário e implementado nesta unidade:** GERENTE pode consultar o relatório consolidado em modo somente leitura, limitado ao próprio tenant e à feature `analytics` do plano. `analytics.pedidos_tempos` continua com `ADMIN/GARCOM`; a nova permissão não amplia essa rota.
 > O `AnalyticsController` é um controller diferente de `PedidoAnalyticsController`. São dois controllers distintos sob o mesmo prefixo `/analytics`.
 
 ### 2.7 Domínio: Funcionário (`/funcionarios`)
@@ -359,7 +359,7 @@ Idêntico a COZINHEIRO. Opera em ambiente de preparo diferente.
 |---|---|---|---|---|
 | D1 | ~~`GERENTE` ausente em `GET /ambientes` e `GET /ambientes/:id`~~ | ~~Backend ≠ Expectativa funcional~~ | ~~Médio~~ | ✅ **CORRIGIDO Sprint 2.2** — `GERENTE` adicionado. |
 | D2 | ~~`AuditController` sem `@Roles` — qualquer autenticado lê logs de auditoria~~ | ~~Capability sem dono correto~~ | ~~Alto~~ | ✅ **CORRIGIDO Sprint 2.1** — `@Roles(ADMIN, GERENTE)` adicionado. |
-| D3 | `PedidoAnalyticsController.relatorio-geral` = apenas ADMIN, mas `API.md` dizia ADMIN/GERENTE | Código ≠ Documentação anterior | Baixo | `API.md` foi corrigido na Sprint 1.6. O código é a verdade — ADMIN only. |
+| D3 | ~~`PedidoAnalyticsController.relatorio-geral` documentava GERENTE antes do endpoint permitir acesso~~ | ~~Código ≠ contrato ratificado~~ | ~~Médio~~ | ✅ Corrigido: proprietário ratificou leitura do GERENTE no próprio tenant; implementação preserva `RolesGuard`, `FeatureGuard`, `TenantGuard` e feature `analytics`. |
 | D4 | `PedidoAnalyticsController.tempos` = `ADMIN, GARCOM` — GERENTE ausente | Inconsistência com outros analytics | Baixo | Avaliar se GERENTE deve ver tempos de pedidos. |
 | D5 | `ClienteController` tem dois `@Get()` no mesmo handler sem distinção clara | Código duplicado | Baixo | Refatorar em Sprint de qualidade futura. |
 | D6 | ~~`GET /caixa/aberto` exclui `GERENTE` (override inconsistente)~~ | ~~Backend inconsistente~~ | ~~Médio~~ | ✅ **CORRIGIDO Sprint 2.2** — `GERENTE` adicionado ao override. |
@@ -460,3 +460,4 @@ Os controllers abaixo têm spec existente mas cobrem apenas instanciação — s
 | 2026-06-19 | 1.1 | Sprint 2.1 — D2 corrigido: `AuditController` protegido com `@Roles(ADMIN, GERENTE)` |
 | 2026-06-19 | 1.2 | Sprint 2.2 — D1 corrigido: `GERENTE` adicionado a `GET /ambientes` e `GET /ambientes/:id`. D6 corrigido: `GERENTE` adicionado a `GET /caixa/aberto`. |
 | 2026-06-19 | 1.3 | Sprint 2.3 — Auditoria completa de cobertura. Seção 5 reescrita com inventário de 72 suítes/1314 testes. 4 capabilities Forte, 41 Média, 28 Fraca, 75 Sem cobertura. Plano de Sprints 2.4–2.7 definido. |
+

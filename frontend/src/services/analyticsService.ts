@@ -19,10 +19,10 @@ export const getRelatorioGeral = async (filtro?: FiltroRelatorio): Promise<Relat
     const params = new URLSearchParams();
     
     if (filtro?.dataInicio) {
-      params.append('dataInicio', filtro.dataInicio.toISOString());
+      params.append('dataInicio', typeof filtro.dataInicio === 'string' ? filtro.dataInicio : filtro.dataInicio.toISOString());
     }
     if (filtro?.dataFim) {
-      params.append('dataFim', filtro.dataFim.toISOString());
+      params.append('dataFim', typeof filtro.dataFim === 'string' ? filtro.dataFim : filtro.dataFim.toISOString());
     }
     if (filtro?.ambienteId) {
       params.append('ambienteId', filtro.ambienteId);
@@ -70,10 +70,10 @@ export const getTemposPedidos = async (filtro?: FiltroRelatorio): Promise<Pedido
     const params = new URLSearchParams();
     
     if (filtro?.dataInicio) {
-      params.append('dataInicio', filtro.dataInicio.toISOString());
+      params.append('dataInicio', typeof filtro.dataInicio === 'string' ? filtro.dataInicio : filtro.dataInicio.toISOString());
     }
     if (filtro?.dataFim) {
-      params.append('dataFim', filtro.dataFim.toISOString());
+      params.append('dataFim', typeof filtro.dataFim === 'string' ? filtro.dataFim : filtro.dataFim.toISOString());
     }
     if (filtro?.limite) {
       params.append('limite', filtro.limite.toString());

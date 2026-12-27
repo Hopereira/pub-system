@@ -160,10 +160,12 @@ export default function LandingPage() {
       list.push('Relatórios básicos');
     }
     
-    if (plan.features.includes('suporte_prioritario')) {
-      list.push('Suporte 24/7');
-    } else if (plan.features.includes('eventos')) {
-      list.push('Suporte prioritário');
+    if (plan.code === 'ENTERPRISE') {
+      list.push('Suporte dedicado (09h às 18h)');
+    } else if (plan.code === 'PRO') {
+      list.push('Suporte por e-mail, chat e WhatsApp (09h às 18h)');
+    } else if (plan.code === 'BASIC') {
+      list.push('Suporte por e-mail e chat (09h às 18h)');
     } else {
       list.push('Suporte por email');
     }
@@ -396,30 +398,6 @@ export default function LandingPage() {
           <p className="text-sm text-gray-500 mt-6">
             ✓ Sem cartão de crédito &nbsp; ✓ Setup em 5 minutos &nbsp; ✓ Suporte incluído
           </p>
-        </div>
-      </section>
-
-      {/* Stats */}
-      <section className={`py-12 border-y ${themeClasses.border}`}>
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-            <div>
-              <p className="text-3xl md:text-4xl font-bold text-amber-500">500+</p>
-              <p className="text-gray-400 mt-1">Bares ativos</p>
-            </div>
-            <div>
-              <p className="text-3xl md:text-4xl font-bold text-amber-500">50k+</p>
-              <p className="text-gray-400 mt-1">Pedidos/dia</p>
-            </div>
-            <div>
-              <p className="text-3xl md:text-4xl font-bold text-amber-500">99.9%</p>
-              <p className="text-gray-400 mt-1">Uptime</p>
-            </div>
-            <div>
-              <p className="text-3xl md:text-4xl font-bold text-amber-500">4.9</p>
-              <p className="text-gray-400 mt-1">Avaliação</p>
-            </div>
-          </div>
         </div>
       </section>
 

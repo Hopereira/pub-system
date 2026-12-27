@@ -386,7 +386,7 @@
 | Método | Rota | Auth | Roles | Descrição |
 |--------|------|------|-------|-----------|
 | GET | `/analytics/pedidos/relatorio-geral` | 🔒 | ADMIN/GERENTE | Relatório geral |
-| GET | `/analytics/pedidos/tempos` | 🔒 | ADMIN/GERENTE | Tempos de pedidos |
+| GET | `/analytics/pedidos/tempos` | 🔒 | ADMIN/GARCOM | Tempos de pedidos |
 | GET | `/analytics/garcons/performance` | 🔒 | ADMIN/GERENTE | Performance garçons |
 | GET | `/analytics/ambientes/performance` | 🔒 | ADMIN/GERENTE | Performance ambientes |
 | GET | `/analytics/produtos/mais-vendidos` | 🔒 | ADMIN/GERENTE | Mais vendidos |
@@ -462,3 +462,4 @@
 | `TenantTimelineController` | `/super-admin/tenant-timeline/*` | Timeline de tenant |
 | `TenantSettingsController` | `/tenant-settings/*` | Configurações do tenant |
 | `PedidoAnalyticsController` | `/analytics/pedidos/*` | Analytics de pedidos |
+

@@ -32,19 +32,54 @@ import { TenantPlano, TenantStatus } from '../../common/tenant/entities/tenant.e
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 import { TenantPaymentStatusCode } from './payment-reconciliation.service';
 import { Public } from '../../auth/decorators/public.decorator';
+import { Type } from 'class-transformer';
+import {
+  IsDefined,
+  IsEmail,
+  IsEnum,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  ValidateNested,
+} from 'class-validator';
 
 /**
  * DTO para criar checkout
  */
+class CheckoutCustomerDto {
+  @IsDefined()
+  @IsEmail()
+  email: string;
+
+  @IsDefined()
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  document?: string;
+}
+
 class CreateCheckoutDto {
+  @IsDefined()
+  @IsEnum(TenantPlano)
   targetPlan: TenantPlano;
+
+  @IsDefined()
+  @IsEnum(BillingCycle)
   billingCycle: BillingCycle;
+
+  @IsDefined()
+  @IsEnum(PaymentGateway)
   gateway: PaymentGateway;
-  customer: {
-    email: string;
-    name: string;
-    document?: string;
-  };
+
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => CheckoutCustomerDto)
+  customer: CheckoutCustomerDto;
 }
 
 /**
@@ -219,18 +254,36 @@ export class PaymentController {
   }
 
   @Post('subscription/cancel')
+  @HttpCode(200)
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Cargo.ADMIN)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Cancela assinatura ativa' })
-  @ApiResponse({ status: 200, description: 'Assinatura cancelada' })
+  @ApiResponse({
+    status: 200,
+    description: 'Retorna se a assinatura foi confirmada, está pendente ou precisa ser consultada novamente',
+  })
   async cancelSubscription(@Body('reason') reason?: string) {
     const tenantId = this.tenantContext.getTenantId();
     if (!tenantId) {
       throw new Error('Tenant não identificado');
     }
-    await this.paymentService.cancelSubscription(tenantId, reason);
-    return { success: true };
+    const status = await this.paymentService.cancelSubscription(tenantId, reason);
+    if (status === 'confirmed') {
+      return { success: true, status };
+    }
+    if (status === 'pending') {
+      return {
+        success: false,
+        status,
+        message: 'Solicitação de cancelamento registrada; a assinatura continua ativa até confirmação do gateway.',
+      };
+    }
+    return {
+      success: false,
+      status,
+      message: 'O estado da assinatura mudou durante a solicitação. Consulte o estado atual antes de tentar cancelar novamente.',
+    };
   }
 
   @Get('transactions')

@@ -134,7 +134,7 @@ const baseNavLinks: NavLink[] = [
   { href: '/dashboard/admin/configuracoes/midias', label: 'Mídias e Fotos', icon: ImageIcon, roles: ['ADMIN'], feature: Feature.MEDIA_MANAGER },
 
   // --- Features configuráveis (Analytics, Relatórios Avançados) ---
-  { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN'], feature: Feature.ANALYTICS },
+  { href: '/dashboard/relatorios', label: 'Relatórios', icon: BarChart2, roles: ['ADMIN', 'GERENTE'], feature: Feature.ANALYTICS },
   
   // --- Configurações ---
   { href: '/dashboard/configuracoes/plano', label: 'Meu Plano', icon: Crown, roles: ['ADMIN'] },
@@ -259,3 +259,4 @@ export function Sidebar() {
     </aside>
   );
 }
+

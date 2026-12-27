@@ -21,9 +21,11 @@
 >
 > Para novas tarefas de IA, seguir `.agents/README.md` e `.agents/core/PROTOCOLO_FERRAMENTAS.md` antes de concluir qualquer estado como pronto.
 
-**Data da atualização:** 2026-08-20
-**Última revisão:** 2026-08-20
+**Data da atualização:** 2026-12-16 (delta local OP41 PROD-04)
+**Última revisão:** 2026-12-16 (escopo PROD-04 candidato; demais itens preservam a origem histórica abaixo)
 **Origem das informações:** consolidação da documentação existente em `docs/current`, `docs/architecture`, `docs/sessions`, `docs/deploy`, `docs/security`, `docs/business`, `docs/plans`, `docs/legal`, `docs/observability` e `.agents`.
+
+**Memória operacional contínua:** [relatório canônico e histórico de sessões](./RELATORIO_OPERACIONAL_CONTINUO.md). Este relatório registra continuidade; não substitui evidências técnicas nem certifica runtime ou prontidão de release.
 
 ## CERTIFICAÇÃO DR — ROADMAP GATE 6
 
@@ -176,9 +178,10 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 ## LGPD
 
 - [x] Páginas legais e tabelas base existem.
-- [-] Aceite V2 está sob feature flag/rollout.
-- [-] Reaceite, persistência de cookies e auditoria completa de aceites são planejados.
-- [ ] Ativar fluxo completo sem quebrar usuários existentes.
+- [-] Aceite V2 permanece sob feature flag; cadastro usa versões servidas pela API e valida a correspondência antes de provisionar.
+- [-] Reaceite autenticado de Termos/Privacidade v1.1 registra versão ativa, identidade/tenant, data, IP e user-agent em transação; cobertura sintética desta unidade não equivale a rollout produtivo.
+- [-] Persistência de preferências de cookies e auditoria ampla LGPD continuam pendentes.
+- [ ] Ativar as flags e aplicar migration somente após revisão e release autorizada.
 
 ## ESCALABILIDADE
 
@@ -210,7 +213,7 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 | Suporte | 🟢 Estável | Tickets, anexos, notificações e Super Admin support documentados. | Definir SLA comercial do piloto. |
 | Planos/FeatureGate | 🟢 Estável | Fonte oficial em `tenant-plan-feature-access.md`. | Testes manuais por plano devem ser executados em alterações. |
 | Billing | 🟡 Parcial | Planos e payment existem; cobrança real não está pronta como comercial. | Homologar gateway e confiabilidade financeira. |
-| LGPD/Legal | 🟡 Parcial | Páginas, tabelas e central base existem. | Rollout de aceite/reaceite/cookies/auditoria. |
+| LGPD/Legal | 🟡 Parcial | Jornada de reaceite v1.1 implementada e testada em laboratório sintético nesta candidata; flags seguem desativadas por padrão. | Revisão/merge, migration em release autorizada, rollout das flags e persistência de cookies. |
 | Observabilidade | 🟡 Parcial | Base mínima implementada. | Centralização futura e lacunas documentadas. |
 
 ---
@@ -226,7 +229,7 @@ Este documento é a fonte oficial do estado atual. Ele resume e referencia; não
 ## Média
 
 - Separação de FeatureGate entre `analytics` e `medalhas`. Justificativa: plano com uma feature sem a outra pode quebrar experiência.
-- LGPD rollout incompleto. Justificativa: base existe, mas aceite/reaceite/cookies persistidos ainda não estão fechados.
+- LGPD rollout parcial. Justificativa: aceite/reaceite versionados estão cobertos nesta candidata, mas flags, cookies e validação no runtime produtivo continuam pendentes.
 - Cobertura de testes por capability ainda fraca em muitos pontos. Justificativa: risco de regressão em produção.
 - Observabilidade sem centralização. Justificativa: aceitável hoje, mas limita escala.
 
@@ -380,6 +383,14 @@ Nenhum item acima é DR causal ativo ou reabre o Gate 6.
 
 ---
 
+# OP41 — PROD-04 timestamp de fechamento (2026-12-16)
+
+- Candidata local sobre main `217e7fded81edfd6ba9bd985a479eff6a8b2f0dd`: novo `Comanda.dataFechamento` nullable, preenchido dentro da transação existente de fechamento; migration aditiva forward-only `1797379200000-AddComandaDataFechamento`.
+- Evidência local: quatro testes focais passaram e `tsc --noEmit` passou. A migration não foi executada em PostgreSQL; runtime e produção continuam não verificados. PROD-04 não está certificado.
+- Não há backfill: horários de registros históricos permanecem desconhecidos (`NULL`), sem inferência a partir de movimentações de caixa.
+- Rollback: `down()` falha intencionalmente para impedir descarte de timestamps coletados. A coluna nullable aditiva é ignorada por versões anteriores; não houve deploy nem rollback de aplicação.
+- Relatório e limites: [PROD04-CLOSE-TIMESTAMP-CANDIDATE.md](../sessions/2026-12-16/operacao-41/PROD04-CLOSE-TIMESTAMP-CANDIDATE.md).
+
 # CONFLITOS DE DOCUMENTAÇÃO
 
 - Alguns documentos históricos citam versões antigas de stack, como Next.js 15/16.2.6 e NestJS 10/11. Usar documentos atuais e código como fonte final.
@@ -423,3 +434,4 @@ Ao finalizar qualquer tarefa, a IA deverá:
 8. Somente evoluir o documento.
 
 Se houver divergência entre documentação e código, registrar em "Conflitos de Documentação" e não resolver automaticamente sem análise específica.
+

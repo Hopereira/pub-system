@@ -62,15 +62,20 @@ function normalizePath(absPath) {
 /**
  * Verifica se uma ocorrência está coberta pela allowlist.
  * Regras:
- *  - file da allowlist deve ser substring do path normalizado do arquivo (ou igual)
+ *  - file da allowlist é substring por padrão; exactFile=true exige igualdade
  *  - pattern da allowlist deve ser substring do label do padrão detectado
+ *  - regras com line/source exigem linha e texto exatos do callsite
  */
-function isAllowlisted(filePath, patternLabel) {
+function isAllowlisted(filePath, patternLabel, lineNumber, sourceLine) {
   const normalizedFile = normalizePath(filePath);
   return allowlistRules.some(rule => {
-    const fileMatch = normalizedFile.includes(rule.file) || rule.file.includes(normalizedFile);
+    const fileMatch = rule.exactFile
+      ? normalizedFile === rule.file
+      : normalizedFile.includes(rule.file) || rule.file.includes(normalizedFile);
     const patternMatch = patternLabel.includes(rule.pattern) || rule.pattern.includes(patternLabel);
-    return fileMatch && patternMatch;
+    const lineMatch = rule.line === undefined || rule.line === lineNumber;
+    const sourceMatch = rule.source === undefined || rule.source === sourceLine.trim();
+    return fileMatch && patternMatch && lineMatch && sourceMatch;
   });
 }
 
@@ -107,7 +112,7 @@ function scanDir(dir) {
       for (const { regex, label } of UNSAFE_PATTERNS) {
         if (!regex.test(line)) continue;
 
-        if (isAllowlisted(fullPath, label)) continue;
+        if (isAllowlisted(fullPath, label, i + 1, line)) continue;
 
         violations.push({
           file: normalizePath(fullPath),

@@ -1,0 +1,22 @@
+{
+  "session_id": "2026-12-23-EXAMPLE-001",
+  "objective": "Record a sanitized session closeout",
+  "summary": "Replace with a factual summary of completed and blocked work",
+  "environment": "Synthetic or local environment; state what was actually used",
+  "result": "PARTIAL",
+  "release_status": "NO_GO",
+  "issues": [493],
+  "agents": ["coordinator"],
+  "changes": ["Replace with paths or say no changes"],
+  "decisions": ["Replace with recorded decisions"],
+  "risks": ["Replace with current limits"],
+  "evidence": ["Use a command, SHA, PR, or artifact reference; never include secrets"],
+  "tests": [
+    {
+      "name": "Focused validation",
+      "status": "NOT_RUN",
+      "evidence": "Replace with the actual reason or result"
+    }
+  ],
+  "next_steps": ["Replace with the next concrete action"]
+}

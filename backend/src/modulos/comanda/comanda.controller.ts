@@ -173,7 +173,7 @@ export class ComandaController {
     @Body() dto: FecharComandaDto,
     @CurrentUser() user: { id: string; cargo: string },
   ) {
-    return this.comandaService.fecharComanda(id, dto, user.id);
+    return this.comandaService.fecharComanda(id, dto, user);
   }
 
   @Get('ponto-entrega/:pontoEntregaId')

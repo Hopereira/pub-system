@@ -54,12 +54,20 @@ async function main() {
   const superAdminPassword = requireEnv('E2E_SUPERADMIN_PASSWORD');
   const adminEmail = requireEnv('E2E_ADMIN_EMAIL');
   const adminPassword = requireEnv('E2E_ADMIN_PASSWORD');
+  const gerenteEmail = process.env.E2E_GERENTE_EMAIL;
+  const gerentePassword = process.env.E2E_GERENTE_PASSWORD;
   const garcomEmail = requireEnv('E2E_GARCOM_EMAIL');
   const garcomPassword = requireEnv('E2E_GARCOM_PASSWORD');
+  const bartenderEmail = process.env.E2E_BARTENDER_EMAIL;
+  const bartenderPassword = process.env.E2E_BARTENDER_PASSWORD;
   const caixaEmail = requireEnv('E2E_CAIXA_EMAIL');
   const caixaPassword = requireEnv('E2E_CAIXA_PASSWORD');
   const cozinheiroEmail = requireEnv('E2E_COZINHEIRO_EMAIL');
   const cozinheiroPassword = requireEnv('E2E_COZINHEIRO_PASSWORD');
+
+  if (!!gerenteEmail !== !!gerentePassword || !!bartenderEmail !== !!bartenderPassword) {
+    throw new Error('E2E_GERENTE and E2E_BARTENDER email/password must be set in pairs');
+  }
 
   const ds = new DataSource({
     type: 'postgres',
@@ -89,12 +97,19 @@ async function main() {
 
   // --- Criar/atualizar Tenant E2E ---
   const tenantId = await upsertTenant(ds, slug);
+  await upsertEmpresa(ds, tenantId, slug);
   console.log(`✅ Tenant E2E: ${slug} (${tenantId})`);
 
   // --- Funcionários do Tenant ---
   const funcionarios = [
     { email: adminEmail, password: adminPassword, nome: 'Admin E2E', cargo: 'ADMIN' },
+    ...(gerenteEmail && gerentePassword
+      ? [{ email: gerenteEmail, password: gerentePassword, nome: 'Gerente E2E', cargo: 'GERENTE' }]
+      : []),
     { email: garcomEmail, password: garcomPassword, nome: 'Garçom E2E', cargo: 'GARCOM' },
+    ...(bartenderEmail && bartenderPassword
+      ? [{ email: bartenderEmail, password: bartenderPassword, nome: 'Bartender E2E', cargo: 'BARTENDER' }]
+      : []),
     { email: caixaEmail, password: caixaPassword, nome: 'Caixa E2E', cargo: 'CAIXA' },
     { email: cozinheiroEmail, password: cozinheiroPassword, nome: 'Cozinheiro E2E', cargo: 'COZINHEIRO' },
   ];
@@ -120,12 +135,40 @@ async function upsertTenant(
   if (existing.length > 0) return existing[0].id;
 
   const result = await ds.query(
-    `INSERT INTO tenants (id, slug, nome, status, plan, "createdAt", "updatedAt")
+    `INSERT INTO tenants (id, slug, nome, status, plano, created_at, updated_at)
      VALUES (gen_random_uuid(), $1, $2, 'ATIVO', 'PRO', NOW(), NOW())
      RETURNING id`,
     [slug, `Tenant E2E (${slug})`],
   );
   return result[0].id;
+}
+
+async function upsertEmpresa(
+  ds: DataSource,
+  tenantId: string,
+  slug: string,
+): Promise<void> {
+  const nome = `Tenant E2E (${slug})`;
+  const existing = await ds.query(
+    `SELECT id FROM empresas WHERE tenant_id = $1 LIMIT 1`,
+    [tenantId],
+  );
+
+  if (existing.length > 0) {
+    await ds.query(
+      `UPDATE empresas
+       SET slug = $1, "nomeFantasia" = $2, "razaoSocial" = $2, ativo = TRUE
+       WHERE id = $3`,
+      [slug, nome, existing[0].id],
+    );
+    return;
+  }
+
+  await ds.query(
+    `INSERT INTO empresas (id, tenant_id, "nomeFantasia", "razaoSocial", slug, ativo)
+     VALUES (gen_random_uuid(), $1, $2, $2, $3, TRUE)`,
+    [tenantId, nome, slug],
+  );
 }
 
 async function upsertUser(
@@ -141,7 +184,7 @@ async function upsertUser(
 ): Promise<void> {
   const hash = await bcrypt.hash(opts.password, opts.hashRounds);
   const existing = await ds.query(
-    `SELECT id FROM funcionarios WHERE email = $1 AND "tenantId" IS NOT DISTINCT FROM $2 LIMIT 1`,
+    `SELECT id FROM funcionarios WHERE email = $1 AND tenant_id IS NOT DISTINCT FROM $2 LIMIT 1`,
     [opts.email, opts.tenantId],
   );
 
@@ -152,8 +195,8 @@ async function upsertUser(
     );
   } else {
     await ds.query(
-      `INSERT INTO funcionarios (id, nome, email, senha, cargo, status, "tenantId", "createdAt", "updatedAt")
-       VALUES (gen_random_uuid(), $1, $2, $3, $4, 'ATIVO', $5, NOW(), NOW())`,
+      `INSERT INTO funcionarios (id, nome, email, senha, cargo, status, tenant_id)
+       VALUES (gen_random_uuid(), $1, $2, $3, $4, 'ATIVO', $5)`,
       [opts.nome, opts.email, hash, opts.cargo, opts.tenantId],
     );
   }
