@@ -438,72 +438,6 @@
       "reviewedAt": "2026-05-24"
     },
     {
-      "file": "src/modulos/legal/legal.service.ts",
-      "exactFile": true,
-      "pattern": "manager.query",
-      "line": 166,
-      "source": "await manager.query(",
-      "reason": "TENANT_INFRASTRUCTURE",
-      "justification": "Callsite exato que configura app.current_tenant_id com bind parameter e escopo local da transação de consentimento; não lê nem altera tabelas de domínio.",
-      "owner": "backend",
-      "reviewedAt": "2026-12-23"
-    },
-    {
-      "file": "src/modulos/legal/legal.service.ts",
-      "exactFile": true,
-      "pattern": "manager.query",
-      "line": 170,
-      "source": "const [record] = await manager.query(",
-      "reason": "SAFE_TENANT_SCOPED",
-      "justification": "Callsite exato do INSERT em cookie_preferences; versão e flags são validadas antes da transação e tenant_id/user_id obrigatórios vêm da identidade autenticada via bind parameters.",
-      "owner": "backend",
-      "reviewedAt": "2026-12-23"
-    },
-    {
-      "file": "src/modulos/legal/legal.service.ts",
-      "exactFile": true,
-      "pattern": "manager.query",
-      "line": 228,
-      "source": "const documents = await manager.query(",
-      "reason": "PLATFORM_GLOBAL_CATALOG",
-      "justification": "Callsite exato de SELECT somente no catálogo global legal_documents para localizar as versões ativas de termos e privacidade; não lê dados de tenant.",
-      "owner": "backend",
-      "reviewedAt": "2026-12-23"
-    },
-    {
-      "file": "src/modulos/legal/legal.service.ts",
-      "exactFile": true,
-      "pattern": "manager.query",
-      "line": 247,
-      "source": "await manager.query(",
-      "reason": "SAFE_TENANT_SCOPED",
-      "justification": "Callsite exato do INSERT em legal_acceptances; tenant_id/user_id vêm do contexto autenticado, document_id/version vêm do SELECT global validado e todos os valores usam bind parameters na mesma transação.",
-      "owner": "backend",
-      "reviewedAt": "2026-12-23"
-    },
-    {
-      "file": "src/modulos/legal/legal.service.ts",
-      "exactFile": true,
-      "pattern": "manager.query",
-      "line": 199,
-      "source": "await manager.query(",
-      "reason": "TENANT_INFRASTRUCTURE",
-      "justification": "Callsite exato que configura app.current_tenant_id com input.tenantId via bind parameter e escopo local da transação antes da consulta de consentimento.",
-      "owner": "backend",
-      "reviewedAt": "2026-12-24"
-    },
-    {
-      "file": "src/modulos/legal/legal.service.ts",
-      "exactFile": true,
-      "pattern": "manager.query",
-      "line": 203,
-      "source": "const [record] = await manager.query(",
-      "reason": "SAFE_TENANT_SCOPED",
-      "justification": "SELECT de cookie_preferences limitado por tenant_id e user_id bindados e session_id IS NULL, após fixar contexto local do tenant autenticado na mesma transação.",
-      "owner": "backend",
-      "reviewedAt": "2026-12-24"
-    },
-    {
       "file": "src/modulos/mesa/mesa.repository.ts",
       "pattern": "createQueryBuilder",
       "reason": "SAFE_TENANT_SCOPED",
@@ -734,17 +668,6 @@
       "reviewedAt": "2026-12-14"
     },
     {
-      "file": "src/modulos/legal/legal.service.ts",
-      "exactFile": true,
-      "pattern": "manager.query",
-      "line": 161,
-      "source": "await manager.query(",
-      "reason": "SAFE_TENANT_SCOPED",
-      "justification": "Callsite pinado por arquivo, linha e texto para falhar se mover ou mudar. INSERT usa parâmetros bind e tenant_id/user_id explícitos derivados do contexto autenticado, via o mesmo EntityManager da transação que contém o SELECT e ambos os aceites.",
-      "owner": "backend",
-      "reviewedAt": "2026-12-14"
-    },
-    {
       "file": "src/modulos/tenant-recovery/tenant-recovery-maintenance-coordinator.ts",
       "exactFile": true,
       "pattern": "queryRunner.query",
@@ -798,6 +721,50 @@
       "justification": "Callsite fixado por arquivo, linha e texto. O helper executa SQL parametrizado com tenantId normalizado e contexto RLS definido na mesma transação; cada caller restringe as linhas ao tenant e aos identificadores informados.",
       "owner": "backend",
       "reviewedAt": "2026-12-24"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 168,
+      "source": "const [record] = await manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "INSERT em cookie_preferences executado apenas dentro de withTenantRlsTransaction após validar tenantId e userId; todos os valores usam bind parameters e o tenant_id é explícito.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-27"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 197,
+      "source": "const [record] = await manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "SELECT em cookie_preferences limitado por tenant_id e user_id parametrizados, dentro de withTenantRlsTransaction; o caller autenticado rejeita SUPER_ADMIN e tenant ausente.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-27"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 222,
+      "source": "const documents = await manager.query(",
+      "reason": "PLATFORM_GLOBAL_CATALOG",
+      "justification": "SELECT somente no catálogo global legal_documents, que não contém tenant_id; este acesso não lê dados de tenant. A aceitação autenticada permanece tenant_id explícito no payload e a transação de RLS ainda é uma lacuna a concluir.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-27"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 241,
+      "source": "await manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "INSERT em legal_acceptances com tenant_id e user_id vindos do contexto autenticado e bind parameters; permanece pendente adotar o contexto transacional RLS nesta rotina.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-27"
     }
   ]
 }
