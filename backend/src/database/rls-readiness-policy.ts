@@ -1,6 +1,6 @@
 export const RLS_READINESS_TENANT_TABLES = Object.freeze([
   'funcionarios', 'empresas', 'ambientes', 'mesas', 'produtos', 'clientes',
-  'comandas', 'comanda_agregados', 'pedidos', 'itens_pedido', 'retirada_itens',
+  'comandas', 'comanda_agregados', 'pedidos', 'itens_pedido', 'retiradas_itens',
   'eventos', 'paginas_evento', 'pontos_entrega', 'avaliacoes', 'medalhas',
   'medalhas_garcons', 'turnos_funcionario', 'aberturas_caixa',
   'fechamentos_caixa', 'sangrias', 'movimentacoes_caixa', 'audit_logs',
