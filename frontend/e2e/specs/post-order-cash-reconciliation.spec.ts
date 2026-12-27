@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import { loginAsCaixa, loginAsCozinheiro, loginAsGarcom } from '../helpers/personas';
 
 type PersistedItem = {
@@ -9,6 +10,12 @@ type PersistedItem = {
 
 type PersistedPedido = { itens?: PersistedItem[] };
 
+type JourneyMilestone = {
+  stage: string;
+  status: 'started' | 'passed' | 'failed';
+  elapsedSinceStartMs: number;
+};
+
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
 /**
@@ -16,7 +23,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
  * delivery, cashier comanda closure, and zero-difference cash reconciliation.
  * PIX here is only the restaurant's recorded tender; this flow calls no PSP.
  */
-test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', async ({ browser, page, request }) => {
+test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', async ({ browser, page, request }, testInfo) => {
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
   const tenantSlug = process.env.E2E_TENANT_SLUG;
   const adminEmail = process.env.E2E_ADMIN_EMAIL;
@@ -79,127 +86,206 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
 
   const cozinhaContext = await browser.newContext();
   const caixaContext = await browser.newContext();
+  const journeyStartedAt = Date.now();
+  const journeyMilestones: JourneyMilestone[] = [];
+  let journeyFailed = false;
+  const stage = async <T>(name: string, action: () => Promise<T>): Promise<T> => {
+    const milestone: JourneyMilestone = {
+      stage: name,
+      status: 'started',
+      elapsedSinceStartMs: Date.now() - journeyStartedAt,
+    };
+    journeyMilestones.push(milestone);
+    try {
+      const result = await test.step(name, action);
+      milestone.status = 'passed';
+      return result;
+    } catch (error) {
+      milestone.status = 'failed';
+      throw error;
+    }
+  };
   try {
-    await loginAsGarcom(page);
-    await page.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
-    await expect(page.getByText('Ativo', { exact: true })).toBeVisible();
-    await page.goto(`/dashboard/comandas/${comanda.id}`);
-    await expect(page.getByRole('heading', { name: `Comanda da Mesa ${mesaNumero}` })).toBeVisible();
-
-    await page.locator('button.fixed.bottom-24').click();
-    await expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeVisible();
-    await page.getByPlaceholder('Pesquisar produto...').fill(productName);
-    const productOption = page.getByText(productName, { exact: true }).first();
-    await expect(productOption).toBeVisible();
-    await productOption.click();
-    await page.getByRole('button', { name: /Adicionar 1 Iten/ }).click();
-    await expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeHidden();
-    await expect(page.locator('li').filter({ hasText: productName })).toContainText(productName);
+    await stage('garcom.login-check-in', async () => {
+      await loginAsGarcom(page);
+      await page.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
+      await expect(page.getByText('Ativo', { exact: true })).toBeVisible();
+    });
+    await stage('garcom.adicionar-item', async () => {
+      await page.goto(`/dashboard/comandas/${comanda.id}`);
+      await expect(page.getByRole('heading', { name: `Comanda da Mesa ${mesaNumero}` })).toBeVisible();
+      await page.locator('button.fixed.bottom-24').click();
+      await expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeVisible();
+      await page.getByPlaceholder('Pesquisar produto...').fill(productName);
+      const productOption = page.getByText(productName, { exact: true }).first();
+      await expect(productOption).toBeVisible();
+      await productOption.click();
+      await page.getByRole('button', { name: /Adicionar 1 Iten/ }).click();
+      await expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeHidden();
+      await expect(page.locator('li').filter({ hasText: productName })).toContainText(productName);
+    });
 
     const cozinhaPage = await cozinhaContext.newPage();
-    await loginAsCozinheiro(cozinhaPage);
-    await cozinhaPage.goto(`/dashboard/operacional/${ambiente.id}`);
-    await cozinhaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
-    await expect(cozinhaPage.getByText('Ativo', { exact: true })).toBeVisible();
-    const cozinhaItem = cozinhaPage.getByText(productName, { exact: true }).locator('xpath=../..');
-    await expect(cozinhaItem).toBeVisible();
-    await cozinhaItem.getByRole('button', { name: 'Em Preparo', exact: true }).click();
+    await stage('cozinha.preparar-e-marcar-pronto', async () => {
+      await loginAsCozinheiro(cozinhaPage);
+      await cozinhaPage.goto(`/dashboard/operacional/${ambiente.id}`);
+      await cozinhaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
+      await expect(cozinhaPage.getByText('Ativo', { exact: true })).toBeVisible();
+      const cozinhaItem = cozinhaPage.getByText(productName, { exact: true }).locator('xpath=../..');
+      await expect(cozinhaItem).toBeVisible();
+      await cozinhaItem.getByRole('button', { name: 'Em Preparo', exact: true }).click();
 
-    const itemEmPreparo = cozinhaPage
-      .getByRole('heading', { name: 'Em Preparo', exact: true })
-      .locator('..')
-      .getByText(productName, { exact: true })
-      .locator('xpath=../..');
-    await expect(itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true })).toBeVisible();
-    await itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true }).click();
+      const itemEmPreparo = cozinhaPage
+        .getByRole('heading', { name: 'Em Preparo', exact: true })
+        .locator('..')
+        .getByText(productName, { exact: true })
+        .locator('xpath=../..');
+      await expect(itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true })).toBeVisible();
+      await itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true }).click();
 
-    const itemPronto = cozinhaPage
-      .getByRole('heading', { name: 'Pronto', exact: true })
-      .locator('..')
-      .getByText(productName, { exact: true })
-      .locator('xpath=../..');
-    await expect(itemPronto).toContainText('Disponível para retirada');
+      const itemPronto = cozinhaPage
+        .getByRole('heading', { name: 'Pronto', exact: true })
+        .locator('..')
+        .getByText(productName, { exact: true })
+        .locator('xpath=../..');
+      await expect(itemPronto).toContainText('Disponível para retirada');
+    });
 
-    await page.goto('/dashboard/operacional/pedidos-prontos');
-    const retirar = page.getByRole('button', { name: 'Retirar da cozinha', exact: true });
-    await expect(retirar).toBeVisible();
-    await retirar.click();
-    const entregar = page.getByRole('button', { name: 'Entregar ao cliente', exact: true });
-    await expect(entregar).toBeVisible();
-    await entregar.click();
-    await expect(page.getByText('ENTREGUE', { exact: true })).toBeVisible();
+    await stage('garcom.retirar-e-entregar', async () => {
+      await page.goto('/dashboard/operacional/pedidos-prontos');
+      const retirar = page.getByRole('button', { name: 'Retirar da cozinha', exact: true });
+      await expect(retirar).toBeVisible();
+      await retirar.click();
+      const entregar = page.getByRole('button', { name: 'Entregar ao cliente', exact: true });
+      await expect(entregar).toBeVisible();
+      await entregar.click();
+      await expect(page.getByText('ENTREGUE', { exact: true })).toBeVisible();
+    });
 
     const caixaPage = await caixaContext.newPage();
-    await loginAsCaixa(caixaPage);
-    await caixaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
-    await expect(caixaPage.getByText('Ativo', { exact: true })).toBeVisible();
-    await caixaPage.getByRole('button', { name: 'Abrir Caixa', exact: true }).click();
+    await stage('caixa.login-e-check-in', async () => {
+      await loginAsCaixa(caixaPage);
+      await caixaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
+      await expect(caixaPage.getByText('Ativo', { exact: true })).toBeVisible();
+    });
+    await stage('caixa.abrir-dialogo', async () => {
+      await caixaPage.getByRole('button', { name: 'Abrir Caixa', exact: true }).click();
+    });
     const aberturaDialog = caixaPage.getByRole('dialog');
-    await expect(aberturaDialog.getByRole('heading', { name: 'Abertura de Caixa' })).toBeVisible();
-    await aberturaDialog.getByLabel(/Valor Inicial em Dinheiro/).fill('0.00');
+    await stage('caixa.validar-dialogo-de-abertura', async () => {
+      await expect(aberturaDialog.getByRole('heading', { name: 'Abertura de Caixa' })).toBeVisible();
+      await aberturaDialog.getByLabel(/Valor Inicial em Dinheiro/).fill('0.00');
+    });
     const aberturaResponsePromise = caixaPage.waitForResponse((response) =>
       response.url().endsWith('/caixa/abertura') && response.request().method() === 'POST',
     );
-    await aberturaDialog.getByRole('button', { name: 'Abrir Caixa', exact: true }).click();
-    const aberturaResponse = await aberturaResponsePromise;
-    expect(aberturaResponse.ok()).toBeTruthy();
-    const abertura = await aberturaResponse.json();
-    expect(abertura.id).toBeTruthy();
+    await stage('caixa.clicar-abrir-caixa', async () => {
+      await aberturaDialog.getByRole('button', { name: 'Abrir Caixa', exact: true }).click();
+    });
+    const aberturaResponse = await stage('caixa.aguardar-post-abertura', () => aberturaResponsePromise);
+    const abertura = await stage('caixa.validar-resposta-abertura', async () => {
+      expect(aberturaResponse.ok()).toBeTruthy();
+      const responseBody = await aberturaResponse.json();
+      expect(responseBody.id).toBeTruthy();
+      return { id: responseBody.id as string };
+    });
 
-    await caixaPage.goto(`/dashboard/comandas/${comanda.id}`);
+    await stage('caixa.ir-para-comanda', () => caixaPage.goto(`/dashboard/comandas/${comanda.id}`));
     const fecharComanda = caixaPage.getByRole('button', { name: 'Confirmar Pagamento e Fechar Comanda', exact: true });
-    await expect(fecharComanda).toBeEnabled();
-    await fecharComanda.click();
+    await stage('caixa.aguardar-acao-de-fechamento-disponivel', () => expect(fecharComanda).toBeEnabled());
+    await stage('caixa.abrir-dialogo-de-pagamento', () => fecharComanda.click());
     const pagamentoDialog = caixaPage.getByRole('dialog');
-    await pagamentoDialog.getByLabel('PIX', { exact: true }).click();
+    await stage('caixa.selecionar-pix', () => pagamentoDialog.getByLabel('PIX', { exact: true }).click());
     const fecharComandaResponsePromise = caixaPage.waitForResponse((response) =>
       response.url().endsWith(`/comandas/${comanda.id}/fechar`) && response.request().method() === 'PATCH',
     );
-    await pagamentoDialog.getByRole('button', { name: 'Confirmar Pagamento', exact: true }).click();
-    const fecharComandaResponse = await fecharComandaResponsePromise;
-    expect(fecharComandaResponse.ok()).toBeTruthy();
-
-    const persistedComandaResponse = await request.get(`${apiUrl}/comandas/${comanda.id}`, {
-      headers: tenantHeaders,
+    await stage('caixa.confirmar-fechamento-comanda', () => pagamentoDialog.getByRole('button', { name: 'Confirmar Pagamento', exact: true }).click());
+    const fecharComandaResponse = await stage('caixa.aguardar-patch-comanda', () => fecharComandaResponsePromise);
+    await stage('caixa.validar-resposta-fechamento-comanda', async () => {
+      expect(fecharComandaResponse.ok()).toBeTruthy();
     });
-    expect(persistedComandaResponse.ok()).toBeTruthy();
-    const persistedComanda = await persistedComandaResponse.json();
-    expect(persistedComanda.status).toBe('FECHADA');
-    const persistedItem = persistedComanda.pedidos
-      ?.flatMap((pedido: PersistedPedido) => pedido.itens ?? [])
-      .find((item: PersistedItem) => item.produto?.id === produto.id);
-    expect(persistedItem?.status).toBe('ENTREGUE');
-    expect(persistedItem?.quantidade).toBe(1);
 
-    await caixaPage.goto('/caixa');
-    await caixaPage.getByRole('button', { name: 'Fechar Caixa', exact: true }).click();
+    await stage('caixa.validar-comanda-persistida', async () => {
+      const persistedComandaResponse = await request.get(`${apiUrl}/comandas/${comanda.id}`, {
+        headers: tenantHeaders,
+      });
+      expect(persistedComandaResponse.ok()).toBeTruthy();
+      const persistedComanda = await persistedComandaResponse.json();
+      expect(persistedComanda.status).toBe('FECHADA');
+      const persistedItem = persistedComanda.pedidos
+        ?.flatMap((pedido: PersistedPedido) => pedido.itens ?? [])
+        .find((item: PersistedItem) => item.produto?.id === produto.id);
+      expect(persistedItem?.status).toBe('ENTREGUE');
+      expect(persistedItem?.quantidade).toBe(1);
+    });
+
+    await stage('caixa.ir-para-painel', () => caixaPage.goto('/caixa'));
+    await stage('caixa.abrir-dialogo-de-fechamento', () => caixaPage.getByRole('button', { name: 'Fechar Caixa', exact: true }).click());
     const fechamentoDialog = caixaPage.getByRole('dialog');
-    await expect(fechamentoDialog.getByRole('heading', { name: 'Fechamento de Caixa' })).toBeVisible();
-    await fechamentoDialog.getByRole('button', { name: 'Preencher Valores Automaticamente', exact: true }).click();
+    await stage('caixa.validar-dialogo-de-fechamento', () => expect(fechamentoDialog.getByRole('heading', { name: 'Fechamento de Caixa' })).toBeVisible());
+    await stage('caixa.preencher-valores-automaticamente', () => fechamentoDialog.getByRole('button', { name: 'Preencher Valores Automaticamente', exact: true }).click());
     const fechamentoResponsePromise = caixaPage.waitForResponse((response) =>
       response.url().endsWith('/caixa/fechamento') && response.request().method() === 'POST',
     );
-    await fechamentoDialog.getByRole('button', { name: 'Fechar Caixa', exact: true }).click();
-    const fechamentoResponse = await fechamentoResponsePromise;
-    expect(fechamentoResponse.ok()).toBeTruthy();
-    const fechamento = await fechamentoResponse.json();
-    expect(Number(fechamento.diferencaTotal)).toBe(0);
-    expect(fechamento.aberturaCaixaId).toBe(abertura.id);
-
-    const resumoResponse = await request.get(`${apiUrl}/caixa/${abertura.id}/resumo`, {
-      headers: tenantHeaders,
+    await stage('caixa.clicar-fechar-caixa', async () => {
+      await fechamentoDialog.getByRole('button', { name: 'Fechar Caixa', exact: true }).click();
     });
-    expect(resumoResponse.ok()).toBeTruthy();
-    const resumo = await resumoResponse.json();
-    const vendas = resumo.movimentacoes.filter((movimentacao: { tipo?: string }) =>
-      movimentacao.tipo === 'VENDA',
-    );
-    expect(vendas).toHaveLength(1);
-    expect(vendas[0].comandaId).toBe(comanda.id);
-    expect(vendas[0].formaPagamento).toBe('PIX');
-    expect(Number(vendas[0].valor)).toBe(12.5);
+    const fechamentoResponse = await stage('caixa.aguardar-post-fechamento', () => fechamentoResponsePromise);
+    await stage('caixa.validar-fechamento-e-diferenca', async () => {
+      expect(fechamentoResponse.ok()).toBeTruthy();
+      const fechamento = await fechamentoResponse.json();
+      expect(Number(fechamento.diferencaTotal)).toBe(0);
+      expect(fechamento.aberturaCaixaId).toBe(abertura.id);
+    });
+
+    await stage('caixa.validar-resumo-e-conciliacao', async () => {
+      const resumoResponse = await request.get(`${apiUrl}/caixa/${abertura.id}/resumo`, {
+        headers: tenantHeaders,
+      });
+      expect(resumoResponse.ok()).toBeTruthy();
+      const resumo = await resumoResponse.json();
+      const vendas = resumo.movimentacoes.filter((movimentacao: { tipo?: string }) =>
+        movimentacao.tipo === 'VENDA',
+      );
+      expect(vendas).toHaveLength(1);
+      expect(vendas[0].comandaId).toBe(comanda.id);
+      expect(vendas[0].formaPagamento).toBe('PIX');
+      expect(Number(vendas[0].valor)).toBe(12.5);
+    });
+  } catch (error) {
+    journeyFailed = true;
+    throw error;
   } finally {
-    await cozinhaContext.close();
-    await caixaContext.close();
+    const closeContext = async (name: string, close: () => Promise<void>) => {
+      const milestone: JourneyMilestone = {
+        stage: name,
+        status: 'started',
+        elapsedSinceStartMs: Date.now() - journeyStartedAt,
+      };
+      journeyMilestones.push(milestone);
+      try {
+        await close();
+        milestone.status = 'passed';
+      } catch (error) {
+        milestone.status = 'failed';
+        journeyFailed = true;
+        throw error;
+      }
+    };
+    try {
+      await closeContext('cleanup.close-kitchen-context', () => cozinhaContext.close());
+    } finally {
+      try {
+        await closeContext('cleanup.close-cash-context', () => caixaContext.close());
+      } finally {
+        if (journeyFailed) {
+          await writeFile(
+            testInfo.outputPath('sanitized-journey-progress.json'),
+            JSON.stringify({ schemaVersion: 1, milestones: journeyMilestones }),
+            'utf8',
+          );
+        }
+      }
+    }
   }
 });
