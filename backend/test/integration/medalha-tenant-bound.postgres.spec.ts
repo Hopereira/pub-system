@@ -156,21 +156,23 @@ describe('MedalhaService PostgreSQL tenant boundary', () => {
   });
 
   it('keeps medalha read queries on one transaction connection and excludes cross-tenant awards', async () => {
+    const start = serviceQueryContexts.length;
     const result = await service.getMedalhasGarcom(employeeA.id, tenantA);
 
     expect(result.map(({ id, metadata }) => ({ id, metadata }))).toEqual([
       { id: medalA.id, metadata: { observacao: `${runId}:tenant-a-expected` } },
     ]);
-    expect(serviceQueryContexts.length).toBeGreaterThanOrEqual(3);
-    const pids = new Set(serviceQueryContexts.map(({ pid }) => pid));
+    const contexts = serviceQueryContexts.slice(start);
+    expect(contexts.length).toBeGreaterThanOrEqual(3);
+    const pids = new Set(contexts.map(({ pid }) => pid));
     expect(pids.size).toBe(1);
-    expect(serviceQueryContexts.every(({ tenant_id }) => tenant_id === tenantA)).toBe(true);
+    expect(contexts.every(({ tenant_id }) => tenant_id === tenantA)).toBe(true);
 
     // max=1 forces the next borrower to reuse the same physical connection.
     const [afterCommit] = await dataSource.query(
       "SELECT pg_backend_pid()::text AS pid, current_setting('app.current_tenant_id', true) AS tenant_id",
     ) as ContextObservation[];
-    expect(afterCommit.pid).toBe(serviceQueryContexts[0].pid);
+    expect(afterCommit.pid).toBe(contexts[0].pid);
     expect([null, '']).toContain(afterCommit.tenant_id);
   });
 
