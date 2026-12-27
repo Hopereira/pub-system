@@ -23,6 +23,7 @@ interface PedidoResponse {
 describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
   const suffix = randomUUID().replace(/-/g, '');
   const tenantSlugs = [`op33-pedido-a-${suffix}`, `op33-pedido-b-${suffix}`];
+  const foreignProductName = `Produto A tentando usar ambiente B ${suffix}`;
   const tenantIds: string[] = [];
   const emails = [`admin-a-${suffix}@op33.test`, `admin-b-${suffix}@op33.test`];
 
@@ -32,6 +33,14 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
   let tokenB: string;
   let tenantAId: string;
   let tenantBId: string;
+  let ambienteAId: string;
+  let ambienteBId: string;
+  let mesaAId: string;
+  let mesaBId: string;
+  let produtoAId: string;
+  let produtoBId: string;
+  let comandaAId: string;
+  let comandaBId: string;
   let pedidoAId: string;
   let pedidoBId: string;
   let itemAId: string;
@@ -75,15 +84,15 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
     tokenA = await login(emails[0], tenantAId);
     tokenB = await login(emails[1], tenantBId);
 
-    const ambienteAId = await createAmbiente(tenantAId, 'Cozinha A');
-    const ambienteBId = await createAmbiente(tenantBId, 'Cozinha B');
-    const mesaAId = await createMesa(tenantAId, ambienteAId, 1);
-    const mesaBId = await createMesa(tenantBId, ambienteBId, 1);
-    const produtoAId = await createProduto(tenantAId, ambienteAId, 'Produto A');
-    const produtoBId = await createProduto(tenantBId, ambienteBId, 'Produto B');
+    ambienteAId = await createAmbiente(tenantAId, 'Cozinha A');
+    ambienteBId = await createAmbiente(tenantBId, 'Cozinha B');
+    mesaAId = await createMesa(tenantAId, ambienteAId, 1);
+    mesaBId = await createMesa(tenantBId, ambienteBId, 1);
+    produtoAId = await createProduto(tenantAId, ambienteAId, 'Produto A');
+    produtoBId = await createProduto(tenantBId, ambienteBId, 'Produto B');
 
-    const comandaAId = await createComanda(tokenA, tenantAId, mesaAId);
-    const comandaBId = await createComanda(tokenB, tenantBId, mesaBId);
+    comandaAId = await createComanda(tokenA, tenantAId, mesaAId);
+    comandaBId = await createComanda(tokenB, tenantBId, mesaBId);
     const pedidoA = await createPedido(tokenA, comandaAId, produtoAId);
     const pedidoB = await createPedido(tokenB, comandaBId, produtoBId, 2);
     pedidoAId = pedidoA.id;
@@ -172,6 +181,120 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
     expect(eventsB).toHaveLength(eventCounts.b);
   }, 30000);
 
+  it('allows A/B own commercial access and rejects A reads/writes against B resources', async () => {
+    const violations: string[] = [];
+    const recordStatus = (label: string, status: number, accepted: number[]) => {
+      if (!accepted.includes(status)) violations.push(`${label}: HTTP ${status}`);
+    };
+
+    const ownAReads = await Promise.all([
+      getAsTenant(tokenA, tenantAId, `/comandas/${comandaAId}`),
+      getAsTenant(tokenA, tenantAId, `/produtos/${produtoAId}`),
+      getAsTenant(tokenA, tenantAId, `/pedidos/${pedidoAId}`),
+    ]);
+    const ownBReads = await Promise.all([
+      getAsTenant(tokenB, tenantBId, `/comandas/${comandaBId}`),
+      getAsTenant(tokenB, tenantBId, `/produtos/${produtoBId}`),
+      getAsTenant(tokenB, tenantBId, `/pedidos/${pedidoBId}`),
+    ]);
+    const ownReadLabels = [
+      'tenant A own comanda read',
+      'tenant A own product read',
+      'tenant A own order read',
+      'tenant B own comanda read',
+      'tenant B own product read',
+      'tenant B own order read',
+    ];
+    [...ownAReads, ...ownBReads].forEach((response, index) => {
+      recordStatus(ownReadLabels[index], response.status, [200]);
+    });
+    if (
+      JSON.stringify(ownAReads.map((response) => response.body.id)) !==
+      JSON.stringify([comandaAId, produtoAId, pedidoAId])
+    ) {
+      violations.push('tenant A own-resource read returned unexpected IDs');
+    }
+    if (
+      JSON.stringify(ownBReads.map((response) => response.body.id)) !==
+      JSON.stringify([comandaBId, produtoBId, pedidoBId])
+    ) {
+      violations.push('tenant B own-resource read returned unexpected IDs');
+    }
+
+    const ownProductCreateA = await createProductAsTenant(
+      tokenA,
+      tenantAId,
+      ambienteAId,
+      `Produto A positivo ${suffix}`,
+    );
+    recordStatus('tenant A own product create', ownProductCreateA.status, [201]);
+
+    const ownProductCreateB = await createProductAsTenant(
+      tokenB,
+      tenantBId,
+      ambienteBId,
+      `Produto B positivo ${suffix}`,
+    );
+    recordStatus('tenant B own product create', ownProductCreateB.status, [201]);
+
+    const bBefore = await readTenantCommercialState(tenantBId, pedidoBId);
+    if (bBefore.comanda_mesa_tenant !== tenantBId) {
+      violations.push('tenant B baseline comanda is not linked to a tenant B mesa');
+    }
+    const foreignReads = await Promise.all([
+      getAsTenant(tokenA, tenantAId, `/comandas/${comandaBId}`),
+      getAsTenant(tokenA, tenantAId, `/produtos/${produtoBId}`),
+      getAsTenant(tokenA, tenantAId, `/pedidos/${pedidoBId}`),
+    ]);
+    const foreignReadLabels = [
+      'tenant A foreign comanda read',
+      'tenant A foreign product read',
+      'tenant A foreign order read',
+    ];
+    foreignReads.forEach((response, index) => {
+      recordStatus(foreignReadLabels[index], response.status, [403, 404]);
+    });
+
+    const foreignComandaUpdate = await request(app.getHttpServer())
+      .patch(`/comandas/${comandaBId}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set('x-tenant-id', tenantAId)
+      .send({ mesaId: mesaAId });
+    recordStatus('tenant A foreign comanda update', foreignComandaUpdate.status, [403, 404]);
+
+    const foreignProductCreate = await createProductAsTenant(
+      tokenA,
+      tenantAId,
+      ambienteBId,
+      foreignProductName,
+    );
+    recordStatus('tenant A product create in tenant B environment', foreignProductCreate.status, [403, 404]);
+
+    const foreignOrderCreate = await request(app.getHttpServer())
+      .post('/pedidos')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set('x-tenant-id', tenantAId)
+      .send({ comandaId: comandaBId, itens: [{ produtoId: produtoBId, quantidade: 1 }] });
+    recordStatus('tenant A order create in tenant B comanda', foreignOrderCreate.status, [403, 404]);
+
+    const bAfter = await readTenantCommercialState(tenantBId, pedidoBId);
+    if (JSON.stringify(bAfter) !== JSON.stringify(bBefore)) {
+      violations.push('tenant B commercial state changed after tenant A attempts');
+    }
+    const bItemAfter = await readItem(itemBId);
+    if (
+      bItemAfter.tenant_id !== tenantBId ||
+      bItemAfter.status !== PedidoStatus.FEITO ||
+      bItemAfter.pedido_tenant_id !== tenantBId
+    ) {
+      violations.push('tenant B order item changed after tenant A attempts');
+    }
+    if ((await readPedidoStatus(pedidoBId)) !== PedidoStatus.FEITO) {
+      violations.push('tenant B order status changed after tenant A attempts');
+    }
+    expect(violations).toEqual([]);
+  }, 30000);
+
   async function createTenant(slug: string, nome: string): Promise<string> {
     const rows = await dataSource.query(
       `INSERT INTO tenants (nome, slug, plano, status)
@@ -201,6 +324,25 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
       throw new Error(`Synthetic E2E login failed with HTTP ${response.status}.`);
     }
     return response.body.access_token;
+  }
+
+  function getAsTenant(token: string, tenantId: string, path: string) {
+    return request(app.getHttpServer())
+      .get(path)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-tenant-id', tenantId);
+  }
+
+  function createProductAsTenant(token: string, tenantId: string, ambienteId: string, nome: string) {
+    return request(app.getHttpServer())
+      .post('/produtos')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-tenant-id', tenantId)
+      .field('nome', nome)
+      .field('descricao', 'Fixture sintética de isolamento multi-tenant')
+      .field('preco', '12.50')
+      .field('categoria', 'E2E')
+      .field('ambienteId', ambienteId);
   }
 
   async function createAmbiente(tenantId: string, nome: string): Promise<string> {
@@ -283,6 +425,23 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
     return rows[0]?.status;
   }
 
+  async function readTenantCommercialState(tenantId: string, pedidoId: string) {
+    const rows = await dataSource.query(
+      `SELECT
+         (SELECT COUNT(*) FROM ambientes WHERE tenant_id = $1) AS ambientes,
+         (SELECT COUNT(*) FROM mesas WHERE tenant_id = $1) AS mesas,
+         (SELECT COUNT(*) FROM produtos WHERE tenant_id = $1) AS produtos,
+         (SELECT COUNT(*) FROM comandas WHERE tenant_id = $1) AS comandas,
+         (SELECT COUNT(*) FROM pedidos WHERE tenant_id = $1) AS pedidos,
+         (SELECT COUNT(*) FROM itens_pedido item JOIN pedidos pedido ON pedido.id = item."pedidoId" WHERE pedido.tenant_id = $1) AS itens,
+         (SELECT mesa.tenant_id FROM pedidos pedido JOIN comandas comanda ON comanda.id = pedido."comandaId" JOIN mesas mesa ON mesa.id = comanda."mesaId" WHERE pedido.id = $2 AND pedido.tenant_id = $1 AND comanda.tenant_id = $1) AS comanda_mesa_tenant,
+         (SELECT status FROM pedidos WHERE id = $2 AND tenant_id = $1) AS pedido_status,
+         (SELECT total FROM pedidos WHERE id = $2 AND tenant_id = $1) AS pedido_total`,
+      [tenantId, pedidoId],
+    );
+    return rows[0];
+  }
+
   async function cleanupSyntheticRows(): Promise<void> {
     const ids = tenantIds;
     await dataSource.query(
@@ -298,7 +457,10 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
     );
     await dataSource.query('DELETE FROM pedidos WHERE tenant_id = ANY($1::uuid[])', [ids]);
     await dataSource.query('DELETE FROM comandas WHERE tenant_id = ANY($1::uuid[])', [ids]);
-    await dataSource.query('DELETE FROM produtos WHERE tenant_id = ANY($1::uuid[])', [ids]);
+    await dataSource.query(
+      'DELETE FROM produtos WHERE tenant_id = ANY($1::uuid[]) OR nome = $2',
+      [ids, foreignProductName],
+    );
     await dataSource.query('DELETE FROM mesas WHERE tenant_id = ANY($1::uuid[])', [ids]);
     await dataSource.query('DELETE FROM ambientes WHERE tenant_id = ANY($1::uuid[])', [ids]);
     await dataSource.query('DELETE FROM funcionarios WHERE tenant_id = ANY($1::uuid[])', [ids]);
@@ -306,6 +468,21 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
       'DELETE FROM tenants WHERE id = ANY($1::uuid[]) OR slug = ANY($2::text[])',
       [ids, tenantSlugs],
     );
+
+    const remainingRows = await dataSource.query(
+      `SELECT
+         (SELECT COUNT(*) FROM tenants WHERE id = ANY($1::uuid[]) OR slug = ANY($2::text[])) AS tenants,
+         (SELECT COUNT(*) FROM funcionarios WHERE tenant_id = ANY($1::uuid[])) AS funcionarios,
+         (SELECT COUNT(*) FROM ambientes WHERE tenant_id = ANY($1::uuid[])) AS ambientes,
+         (SELECT COUNT(*) FROM mesas WHERE tenant_id = ANY($1::uuid[])) AS mesas,
+         (SELECT COUNT(*) FROM produtos WHERE tenant_id = ANY($1::uuid[])) AS produtos,
+         (SELECT COUNT(*) FROM produtos WHERE nome = $3) AS attempted_foreign_product,
+         (SELECT COUNT(*) FROM comandas WHERE tenant_id = ANY($1::uuid[])) AS comandas,
+         (SELECT COUNT(*) FROM pedidos WHERE tenant_id = ANY($1::uuid[])) AS pedidos,
+         (SELECT COUNT(*) FROM itens_pedido WHERE tenant_id = ANY($1::uuid[])) AS itens`,
+      [ids, tenantSlugs, foreignProductName],
+    );
+    expect(Object.values(remainingRows[0]).every((value) => Number(value) === 0)).toBe(true);
   }
 });
 

@@ -430,9 +430,10 @@ describe('PedidoService', () => {
       expect(result).toBeDefined();
       expect(result.id).toBe(mockPedido.id);
       expect(mockPedidoRepository.findOne).toHaveBeenCalledWith({
-        where: { id: mockPedido.id },
+        where: { id: mockPedido.id, tenantId: 'tenant-uuid' },
         relations: expect.any(Array),
       });
+      expect(mockPedidoRepository.rawRepository.findOne).not.toHaveBeenCalled();
     });
 
     it('deve lançar NotFoundException se pedido não existir', async () => {
@@ -444,6 +445,17 @@ describe('PedidoService', () => {
       await expect(service.findOne('invalid-id')).rejects.toThrow(
         'Pedido com ID "invalid-id" não encontrado.',
       );
+      expect(mockPedidoRepository.rawRepository.findOne).not.toHaveBeenCalled();
+    });
+
+    it('deve negar leitura quando não há tenant resolvido', async () => {
+      (service as any).tenantContext.getTenantId.mockReturnValueOnce(null);
+
+      await expect(service.findOne(mockPedido.id)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockPedidoRepository.findOne).not.toHaveBeenCalled();
+      expect(mockPedidoRepository.rawRepository.findOne).not.toHaveBeenCalled();
     });
   });
 
