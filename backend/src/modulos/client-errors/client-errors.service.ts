@@ -381,6 +381,7 @@ export class ClientErrorsService {
           },
         });
         if (!existingIncidentNotif) {
+          const tenantScoped = actor.tenantId != null;
           const incidentParams = {
             title: `Upload 413 recorrente: ${count413} tentativas em 30min`,
             service: 'api',
@@ -388,12 +389,10 @@ export class ClientErrorsService {
             sourceId: report.id,
             severity: 'high',
             tenantId: actor.tenantId ?? undefined,
-            description: actor.tenantId != null
+            description: tenantScoped
               ? `Tenant tentou ${count413} vezes enviar payload acima do limite nos últimos 30 minutos.`
-              : `Tenant tentou ${count413} vezes enviar payload acima do limite nos últimos 30 minutos. Rota: ${report.route ?? 'N/A'}`,
-            metadata: actor.tenantId != null
-              ? { count413, apiStatusCode: 413, safeReason: 'payload_too_large' }
-              : { count413, route: report.route, apiStatusCode: 413, safeReason: 'payload_too_large' },
+              : `Foram detectadas ${count413} tentativas de upload acima do limite nos últimos 30 minutos.`,
+            metadata: { count413, apiStatusCode: 413, safeReason: 'payload_too_large' },
           };
           await this.autoCreateIncident(incidentParams, manager);
           const notif = this.notificationRepo.create({
@@ -452,11 +451,7 @@ export class ClientErrorsService {
 
     const service = isServerError ? 'api' : 'frontend';
     const tenantScoped = actor.tenantId != null;
-    const title = tenantScoped
-      ? (isCritical ? 'Client error crítico' : `Erro HTTP ${report.apiStatusCode} detectado`)
-      : (isCritical
-        ? `Erro crítico: ${report.message.substring(0, 120)}`
-        : `Erros de servidor (${report.apiStatusCode}): ${report.route ?? 'unknown route'}`);
+    const title = isCritical ? 'Client error crítico' : `Erro HTTP ${report.apiStatusCode} detectado`;
 
     const incidentParams = {
       title,
@@ -465,23 +460,15 @@ export class ClientErrorsService {
       sourceId: report.id,
       severity: isCritical ? 'critical' : 'high',
       tenantId: actor.tenantId ?? undefined,
-      description: tenantScoped
+      description: isCritical
         ? 'Erro técnico crítico detectado pelo cliente.'
-        : `${report.message.substring(0, 500)} — rota: ${report.route ?? 'N/A'}`,
-      metadata: tenantScoped
-        ? {
-          errorId: report.id,
-          apiStatusCode: report.apiStatusCode,
-          severity: report.severity,
-          source: report.source ?? 'client_errors',
-        }
-        : {
-          errorId: report.id,
-          route: report.route,
-          apiStatusCode: report.apiStatusCode,
-          apiUrl: report.apiUrl,
-          severity: report.severity,
-        },
+        : `Erro HTTP ${report.apiStatusCode} detectado pelo cliente.`,
+      metadata: {
+        errorId: report.id,
+        apiStatusCode: report.apiStatusCode,
+        severity: report.severity,
+        source: report.source ?? 'client_errors',
+      },
     };
     await this.autoCreateIncident(incidentParams, manager);
   }
