@@ -90,3 +90,12 @@ jobs:
           BACKUP_RESTORE_TEST_TIMEOUT_SECONDS: "120"
           BACKUP_RESTORE_TEST_MAX_BACKUP_SIZE_MB: "512"
         run: npx jest --config ./test/jest-integration.json --runInBand --runTestsByPath ./test/integration/backup-restore-pg17.synthetic.postgres.spec.ts
+
+      - name: Upload sanitized synthetic restore measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: op63-synthetic-restore-measurements
+          path: ${{ runner.temp }}/op63-pg17-restore-measurements.json
+          if-no-files-found: ignore
+          retention-days: 7
