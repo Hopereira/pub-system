@@ -149,6 +149,84 @@ describe('ClientErrorsService', () => {
       expect(globalRepo.count).not.toHaveBeenCalled();
     });
 
+    it('excludes tenantless report PII from global server incidents', async () => {
+      const repo = makeRepo(null);
+      const service = await makeService(repo, undefined, null);
+      const sentinels = [
+        'sensitive-global-message-503',
+        '/private/global-route-503',
+        'https://api.example.test/private-503',
+        'person-global-503@example.test',
+        'Global Person 503',
+        'global-stack-sentinel-503',
+        'global-metadata-sentinel-503',
+      ];
+
+      await service.reportError(
+        {
+          message: sentinels[0],
+          severity: 'error',
+          apiStatusCode: 500,
+          route: sentinels[1],
+          apiUrl: sentinels[2],
+          stack: sentinels[5],
+          metadata: { email: sentinels[3], name: sentinels[4], arbitrary: sentinels[6] },
+        } as any,
+        { ...tenantActor, tenantId: null, email: sentinels[3], nome: sentinels[4] },
+      );
+
+      expect(mockIncidents.autoCreateOrUpdate).toHaveBeenCalledTimes(1);
+      const incident = mockIncidents.autoCreateOrUpdate.mock.calls[0][0];
+      expect(incident).toMatchObject({
+        title: 'Erro HTTP 500 detectado',
+        description: 'Erro HTTP 500 detectado pelo cliente.',
+        metadata: { apiStatusCode: 500, severity: 'error', source: 'client_errors' },
+      });
+      const serialized = JSON.stringify(incident);
+      for (const sentinel of sentinels) expect(serialized).not.toContain(sentinel);
+    });
+
+    it('excludes tenantless report PII from recurring 413 incidents and notifications', async () => {
+      const repo = makeRepo(null, 3);
+      const notifRepo = makeNotificationRepo();
+      const service = await makeService(repo, notifRepo, null);
+      const sentinels = [
+        'sensitive-global-message-413',
+        '/private/global-route-413',
+        'https://api.example.test/private-413',
+        'person-global-413@example.test',
+        'Global Person 413',
+        'global-stack-sentinel-413',
+        'global-metadata-sentinel-413',
+      ];
+
+      await service.reportError(
+        {
+          message: sentinels[0],
+          severity: 'warning',
+          apiStatusCode: 413,
+          route: sentinels[1],
+          apiUrl: sentinels[2],
+          stack: sentinels[5],
+          metadata: { email: sentinels[3], name: sentinels[4], arbitrary: sentinels[6] },
+        } as any,
+        { ...tenantActor, tenantId: null, email: sentinels[3], nome: sentinels[4] },
+      );
+
+      expect(mockIncidents.autoCreateOrUpdate).toHaveBeenCalledTimes(1);
+      expect(notifRepo.save).toHaveBeenCalledTimes(1);
+      const incident = mockIncidents.autoCreateOrUpdate.mock.calls[0][0];
+      const notification = notifRepo.create.mock.calls[0][0];
+      expect(incident.metadata).toEqual({
+        count413: 3,
+        apiStatusCode: 413,
+        safeReason: 'payload_too_large',
+      });
+      expect(incident).not.toHaveProperty('metadata.route');
+      const serialized = JSON.stringify([incident, notification]);
+      for (const sentinel of sentinels) expect(serialized).not.toContain(sentinel);
+    });
+
     it('propaga o EntityManager do report para o incidente derivado', async () => {
       const service = await makeService(makeRepo(null));
 
@@ -326,7 +404,6 @@ describe('ClientErrorsService', () => {
         description: 'Erro técnico crítico detectado pelo cliente.',
         metadata: expect.objectContaining({ errorId: 'err-1', severity: 'critical', source: 'window.onerror' }),
       }));
-      expect(payload.metadata).not.toHaveProperty('route');
       expect(payload.metadata).not.toHaveProperty('apiUrl');
     });
   });
@@ -483,9 +560,11 @@ describe('ClientErrorsService', () => {
       );
       expect(lastDataSource.transaction).not.toHaveBeenCalled();
       expect(mockIncidents.autoCreateOrUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        description: expect.stringContaining('/global/historic-route'),
-        metadata: expect.objectContaining({ route: '/global/historic-route' }),
+        description: 'Foram detectadas 3 tentativas de upload acima do limite nos últimos 30 minutos.',
+        metadata: { count413: 3, apiStatusCode: 413, safeReason: 'payload_too_large' },
       }));
+      const payload = mockIncidents.autoCreateOrUpdate.mock.calls[0][0];
+      expect(JSON.stringify(payload)).not.toContain('/global/historic-route');
     });
 
     it('mantém o incidente 413 best-effort quando sua criação falha', async () => {

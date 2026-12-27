@@ -25,6 +25,8 @@
 **Última revisão:** 2026-12-16 (escopo PROD-04 candidato; demais itens preservam a origem histórica abaixo)
 **Origem das informações:** consolidação da documentação existente em `docs/current`, `docs/architecture`, `docs/sessions`, `docs/deploy`, `docs/security`, `docs/business`, `docs/plans`, `docs/legal`, `docs/observability` e `.agents`.
 
+**Memória operacional contínua:** [relatório canônico e histórico de sessões](./RELATORIO_OPERACIONAL_CONTINUO.md). Este relatório registra continuidade; não substitui evidências técnicas nem certifica runtime ou prontidão de release.
+
 ## CERTIFICAÇÃO DR — ROADMAP GATE 6
 
 - MAIN/runtime certificado: `13767fca1e734fc72d9b1c7ccf657a85dd474cce`.

@@ -125,6 +125,6 @@ jobs:
         working-directory: frontend
         run: npx playwright install chromium --with-deps
 
-      - name: Run authenticated role-entry and public QR UI specs
+      - name: Run authenticated role-entry, public QR, and commercial UI specs
         working-directory: frontend
-        run: npx playwright test --project=chromium --retries=0 e2e/specs/authenticated-role-entry.spec.ts e2e/specs/public-customer-qr.spec.ts --reporter=line
+        run: npx playwright test --project=chromium --retries=0 e2e/specs/authenticated-role-entry.spec.ts e2e/specs/public-customer-qr.spec.ts e2e/specs/garcom-product-order.spec.ts e2e/specs/post-order-cash-reconciliation.spec.ts --reporter=line
