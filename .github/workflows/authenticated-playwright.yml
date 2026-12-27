@@ -82,6 +82,7 @@ jobs:
           DB_BOOTSTRAP_CONFIRM: localhost:5432/pub_system_test
         run: |
           set -euo pipefail
+          bash backend/scripts/verify-authenticated-playwright-bootstrap.sh --preflight
           PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" \
             -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
           npm --prefix backend run build

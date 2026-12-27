@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${1:-}" == "--preflight" ]]; then
+  expected="${DB_HOST:-}:${DB_PORT:-}/${DB_DATABASE:-}"
+  if [[ "${DB_HOST:-}" != "localhost" || "${DB_PORT:-}" != "5432" || "${DB_BOOTSTRAP_CONFIRM:-}" != "$expected" ]]; then
+    echo '::error::Refusing migration bootstrap without an exact disposable localhost database confirmation'
+    exit 1
+  fi
+  case "$DB_DATABASE" in
+    pub_system_test|pub_system_playwright_test) ;;
+    *) echo '::error::Unexpected database for authenticated Playwright bootstrap'; exit 1 ;;
+  esac
+  echo 'PASS: migration target is the explicitly confirmed disposable localhost database'
+  exit 0
+fi
 if [[ "${DB_HOST:-}" != "localhost" || "${DB_PORT:-5432}" != "5432" ]]; then
   echo '::error::Authenticated Playwright bootstrap must target the disposable local PostgreSQL service'
   exit 1
