@@ -80,13 +80,24 @@ jobs:
       - name: Initialize disposable test database through migrations
         env:
           DB_BOOTSTRAP_CONFIRM: localhost:5432/pub_system_test
+          DB_MIGRATION_USER: postgres
+          DB_RUNTIME_USER: pubsys_app
+          DB_RUNTIME_PRIVILEGES_APPLY: "true"
+          TENANT_RECOVERY_APP_ROLE: pubsys_app
         run: |
           set -euo pipefail
           bash backend/scripts/verify-authenticated-playwright-bootstrap.sh --preflight
+          runtime_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$runtime_password"
+          PGPASSWORD="$DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d postgres \
+            -c "CREATE ROLE pubsys_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD '$runtime_password';"
           PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" \
             -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
           npm --prefix backend run build
           npm --prefix backend run migration:run
+          npm --prefix backend run db:check:legal
+          echo "DB_USER=pubsys_app" >> "$GITHUB_ENV"
+          echo "DB_PASSWORD=$runtime_password" >> "$GITHUB_ENV"
 
       - name: Verify migrated legal tables and document fixtures
         run: npm --prefix backend run db:check:legal

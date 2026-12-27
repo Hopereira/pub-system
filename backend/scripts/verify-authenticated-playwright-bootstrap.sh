@@ -39,6 +39,11 @@ runtime_role="$(psql_test -Atc 'SELECT current_user;')"
   echo '::error::Application DB user differs from the verified runtime role'
   exit 1
 }
+runtime_role_privileged="$(psql_test -Atc "SELECT rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = current_user;")"
+[[ "$runtime_role_privileged" == 'f' ]] || {
+  echo '::error::Application runtime role must not be superuser, bypass RLS, create databases, or create roles'
+  exit 1
+}
 
 required_tables=(
   tenants funcionarios pedidos itens_pedido retiradas_itens

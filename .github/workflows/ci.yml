@@ -216,16 +216,26 @@ jobs:
         env:
           DB_DATABASE: pub_system_playwright_test
           DB_BOOTSTRAP_CONFIRM: localhost:5432/pub_system_playwright_test
+          DB_MIGRATION_USER: postgres
+          DB_RUNTIME_USER: pubsys_app
+          DB_RUNTIME_PRIVILEGES_APPLY: "true"
+          TENANT_RECOVERY_APP_ROLE: pubsys_app
           E2E_TENANT_SLUG: op63-ci-authenticated
         run: |
           set -euo pipefail
           bash scripts/verify-authenticated-playwright-bootstrap.sh --preflight
+          runtime_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$runtime_password"
           PGPASSWORD="$DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d postgres \
             -c 'CREATE DATABASE pub_system_playwright_test;'
+          PGPASSWORD="$DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d postgres \
+            -c "CREATE ROLE pubsys_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD '$runtime_password';"
           PGPASSWORD="$DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_DATABASE" \
             -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
           npm run migration:run
           npm run db:check:legal
+          echo "DB_USER=pubsys_app" >> "$GITHUB_ENV"
+          echo "DB_PASSWORD=$runtime_password" >> "$GITHUB_ENV"
           for role in SUPERADMIN ADMIN GERENTE GARCOM BARTENDER CAIXA COZINHEIRO; do
             case "$role" in
               SUPERADMIN) email=superadmin@op63-ci.e2e.invalid ;;
