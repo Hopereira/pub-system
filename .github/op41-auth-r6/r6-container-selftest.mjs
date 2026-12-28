@@ -145,7 +145,7 @@ try {
 }
 
 const workflowStepStart = workflow.indexOf('      - name: Execute isolated R6 AppModule/Auth proof');
-const workflowStepEnd = workflow.indexOf('      - name: Preserve sanitized R6 handoff', workflowStepStart);
+const workflowStepEnd = workflow.indexOf('      - name: Record sanitized workflow-boundary diagnostic on failure', workflowStepStart);
 assert.ok(workflowStepStart >= 0 && workflowStepEnd > workflowStepStart, 'runtime workflow step must be locatable for child-launch test');
 const runtimeStepLines = workflow.slice(workflowStepStart, workflowStepEnd).split(/\r?\n/);
 const runBlockIndex = runtimeStepLines.findIndex((line) => line.trim() === 'run: |');
@@ -318,8 +318,14 @@ assert.match(workflow, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f475
 const artifactStepStart = workflow.indexOf('      - name: Preserve sanitized R6 handoff');
 assert.ok(artifactStepStart >= 0, 'sanitized artifact step must remain present');
 const artifactStep = workflow.slice(artifactStepStart);
-assert.match(artifactStep, /if-no-files-found: warn/);
+assert.match(artifactStep, /if-no-files-found: error/);
 assert.match(artifactStep, /include-hidden-files: true/);
+const fallbackStepStart = workflow.indexOf('      - name: Record sanitized workflow-boundary diagnostic on failure');
+assert.ok(fallbackStepStart >= 0, 'failed runs without an existing diagnostic must produce a sanitized fallback');
+const fallbackStep = workflow.slice(fallbackStepStart, artifactStepStart);
+assert.match(fallbackStep, /if: failure\\(\\)/);
+assert.match(fallbackStep, /workflow_boundary/);
+assert.match(fallbackStep, /r6-\\$\\{prefix\\}-diagnostic-workflow\\.json/);
 const artifactPathBlock = artifactStep.match(/^\s+path:\s*\|\s*\r?\n([\s\S]*?)(?=^\s+if-no-files-found:)/m)?.[1];
 assert.ok(artifactPathBlock, 'artifact upload must use an explicit path allowlist');
 const artifactPaths = artifactPathBlock.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);

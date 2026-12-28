@@ -297,6 +297,32 @@ jobs:
             throw 'R6 isolated AppModule/Auth run failed closed.'
           }
 
+      - name: Record sanitized workflow-boundary diagnostic on failure
+        if: failure()
+        shell: bash
+        env:
+          INPUT_EXECUTE: ${{ inputs.execute }}
+        run: |
+          set -euo pipefail
+          if find .github/op41-auth-r6 -maxdepth 3 -type f \
+            \( -name 'r6-container-build-*.json' -o -name 'r6-build-diagnostic-*.json' \
+              -o -name 'r6-runtime-diagnostic-*.json' -o -name 'r6-preflight-diagnostic-*.json' \
+              -o -path '*/evidence-r6-container-*/HANDOFF.json' \
+              -o -path '*/evidence-r6-container-*/auth-http-sid-lookup/*.json' \) \
+            -print -quit | grep -q .; then
+            exit 0
+          fi
+          mode=preflight
+          prefix=preflight
+          if [[ "$INPUT_EXECUTE" == true ]]; then
+            mode=run
+            prefix=runtime
+          fi
+          recorded_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          diagnostic_path=".github/op41-auth-r6/r6-${prefix}-diagnostic-workflow.json"
+          printf '{"mode":"%s","stage":"workflow_boundary","category":"workflow_boundary","exitCode":1,"candidateSha":"066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9","lockSha256":"5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC","preflightResult":"UNKNOWN","evidenceSha256":{},"recordedAtUtc":"%s"}\\n' \
+            "$mode" "$recorded_at" > "$diagnostic_path"
+
       - name: Preserve sanitized R6 handoff
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -309,7 +335,7 @@ jobs:
             .github/op41-auth-r6/r6-preflight-diagnostic-*.json
             .github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json
             .github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
           include-hidden-files: true
 
