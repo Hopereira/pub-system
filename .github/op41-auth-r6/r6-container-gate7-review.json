@@ -10,12 +10,12 @@
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
     "r6-container-coordinator.ps1": "B9315ED6DF0B5FF711F8E148AA15DBD3D67A0740F24CA71C450CE45A34B81D09",
-    "r6-container-selftest.mjs": "3FFF42ECFED8C5C11203762530AB4362A8E91433C04B2BD306E8394B05D25495",
+    "r6-container-selftest.mjs": "4DE62CA5DC69931F47A83BD27428C73FE0F405B1F9B7454071D9252FE1805004",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
-    "op41-auth-r6-isolated.yml": "AD73414E33029DC336CB2D4C48C2A457182015D4A143E4C3BC7CEBBBCDDC1D07",
+    "op41-auth-r6-isolated.yml": "7B907F464C75102EC865206B036CEA3146B67BBB508213164E3A99AF482D1AFA",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
-  "reviewNote": "Independent OP68 static review passed the exact preflight-only workflow/head 9a668faeb19e07b861d9d1d44cb2e71a3e906cf9. The execute=false path is separately one-shot guarded and produces sanitized substage evidence without image pulls/build, network/container creation, or Auth execution. This approval is diagnostic-only; the runtime authorization from 51951050222 remains consumed and no retry is authorized.",
+  "reviewNote": "Independent static review passed final OP68 head 5d1283bd8ffe1cf1a703e33f375508916e0be104. All nine frozen hashes match exact GitHub API bytes. Review confirmed the one-line printf newline, direct selftest execution/parsing of both fallback JSON variants, failure-only fallback, and strict artifact upload. This is static preflight harness approval only. Diagnostic run 52283258798 and runtime run 51951050222 remain consumed; runtimeApproved=false and no retry is authorized.",
   "runtimeApproval": {
     "status": "CONSUMED_FAILURE_NO_RETRY",
     "issuedAt": "2026-12-24T19:19:12Z",
@@ -90,7 +90,7 @@
   "previousConsumedRun": "51577759243",
   "previousConsumedFailure": "Run failed before runner assignment; no Auth runtime evidence. This prior authorization cannot be retried.",
   "diagnosticPreflight": {
-    "status": "OWNER_AUTHORIZED_ONE_SHOT",
+    "status": "CONSUMED_FAILURE_NO_RETRY",
     "authorizedRuns": 1,
     "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
     "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
@@ -102,11 +102,23 @@
     "preflightDispatchMustNotConsumeR6RuntimeAuthorization": true,
     "issuedAt": "2026-12-28T10:51:25Z",
     "ownerAuthorizedAt": "2026-12-28T10:51:25Z",
-    "runsUsed": 0,
+    "runsUsed": 1,
     "retryAllowed": false,
-    "runtimeAuthorizationConsumed": false
+    "runtimeAuthorizationConsumed": false,
+    "runId": "52283258798",
+    "runConclusion": "FAILURE",
+    "failureStage": "policy_selftest",
+    "failureDetail": "Stale expected ValidateSet selftest assertion; diagnostic-only network preflight did not start."
   },
   "independentStaticReview": {
+    "status": "APPROVED",
+    "reviewedAtUtc": "2026-12-28T13:33:55Z",
+    "reviewedCommit": "5d1283bd8ffe1cf1a703e33f375508916e0be104",
+    "reviewer": "Independent OP68 Auth reviewer agent",
+    "scope": "Static preflight harness correction and sanitized fallback; no runtime approval",
+    "evidence": "PASS: exact 9/9 GitHub API UTF-8 SHA-256 values match both manifests; fallback uses one printf newline escape, executes only after failure, writes fixed sanitized fields, and selftest runs/parses preflight and runtime variants; if-no-files-found remains error."
+  },
+  "previousIndependentStaticReview": {
     "status": "APPROVED",
     "reviewedAtUtc": "2026-12-28T11:13:30Z",
     "reviewedCommit": "9a668faeb19e07b861d9d1d44cb2e71a3e906cf9",

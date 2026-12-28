@@ -145,7 +145,7 @@ try {
 }
 
 const workflowStepStart = workflow.indexOf('      - name: Execute isolated R6 AppModule/Auth proof');
-const workflowStepEnd = workflow.indexOf('      - name: Preserve sanitized R6 handoff', workflowStepStart);
+const workflowStepEnd = workflow.indexOf('      - name: Record sanitized workflow-boundary diagnostic on failure', workflowStepStart);
 assert.ok(workflowStepStart >= 0 && workflowStepEnd > workflowStepStart, 'runtime workflow step must be locatable for child-launch test');
 const runtimeStepLines = workflow.slice(workflowStepStart, workflowStepEnd).split(/\r?\n/);
 const runBlockIndex = runtimeStepLines.findIndex((line) => line.trim() === 'run: |');
@@ -211,7 +211,7 @@ assert.match(dockerfile, /COPY --chown=node:node backend\/test\/auth-socket-sess
 assert.match(dockerfile, /COPY --chown=node:node backend\/test\/helpers\/assert-safe-test-database\.ts/);
 assert.doesNotMatch(dockerfile, /COPY --chown=node:node backend\/test \.\/test/);
 
-assert.match(coordinator, /ValidateSet\('selftest', 'build', 'run'\)/);
+assert.match(coordinator, /ValidateSet\('selftest', 'build', 'run', 'preflight'\)/);
 assert.match(coordinator, /Mode = 'selftest'/);
 assert.match(coordinator, /if \(-not \$Gate7Reviewed -or -not \$BuildAuthorized\)/);
 assert.match(coordinator, /if \(-not \$Gate7Reviewed -or -not \$Execute\)/);
@@ -320,6 +320,54 @@ assert.ok(artifactStepStart >= 0, 'sanitized artifact step must remain present')
 const artifactStep = workflow.slice(artifactStepStart);
 assert.match(artifactStep, /if-no-files-found: error/);
 assert.match(artifactStep, /include-hidden-files: true/);
+const fallbackStepStart = workflow.indexOf('      - name: Record sanitized workflow-boundary diagnostic on failure');
+assert.ok(fallbackStepStart >= 0, 'failed runs without an existing diagnostic must produce a sanitized fallback');
+const fallbackStep = workflow.slice(fallbackStepStart, artifactStepStart);
+assert.match(fallbackStep, /if: failure\\(\\)/);
+assert.match(fallbackStep, /workflow_boundary/);
+assert.match(fallbackStep, /r6-\\$\\{prefix\\}-diagnostic-workflow\\.json/);
+const fallbackRunIndex = fallbackStep.indexOf('        run: |');
+assert.ok(fallbackRunIndex >= 0, 'fallback step must have an executable script');
+const fallbackScriptLines = [];
+for (const line of fallbackStep.slice(fallbackRunIndex).split(/\r?\n/).slice(1)) {
+  if (line.startsWith('      - name:')) break;
+  if (line.length > 0 && !line.startsWith('          ')) break;
+  fallbackScriptLines.push(line.length > 0 ? line.slice(10) : '');
+}
+const fallbackScript = fallbackScriptLines.join('\n').trimEnd();
+const fallbackBash = process.platform === 'win32'
+  ? join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe')
+  : 'bash';
+for (const testCase of [
+  { execute: 'false', mode: 'preflight', file: 'r6-preflight-diagnostic-workflow.json' },
+  { execute: 'true', mode: 'run', file: 'r6-runtime-diagnostic-workflow.json' },
+]) {
+  const fallbackWorkspace = mkdtempSync(join(tmpdir(), 'op41-r6-fallback-selftest-'));
+  mkdirSync(join(fallbackWorkspace, '.github', 'op41-auth-r6'), { recursive: true });
+  try {
+    const fallbackProbe = spawnSync(fallbackBash, ['-c', fallbackScript], {
+      cwd: fallbackWorkspace,
+      encoding: 'utf8',
+      timeout: 30000,
+      env: { ...process.env, INPUT_EXECUTE: testCase.execute },
+    });
+    assert.equal(fallbackProbe.status, 0, 'sanitized fallback command must succeed for ' + testCase.mode);
+    const fallbackPath = join(fallbackWorkspace, '.github', 'op41-auth-r6', testCase.file);
+    const fallbackDiagnostic = JSON.parse(readFileSync(fallbackPath, 'utf8'));
+    assert.equal(fallbackDiagnostic.mode, testCase.mode);
+    assert.equal(fallbackDiagnostic.stage, 'workflow_boundary');
+    assert.equal(fallbackDiagnostic.category, 'workflow_boundary');
+    assert.equal(fallbackDiagnostic.exitCode, 1);
+    assert.equal(fallbackDiagnostic.candidateSha, '066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9');
+    assert.equal(fallbackDiagnostic.lockSha256, '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC');
+    assert.equal(fallbackDiagnostic.preflightResult, 'UNKNOWN');
+    assert.deepEqual(fallbackDiagnostic.evidenceSha256, {});
+    assert.match(fallbackDiagnostic.recordedAtUtc, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    assert.deepEqual(Object.keys(fallbackDiagnostic).sort(), ['candidateSha', 'category', 'evidenceSha256', 'exitCode', 'lockSha256', 'mode', 'preflightResult', 'recordedAtUtc', 'stage'].sort());
+  } finally {
+    rmSync(fallbackWorkspace, { recursive: true, force: true });
+  }
+}
 const artifactPathBlock = artifactStep.match(/^\s+path:\s*\|\s*\r?\n([\s\S]*?)(?=^\s+if-no-files-found:)/m)?.[1];
 assert.ok(artifactPathBlock, 'artifact upload must use an explicit path allowlist');
 const artifactPaths = artifactPathBlock.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -327,6 +375,7 @@ assert.deepEqual(artifactPaths, [
   '.github/op41-auth-r6/r6-container-build-*.json',
   '.github/op41-auth-r6/r6-build-diagnostic-*.json',
   '.github/op41-auth-r6/r6-runtime-diagnostic-*.json',
+  '.github/op41-auth-r6/r6-preflight-diagnostic-*.json',
   '.github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json',
   '.github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json',
 ]);
