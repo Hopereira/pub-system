@@ -120,7 +120,7 @@ async function readBrowserSession(page: import('@playwright/test').Page) {
         : role ? 'other' : 'missing',
       tenantContextPresent: Boolean(claims.tenantId ?? claims.tenant_id ?? claims.empresaId),
       subjectPresent: Boolean(claims.sub ?? claims.id ?? claims.userId),
-      route,
+      route: route as 'login' | 'dashboard' | 'other',
     };
   });
 }
@@ -178,11 +178,12 @@ function readDatabaseComandaStatus(comandaId: string, tenantId: string): { statu
   });
   if (result.error || result.status !== 0) {
     const stderr = String(result.stderr || '');
+    const processErrorCode = result.error && 'code' in result.error ? result.error.code : undefined;
     return {
       status: 'unavailable',
       error: /permission denied|insufficient privilege/i.test(stderr)
         ? 'database_read_denied'
-        : /could not connect|connection refused|timeout/i.test(stderr) || result.error?.code === 'ENOENT'
+        : /could not connect|connection refused|timeout/i.test(stderr) || processErrorCode === 'ENOENT'
           ? 'database_connection_failed'
           : 'database_query_failed',
     };
