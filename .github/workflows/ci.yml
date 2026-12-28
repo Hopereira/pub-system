@@ -1322,4 +1322,3 @@ jobs:
             curl -sf https://api.pubsystem.com.br/health && echo " (externo OK)" || echo "externo DOWN"
           ' 2>/dev/null || echo "⚠️ VM inacessível"
           rm -f ~/.ssh/deploy_key
-
