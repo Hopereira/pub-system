@@ -808,3 +808,14 @@
   - [NOT_RUN] Fresh review #705, reviews dos novos heads #706/#490 e Auth static review; nenhum merge, ready transition, Playwright ou R6 dispatch.
 
 <!-- APPEND-SESSIONS-BELOW -->
+
+### OP66-GOV-20261228-001
+
+- **Objetivo:** Registrar somente a checagem de governança Vercel da OP66 e sincronizar o delta existente do relatório canônico; sem alterar configuração do Vercel, reexecutar CI ou criar PR documental.
+- **Checkpoint:** Branch `codex/op64-report-sync-20261228` verificada em `e56af86610fa1dae69568379fc59a82b7195690a`, mesmo SHA na referência remota. O delta desde `8625d47f0a18b8bce99f4e43ce6eea00b5fcd453` contém somente `docs/current/RELATORIO_OPERACIONAL_CONTINUO.md`; preservado e continuado nesta branch.
+- **#704:** Head exato `f6e9e7d97b6a2ce18ce5827ac7b8d5e3fceed51f`; revisão e checks anteriores permanecem válidos na leitura do agente Git. CI e PostgreSQL 17 aprovados; contexto Vercel SUCCESS para preview READY (`dpl_2tQLddjd7E5jj9ySedLvJRCnD1TU`, target null). Delta somente backend e testes; preview não acrescenta validação de UI. Merge não realizado: Vercel registra domínios de produção no projeto e há deployments recentes `target=production`; não foi possível garantir que merge em main não dispare publicação produtiva, vedada nesta operação.
+- **#705:** Head `e061ebd70c7e3c42d1d8e0ee98a741ea54f26b2d`; arquivos alterados são workflows e scripts de bootstrap. Vercel preview READY (`dpl_45yARVfb9tVWVBpqNUq6qj3api3H`, target null); CI hospedado cobre o delta, sem necessidade funcional de preview.
+- **#706:** Head observado `ef4ea8db4decb9bfd0b1959ed6a2ef4c894601dc`; delta limitado a spec E2E e configuração Playwright. Vercel estava PENDING no instante da leitura (`dpl_48mcovVUnzDfa6UhCGc9YeMjNzvn`, target null). A validação do delta é CI; uma execução Playwright focal continua condicionada à autorização específica.
+- **#490:** Head observado `246e7e64d5695d57f1bc259c862bd443ff29c5a8`, draft; Vercel PENDING no instante da leitura, deployment preview target null. Inclui serviço frontend de backup e alteração backend/testes; preview é útil se usado para verificar a interface de recuperação, porém não foi identificado como regra de merge obrigatória.
+- **Mecanismo oficial preparado:** Vercel oferece Ignored Build Step nas configurações do projeto e `ignoreCommand` em `vercel.json`; saída 0 ignora o build e saída 1 o executa. Escopo de docs/testes poderia ser filtrado por paths, mantendo CI, PostgreSQL 17 e revisão independentes. O estado final do check Vercel para builds ignorados não foi certificado como sucesso, portanto o mecanismo não foi aplicado nem usado para substituir gate. Referências: https://vercel.com/docs/project-configuration/project-settings e https://vercel.com/docs/project-configuration/vercel-json.
+- **Resultado:** Nenhuma alteração em settings, nenhum deploy, nenhuma cobrança e nenhum rerun. `GO_RELEASE=NO_GO`; #704 aguardando condição segura para integrar sem disparar produção.
