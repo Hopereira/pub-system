@@ -42,6 +42,8 @@ type CommercialRenderDiagnostic = {
     comandaAberta: boolean;
     shouldRenderAddItems: boolean | null;
     addItemsButtonPresent: boolean;
+    comandaStillLoading: boolean;
+    comandaLoadErrorVisible: boolean;
     cookiePreferencesOverlayVisible: boolean;
   };
   errors: string[];
@@ -429,9 +431,18 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
         }).catch(() => null),
         page.evaluate(() => ({
           addItemsButtonPresent: Boolean(document.querySelector('button.fixed.bottom-24')),
+          comandaStillLoading: Array.from(document.querySelectorAll('body *'))
+            .some((element) => element.childElementCount === 0 && element.textContent?.trim() === 'Carregando detalhes da comanda...'),
+          comandaLoadErrorVisible: Array.from(document.querySelectorAll('body *'))
+            .some((element) => element.childElementCount === 0 && element.textContent?.trim() === 'Comanda não encontrada ou erro ao carregar.'),
           cookiePreferencesOverlayVisible: Array.from(document.querySelectorAll('[role="dialog"]'))
             .some((element) => element.getAttribute('aria-label') === 'Preferências de cookies'),
-        })).catch(() => ({ addItemsButtonPresent: false, cookiePreferencesOverlayVisible: false })),
+        })).catch(() => ({
+          addItemsButtonPresent: false,
+          comandaStillLoading: false,
+          comandaLoadErrorVisible: false,
+          cookiePreferencesOverlayVisible: false,
+        })),
         page.getByText('Ativo', { exact: true }).isVisible().catch(() => false),
       ]);
       let apiStatus = 'unavailable';
@@ -461,6 +472,8 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
         comandaApiError,
         database.error,
         ...browserErrorCategories,
+        ...(renderState.comandaLoadErrorVisible ? ['comanda_load_error_visible'] : []),
+        ...(renderState.comandaStillLoading ? ['comanda_still_loading'] : []),
       ].filter((value): value is string => Boolean(value));
       commercialRenderDiagnostics.push({
         checkpoint,
@@ -486,6 +499,8 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
           comandaAberta,
           shouldRenderAddItems: browserStatusObserved ? appIsGarcom && comandaAberta : null,
           addItemsButtonPresent: renderState.addItemsButtonPresent,
+          comandaStillLoading: renderState.comandaStillLoading,
+          comandaLoadErrorVisible: renderState.comandaLoadErrorVisible,
           cookiePreferencesOverlayVisible: renderState.cookiePreferencesOverlayVisible,
         },
         errors: [...new Set(errors)],
