@@ -27,7 +27,7 @@ const mockConfigService = {
   get: jest.fn(),
 };
 
-const manager = { query: jest.fn() };
+const manager = tenantManager;
 
 describe('LegalService', () => {
   let service: LegalService;
@@ -67,12 +67,14 @@ describe('LegalService', () => {
 
     it('should insert when LEGAL_ACCEPTANCE_V2_ENABLED=true', async () => {
       mockConfigService.get.mockReturnValue('true');
-      mockDataSource.query
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      tenantQueryRunner.query.mockResolvedValueOnce([{ set_config: tenantId }]);
+      manager.query
         .mockResolvedValueOnce([{ id: 'doc-uuid' }]) // SELECT document
         .mockResolvedValueOnce(undefined); // INSERT
 
       await service.saveLegalAcceptance({
-        tenantId: 'tenant-1',
+        tenantId,
         userId: 'user-1',
         userEmail: 'test@test.com',
         documentType: 'TERMS_OF_USE',
@@ -83,8 +85,10 @@ describe('LegalService', () => {
         source: 'public_registration',
       });
 
-      expect(mockDataSource.query).toHaveBeenCalledTimes(2);
-      expect(mockDataSource.query).toHaveBeenCalledWith(
+      expect(tenantQueryRunner.query).toHaveBeenCalledWith(
+        `SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      expect(manager.query).toHaveBeenCalledTimes(2);
+      expect(manager.query).toHaveBeenCalledWith(
         expect.stringContaining('INSERT INTO legal_acceptances'),
         expect.any(Array),
       );
@@ -92,13 +96,14 @@ describe('LegalService', () => {
 
     it('should not throw if insert fails (non-blocking)', async () => {
       mockConfigService.get.mockReturnValue('true');
-      mockDataSource.query
+      tenantQueryRunner.query.mockResolvedValueOnce([{ set_config: '11111111-1111-4111-8111-111111111111' }]);
+      manager.query
         .mockResolvedValueOnce([]) // no active doc found
         .mockRejectedValueOnce(new Error('DB error'));
 
       await expect(
         service.saveLegalAcceptance({
-          tenantId: 'tenant-1',
+          tenantId: '11111111-1111-4111-8111-111111111111',
           userId: 'user-1',
           userEmail: 'test@test.com',
           documentType: 'TERMS_OF_USE',
@@ -109,6 +114,33 @@ describe('LegalService', () => {
           source: 'public_registration',
         }),
       ).resolves.not.toThrow();
+    });
+  });
+
+  describe('latest legal acceptance', () => {
+    it('reads acceptance within the authenticated tenant transaction', async () => {
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const acceptedAt = new Date('2026-12-27T00:00:00.000Z');
+      tenantQueryRunner.query.mockResolvedValueOnce([{ set_config: tenantId }]);
+      manager.query.mockResolvedValueOnce([
+        { document_type: 'TERMS_OF_USE', document_version: '1.1', accepted_at: acceptedAt },
+      ]);
+
+      await expect(service.getLatestAcceptances('user-a', tenantId)).resolves.toEqual({
+        TERMS_OF_USE: { version: '1.1', acceptedAt },
+      });
+
+      expect(tenantQueryRunner.query).toHaveBeenCalledWith(
+        `SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      expect(manager.query).toHaveBeenCalledWith(
+        expect.stringContaining('FROM legal_acceptances'), ['user-a', tenantId]);
+      expect(tenantQueryRunner.commitTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects missing or malformed tenant context before opening a runner', async () => {
+      await expect(service.getLatestAcceptances('user-a', '')).rejects.toThrow(ForbiddenException);
+      await expect(service.getLatestAcceptances('user-a', 'tenant-a')).rejects.toThrow(ForbiddenException);
+      expect(mockDataSource.createQueryRunner).not.toHaveBeenCalled();
     });
   });
 
@@ -146,12 +178,15 @@ describe('LegalService', () => {
   describe('authenticated legal acceptance', () => {
     beforeEach(() => {
       manager.query.mockReset();
+      tenantQueryRunner.query.mockReset();
+      tenantTransactionActive = false;
       mockDataSource.transaction.mockReset();
-      mockDataSource.transaction.mockImplementation((callback: (manager: any) => unknown) => callback(manager));
     });
 
     it('records current versions atomically with tenant and audit evidence', async () => {
       mockConfigService.get.mockReturnValue('true');
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      tenantQueryRunner.query.mockResolvedValueOnce([{ set_config: tenantId }]);
       manager.query
         .mockResolvedValueOnce([
           { id: 'terms-11', type: 'TERMS_OF_USE', version: '1.1' },
@@ -161,7 +196,7 @@ describe('LegalService', () => {
         .mockResolvedValueOnce(undefined);
 
       const result = await service.acceptCurrentDocuments({
-        tenantId: 'tenant-1',
+        tenantId,
         userId: 'user-1',
         userEmail: 'user@example.test',
         ipAddress: '192.0.2.15',
@@ -170,24 +205,28 @@ describe('LegalService', () => {
 
       expect(result.termsVersion).toBe('1.1');
       expect(result.privacyVersion).toBe('1.1');
-      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(tenantQueryRunner.query).toHaveBeenCalledWith(
+        `SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      expect(mockDataSource.transaction).not.toHaveBeenCalled();
       expect(manager.query).toHaveBeenCalledTimes(3);
+      expect(tenantQueryRunner.commitTransaction).toHaveBeenCalledTimes(1);
       expect(manager.query.mock.calls[1][1]).toEqual(expect.arrayContaining([
-        'tenant-1', 'user-1', 'user@example.test', 'terms-11', 'TERMS_OF_USE', '1.1',
+        tenantId, 'user-1', 'user@example.test', 'terms-11', 'TERMS_OF_USE', '1.1',
         '192.0.2.15', 'synthetic-test',
       ]));
       expect(manager.query.mock.calls[2][1]).toEqual(expect.arrayContaining([
-        'tenant-1', 'user-1', 'user@example.test', 'privacy-11', 'PRIVACY_POLICY', '1.1',
+        tenantId, 'user-1', 'user@example.test', 'privacy-11', 'PRIVACY_POLICY', '1.1',
       ]));
       expect(manager.query.mock.calls[1][0]).toContain("'authenticated_reaccept'");
     });
 
     it('does not write if an active document version is missing', async () => {
       mockConfigService.get.mockReturnValue('true');
+      tenantQueryRunner.query.mockResolvedValueOnce([{ set_config: '11111111-1111-4111-8111-111111111111' }]);
       manager.query.mockResolvedValueOnce([{ id: 'terms-11', type: 'TERMS_OF_USE', version: '1.1' }]);
 
       await expect(service.acceptCurrentDocuments({
-        tenantId: 'tenant-1',
+        tenantId: '11111111-1111-4111-8111-111111111111',
         userId: 'user-1',
         userEmail: null,
         ipAddress: null,
@@ -195,6 +234,7 @@ describe('LegalService', () => {
       })).rejects.toThrow('As versões legais vigentes não estão disponíveis.');
 
       expect(manager.query).toHaveBeenCalledTimes(1);
+      expect(tenantQueryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
     });
 
     it('rejects authenticated acceptance when persistence is disabled', async () => {
@@ -209,6 +249,20 @@ describe('LegalService', () => {
       })).rejects.toThrow(ForbiddenException);
 
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid tenant context before opening a runner', async () => {
+      mockConfigService.get.mockReturnValue('true');
+
+      await expect(service.acceptCurrentDocuments({
+        tenantId: 'tenant-a',
+        userId: 'user-1',
+        userEmail: null,
+        ipAddress: null,
+        userAgent: null,
+      })).rejects.toThrow(ForbiddenException);
+
+      expect(mockDataSource.createQueryRunner).not.toHaveBeenCalled();
     });
   });
 

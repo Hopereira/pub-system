@@ -726,7 +726,7 @@
       "file": "src/modulos/legal/legal.service.ts",
       "exactFile": true,
       "pattern": "manager.query",
-      "line": 168,
+      "line": 181,
       "source": "const [record] = await manager.query(",
       "reason": "SAFE_TENANT_SCOPED",
       "justification": "INSERT em cookie_preferences executado apenas dentro de withTenantRlsTransaction após validar tenantId e userId; todos os valores usam bind parameters e o tenant_id é explícito.",
@@ -737,7 +737,7 @@
       "file": "src/modulos/legal/legal.service.ts",
       "exactFile": true,
       "pattern": "manager.query",
-      "line": 197,
+      "line": 210,
       "source": "const [record] = await manager.query(",
       "reason": "SAFE_TENANT_SCOPED",
       "justification": "SELECT em cookie_preferences limitado por tenant_id e user_id parametrizados, dentro de withTenantRlsTransaction; o caller autenticado rejeita SUPER_ADMIN e tenant ausente.",
@@ -748,23 +748,56 @@
       "file": "src/modulos/legal/legal.service.ts",
       "exactFile": true,
       "pattern": "manager.query",
-      "line": 222,
-      "source": "const documents = await manager.query(",
+      "line": 99,
+      "source": "const docRow = await manager.query(",
       "reason": "PLATFORM_GLOBAL_CATALOG",
-      "justification": "SELECT somente no catálogo global legal_documents, que não contém tenant_id; este acesso não lê dados de tenant. A aceitação autenticada permanece tenant_id explícito no payload e a transação de RLS ainda é uma lacuna a concluir.",
+      "justification": "SELECT lê exclusivamente legal_documents, o catálogo global sem tenant_id. A consulta está dentro da mesma transação RLS da gravação de aceite e não lê dados de tenant.",
       "owner": "backend",
-      "reviewedAt": "2026-12-27"
+      "reviewedAt": "2026-12-28"
     },
     {
       "file": "src/modulos/legal/legal.service.ts",
       "exactFile": true,
       "pattern": "manager.query",
-      "line": 241,
+      "line": 106,
       "source": "await manager.query(",
       "reason": "SAFE_TENANT_SCOPED",
-      "justification": "INSERT em legal_acceptances com tenant_id e user_id vindos do contexto autenticado e bind parameters; permanece pendente adotar o contexto transacional RLS nesta rotina.",
+      "justification": "INSERT em legal_acceptances com tenant_id e user_id validados/autenticados e bind parameters, dentro de withTenantRlsTransaction para que o contexto RLS e a gravação compartilhem a transação.",
       "owner": "backend",
-      "reviewedAt": "2026-12-27"
+      "reviewedAt": "2026-12-28"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 141,
+      "source": "manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "SELECT em legal_acceptances filtra por user_id e tenant_id com bind parameters, após validar os dados autenticados e dentro de withTenantRlsTransaction.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-28"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 238,
+      "source": "const documents = await manager.query(",
+      "reason": "PLATFORM_GLOBAL_CATALOG",
+      "justification": "SELECT somente no catálogo global legal_documents, que não contém tenant_id; este acesso não lê dados de tenant. A aceitação autenticada valida tenant e grava em legal_acceptances dentro da mesma transação RLS.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-28"
+    },
+    {
+      "file": "src/modulos/legal/legal.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 257,
+      "source": "await manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "INSERT em legal_acceptances com tenant_id e user_id vindos do contexto autenticado e bind parameters, dentro de withTenantRlsTransaction para manter o contexto RLS durante a gravação.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-28"
     }
   ]
 }
