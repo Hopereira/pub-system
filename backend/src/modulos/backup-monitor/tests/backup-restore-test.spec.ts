@@ -723,7 +723,12 @@ describe('BackupRestoreTestService', () => {
       const result = await service.runRestoreTest('manual');
 
       expect(result).toMatchObject({ status: BackupRestoreTestStatus.FAILED, restoreStatus: 'not_run', cleanupStatus: 'passed' });
-      expect((service as any).dropTempDb).toHaveBeenCalledTimes(1);
+      expect((service as any).execWithTimeout).toHaveBeenCalledTimes(2);
+      expect((service as any).execWithTimeout).toHaveBeenLastCalledWith(
+        'psql',
+        expect.arrayContaining([expect.stringMatching(/^DROP DATABASE IF EXISTS "restore_test_/)]),
+        30_000,
+      );
       expect(recordRepo.update).toHaveBeenLastCalledWith('rec-create-fail', expect.objectContaining({
         restoreTestStatus: BackupRestoreTestStatus.FAILED,
         metadata: expect.objectContaining({ restoreTestRestoreStatus: 'not_run', restoreTestCleanupStatus: 'passed' }),
