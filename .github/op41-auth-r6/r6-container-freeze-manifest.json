@@ -79,7 +79,7 @@
     "lastHostFreeMemoryGiB": "4.88 GiB at runtime attempt; below 6 GiB required"
   },
   "approvals": {
-    "gate7ReviewManifest": "PENDING fresh independent static review of the preflight-only mode and updated exact file hashes; runtimeApproved=false.",
+    "gate7ReviewManifest": "APPROVED by independent OP68 Auth reviewer at final head 5d1283bd8ffe1cf1a703e33f375508916e0be104 for static preflight harness correction only; runtimeApproved=false, no RUNTIME_R6 approval.",
     "build": "NOT RUN for candidate 066d4ad; hosted CI passed but is not R6 image-build evidence.",
     "execute": "CONSUMED by hosted run 51951050222; failure at network_preflight, no specific substage/root cause in sanitized artifact. This PR does not authorize retry.",
     "publish": "Authorized through PR #526 after R6 and CI certification"

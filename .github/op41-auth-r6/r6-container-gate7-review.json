@@ -1,5 +1,5 @@
 {
-  "status": "PENDING_INDEPENDENT_REVIEW",
+  "status": "APPROVED",
   "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
   "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
   "approvalScope": "DIAGNOSTIC_PREFLIGHT_ONLY",
@@ -15,7 +15,7 @@
     "op41-auth-r6-isolated.yml": "7B907F464C75102EC865206B036CEA3146B67BBB508213164E3A99AF482D1AFA",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
-  "reviewNote": "The single OP68 diagnostic preflight dispatch was consumed by run 52283258798 before the network-preflight step. Runner capacity, Docker install, candidate and lock checks passed; the frozen policy selftest failed on a stale ValidateSet assertion. The correction updates the exact mode assertion, expected diagnostic artifact allowlist, and missing-artifact handling. The original RUNTIME_R6 authorization remains consumed; no runtime retry is authorized by this record.",
+  "reviewNote": "Independent static review passed final OP68 head 5d1283bd8ffe1cf1a703e33f375508916e0be104. All nine frozen hashes match exact GitHub API bytes. Review confirmed the one-line printf newline, direct selftest execution/parsing of both fallback JSON variants, failure-only fallback, and strict artifact upload. This is static preflight harness approval only. Diagnostic run 52283258798 and runtime run 51951050222 remain consumed; runtimeApproved=false and no retry is authorized.",
   "runtimeApproval": {
     "status": "CONSUMED_FAILURE_NO_RETRY",
     "issuedAt": "2026-12-24T19:19:12Z",
@@ -111,11 +111,12 @@
     "failureDetail": "Stale expected ValidateSet selftest assertion; diagnostic-only network preflight did not start."
   },
   "independentStaticReview": {
-    "status": "PENDING",
-    "reviewedCommit": null,
-    "reviewer": null,
-    "scope": "Updated preflight selftest and failure artifact behavior only",
-    "evidence": "Pending independent review of refreshed frozen hashes and one-shot consumed-state manifest."
+    "status": "APPROVED",
+    "reviewedAtUtc": "2026-12-28T13:33:55Z",
+    "reviewedCommit": "5d1283bd8ffe1cf1a703e33f375508916e0be104",
+    "reviewer": "Independent OP68 Auth reviewer agent",
+    "scope": "Static preflight harness correction and sanitized fallback; no runtime approval",
+    "evidence": "PASS: exact 9/9 GitHub API UTF-8 SHA-256 values match both manifests; fallback uses one printf newline escape, executes only after failure, writes fixed sanitized fields, and selftest runs/parses preflight and runtime variants; if-no-files-found remains error."
   },
   "previousIndependentStaticReview": {
     "status": "APPROVED",
