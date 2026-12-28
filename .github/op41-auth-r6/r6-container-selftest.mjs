@@ -95,6 +95,7 @@ assert.match(workflow, /if: inputs\.execute == false[\s\S]*?Run diagnostic-only 
 assert.match(workflow, /Reject reused one-shot diagnostic preflight/);
 assert.match(workflow, /\.diagnosticPreflight\.issuedAt/);
 assert.match(workflow, /diagnosticPreflight\.runsUsed == 0/);
+assert.match(workflow, /diagnosticPreflight\.runtimeAuthorizationConsumed == false/);
 assert.match(workflow, /if: inputs\.execute == true[\s\S]*?Pull pinned images, then build reviewed runner image/);
 assert.match(workflow, /r6-preflight-diagnostic-\*\.json/);
 const priorRuntimeDiagnostics = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
