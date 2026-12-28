@@ -293,9 +293,10 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
       await operation('cozinha.abrir-pedidos-do-ambiente', () => cozinhaPage.goto(`/dashboard/operacional/${ambiente.id}`), 15_000);
       await operation('cozinha.clicar-check-in', () => cozinhaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click());
       await operation('cozinha.confirmar-check-in-ativo', () => expect(cozinhaPage.getByText('Ativo', { exact: true })).toBeVisible());
-      await operation('cozinha.confirmar-mesa-da-comanda-no-ambiente', () =>
-        expect(cozinhaPage.getByText(`Mesa ${mesaNumero}`, { exact: true })).toBeVisible());
-      const cozinhaItem = cozinhaPage.getByText(productName, { exact: true }).locator('xpath=../..');
+      const mesaLabel = cozinhaPage.getByText(`Mesa ${mesaNumero}`, { exact: true });
+      const cozinhaPedidoCard = mesaLabel.locator('xpath=../..');
+      await operation('cozinha.confirmar-mesa-da-comanda-no-ambiente', () => expect(cozinhaPedidoCard).toBeVisible());
+      const cozinhaItem = cozinhaPedidoCard.getByText(productName, { exact: true }).locator('xpath=../..');
       await operation('cozinha.localizar-pedido-do-produto-no-ambiente', () => expect(cozinhaItem).toBeVisible());
       await operation('cozinha.marcar-em-preparo', () => cozinhaItem.getByRole('button', { name: 'Em Preparo', exact: true }).click());
 

@@ -24,7 +24,7 @@ export default defineConfig({
   globalSetup: './e2e/next-server.setup.cjs',
   globalTeardown: './e2e/next-server.teardown.cjs',
   timeout: 30_000,
-  // The focal cash journey has a 180s test budget; reserve 30s for runner setup and result reporting.
+  // Reserve 180s for fixture, kitchen, delivery, and reconciliation, plus 30s for suite finalization.
   // Fixture requests, operations, stages, kitchen, and cleanup still keep their tighter local deadlines.
   globalTimeout: 210_000,
   fullyParallel: false,
