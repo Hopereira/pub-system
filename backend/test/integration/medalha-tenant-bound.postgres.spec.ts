@@ -134,24 +134,45 @@ describe('MedalhaService PostgreSQL tenant boundary', () => {
     await expect(service.getMedalhasGarcom(employeeA.id, '')).rejects.toThrow('Tenant válido obrigatório');
     await expect(service.getMedalhasGarcom(employeeA.id, 'invalid-tenant')).rejects.toThrow('Tenant válido obrigatório');
     await expect(service.getMedalhasGarcom(employeeB.id, tenantA)).rejects.toThrow('não pertence ao tenant');
+    await expect(service.verificarNovasMedalhas(employeeA.id, undefined as any)).rejects.toThrow('Tenant válido obrigatório');
+    await expect(service.verificarNovasMedalhas(employeeA.id, '')).rejects.toThrow('Tenant válido obrigatório');
+    await expect(service.verificarNovasMedalhas(employeeB.id, tenantA)).rejects.toThrow('não pertence ao tenant');
+  });
+
+  it('keeps medal award evaluation on the authorized tenant transaction for A and B', async () => {
+    const startA = serviceQueryContexts.length;
+    await expect(service.verificarNovasMedalhas(employeeA.id, tenantA)).resolves.toEqual([]);
+    const contextsA = serviceQueryContexts.slice(startA);
+    expect(contextsA.length).toBeGreaterThan(0);
+    expect(contextsA.every(({ tenant_id }) => tenant_id === tenantA)).toBe(true);
+    expect(new Set(contextsA.map(({ pid }) => pid)).size).toBe(1);
+
+    const startB = serviceQueryContexts.length;
+    await expect(service.verificarNovasMedalhas(employeeB.id, tenantB)).resolves.toEqual([]);
+    const contextsB = serviceQueryContexts.slice(startB);
+    expect(contextsB.length).toBeGreaterThan(0);
+    expect(contextsB.every(({ tenant_id }) => tenant_id === tenantB)).toBe(true);
+    expect(new Set(contextsB.map(({ pid }) => pid)).size).toBe(1);
   });
 
   it('keeps medalha read queries on one transaction connection and excludes cross-tenant awards', async () => {
+    const start = serviceQueryContexts.length;
     const result = await service.getMedalhasGarcom(employeeA.id, tenantA);
 
     expect(result.map(({ id, metadata }) => ({ id, metadata }))).toEqual([
       { id: medalA.id, metadata: { observacao: `${runId}:tenant-a-expected` } },
     ]);
-    expect(serviceQueryContexts.length).toBeGreaterThanOrEqual(3);
-    const pids = new Set(serviceQueryContexts.map(({ pid }) => pid));
+    const contexts = serviceQueryContexts.slice(start);
+    expect(contexts.length).toBeGreaterThanOrEqual(3);
+    const pids = new Set(contexts.map(({ pid }) => pid));
     expect(pids.size).toBe(1);
-    expect(serviceQueryContexts.every(({ tenant_id }) => tenant_id === tenantA)).toBe(true);
+    expect(contexts.every(({ tenant_id }) => tenant_id === tenantA)).toBe(true);
 
     // max=1 forces the next borrower to reuse the same physical connection.
     const [afterCommit] = await dataSource.query(
       "SELECT pg_backend_pid()::text AS pid, current_setting('app.current_tenant_id', true) AS tenant_id",
     ) as ContextObservation[];
-    expect(afterCommit.pid).toBe(serviceQueryContexts[0].pid);
+    expect(afterCommit.pid).toBe(contexts[0].pid);
     expect([null, '']).toContain(afterCommit.tenant_id);
   });
 
