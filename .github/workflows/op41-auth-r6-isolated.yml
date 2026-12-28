@@ -320,7 +320,7 @@ jobs:
           fi
           recorded_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
           diagnostic_path=".github/op41-auth-r6/r6-${prefix}-diagnostic-workflow.json"
-          printf '{"mode":"%s","stage":"workflow_boundary","category":"workflow_boundary","exitCode":1,"candidateSha":"066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9","lockSha256":"5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC","preflightResult":"UNKNOWN","evidenceSha256":{},"recordedAtUtc":"%s"}\\n' \
+          printf '{"mode":"%s","stage":"workflow_boundary","category":"workflow_boundary","exitCode":1,"candidateSha":"066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9","lockSha256":"5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC","preflightResult":"UNKNOWN","evidenceSha256":{},"recordedAtUtc":"%s"}\n' \
             "$mode" "$recorded_at" > "$diagnostic_path"
 
       - name: Preserve sanitized R6 handoff
