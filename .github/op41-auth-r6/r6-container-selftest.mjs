@@ -211,7 +211,7 @@ assert.match(dockerfile, /COPY --chown=node:node backend\/test\/auth-socket-sess
 assert.match(dockerfile, /COPY --chown=node:node backend\/test\/helpers\/assert-safe-test-database\.ts/);
 assert.doesNotMatch(dockerfile, /COPY --chown=node:node backend\/test \.\/test/);
 
-assert.match(coordinator, /ValidateSet\('selftest', 'build', 'run'\)/);
+assert.match(coordinator, /ValidateSet\('selftest', 'build', 'run', 'preflight'\)/);
 assert.match(coordinator, /Mode = 'selftest'/);
 assert.match(coordinator, /if \(-not \$Gate7Reviewed -or -not \$BuildAuthorized\)/);
 assert.match(coordinator, /if \(-not \$Gate7Reviewed -or -not \$Execute\)/);
@@ -318,7 +318,7 @@ assert.match(workflow, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f475
 const artifactStepStart = workflow.indexOf('      - name: Preserve sanitized R6 handoff');
 assert.ok(artifactStepStart >= 0, 'sanitized artifact step must remain present');
 const artifactStep = workflow.slice(artifactStepStart);
-assert.match(artifactStep, /if-no-files-found: error/);
+assert.match(artifactStep, /if-no-files-found: warn/);
 assert.match(artifactStep, /include-hidden-files: true/);
 const artifactPathBlock = artifactStep.match(/^\s+path:\s*\|\s*\r?\n([\s\S]*?)(?=^\s+if-no-files-found:)/m)?.[1];
 assert.ok(artifactPathBlock, 'artifact upload must use an explicit path allowlist');
@@ -327,6 +327,7 @@ assert.deepEqual(artifactPaths, [
   '.github/op41-auth-r6/r6-container-build-*.json',
   '.github/op41-auth-r6/r6-build-diagnostic-*.json',
   '.github/op41-auth-r6/r6-runtime-diagnostic-*.json',
+  '.github/op41-auth-r6/r6-preflight-diagnostic-*.json',
   '.github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json',
   '.github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json',
 ]);

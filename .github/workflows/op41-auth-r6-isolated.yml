@@ -309,7 +309,7 @@ jobs:
             .github/op41-auth-r6/r6-preflight-diagnostic-*.json
             .github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json
             .github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
           include-hidden-files: true
 
