@@ -10,9 +10,9 @@
     "r6-container-redis-relay.mjs": "8CAC086509B5003B0B11982988501CC70E7B02D544EBC3A41E25468A045CB0A9",
     "r6-redis-relay.mjs": "C10996113541D255D4879965687BFF588BE37E665D93773963948B7097A5CF11",
     "r6-container-coordinator.ps1": "B9315ED6DF0B5FF711F8E148AA15DBD3D67A0740F24CA71C450CE45A34B81D09",
-    "r6-container-selftest.mjs": "8A689B1F5DD9A828D07A3D4106E33D8C4B4F0C3A06C35492A806D664EC2E15B3",
+    "r6-container-selftest.mjs": "70A4DBE4DD41339A90F2EFBF4CD7B0EA84C232EC74161ACBFB87CCBBEB2E1DF4",
     "r6-container-egress-guard.cjs": "24EE649523B479D4864B201FA44CD6BB2B7F050C169BA0C148700A28924B1438",
-    "op41-auth-r6-isolated.yml": "7B907F464C75102EC865206B036CEA3146B67BBB508213164E3A99AF482D1AFA",
+    "op41-auth-r6-isolated.yml": "7FB2816EC74B23E71385BE22836C9E59F5D343D4711567DDF4396DCACE9798CE",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
   "reviewNote": "The single OP68 diagnostic preflight dispatch was consumed by run 52283258798 before the network-preflight step. Runner capacity, Docker install, candidate and lock checks passed; the frozen policy selftest failed on a stale ValidateSet assertion. The correction updates the exact mode assertion, expected diagnostic artifact allowlist, and missing-artifact handling. The original RUNTIME_R6 authorization remains consumed; no runtime retry is authorized by this record.",
