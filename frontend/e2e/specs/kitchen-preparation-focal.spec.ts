@@ -188,6 +188,9 @@ test('COZINHEIRO prepara e marca pronto sem repetir a jornada do garçom', async
       expect(session.cargo).toBe('COZINHEIRO');
     }, 20_000);
     await stage('cozinha.abrir-pedidos-do-ambiente', () => page.goto(`/dashboard/operacional/${ambiente.id}`), 20_000);
+    const cookiePreferences = page.getByRole('dialog', { name: 'Preferências de cookies' });
+    await operation('cozinha.recusar-cookies-nao-essenciais', () =>
+      cookiePreferences.getByRole('button', { name: 'Recusar não essenciais', exact: true }).click());
     await operation('cozinha.clicar-check-in', () => page.getByRole('button', { name: 'Fazer Check-in', exact: true }).click());
     await operation('cozinha.confirmar-check-in-ativo', () => expect(page.getByText('Ativo', { exact: true })).toBeVisible());
     const kitchenCard = page.getByText(`Mesa ${mesaNumero}`, { exact: true }).locator('xpath=../..');
