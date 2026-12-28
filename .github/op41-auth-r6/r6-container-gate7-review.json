@@ -1,5 +1,5 @@
 {
-  "status": "PENDING_FRESH_INDEPENDENT_STATIC_REVIEW",
+  "status": "APPROVED",
   "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
   "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
   "approvalScope": "DIAGNOSTIC_PREFLIGHT_ONLY",
@@ -15,7 +15,7 @@
     "op41-auth-r6-isolated.yml": "AD73414E33029DC336CB2D4C48C2A457182015D4A143E4C3BC7CEBBBCDDC1D07",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
-  "reviewNote": "OP68 adds a static-review-gated execute=false path that runs only the fixed network preflight and emits sanitized substage evidence. It does not build or pull images, create a network/container, execute Auth, or grant runtime approval. The consumed run 51951050222 remains preserved; no retry is authorized.",
+  "reviewNote": "Independent OP68 static review passed the exact preflight-only workflow/head 9a668faeb19e07b861d9d1d44cb2e71a3e906cf9. The execute=false path is separately one-shot guarded and produces sanitized substage evidence without image pulls/build, network/container creation, or Auth execution. This approval is diagnostic-only; the runtime authorization from 51951050222 remains consumed and no retry is authorized.",
   "runtimeApproval": {
     "status": "CONSUMED_FAILURE_NO_RETRY",
     "issuedAt": "2026-12-24T19:19:12Z",
@@ -105,5 +105,13 @@
     "runsUsed": 0,
     "retryAllowed": false,
     "runtimeAuthorizationConsumed": false
+  },
+  "independentStaticReview": {
+    "status": "APPROVED",
+    "reviewedAtUtc": "2026-12-28T11:13:30Z",
+    "reviewedCommit": "9a668faeb19e07b861d9d1d44cb2e71a3e906cf9",
+    "reviewer": "Independent OP68 Auth reviewer",
+    "scope": "Diagnostic preflight only; no RUNTIME_R6 approval",
+    "evidence": "PASS: candidate/lock and all nine frozen pins match; execute=false uses a distinct one-shot guard and no image pull/build, network/container creation, or Auth execution; execute=true retains the separate runtime authorization guard."
   }
 }
