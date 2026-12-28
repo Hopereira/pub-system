@@ -21,6 +21,7 @@ export class EnableLegalAcceptancesTenantRls1798500000000 implements MigrationIn
     }
 
     await queryRunner.query('ALTER TABLE "legal_acceptances" ENABLE ROW LEVEL SECURITY');
+    await queryRunner.query('ALTER TABLE "legal_acceptances" FORCE ROW LEVEL SECURITY');
     await queryRunner.query(
       'DROP POLICY IF EXISTS "legal_acceptances_tenant_isolation" ON "legal_acceptances"',
     );
@@ -42,6 +43,7 @@ export class EnableLegalAcceptancesTenantRls1798500000000 implements MigrationIn
     await queryRunner.query(
       'DROP POLICY IF EXISTS "legal_acceptances_tenant_isolation" ON "legal_acceptances"',
     );
+    await queryRunner.query('ALTER TABLE "legal_acceptances" NO FORCE ROW LEVEL SECURITY');
     await queryRunner.query('ALTER TABLE "legal_acceptances" DISABLE ROW LEVEL SECURITY');
   }
 }

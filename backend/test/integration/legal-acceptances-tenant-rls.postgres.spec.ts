@@ -21,8 +21,16 @@ describe('legal_acceptances tenant RLS (PostgreSQL)', () => {
   beforeAll(async () => {
     isolated = await createIsolatedPostgresTestDatabase('op68_legal_rls');
     setup = isolated.dataSource;
-    runtimeRole = `op68_legal_rls_${randomUUID().replace(/-/g, '')}`;
+    runtimeRole = 'pubsystem_app';
     runtimePassword = randomUUID().replace(/-/g, '');
+
+    const [roleExists] = await setup.query(
+      'SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) AS exists',
+      [runtimeRole],
+    );
+    if (roleExists.exists) {
+      throw new Error('Disposable PostgreSQL fixture already contains the expected application runtime role.');
+    }
 
     await setup.query(`CREATE TABLE public.legal_acceptances (
       id uuid PRIMARY KEY,
@@ -49,6 +57,7 @@ describe('legal_acceptances tenant RLS (PostgreSQL)', () => {
     await setup.query(`GRANT CONNECT ON DATABASE "${isolated.databaseName}" TO "${runtimeRole}"`);
     await setup.query(`GRANT USAGE ON SCHEMA public TO "${runtimeRole}"`);
     await setup.query(`GRANT SELECT, INSERT ON public.legal_acceptances TO "${runtimeRole}"`);
+    await setup.query(`ALTER TABLE public.legal_acceptances OWNER TO "${runtimeRole}"`);
 
     runtime = createIsolatedPostgresRoleDataSource(isolated.databaseName, runtimeRole, runtimePassword);
     await runtime.initialize();
@@ -64,11 +73,14 @@ describe('legal_acceptances tenant RLS (PostgreSQL)', () => {
     await isolated?.cleanup();
   });
 
-  it('enables a non-forced tenant policy on the legal_acceptances table', async () => {
+  it('forces the tenant policy for the non-superuser application role that owns the table', async () => {
     if (!setup) throw new Error('Isolated PostgreSQL fixture was not initialized.');
     const [state] = await setup.query(`
       SELECT c.relrowsecurity AS enabled,
              c.relforcerowsecurity AS forced,
+             r.rolsuper AS is_superuser,
+             r.rolbypassrls AS bypasses_rls,
+             pg_get_userbyid(c.relowner) = r.rolname AS owns_table,
              EXISTS (
                SELECT 1 FROM pg_policy p
                 WHERE p.polrelid = c.oid
@@ -76,9 +88,17 @@ describe('legal_acceptances tenant RLS (PostgreSQL)', () => {
              ) AS has_policy
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
-       WHERE n.nspname = 'public' AND c.relname = 'legal_acceptances'
-    `);
-    expect(state).toEqual({ enabled: true, forced: false, has_policy: true });
+        CROSS JOIN pg_roles r
+       WHERE n.nspname = 'public' AND c.relname = 'legal_acceptances' AND r.rolname = $1
+    `, [runtimeRole]);
+    expect(state).toEqual({
+      enabled: true,
+      forced: true,
+      is_superuser: false,
+      bypasses_rls: false,
+      owns_table: true,
+      has_policy: true,
+    });
   });
 
   it('isolates A/B reads and denies cross-tenant or context-free writes as NOBYPASSRLS', async () => {
