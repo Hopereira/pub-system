@@ -10,12 +10,12 @@
 ## Estado consolidado
 
 <!-- AUTO-SNAPSHOT-START -->
-- **Sessão:** OP64-DELIVERY-20261228-001
+- **Sessão:** OP65-EXECUCAO-20261228-001
 - **Resultado:** PARTIAL / NO_GO
 - **Branch/HEAD de referência:** main / 8625d47f0a18b8bce99f4e43ce6eea00b5fcd453
-- **Resumo:** OP64 retomou o checkpoint OP63 e delegou as seis unidades uma vez. Nenhuma candidata foi integrada: #705/#706/#704 têm findings de review, e #490 permanece draft sem review. Um delta local de #495 e uma proposta de manifesto Auth R6 foram preparados em worktrees isoladas, sem push nem dispatch. Jornadas e provas históricas foram reutilizadas; algumas alegações do owner seguem sem artefato primário localizado. GO_RELEASE=NO_GO.
+- **Resumo:** #704 no head f6e9e7d já corrige a assertion e recebeu fresh review sem findings. #705 no e061ebd7 já contém as correções dos P1 antigos, mas fresh review ainda está pendente. #706 tem correção local ef4ea8db; #490 tem correção local de teste 246e7e64; ambas não foram publicadas porque custo zero de preview não pôde ser confirmado. Auth tem manifesto local corrigido 0ee48590, pendente de revisão estática independente. Sem merges ou dispatches. GO_RELEASE=NO_GO.
 - **Issues:** #490, #495, #496, #497, #526, #704, #705, #706
-- **Próxima ação:** Corrigir os findings existentes nas heads autorizadas, obter nova revisão/checks exatos antes de qualquer merge e preservar a ordem #705→#706 com #704 independente. Rebasear o delta #495 sobre a #704 final e validar somente seu delta. Manter #490 draft até revisão elegível. Pedir autorização específica para uma única Playwright focal, após integração e workflow restrito ao spec focal, e para R6 após revisão estática independente do manifesto. Registrar/sincronizar este delta canônico por PR sem perder a história remota OP58.
+- **Próxima ação:** Preparar um único lote de autorização de merge para #704 f6e9e7d, com review atual sem findings e checks já aprovados. Não incluir #705 até a review fresh, nem #706/#490 até publicar heads corrigidas com checks/reviews e custo adicional zero confirmado. Depois de integrar #704, reaproveitar #495 commit 3468ae14 sem reconstrução. Playwright e R6 seguem exigindo autorizações de execução específicas.
 <!-- AUTO-SNAPSHOT-END -->
 
 ## Histórico de sessões
@@ -787,5 +787,24 @@
   - [NOT_RUN] Testes/CI do novo delta #495; nenhuma publicação.
   - [NOT_RUN] Playwright focal e Auth R6; ambos seguem sem dispatch e exigem autorizações específicas.
   - [NOT_RUN] Merges e transição de draft de #490; findings/ausência de review bloqueiam.
+
+### OP65-EXECUCAO-20261228-001
+
+- **Objetivo:** Corrigir findings da OP64, preservar hashes/revisões/checks exatos e preparar um único lote de autorização sem consumir autorização de merge, dispatch ou orçamento incerto.
+- **Resumo:** Seis unidades atuaram uma vez a partir do mesmo checkpoint. Nenhuma integração ou dispatch ocorreu. #704 está elegível para o lote; #705 aguarda review atual do head; #706 e #490 têm correções locais prontas, mas não publicadas porque o custo zero de preview/checks não pôde ser confirmado; Auth corrigiu o pin do manifesto e mantém runtime bloqueado. GO_RELEASE=NO_GO.
+- **#705 DevOps:** Head exato `e061ebd70c7e3c42d1d8e0ee98a741ea54f26b2d` já usa heredoc para variáveis psql e paths corretos em cwd root/backend. A terceira thread sobre database duplicado também é stale: bootstrap e tenant-isolation usam jobs/services separados. Checks CI/PG17/bootstrap/Vercel existentes no head foram reutilizados, sem rerun. Fresh `@codex review` solicitado no comentário 8146364939; a leitura terminal ainda não trouxe review no head atual. Nenhum push/código alterado; não mergear enquanto review atual estiver pendente.
+- **#706 QA:** Correção local `ef4ea8db4decb9bfd0b1959ed6a2ef4c894601dc` no worktree `P:\PubSystem\op63-cash-failure-diagnostics`, base head #706 `4794ff6a9a48d741ce93ffb0895d3a6884690426`. Locator de Mesa corresponde ao `<span>` real (`getByText` exact). `globalTimeout` ajustado a 210s com justificativa explícita de 180s da jornada mais 30s para setup/reporting; timeouts mais estreitos por operação/stage permanecem. `git diff --check` PASS; teste/CI/Playwright não rodaram. Não houve push porque lookup Vercel retornou `costs_not_found`; novo head sem checks/review e merge bloqueado.
+- **#704 Database:** Head exato `f6e9e7d97b6a2ce18ce5827ac7b8d5e3fceed51f` já limita `serviceQueryContexts` à chamada observada; a P2 era stale e foi resolvida com evidência do head. Fresh review no comentário 8146357708 finalizou `has_any_findings=false`, `has_unresolved_findings=false`. Reutilizados checks CI/PG17 existentes, sem rerun: runs 52174718133 e 52174718090; Vercel anterior verde. Sem mudanças/push. O commit local #495 `3468ae14c2b29b5a06a6ff8771065c5412a80659` permanece diretamente sobre f6e9e7d e deve ser reaproveitado após o merge final, sem reconstrução.
+- **#490 Restore:** Correção local de teste no worktree `P:\PubSystem\op63-restore497-worktree`, commits locais `1fa4b06f` e `246e7e64` sobre e5a2c037. O código no base 8625d47f já propaga erro sanitizado de DROP, portanto não houve mudança de produto; teste agora exercita `dropTempDb` real e verifica tentativa DROP e preservação do erro primário. `git diff --check` PASS; testes não rodaram, sem push/ready. Review/custo de preview seguem sem custo zero confirmado; manter draft.
+- **Auth R6:** Correção local de manifesto commit `0ee48590365b443ab431820a6e1c7f08f943615d`, no worktree `P:\PubSystem\repository\.worktrees\op64-auth-r6-manifest`, base main 8625d47f. Pin SHA de `r6-container-selftest.mjs` corrigido em ambos manifests para `495B3B9C10C644E76AE1831D3232964F7282110C263625B8783E0BAA1D687264`; os outros oito hashes, candidate tree e lock conferem. JSON/safeguards e diff check PASS. Fresh independent static review pendente; `runtimeApproved=false`; sem push/dispatch.
+- **Release e histórico:** Reutilizar Sprint 2.5 30/30, Sprint 2.6 público 22/22, Gate6 CLOSED/RESULT A, #529/#703 e Auth multi-tab/R5 sources conforme OP64. Não repetir esses testes. Falta apontador primário local para produção 13/12 e Auth R5Flag; Sprint2.5 está em diretório 19/06 mas cabeçalho data 21/06. OP62 kitchen failure não é regressão comprovada.
+- **Sincronização/governança:** Branch documental `codex/op64-report-sync-20261228` (base 8625d47f, head OP64 `cfd78398`) foi revisada: só relatório canônico, OP58 remoto preservado, OP59–OP64 append-only e sem credenciais. Abrir PR dispara CI/PG17 não filtrados e Vercel; custo zero não confirmado, então sem PR ou checks. Branch preservada.
+- **Lote de autorização preparado:** Pode incluir #704 `f6e9e7d` — review fresh sem findings, checks CI/PG17 aprovados e Vercel verde. Ordem/demais dependências: #705 `e061ebd7` após fresh review; #706 só após publicar `ef4ea8db`, checks/review e custo zero confirmados; #490 só após publicar `246e7e64`, checks/review e custo zero confirmados. Nenhum merge será feito antes da autorização do lote.
+- **Restrições:** Sem force-push, deploy produtivo, cobrança, instalação, mudança de visibilidade, limpeza ou repetição de prova aprovada. #496/Gate6 permanecem fechadas/certificadas; R6 e Playwright sem dispatch.
+- **Testes executados / não executados:**
+  - [PASS] Reuso de checks existentes em #705 e #704; review atual #704 sem findings; sem rerun.
+  - [PASS] `git diff --check` nos deltas locais #706/#490/#495/Auth; JSON/safeguards Auth.
+  - [NOT_RUN] Hosted checks dos novos heads locais #706/#490/Auth/#495; publicar somente quando custo zero for comprovado e dependências autorizadas.
+  - [NOT_RUN] Fresh review #705, reviews dos novos heads #706/#490 e Auth static review; nenhum merge, ready transition, Playwright ou R6 dispatch.
 
 <!-- APPEND-SESSIONS-BELOW -->
