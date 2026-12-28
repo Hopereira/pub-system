@@ -58,6 +58,12 @@ Não use `find -delete`, `rm -rf` ou cron de retenção. O backend preserva o ú
 
 O restore test deve ser executado pelo botão do painel, que usa a implementação isolada existente e registra eventos/auditoria. Restore direto no banco de produção não faz parte deste runbook.
 
+## Evidência sintética PostgreSQL 17
+
+O workflow `.github/workflows/tenant-recovery-pg17-disposable.yml` usa PostgreSQL 17 descartável e `pg_dump`/`pg_restore` reais em dados sintéticos. A candidata de verificação global compara hashes e contagens de linhas de todas as tabelas públicas e o estado das sequences entre o checkpoint do backup e a restauração; também repete o restore no mesmo banco de teste para verificar replay, verifica restrições FK e exercita arquivos ausentes, corrompidos e truncados. O workflow publica métricas sanitizadas com a idade do checkpoint sintético (RPO sintético) e a duração de cada restauração (RTO sintético).
+
+Esses números descrevem somente o runner e o fixture descartável. Não são SLOs operacionais e não provam recuperação de objetos externos, chaves, retenção offsite, cutover ou rollback de produção. O fixture usa o schema de integração do código atual; isso não certifica replay de migrations de produção. Registre PASS somente pelo run verde no SHA exato; a execução real continua separada e exige processo e aprovação próprios.
+
 ## Rollout
 
 1. CI completo verde.
