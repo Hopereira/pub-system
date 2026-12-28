@@ -18,6 +18,10 @@ describe('RLS readiness policy', () => {
     expect(RLS_READINESS_TENANT_TABLES).not.toContain('retirada_itens');
   });
 
+  it('includes tenant-scoped legal acceptance audit rows in readiness', () => {
+    expect(RLS_READINESS_TENANT_TABLES).toContain('legal_acceptances');
+  });
+
   it('warns when RLS and a policy are enabled without FORCE', () => {
     expect(classifyRlsReadiness({
       hasTenantColumn: true,

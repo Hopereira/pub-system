@@ -4,7 +4,7 @@ export const RLS_READINESS_TENANT_TABLES = Object.freeze([
   'eventos', 'paginas_evento', 'pontos_entrega', 'avaliacoes', 'medalhas',
   'medalhas_garcons', 'turnos_funcionario', 'aberturas_caixa',
   'fechamentos_caixa', 'sangrias', 'movimentacoes_caixa', 'audit_logs',
-  'refresh_tokens', 'layouts_estabelecimento',
+  'refresh_tokens', 'layouts_estabelecimento', 'legal_acceptances',
 ]);
 
 export type RlsReadinessStatus = 'OK' | 'WARN' | 'FAIL';
