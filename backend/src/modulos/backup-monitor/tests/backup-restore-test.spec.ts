@@ -625,7 +625,6 @@ describe('BackupRestoreTestService', () => {
       jest.spyOn(service as any, 'execWithTimeout').mockResolvedValue(undefined);
       jest.spyOn(service as any, 'execRestoreCommand').mockResolvedValue(undefined);
       jest.spyOn(service as any, 'runSanityQueries').mockResolvedValue({ migrations: 1, tenants: 1, plans: 1 });
-      jest.spyOn(service as any, 'dropTempDb').mockResolvedValue(undefined);
       return record;
     };
 
@@ -660,7 +659,9 @@ describe('BackupRestoreTestService', () => {
 
     it('reprova o resultado se cleanup falhar após restore bem-sucedido', async () => {
       prepareRun('rec-cleanup-fail');
-      jest.spyOn(service as any, 'dropTempDb').mockRejectedValue(new Error('DROP falhou postgres://test:secret@db:5432/db password=hidden'));
+      jest.spyOn(service as any, 'execWithTimeout')
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('DROP falhou postgres://test:secret@db:5432/db password=hidden'));
 
       const result = await service.runRestoreTest('manual');
 
@@ -682,7 +683,9 @@ describe('BackupRestoreTestService', () => {
     it('preserva ambos erros sanitizados quando restore e cleanup falham', async () => {
       prepareRun('rec-both-fail');
       jest.spyOn(service as any, 'execRestoreCommand').mockRejectedValue(new Error('restore deu erro'));
-      jest.spyOn(service as any, 'dropTempDb').mockRejectedValue(new Error('DROP falhou postgresql://test:secret@db:5432/db'));
+      jest.spyOn(service as any, 'execWithTimeout')
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('DROP falhou postgresql://test:secret@db:5432/db'));
 
       const result = await service.runRestoreTest('manual');
 
@@ -713,7 +716,9 @@ describe('BackupRestoreTestService', () => {
 
     it('tenta cleanup após rejeição ambígua do CREATE e registra fases separadas', async () => {
       prepareRun('rec-create-fail');
-      jest.spyOn(service as any, 'execWithTimeout').mockRejectedValue(new Error('CREATE timeout'));
+      jest.spyOn(service as any, 'execWithTimeout')
+        .mockRejectedValueOnce(new Error('CREATE timeout'))
+        .mockResolvedValueOnce(undefined);
 
       const result = await service.runRestoreTest('manual');
 
