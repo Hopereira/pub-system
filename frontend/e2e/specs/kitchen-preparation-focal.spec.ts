@@ -206,7 +206,26 @@ test('COZINHEIRO prepara e marca pronto sem repetir a jornada do garçom', async
     const nextStatusResponse = () => page.waitForResponse((response) =>
       response.url().endsWith(statusPath) && response.request().method() === 'PATCH', { timeout: 10_000 });
     const preparingResponsePromise = nextStatusResponse();
-    await operation('cozinha.marcar-em-preparo', () => kitchenItem.getByRole('button', { name: 'Em Preparo', exact: true }).click());
+    const preparingButton = kitchenItem.getByRole('button', { name: 'Em Preparo', exact: true });
+    const pointerTarget = await operation('cozinha.detectar-ponto-hit-test-em-preparo', () =>
+      preparingButton.evaluate((button) => {
+        const bounds = button.getBoundingClientRect();
+        const fractions = [0.5, 0.25, 0.75];
+        for (const yFraction of fractions) {
+          for (const xFraction of fractions) {
+            const x = bounds.left + bounds.width * xFraction;
+            const y = bounds.top + bounds.height * yFraction;
+            const hit = document.elementFromPoint(x, y);
+            if (hit && (hit === button || button.contains(hit))) {
+              return { x: Math.round(x - bounds.left), y: Math.round(y - bounds.top), hitTag: hit.tagName.toLowerCase() };
+            }
+          }
+        }
+        return null;
+      }));
+    observations.push({ phase: 'prepare-button-hit-test', pointFound: pointerTarget !== null });
+    await operation('cozinha.validar-ponto-hit-test-em-preparo', async () => expect(pointerTarget).not.toBeNull());
+    await operation('cozinha.marcar-em-preparo', () => preparingButton.click({ position: { x: pointerTarget!.x, y: pointerTarget!.y } }));
     const preparingResponse = await operation('cozinha.aguardar-http-em-preparo', () => preparingResponsePromise);
     http.push({ operation: 'cozinha.marcar-em-preparo', status: preparingResponse.status() });
     observations.push({ phase: 'em-preparo-http', status: preparingResponse.status() });
