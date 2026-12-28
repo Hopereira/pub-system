@@ -15,7 +15,7 @@
     "op41-auth-r6-isolated.yml": "7B907F464C75102EC865206B036CEA3146B67BBB508213164E3A99AF482D1AFA",
     "r6-container-HANDOFF.md": "2082236CEE2920A6BBD1438B0C7A42A4146884373C243A0CC335503716EE3FF6"
   },
-  "reviewNote": "Independent static review passed final OP68 head 5d1283bd8ffe1cf1a703e33f375508916e0be104. All nine frozen hashes match exact GitHub API bytes. Review confirmed the one-line printf newline, direct selftest execution/parsing of both fallback JSON variants, failure-only fallback, and strict artifact upload. This is static preflight harness approval only. Diagnostic run 52283258798 and runtime run 51951050222 remain consumed; runtimeApproved=false and no retry is authorized.",
+  "reviewNote": "Independent static review passed final OP68 head 5d1283bd8ffe1cf1a703e33f375508916e0be104. All nine frozen hashes match exact GitHub API bytes. Review confirmed the one-line printf newline, direct selftest execution/parsing of both fallback JSON variants, failure-only fallback, and strict artifact upload. This is static preflight harness approval only. Prior diagnostic run 52283258798 and runtime run 51951050222 remain preserved as consumed. A separate current one-shot diagnostic authorization is recorded under diagnosticPreflight; runtimeApproved=false and no runtime retry is authorized.",
   "runtimeApproval": {
     "status": "CONSUMED_FAILURE_NO_RETRY",
     "issuedAt": "2026-12-24T19:19:12Z",
@@ -90,7 +90,7 @@
   "previousConsumedRun": "51577759243",
   "previousConsumedFailure": "Run failed before runner assignment; no Auth runtime evidence. This prior authorization cannot be retried.",
   "diagnosticPreflight": {
-    "status": "CONSUMED_FAILURE_NO_RETRY",
+    "status": "OWNER_AUTHORIZED_ONE_SHOT",
     "authorizedRuns": 1,
     "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
     "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
@@ -100,15 +100,12 @@
     "noNetworkOrContainerCreated": true,
     "additionalBudgetUsd": 0,
     "preflightDispatchMustNotConsumeR6RuntimeAuthorization": true,
-    "issuedAt": "2026-12-28T10:51:25Z",
-    "ownerAuthorizedAt": "2026-12-28T10:51:25Z",
-    "runsUsed": 1,
+    "issuedAt": "2026-12-28T14:43:04Z",
+    "ownerAuthorizedAt": "2026-12-28T14:43:04Z",
+    "runsUsed": 0,
     "retryAllowed": false,
     "runtimeAuthorizationConsumed": false,
-    "runId": "52283258798",
-    "runConclusion": "FAILURE",
-    "failureStage": "policy_selftest",
-    "failureDetail": "Stale expected ValidateSet selftest assertion; diagnostic-only network preflight did not start."
+    "authorization": "Current owner authorization: exactly one diagnostic network_preflight-only execution, hosted standard runner, public repository, zero additional cost; no Auth runtime and no retry."
   },
   "independentStaticReview": {
     "status": "APPROVED",
@@ -125,5 +122,18 @@
     "reviewer": "Independent OP68 Auth reviewer",
     "scope": "Diagnostic preflight only; no RUNTIME_R6 approval",
     "evidence": "PASS: candidate/lock and all nine frozen pins match; execute=false uses a distinct one-shot guard and no image pull/build, network/container creation, or Auth execution; execute=true retains the separate runtime authorization guard."
-  }
+  },
+  "diagnosticPreflightHistory": [
+    {
+      "status": "CONSUMED_FAILURE_NO_RETRY",
+      "runId": "52283258798",
+      "runConclusion": "FAILURE",
+      "failureStage": "policy_selftest",
+      "failureDetail": "Stale expected ValidateSet selftest assertion; diagnostic-only network preflight did not start.",
+      "issuedAt": "2026-12-28T10:51:25Z",
+      "runtimeAuthorizationConsumed": false,
+      "retryAllowed": false,
+      "preservedAs": "consumed prior diagnostic attempt"
+    }
+  ]
 }
