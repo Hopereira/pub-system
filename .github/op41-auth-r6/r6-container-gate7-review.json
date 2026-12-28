@@ -90,7 +90,7 @@
   "previousConsumedRun": "51577759243",
   "previousConsumedFailure": "Run failed before runner assignment; no Auth runtime evidence. This prior authorization cannot be retried.",
   "diagnosticPreflight": {
-    "status": "OWNER_AUTHORIZED_ONE_SHOT",
+    "status": "CONSUMED_FAILURE_NO_RETRY",
     "authorizedRuns": 1,
     "candidateSha": "066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9",
     "lockSha256": "5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC",
@@ -102,10 +102,14 @@
     "preflightDispatchMustNotConsumeR6RuntimeAuthorization": true,
     "issuedAt": "2026-12-28T14:43:04Z",
     "ownerAuthorizedAt": "2026-12-28T14:43:04Z",
-    "runsUsed": 0,
+    "runsUsed": 1,
     "retryAllowed": false,
     "runtimeAuthorizationConsumed": false,
-    "authorization": "Current owner authorization: exactly one diagnostic network_preflight-only execution, hosted standard runner, public repository, zero additional cost; no Auth runtime and no retry."
+    "authorization": "The current owner-authorized one-shot was consumed by workflow run 52319515329. No retry is authorized.",
+    "runId": "52319515329",
+    "runConclusion": "FAILURE",
+    "failureStage": "policy_selftest",
+    "failureDetail": "policy_selftest failed; network preflight did not start."
   },
   "independentStaticReview": {
     "status": "APPROVED",
