@@ -56,6 +56,11 @@ const diagnosticWriter = failureHandler.slice(0, failureHandler.indexOf('[Consol
 assert.doesNotMatch(diagnosticWriter, /\$RunId/i, 'unvalidated run ids must not enter diagnostic fields or paths');
 assert.match(diagnosticWriter, /stage = \$FailureStage; category = \$runtimeCategory; exitCode = 1/);
 assert.match(coordinator, /\$RuntimeFailureStages = @\('review'.*?'evidence_copy'\)/s);
+assert.match(coordinator, /\[ValidateSet\('selftest', 'build', 'run', 'preflight'\)\]/);
+assert.match(coordinator, /function Invoke-NetworkPreflight/);
+assert.match(coordinator, /\$Mode -eq 'preflight'\) \{\s+Invoke-NetworkPreflight/s);
+assert.match(coordinator, /\$Mode -in @\('run', 'preflight'\)/);
+assert.match(coordinator, /networkOrContainerCreated = \$false/);
 const preflightStages = ['network_name_list', 'container_name_check', 'docker_network_list', 'docker_network_inspect', 'host_route_inventory', 'subnet_selection', 'address_plan', 'random_material', 'evidence_directory'];
 for (const stage of preflightStages) {
   assert.match(coordinator, new RegExp(`'${stage}'`), `missing allowlisted preflight diagnostic stage: ${stage}`);
@@ -85,6 +90,14 @@ assert.match(coordinator, /candidateSha = \$ExpectedSourceSha; lockSha256 = \$Ex
 assert.match(coordinator, /preflightResult = \$preflightResult; evidenceSha256 = \$evidenceHashes/);
 assert.match(workflow, /r6-runtime-diagnostic-\*\.json/);
 assert.match(workflow, /-File \$env:OP41_R6_COORDINATOR -Mode run/);
+assert.match(workflow, /-Mode preflight -RunId \$runId -CandidateRoot/);
+assert.match(workflow, /if: inputs\.execute == false[\s\S]*?Run diagnostic-only network preflight/);
+assert.match(workflow, /Reject reused one-shot diagnostic preflight/);
+assert.match(workflow, /\.diagnosticPreflight\.issuedAt/);
+assert.match(workflow, /diagnosticPreflight\.runsUsed == 0/);
+assert.match(workflow, /diagnosticPreflight\.runtimeAuthorizationConsumed == false/);
+assert.match(workflow, /if: inputs\.execute == true[\s\S]*?Pull pinned images, then build reviewed runner image/);
+assert.match(workflow, /r6-preflight-diagnostic-\*\.json/);
 const priorRuntimeDiagnostics = new Set(readdirSync(root).filter((name) => /^r6-runtime-diagnostic-.*\.json$/.test(name)));
 const failedRunProbe = spawnSync('pwsh', [
   '-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(root, 'r6-container-coordinator.ps1'),

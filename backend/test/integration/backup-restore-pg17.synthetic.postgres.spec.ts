@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { Client } from 'pg';
@@ -47,6 +53,79 @@ function urlForDatabase(baseUrl: string, database: string): string {
   return url.toString();
 }
 
+type PublicTableSnapshot = Record<
+  string,
+  { rowCount: number; sha256: string }
+>;
+type PublicSequenceSnapshot = Array<{
+  name: string;
+  lastValue: string | null;
+  startValue: string;
+  minimum: string;
+  maximum: string;
+  increment: string;
+  cycles: boolean;
+}>;
+
+async function snapshotPublicTables(databaseUrl: string): Promise<PublicTableSnapshot> {
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const tables = await client.query<{ tablename: string }>(
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+    );
+    const snapshots: PublicTableSnapshot = {};
+    for (const { tablename } of tables.rows) {
+      const quotedTable = `"${tablename.replaceAll('"', '""')}"`;
+      const result = await client.query<{ row_count: number; sha256: string }>(
+        `SELECT COUNT(*)::int AS row_count,
+                encode(
+                  digest(
+                    COALESCE(
+                      jsonb_agg(to_jsonb(row_data) ORDER BY to_jsonb(row_data)::text),
+                      '[]'::jsonb
+                    )::text,
+                    'sha256'
+                  ),
+                  'hex'
+                ) AS sha256
+           FROM public.${quotedTable} AS row_data`,
+      );
+      snapshots[tablename] = {
+        rowCount: Number(result.rows[0].row_count),
+        sha256: result.rows[0].sha256,
+      };
+    }
+    return snapshots;
+  } finally {
+    await client.end();
+  }
+}
+
+async function snapshotPublicSequences(
+  databaseUrl: string,
+): Promise<PublicSequenceSnapshot> {
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const result = await client.query(
+      `SELECT sequencename AS name,
+              last_value::text AS "lastValue",
+              start_value::text AS "startValue",
+              min_value::text AS minimum,
+              max_value::text AS maximum,
+              increment_by::text AS increment,
+              cycle AS cycles
+         FROM pg_sequences
+        WHERE schemaname = 'public'
+        ORDER BY sequencename`,
+    );
+    return result.rows;
+  } finally {
+    await client.end();
+  }
+}
+
 describe('synthetic PostgreSQL 17 backup restore', () => {
   jest.setTimeout(180_000);
 
@@ -58,6 +137,16 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
   const tenantIds: string[] = [];
   const customerIds: string[] = [];
   const sourceTableCounts: Record<string, number> = {};
+  let sourceTableSnapshot: PublicTableSnapshot = {};
+  let sourceSequenceSnapshot: PublicSequenceSnapshot = [];
+  let checkpointMarkerId = '';
+  let postBackupMarkerId = '';
+  let checkpointAt = new Date(0);
+  let simulatedIncidentAt = new Date(0);
+  const syntheticMetricsPath = path.join(
+    process.env.RUNNER_TEMP ?? tmpdir(),
+    'op63-pg17-restore-measurements.json',
+  );
   const restoreDbUrl = process.env.BACKUP_RESTORE_TEST_DATABASE_URL ?? '';
   const originalEnvironment: Record<string, string | undefined> = {};
 
@@ -120,11 +209,25 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     );
     customerIds.push(...customers.map((customer) => customer.id));
 
+    await source.query(
+      'CREATE TABLE op63_restore_checkpoint (id uuid PRIMARY KEY, occurred_at timestamptz NOT NULL, label text NOT NULL)',
+    );
+    checkpointMarkerId = randomUUID();
+    checkpointAt = new Date();
+    await source.query(
+      'INSERT INTO op63_restore_checkpoint (id, occurred_at, label) VALUES ($1, $2, $3)',
+      [checkpointMarkerId, checkpointAt, 'pre-backup-checkpoint'],
+    );
+
+    sourceTableSnapshot = await snapshotPublicTables(
+      urlForDatabase(restoreDbUrl, isolated.databaseName),
+    );
+    sourceSequenceSnapshot = await snapshotPublicSequences(
+      urlForDatabase(restoreDbUrl, isolated.databaseName),
+    );
+
     for (const table of ['migrations', 'tenants', 'plans']) {
-      const rows = await source.query(
-        `SELECT COUNT(*)::int AS count FROM "${table}"`,
-      );
-      sourceTableCounts[table] = Number(rows[0].count);
+      sourceTableCounts[table] = sourceTableSnapshot[table]?.rowCount ?? 0;
     }
 
     const fileName = `synthetic-pg17-${randomUUID()}.dump`;
@@ -150,6 +253,12 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
         ...process.env,
         PGPASSWORD: process.env.DB_PASSWORD ?? '',
       },
+    );
+    simulatedIncidentAt = new Date();
+    postBackupMarkerId = randomUUID();
+    await source.query(
+      'INSERT INTO op63_restore_checkpoint (id, occurred_at, label) VALUES ($1, $2, $3)',
+      [postBackupMarkerId, simulatedIncidentAt, 'after-backup-before-simulated-incident'],
     );
     const checksum = createHash('sha256')
       .update(readFileSync(filePath))
@@ -216,7 +325,7 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
 
   const restoreTest = restoreDbUrl ? it : it.skip;
   const restoreTestName =
-    'restores two synthetic tenants, checks essential table counts, records duration, and drops the temporary database';
+    'compares every public table, replays the restore idempotently, measures synthetic RPO/RTO, and drops temporary databases';
   restoreTest(restoreTestName, async () => {
     expect(restoreDbUrl).toBeTruthy();
     if (!source) throw new Error('Synthetic restore source database was not initialized.');
@@ -258,21 +367,112 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
             (row) => row.cpf && row.nome.startsWith('Synthetic customer '),
           ),
         ).toBe(true);
+
+        const restoredMarkerRows = await client.query(
+          'SELECT id, occurred_at, label FROM op63_restore_checkpoint ORDER BY id',
+        );
+        expect(restoredMarkerRows.rows.map((row) => row.id)).toEqual([
+          checkpointMarkerId,
+        ]);
+        expect(
+          restoredMarkerRows.rows.some((row) => row.id === postBackupMarkerId),
+        ).toBe(false);
+        expect(restoredMarkerRows.rows[0].label).toBe('pre-backup-checkpoint');
+        const restoredTableSnapshot = await snapshotPublicTables(
+          urlForDatabase(url, database),
+        );
+        expect(Object.keys(restoredTableSnapshot).sort()).toEqual(
+          Object.keys(sourceTableSnapshot).sort(),
+        );
+        expect(restoredTableSnapshot).toEqual(sourceTableSnapshot);
+        expect(
+          await snapshotPublicSequences(urlForDatabase(url, database)),
+        ).toEqual(sourceSequenceSnapshot);
+        const foreignKeys = await client.query(
+          `SELECT COUNT(*) FILTER (WHERE contype = 'f')::int AS total,
+                  COUNT(*) FILTER (WHERE contype = 'f' AND NOT convalidated)::int AS unvalidated
+             FROM pg_constraint
+            WHERE connamespace = 'public'::regnamespace`,
+        );
+        expect(Number(foreignKeys.rows[0].total)).toBeGreaterThan(0);
+        expect(Number(foreignKeys.rows[0].unvalidated)).toBe(0);
       } finally {
         await client.end();
       }
       return runSanityQueries(url, database);
     };
 
-    const result = await service.runRestoreTest('manual');
-    expect(result).toMatchObject({
-      status: BackupRestoreTestStatus.PASSED,
-      backupFileName: record!.fileName,
-      safeErrorMessage: null,
-    });
-    expect(result.durationMs).toEqual(expect.any(Number));
-    expect(result.durationMs).toBeGreaterThanOrEqual(0);
-    expect(result.sanityCounts).toEqual(sourceTableCounts);
+    const results = [];
+    for (const triggeredBy of ['manual', 'scheduled'] as const) {
+      const result = await service.runRestoreTest(triggeredBy);
+      expect(result).toMatchObject({
+        status: BackupRestoreTestStatus.PASSED,
+        backupFileName: record!.fileName,
+        safeErrorMessage: null,
+      });
+      expect(result.durationMs).toEqual(expect.any(Number));
+      expect(result.durationMs).toBeGreaterThanOrEqual(0);
+      expect(result.sanityCounts).toEqual(sourceTableCounts);
+      results.push(result);
+    }
+
+    const replayDatabaseName = `restore_test_replay_${randomUUID().replaceAll('-', '')}`;
+    const replayDatabaseUrl = urlForDatabase(restoreDbUrl, replayDatabaseName);
+    const postgresClientEnv = {
+      ...process.env,
+      PGPASSWORD: process.env.DB_PASSWORD ?? '',
+    };
+    const idempotentReplayRtoMs: number[] = [];
+    await execFileAsync(
+      'psql',
+        [
+          '-d',
+          restoreDbUrl,
+          '-v',
+          'ON_ERROR_STOP=1',
+          '-c',
+          `CREATE DATABASE "${replayDatabaseName}"`,
+          '--quiet',
+        ],
+      postgresClientEnv,
+    );
+    try {
+      for (let replay = 0; replay < 2; replay += 1) {
+        const replayStartedAt = Date.now();
+        await execFileAsync(
+          'pg_restore',
+          [
+            '--clean',
+            '--if-exists',
+            '--no-owner',
+            '--no-privileges',
+            '-d',
+            replayDatabaseUrl,
+            record!.filePath,
+          ],
+          postgresClientEnv,
+        );
+        idempotentReplayRtoMs.push(Date.now() - replayStartedAt);
+        expect(await snapshotPublicTables(replayDatabaseUrl)).toEqual(sourceTableSnapshot);
+        expect(await snapshotPublicSequences(replayDatabaseUrl)).toEqual(
+          sourceSequenceSnapshot,
+        );
+      }
+    } finally {
+      await execFileAsync(
+        'psql',
+        [
+          '-d',
+          restoreDbUrl,
+          '-v',
+          'ON_ERROR_STOP=1',
+          '-c',
+          `DROP DATABASE IF EXISTS "${replayDatabaseName}"`,
+          '--quiet',
+        ],
+        postgresClientEnv,
+      );
+    }
 
     const persisted = await source
       .getRepository(BackupRecord)
@@ -282,13 +482,97 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     const events = await source
       .getRepository(BackupValidationEvent)
       .findBy({ backupRecordId: record!.id });
-    expect(events.map((event) => event.eventType)).toContain(
-      'restore_test_passed',
-    );
+    expect(
+      events.filter((event) => event.eventType === 'restore_test_passed'),
+    ).toHaveLength(2);
 
     const after = await source.query(
       "SELECT datname FROM pg_database WHERE datname LIKE 'restore_test_%' ORDER BY datname",
     );
     expect(after).toEqual(before);
+
+    const syntheticRpoMs = simulatedIncidentAt.getTime() - checkpointAt.getTime();
+    expect(syntheticRpoMs).toBeGreaterThanOrEqual(0);
+    const rowCountCompared = Object.values(sourceTableSnapshot).reduce(
+      (total, snapshot) => total + snapshot.rowCount,
+      0,
+    );
+    const metrics = {
+      evidenceKind: 'synthetic-only-not-operational-sla',
+      publicTableCount: Object.keys(sourceTableSnapshot).length,
+      publicSequenceCount: sourceSequenceSnapshot.length,
+      rowCountCompared,
+      syntheticRpoMs,
+      restoreRtoMs: results[0].durationMs,
+      replayRtoMs: results[1].durationMs,
+      replayCount: results.length,
+      sameTargetReplayRtoMs: idempotentReplayRtoMs[1],
+      sameTargetReplayCount: idempotentReplayRtoMs.length,
+      status: 'passed',
+    };
+    writeFileSync(syntheticMetricsPath, JSON.stringify(metrics, null, 2));
+    console.info(
+      JSON.stringify({ event: 'synthetic-pg17-restore-measurement', ...metrics }),
+    );
   });
+
+  restoreTest(
+    'rejects corrupt and missing synthetic archives and confirms temporary database cleanup',
+    async () => {
+      if (!source || !record) {
+        throw new Error('Synthetic restore source was not initialized.');
+      }
+      const before = await source.query(
+        "SELECT datname FROM pg_database WHERE datname LIKE 'restore_test_%' ORDER BY datname",
+      );
+      const findBackup = jest.spyOn(service as any, 'findLatestEligibleBackup');
+      const corruptPath = path.join(backupDir, `corrupt-${randomUUID()}.dump`);
+      writeFileSync(corruptPath, Buffer.from('PGDMP-invalid-synthetic-archive'));
+      const truncatedPath = path.join(backupDir, `truncated-${randomUUID()}.dump`);
+      const validDump = readFileSync(record.filePath);
+      writeFileSync(
+        truncatedPath,
+        validDump.subarray(0, Math.floor(validDump.length / 2)),
+      );
+      try {
+        findBackup.mockResolvedValue({
+          record,
+          filePath: corruptPath,
+        });
+        const corruptResult = await service.runRestoreTest('manual');
+        expect(corruptResult.status).toBe(BackupRestoreTestStatus.FAILED);
+        expect(corruptResult.restoreStatus).toBe('failed');
+        expect(corruptResult.cleanupStatus).toBe('passed');
+
+        findBackup.mockResolvedValue({
+          record,
+          filePath: truncatedPath,
+        });
+        const truncatedResult = await service.runRestoreTest('manual');
+        expect(truncatedResult.status).toBe(BackupRestoreTestStatus.FAILED);
+        expect(truncatedResult.restoreStatus).toBe('failed');
+        expect(truncatedResult.cleanupStatus).toBe('passed');
+
+        const missingPath = path.join(backupDir, `missing-${randomUUID()}.dump`);
+        findBackup.mockResolvedValue({
+          record,
+          filePath: missingPath,
+        });
+        const missingResult = await service.runRestoreTest('scheduled');
+        expect(missingResult.status).toBe(BackupRestoreTestStatus.FAILED);
+        expect(missingResult.restoreStatus).toBe('failed');
+        expect(missingResult.cleanupStatus).toBe('passed');
+      } finally {
+        findBackup.mockRestore();
+      }
+      const after = await source.query(
+        "SELECT datname FROM pg_database WHERE datname LIKE 'restore_test_%' ORDER BY datname",
+      );
+      expect(after).toEqual(before);
+      const persisted = await source
+        .getRepository(BackupRecord)
+        .findOneByOrFail({ id: record.id });
+      expect(persisted.restoreTestStatus).toBe(BackupRestoreTestStatus.FAILED);
+    },
+  );
 });

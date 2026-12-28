@@ -4,9 +4,23 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { ForbiddenException } from '@nestjs/common';
 
+let tenantTransactionActive = false;
+const tenantManager = { query: jest.fn() };
+const tenantQueryRunner = {
+  manager: tenantManager,
+  connect: jest.fn().mockResolvedValue(undefined),
+  startTransaction: jest.fn(async () => { tenantTransactionActive = true; }),
+  query: jest.fn(),
+  commitTransaction: jest.fn(async () => { tenantTransactionActive = false; }),
+  rollbackTransaction: jest.fn(async () => { tenantTransactionActive = false; }),
+  release: jest.fn().mockResolvedValue(undefined),
+  get isTransactionActive() { return tenantTransactionActive; },
+};
+
 const mockDataSource = {
   query: jest.fn(),
   transaction: jest.fn(),
+  createQueryRunner: jest.fn(() => tenantQueryRunner as any),
 };
 
 const mockConfigService = {
@@ -20,6 +34,7 @@ describe('LegalService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    tenantTransactionActive = false;
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         LegalService,
@@ -99,25 +114,32 @@ describe('LegalService', () => {
 
   describe('latest account cookie consent', () => {
     it('sets transaction-local tenant context and returns the latest account-scoped record', async () => {
-      const expected = { user_id: 'user-a', tenant_id: 'tenant-a', session_id: null };
-      manager.query
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([expected]);
-      mockDataSource.transaction.mockImplementation(async (callback: (value: typeof manager) => unknown) => callback(manager));
+      const tenantId = '11111111-1111-4111-8111-111111111111';
+      const expected = { user_id: 'user-a', tenant_id: tenantId, session_id: null };
+      tenantQueryRunner.query.mockResolvedValueOnce([{ set_config: tenantId }]);
+      tenantManager.query.mockResolvedValueOnce([expected]);
 
-      await expect(service.getLatestCookieConsent({ tenantId: 'tenant-a', userId: 'user-a' })).resolves.toEqual(expected);
+      await expect(service.getLatestCookieConsent({ tenantId, userId: 'user-a' })).resolves.toEqual(expected);
 
-      expect(manager.query).toHaveBeenNthCalledWith(1,
-        `SELECT set_config('app.current_tenant_id', $1, true)`, ['tenant-a']);
-      expect(manager.query).toHaveBeenNthCalledWith(2, expect.stringContaining('session_id IS NULL'), ['tenant-a', 'user-a']);
-      expect(manager.query.mock.calls[1][0]).toContain('ORDER BY created_at DESC, id DESC');
+      expect(tenantQueryRunner.query).toHaveBeenCalledWith(
+        `SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      expect(tenantManager.query).toHaveBeenCalledWith(expect.stringContaining('session_id IS NULL'), [tenantId, 'user-a']);
+      expect(tenantManager.query.mock.calls[0][0]).toContain('ORDER BY created_at DESC, id DESC');
+      expect(tenantQueryRunner.commitTransaction).toHaveBeenCalledTimes(1);
+      expect(tenantQueryRunner.release).toHaveBeenCalledTimes(1);
     });
 
     it('returns null when this account has no stored consent', async () => {
-      manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-      mockDataSource.transaction.mockImplementation(async (callback: (value: typeof manager) => unknown) => callback(manager));
+      tenantQueryRunner.query.mockResolvedValueOnce([{ set_config: '11111111-1111-4111-8111-111111111111' }]);
+      tenantManager.query.mockResolvedValueOnce([]);
 
-      await expect(service.getLatestCookieConsent({ tenantId: 'tenant-a', userId: 'user-a' })).resolves.toBeNull();
+      await expect(service.getLatestCookieConsent({ tenantId: '11111111-1111-4111-8111-111111111111', userId: 'user-a' })).resolves.toBeNull();
+    });
+
+    it('rejects absent or malformed tenant context before opening a runner', async () => {
+      await expect(service.getLatestCookieConsent({ tenantId: '', userId: 'user-a' })).rejects.toThrow(ForbiddenException);
+      await expect(service.getLatestCookieConsent({ tenantId: 'tenant-a', userId: 'user-a' })).rejects.toThrow(ForbiddenException);
+      expect(mockDataSource.createQueryRunner).not.toHaveBeenCalled();
     });
   });
 
@@ -192,7 +214,7 @@ describe('LegalService', () => {
 
   describe('recordCookieConsent', () => {
     const input = {
-      tenantId: 'tenant-a',
+      tenantId: '11111111-1111-4111-8111-111111111111',
       userId: 'user-a',
       essential: true as const,
       functional: false,
@@ -203,37 +225,36 @@ describe('LegalService', () => {
     };
 
     beforeEach(() => {
-      manager.query.mockReset();
-      mockDataSource.transaction.mockReset();
-      mockDataSource.transaction.mockImplementation((callback: (manager: any) => unknown) => callback(manager));
+      tenantManager.query.mockReset();
+      tenantQueryRunner.query.mockReset();
+      tenantTransactionActive = false;
     });
 
     it('appends account-scoped consent with no session identity', async () => {
       const record = {
         id: 'consent-a',
-        tenant_id: 'tenant-a',
+        tenant_id: input.tenantId,
         user_id: 'user-a',
         session_id: null,
         consent_version: '1.0',
       };
-      manager.query
-        .mockResolvedValueOnce([{ set_config: 'tenant-a' }])
-        .mockResolvedValueOnce([record]);
+      tenantQueryRunner.query.mockResolvedValueOnce([{ set_config: input.tenantId }]);
+      tenantManager.query.mockResolvedValueOnce([record]);
 
       await expect(service.recordCookieConsent(input)).resolves.toEqual(record);
 
-      expect(manager.query).toHaveBeenNthCalledWith(
+      expect(tenantQueryRunner.query).toHaveBeenNthCalledWith(
         1,
         "SELECT set_config('app.current_tenant_id', $1, true)",
-        ['tenant-a'],
+        [input.tenantId],
       );
-      const [insertSql, insertValues] = manager.query.mock.calls[1];
+      const [insertSql, insertValues] = tenantManager.query.mock.calls[0];
       expect(insertSql).toContain('INSERT INTO cookie_preferences');
       expect(insertSql).toContain('VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8)');
       expect(insertSql).toContain('RETURNING id');
       expect(insertSql).not.toMatch(/\bUPDATE\b|ON CONFLICT/i);
       expect(insertValues).toEqual([
-        'tenant-a', 'user-a', true, false, true, false, '1.0', '192.0.2.15',
+        input.tenantId, 'user-a', true, false, true, false, '1.0', '192.0.2.15',
       ]);
     });
 
@@ -241,9 +262,10 @@ describe('LegalService', () => {
       ['unsupported version', { ...input, consentVersion: '2.0' }],
       ['non-boolean analytics', { ...input, analytics: 'true' as any }],
       ['essential disabled', { ...input, essential: false as any }],
+      ['malformed tenant', { ...input, tenantId: 'tenant-a' }],
     ])('rejects %s before database access', async (_label, invalidInput) => {
       await expect(service.recordCookieConsent(invalidInput as any)).rejects.toThrow();
-      expect(mockDataSource.transaction).not.toHaveBeenCalled();
+      expect(mockDataSource.createQueryRunner).not.toHaveBeenCalled();
     });
   });
 

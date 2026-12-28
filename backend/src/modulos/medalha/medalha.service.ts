@@ -97,13 +97,8 @@ export class MedalhaService {
       throw new ForbiddenException('Tenant válido obrigatório para verificar medalhas.');
     }
 
-    const runner = this.dataSource.createQueryRunner();
-    try {
-      await runner.connect();
-      await runner.startTransaction();
-      // Bind the tenant to this exact connection and transaction. The table's
-      // mapped name is medalhas_garcons (plural); avoid middleware pool state.
-      await runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+    return this.withTenantTransaction(tenantId, async (runner) => {
+      // Keep the award lock inside the same transaction that carries tenant context.
       await runner.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`medalhas_garcons:${tenantId}:${garcomId}`]);
 
       const funcionarios = runner.manager.getRepository(Funcionario);
@@ -146,14 +141,8 @@ export class MedalhaService {
         novasMedalhas.push({ id: medalha.id, tipo: medalha.tipo, nome: medalha.nome, icone: medalha.icone, nivel: medalha.nivel });
         this.logger.log(`🏆 Nova medalha conquistada! ${medalha.nome} por ${garcomId}`);
       }
-      await runner.commitTransaction();
       return novasMedalhas;
-    } catch (error) {
-      if (runner.isTransactionActive) await runner.rollbackTransaction();
-      throw error;
-    } finally {
-      await runner.release();
-    }
+    });
   }
 
   private async withTenantTransaction<T>(

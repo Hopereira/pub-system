@@ -21,7 +21,7 @@ on:
         type: boolean
         default: false
       execute:
-        description: Run isolated migrations, fixture seed, and focused Auth R6 integration
+        description: false runs the safe network preflight only; true runs isolated migrations and Auth R6
         required: true
         type: boolean
         default: false
@@ -48,6 +48,7 @@ jobs:
           fetch-depth: 1
 
       - name: Reject reused single-run approval
+        if: inputs.execute == true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,6 +70,30 @@ jobs:
           fi
           echo 'No previous workflow_dispatch consumed this single-run approval.'
 
+      - name: Reject reused one-shot diagnostic preflight
+        if: inputs.execute == false
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1 || { echo 'R6 diagnostic preflight cannot be rerun.' >&2; exit 1; }
+          preflight_issued_at="$(jq -er '.diagnosticPreflight.issuedAt' .github/op41-auth-r6/r6-container-gate7-review.json)"
+          jq -e '.diagnosticPreflight.status == "OWNER_AUTHORIZED_ONE_SHOT" and .diagnosticPreflight.authorizedRuns == 1 and .diagnosticPreflight.runsUsed == 0 and .diagnosticPreflight.retryAllowed == false and .diagnosticPreflight.runtimeAuthorizationConsumed == false' .github/op41-auth-r6/r6-container-gate7-review.json >/dev/null
+          runs="$(curl --fail --silent --show-error \
+            -H 'Accept: application/vnd.github+json' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/op41-auth-r6-isolated.yml/runs?event=workflow_dispatch&per_page=100")"
+          if jq -e --arg run "$GITHUB_RUN_ID" \
+            --arg issued "$preflight_issued_at" \
+            '.workflow_runs | any(.[]; .event == "workflow_dispatch" and .created_at >= $issued and ((.id | tostring) != $run))' \
+            <<<"$runs" >/dev/null; then
+            echo 'A workflow_dispatch already consumed this one-shot diagnostic preflight.' >&2
+            exit 1
+          fi
+          echo 'No previous workflow_dispatch consumed this one-shot diagnostic preflight.'
+
       - name: Validate explicit gates and candidate allowlist
         shell: bash
         env:
@@ -82,7 +107,7 @@ jobs:
           test "$INPUT_CANDIDATE_SHA" = 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9
           test "$INPUT_CANDIDATE_REF" = 066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9
           test "$INPUT_GATE7_REVIEWED" = true
-          test "$INPUT_EXECUTE" = true
+          test "$INPUT_EXECUTE" = true || test "$INPUT_EXECUTE" = false
           if [[ ! -f .github/op41-auth-r6/r6-container-gate7-review.json ]]; then
             echo 'Gate 7 review manifest missing; refusing R6 build/run.' >&2
             exit 1
@@ -95,11 +120,13 @@ jobs:
           root = Path('.github/op41-auth-r6')
           review = json.loads((root / 'r6-container-gate7-review.json').read_text(encoding='utf-8'))
           freeze = json.loads((root / 'r6-container-freeze-manifest.json').read_text(encoding='utf-8'))
+          import os
+          execute = os.environ.get('INPUT_EXECUTE') == 'true'
           if review.get('status') != 'APPROVED' or review.get('candidateSha') != '066d4ad944364ea9dbcb5f49e72bc3aac53ac4d9':
               raise SystemExit('R6 static review does not approve the fixed candidate.')
           if review.get('lockSha256') != '5036C195AE423C6BEBEBD6510DB65FB3498AB5BDD1370BC2E9BFF650DD23FBFC':
               raise SystemExit('R6 static review lockfile identity does not match the fixed lock.')
-          if review.get('runtimeApproved') is not True or review.get('approvalScope') != 'RUNTIME_R6':
+          if execute and (review.get('runtimeApproved') is not True or review.get('approvalScope') != 'RUNTIME_R6'):
               raise SystemExit('R6 runtime review scope is not explicitly approved; no images will be pulled.')
           if freeze.get('candidate', {}).get('commit') != review['candidateSha'] or freeze.get('candidate', {}).get('lockSha256') != review['lockSha256']:
               raise SystemExit('R6 freeze identity does not match the Gate 7 review.')
@@ -206,7 +233,21 @@ jobs:
         shell: bash
         run: node .github/op41-auth-r6/r6-container-selftest.mjs
 
+      - name: Run diagnostic-only network preflight
+        if: inputs.execute == false
+        shell: pwsh
+        env:
+          OP41_R6_CANDIDATE_ROOT: ${{ github.workspace }}/op41-auth-r6-candidate
+          OP41_R6_COORDINATOR: ${{ github.workspace }}/.github/op41-auth-r6/r6-container-coordinator.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runId = (openssl rand -hex 5).Trim()
+          if ($runId -notmatch '^[a-f0-9]{10}$') { throw 'Unable to create a unique synthetic preflight id.' }
+          & $env:OP41_R6_COORDINATOR -Mode preflight -RunId $runId -CandidateRoot $env:OP41_R6_CANDIDATE_ROOT -Gate7Reviewed
+          if ($LASTEXITCODE -ne 0) { throw 'R6 diagnostic network preflight failed closed.' }
+
       - name: Pull pinned images, then build reviewed runner image
+        if: inputs.execute == true
         shell: pwsh
         env:
           OP41_R6_CANDIDATE_ROOT: ${{ github.workspace }}/op41-auth-r6-candidate
@@ -228,6 +269,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'R6 isolated image build failed closed.' }
 
       - name: Execute isolated R6 AppModule/Auth proof
+        if: inputs.execute == true
         shell: pwsh
         env:
           OP41_R6_CANDIDATE_ROOT: ${{ github.workspace }}/op41-auth-r6-candidate
@@ -264,6 +306,7 @@ jobs:
             .github/op41-auth-r6/r6-container-build-*.json
             .github/op41-auth-r6/r6-build-diagnostic-*.json
             .github/op41-auth-r6/r6-runtime-diagnostic-*.json
+            .github/op41-auth-r6/r6-preflight-diagnostic-*.json
             .github/op41-auth-r6/evidence-r6-container-*/HANDOFF.json
             .github/op41-auth-r6/evidence-r6-container-*/auth-http-sid-lookup/*.json
           if-no-files-found: error

@@ -2,6 +2,12 @@ name: Authenticated Playwright (isolated test data)
 
 on:
   workflow_dispatch:
+    inputs:
+      focus_cash_journey:
+        description: Run only the post-order cash reconciliation journey
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -11,7 +17,7 @@ jobs:
     name: Hosted authenticated role entry
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.focus_cash_journey == true
     services:
       postgres:
         image: docker.io/library/postgres@sha256:a14efa697bb582f59212a4f2005ba9429e8d5d1211c0473420c5355b81413006
@@ -71,15 +77,37 @@ jobs:
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
-      - name: Create disposable test schema
+      - name: Initialize disposable test database through migrations
+        env:
+          DB_BOOTSTRAP_CONFIRM: localhost:5432/pub_system_test
+          DB_MIGRATION_USER: postgres
+          DB_RUNTIME_USER: pubsys_app
+          DB_RUNTIME_PRIVILEGES_APPLY: "true"
+          TENANT_RECOVERY_APP_ROLE: pubsys_app
         run: |
           set -euo pipefail
-          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" \
+          bash backend/scripts/verify-authenticated-playwright-bootstrap.sh --preflight
+          admin_password="$DB_PASSWORD"
+          runtime_password="$(openssl rand -hex 24)"
+          migration_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$runtime_password"
+          echo "::add-mask::$migration_password"
+          PGPASSWORD="$admin_password" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U postgres -d "$DB_DATABASE" \
             -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
+          export POSTGRES_USER=postgres POSTGRES_DB="$DB_DATABASE"
+          export DB_USER=pubsys_app DB_PASSWORD="$runtime_password" DB_MIGRATION_USER=pubsys_migrator DB_MIGRATION_PASSWORD="$migration_password"
+          export PGHOST="$DB_HOST" PGPORT="$DB_PORT"
+          PGPASSWORD="$admin_password" bash scripts/db/initialize-micro-roles.sh
+          export DB_USER=pubsys_migrator DB_PASSWORD="$migration_password"
           npm --prefix backend run build
-          npm --prefix backend run typeorm:schema:sync
-          actual_db="$(PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" -Atc 'SELECT current_database();')"
-          test "$actual_db" = "pub_system_test"
+          npm --prefix backend run migration:run
+          npm --prefix backend run db:check:legal
+          export DB_USER=pubsys_app DB_PASSWORD="$runtime_password"
+          echo "DB_USER=pubsys_app" >> "$GITHUB_ENV"
+          echo "DB_PASSWORD=$runtime_password" >> "$GITHUB_ENV"
+
+      - name: Verify migrated legal tables and document fixtures
+        run: npm --prefix backend run db:check:legal
 
       - name: Generate ephemeral E2E identities
         shell: bash
@@ -104,6 +132,9 @@ jobs:
 
       - name: Seed disposable E2E identities
         run: npm --prefix backend run seed:e2e
+
+      - name: Verify synthetic schema, runtime role, and E2E fixtures
+        run: bash backend/scripts/verify-authenticated-playwright-bootstrap.sh
 
       - name: Start API
         working-directory: backend
