@@ -295,6 +295,76 @@ describe('Pedido item status tenant isolation (PostgreSQL E2E)', () => {
     expect(violations).toEqual([]);
   }, 30000);
 
+  it('rejects B reads/writes against A resources and keeps A data and WebSocket events isolated', async () => {
+    const violations: string[] = [];
+    const recordStatus = (label: string, status: number, accepted: number[]) => {
+      if (!accepted.includes(status)) violations.push(`${label}: HTTP ${status}`);
+    };
+    const aBefore = await readTenantCommercialState(tenantAId, pedidoAId);
+    const aItemBefore = await readItem(itemAId);
+    const eventCounts = { a: eventsA.length, b: eventsB.length };
+
+    const foreignReads = await Promise.all([
+      getAsTenant(tokenB, tenantBId, `/comandas/${comandaAId}`),
+      getAsTenant(tokenB, tenantBId, `/produtos/${produtoAId}`),
+      getAsTenant(tokenB, tenantBId, `/pedidos/${pedidoAId}`),
+    ]);
+    ['comanda', 'product', 'order'].forEach((resource, index) => {
+      recordStatus(`tenant B foreign ${resource} read`, foreignReads[index].status, [403, 404]);
+    });
+
+    const foreignComandaUpdate = await request(app.getHttpServer())
+      .patch(`/comandas/${comandaAId}`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .set('x-tenant-id', tenantBId)
+      .send({ mesaId: mesaBId });
+    recordStatus('tenant B foreign comanda update', foreignComandaUpdate.status, [403, 404]);
+
+    const foreignProductCreate = await createProductAsTenant(
+      tokenB, tenantBId, ambienteAId, `Produto B tentando usar ambiente A ${suffix}`,
+    );
+    recordStatus('tenant B product create in tenant A environment', foreignProductCreate.status, [403, 404]);
+
+    const foreignOrderCreate = await request(app.getHttpServer())
+      .post('/pedidos')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .set('x-tenant-id', tenantBId)
+      .send({ comandaId: comandaAId, itens: [{ produtoId: produtoAId, quantidade: 1 }] });
+    recordStatus('tenant B order create in tenant A comanda', foreignOrderCreate.status, [403, 404]);
+
+    const foreignItemUpdate = await request(app.getHttpServer())
+      .patch(`/pedidos/item/${itemAId}/status`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .set('x-tenant-id', tenantBId)
+      .send({ status: PedidoStatus.FEITO });
+    recordStatus('tenant B foreign item update', foreignItemUpdate.status, [403, 404]);
+
+    if (JSON.stringify(await readTenantCommercialState(tenantAId, pedidoAId)) !== JSON.stringify(aBefore)) {
+      violations.push('tenant A commercial state changed after tenant B attempts');
+    }
+    if (JSON.stringify(await readItem(itemAId)) !== JSON.stringify(aItemBefore)) {
+      violations.push('tenant A order item changed after tenant B attempts');
+    }
+    await pause(150);
+    if (eventsA.length !== eventCounts.a || eventsB.length !== eventCounts.b) {
+      violations.push('cross-tenant attempt emitted a WebSocket status event');
+    }
+
+    const ownBItemUpdate = await request(app.getHttpServer())
+      .patch(`/pedidos/item/${itemBId}/status`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .set('x-tenant-id', tenantBId)
+      .send({ status: PedidoStatus.EM_PREPARO });
+    recordStatus('tenant B own item update', ownBItemUpdate.status, [200]);
+    if (ownBItemUpdate.status === 200) {
+      await waitUntil(() => eventsB.some((event) => event.id === pedidoBId));
+      if (eventsA.length !== eventCounts.a) {
+        violations.push('tenant B own update emitted a WebSocket status event to A');
+      }
+    }
+    expect(violations).toEqual([]);
+  }, 30000);
+
   async function createTenant(slug: string, nome: string): Promise<string> {
     const rows = await dataSource.query(
       `INSERT INTO tenants (nome, slug, plano, status)
@@ -518,3 +588,4 @@ async function waitUntil(condition: () => boolean): Promise<void> {
 function pause(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
+
