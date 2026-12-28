@@ -207,25 +207,43 @@ test('COZINHEIRO prepara e marca pronto sem repetir a jornada do garçom', async
       response.url().endsWith(statusPath) && response.request().method() === 'PATCH', { timeout: 10_000 });
     const preparingResponsePromise = nextStatusResponse();
     const preparingButton = kitchenItem.getByRole('button', { name: 'Em Preparo', exact: true });
+    await operation('cozinha.rolar-botao-em-preparo-para-viewport', () => preparingButton.scrollIntoViewIfNeeded());
     const pointerTarget = await operation('cozinha.detectar-ponto-hit-test-em-preparo', () =>
       preparingButton.evaluate((button) => {
         const bounds = button.getBoundingClientRect();
+        const viewport = { width: window.innerWidth, height: window.innerHeight };
+        const targetInViewport = bounds.width > 0 && bounds.height > 0 &&
+          bounds.right > 0 && bounds.bottom > 0 &&
+          bounds.left < viewport.width && bounds.top < viewport.height;
         const fractions = [0.5, 0.25, 0.75];
+        let blockingElementTag = 'none';
         for (const yFraction of fractions) {
           for (const xFraction of fractions) {
             const x = bounds.left + bounds.width * xFraction;
             const y = bounds.top + bounds.height * yFraction;
+            if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) continue;
             const hit = document.elementFromPoint(x, y);
             if (hit && (hit === button || button.contains(hit))) {
-              return { x: Math.round(x - bounds.left), y: Math.round(y - bounds.top), hitTag: hit.tagName.toLowerCase() };
+              return {
+                point: { x: Math.round(x - bounds.left), y: Math.round(y - bounds.top) },
+                targetInViewport,
+                blockingElementTag: 'none',
+              };
             }
+            if (hit) blockingElementTag = hit.tagName.toLowerCase();
           }
         }
-        return null;
+        return { point: null, targetInViewport, blockingElementTag };
       }));
-    observations.push({ phase: 'prepare-button-hit-test', pointFound: pointerTarget !== null });
-    await operation('cozinha.validar-ponto-hit-test-em-preparo', async () => expect(pointerTarget).not.toBeNull());
-    await operation('cozinha.marcar-em-preparo', () => preparingButton.click({ position: { x: pointerTarget!.x, y: pointerTarget!.y } }));
+    observations.push({
+      phase: 'prepare-button-hit-test',
+      targetInViewport: pointerTarget.targetInViewport,
+      pointFound: pointerTarget.point !== null,
+      blockingElementTag: pointerTarget.blockingElementTag,
+    });
+    await operation('cozinha.validar-botao-em-preparo-na-viewport', async () => expect(pointerTarget.targetInViewport).toBe(true));
+    await operation('cozinha.validar-ponto-hit-test-em-preparo', async () => expect(pointerTarget.point).not.toBeNull());
+    await operation('cozinha.marcar-em-preparo', () => preparingButton.click({ position: { x: pointerTarget.point!.x, y: pointerTarget.point!.y } }));
     const preparingResponse = await operation('cozinha.aguardar-http-em-preparo', () => preparingResponsePromise);
     http.push({ operation: 'cozinha.marcar-em-preparo', status: preparingResponse.status() });
     observations.push({ phase: 'em-preparo-http', status: preparingResponse.status() });
@@ -275,3 +293,4 @@ test('COZINHEIRO prepara e marca pronto sem repetir a jornada do garçom', async
   if (originalFailure) throw originalFailure;
   if (cleanupFailures.length > 0) throw new Error('Kitchen test context cleanup failed; see sanitized milestone artifact.');
 });
+
