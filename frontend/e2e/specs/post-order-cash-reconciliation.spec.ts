@@ -28,7 +28,6 @@ type CommercialRenderDiagnostic = {
     route: 'login' | 'dashboard' | 'other';
   };
   checkInActiveVisible: boolean;
-  serverIdentity: { httpStatus: number | null; role: string; tenantContextPresent: boolean; error: string | null };
   comanda: {
     databaseStatus: string;
     apiHttpStatus: number | null;
@@ -38,6 +37,7 @@ type CommercialRenderDiagnostic = {
     browserStatusObserved: boolean;
   };
   render: {
+    pageStatus: string;
     isGarcom: boolean;
     comandaAberta: boolean;
     shouldRenderAddItems: boolean | null;
@@ -84,13 +84,6 @@ function sanitizeFailure(error: unknown): Pick<SanitizedFailure, 'errorName' | '
   return { errorName, message };
 }
 
-const sanitizeRole = (value: unknown): string => {
-  const role = typeof value === 'string' ? value.toUpperCase() : '';
-  return ['ADMIN', 'GARCOM', 'CAIXA', 'COZINHEIRO', 'BARTENDER', 'GERENTE', 'SUPER_ADMIN'].includes(role)
-    ? role
-    : role ? 'other' : 'missing';
-};
-
 async function readBrowserSession(page: import('@playwright/test').Page) {
   return page.evaluate(() => {
     const token = sessionStorage.getItem('access_token');
@@ -123,39 +116,6 @@ async function readBrowserSession(page: import('@playwright/test').Page) {
       route: route as 'login' | 'dashboard' | 'other',
     };
   });
-}
-
-async function readServerIdentity(
-  request: import('@playwright/test').APIRequestContext,
-  apiUrl: string,
-  token: string | null,
-  tenantId: string,
-): Promise<CommercialRenderDiagnostic['serverIdentity']> {
-  if (!token) return { httpStatus: null, role: 'missing', tenantContextPresent: false, error: 'session_token_missing' };
-  try {
-    const response = await request.get(`${apiUrl}/auth/me`, {
-      headers: { Authorization: `Bearer ${token}`, 'x-tenant-id': tenantId },
-      timeout: DIAGNOSTIC_REQUEST_TIMEOUT_MS,
-    });
-    const status = response.status();
-    if (!response.ok()) {
-      return {
-        httpStatus: status,
-        role: 'unavailable',
-        tenantContextPresent: false,
-        error: status === 401 || status === 403 ? 'authorization_denied' : status === 404 ? 'identity_endpoint_missing' : 'identity_request_failed',
-      };
-    }
-    const body = await response.json().catch(() => ({}));
-    return {
-      httpStatus: status,
-      role: sanitizeRole(body?.cargo ?? body?.role ?? body?.user?.cargo ?? body?.user?.role),
-      tenantContextPresent: Boolean(body?.tenant_id ?? body?.tenantId ?? body?.empresaId ?? body?.user?.empresaId),
-      error: null,
-    };
-  } catch {
-    return { httpStatus: null, role: 'unavailable', tenantContextPresent: false, error: 'identity_request_failed' };
-  }
 }
 
 function readDatabaseComandaStatus(comandaId: string, tenantId: string): { status: string; error: string | null } {
@@ -422,8 +382,7 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
       checkpoint: CommercialRenderDiagnostic['checkpoint'],
     ): Promise<void> => {
       const session = await readBrowserSession(page);
-      const [serverIdentity, comandaResponse, renderState, checkInActiveVisible] = await Promise.all([
-        readServerIdentity(request, apiUrl, session.token, login.tenant_id),
+      const [comandaResponse, renderState, checkInActiveVisible] = await Promise.all([
         request.get(`${apiUrl}/comandas/${comanda.id}`, {
           headers: session.token
             ? { Authorization: `Bearer ${session.token}`, 'x-tenant-id': login.tenant_id }
@@ -431,6 +390,13 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
           timeout: DIAGNOSTIC_REQUEST_TIMEOUT_MS,
         }).catch(() => null),
         page.evaluate(() => ({
+          pageStatus: (() => {
+            const statusText = Array.from(document.querySelectorAll('p'))
+              .map((element) => (element.textContent || '').replace(/\s+/g, ' ').trim())
+              .find((text) => /^Status:\s*/.test(text));
+            const match = statusText?.match(/^Status:\s*(ABERTA|FECHADA|PAGA)$/);
+            return match?.[1] || (statusText ? 'other' : 'not_rendered');
+          })(),
           addItemsButtonPresent: Boolean(document.querySelector('button.fixed.bottom-24')),
           comandaStillLoading: Array.from(document.querySelectorAll('body *'))
             .some((element) => element.childElementCount === 0 && element.textContent?.trim() === 'Carregando detalhes da comanda...'),
@@ -439,6 +405,7 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
           cookiePreferencesOverlayVisible: Array.from(document.querySelectorAll('[role="dialog"]'))
             .some((element) => element.getAttribute('aria-label') === 'Preferências de cookies'),
         })).catch(() => ({
+          pageStatus: 'unobserved',
           addItemsButtonPresent: false,
           comandaStillLoading: false,
           comandaLoadErrorVisible: false,
@@ -467,9 +434,8 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
       const database = readDatabaseComandaStatus(comanda.id, login.tenant_id);
       const appIsGarcom = session.appRole === 'GARCOM' || session.appRole === 'ADMIN';
       const browserStatusObserved = ['ABERTA', 'FECHADA', 'PAGA', 'other'].includes(browserComandaState.status);
-      const comandaAberta = browserStatusObserved && browserComandaState.status === 'ABERTA';
+      const comandaAberta = renderState.pageStatus === 'ABERTA';
       const errors = [
-        serverIdentity.error,
         comandaApiError,
         database.error,
         ...browserErrorCategories,
@@ -486,7 +452,6 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
           route: session.route,
         },
         checkInActiveVisible,
-        serverIdentity,
         comanda: {
           databaseStatus: database.status,
           apiHttpStatus,
@@ -496,9 +461,12 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
           browserStatusObserved,
         },
         render: {
+          pageStatus: renderState.pageStatus,
           isGarcom: appIsGarcom,
           comandaAberta,
-          shouldRenderAddItems: browserStatusObserved ? appIsGarcom && comandaAberta : null,
+          shouldRenderAddItems: renderState.pageStatus === 'ABERTA'
+            ? appIsGarcom
+            : renderState.pageStatus === 'not_rendered' || renderState.pageStatus === 'unobserved' ? null : false,
           addItemsButtonPresent: renderState.addItemsButtonPresent,
           comandaStillLoading: renderState.comandaStillLoading,
           comandaLoadErrorVisible: renderState.comandaLoadErrorVisible,
