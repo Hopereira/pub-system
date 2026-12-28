@@ -2,6 +2,12 @@ name: Authenticated Playwright (isolated test data)
 
 on:
   workflow_dispatch:
+    inputs:
+      focus_cash_journey:
+        description: Run only the post-order cash reconciliation journey
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,15 +77,37 @@ jobs:
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
-      - name: Create disposable test schema
+      - name: Initialize disposable test database through migrations
+        env:
+          DB_BOOTSTRAP_CONFIRM: localhost:5432/pub_system_test
+          DB_MIGRATION_USER: postgres
+          DB_RUNTIME_USER: pubsys_app
+          DB_RUNTIME_PRIVILEGES_APPLY: "true"
+          TENANT_RECOVERY_APP_ROLE: pubsys_app
         run: |
           set -euo pipefail
-          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" \
+          bash backend/scripts/verify-authenticated-playwright-bootstrap.sh --preflight
+          admin_password="$DB_PASSWORD"
+          runtime_password="$(openssl rand -hex 24)"
+          migration_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$runtime_password"
+          echo "::add-mask::$migration_password"
+          PGPASSWORD="$admin_password" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U postgres -d "$DB_DATABASE" \
             -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
+          export POSTGRES_USER=postgres POSTGRES_DB="$DB_DATABASE"
+          export DB_USER=pubsys_app DB_PASSWORD="$runtime_password" DB_MIGRATION_USER=pubsys_migrator DB_MIGRATION_PASSWORD="$migration_password"
+          export PGHOST="$DB_HOST" PGPORT="$DB_PORT"
+          PGPASSWORD="$admin_password" bash scripts/db/initialize-micro-roles.sh
+          export DB_USER=pubsys_migrator DB_PASSWORD="$migration_password"
           npm --prefix backend run build
-          npm --prefix backend run typeorm:schema:sync
-          actual_db="$(PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" -Atc 'SELECT current_database();')"
-          test "$actual_db" = "pub_system_test"
+          npm --prefix backend run migration:run
+          npm --prefix backend run db:check:legal
+          export DB_USER=pubsys_app DB_PASSWORD="$runtime_password"
+          echo "DB_USER=pubsys_app" >> "$GITHUB_ENV"
+          echo "DB_PASSWORD=$runtime_password" >> "$GITHUB_ENV"
+
+      - name: Verify migrated legal tables and document fixtures
+        run: npm --prefix backend run db:check:legal
 
       - name: Generate ephemeral E2E identities
         shell: bash
@@ -105,6 +133,9 @@ jobs:
       - name: Seed disposable E2E identities
         run: npm --prefix backend run seed:e2e
 
+      - name: Verify synthetic schema, runtime role, and E2E fixtures
+        run: bash backend/scripts/verify-authenticated-playwright-bootstrap.sh
+
       - name: Start API
         working-directory: backend
         run: |
@@ -128,7 +159,12 @@ jobs:
       - name: Run authenticated role-entry, public QR, and commercial UI specs
         id: authenticated-playwright
         working-directory: frontend
-        run: npx playwright test --project=chromium --retries=0 e2e/specs/authenticated-role-entry.spec.ts e2e/specs/public-customer-qr.spec.ts e2e/specs/garcom-product-order.spec.ts e2e/specs/post-order-cash-reconciliation.spec.ts --reporter=line
+        run: |
+          if [[ "${{ inputs.focus_cash_journey }}" == "true" ]]; then
+            npx playwright test --project=chromium --retries=0 e2e/specs/post-order-cash-reconciliation.spec.ts --reporter=line
+          else
+            npx playwright test --project=chromium --retries=0 e2e/specs/authenticated-role-entry.spec.ts e2e/specs/public-customer-qr.spec.ts e2e/specs/garcom-product-order.spec.ts e2e/specs/post-order-cash-reconciliation.spec.ts --reporter=line
+          fi
 
       - name: Upload sanitized cash journey failure milestones
         if: failure() && hashFiles('frontend/test-results/**/sanitized-journey-progress.json') != ''

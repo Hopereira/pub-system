@@ -212,6 +212,49 @@ jobs:
           OP41_TEST_REDIS_HOST: 127.0.0.1
           OP41_TEST_REDIS_PORT: '6387'
 
+      - name: Verify authenticated Playwright migration bootstrap
+        env:
+          DB_BOOTSTRAP_CONFIRM: localhost:5432/pub_system_test
+          E2E_TENANT_SLUG: op63-ci-authenticated
+        run: |
+          set -euo pipefail
+          bash scripts/verify-authenticated-playwright-bootstrap.sh --preflight
+          admin_password="$DB_PASSWORD"
+          PGPASSWORD="$admin_password" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_DATABASE" \
+            -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+          runtime_password="$(openssl rand -hex 24)"
+          migration_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$runtime_password"
+          echo "::add-mask::$migration_password"
+          PGPASSWORD="$admin_password" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_DATABASE" \
+            -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "pgcrypto";'
+          export POSTGRES_USER=postgres POSTGRES_DB="$DB_DATABASE"
+          export DB_USER=pubsys_app DB_PASSWORD="$runtime_password" DB_MIGRATION_USER=pubsys_migrator DB_MIGRATION_PASSWORD="$migration_password"
+          export PGHOST="$DB_HOST" PGPORT="$DB_PORT"
+          PGPASSWORD="$admin_password" bash ../scripts/db/initialize-micro-roles.sh
+          export DB_RUNTIME_USER=pubsys_app DB_RUNTIME_PRIVILEGES_APPLY=true TENANT_RECOVERY_APP_ROLE=pubsys_app
+          export DB_USER=pubsys_migrator DB_PASSWORD="$migration_password"
+          npm run migration:run
+          npm run db:check:legal
+          export DB_USER=pubsys_app DB_PASSWORD="$runtime_password"
+          for role in SUPERADMIN ADMIN GERENTE GARCOM BARTENDER CAIXA COZINHEIRO; do
+            case "$role" in
+              SUPERADMIN) email=superadmin@op63-ci.e2e.invalid ;;
+              ADMIN) email=admin@op63-ci.e2e.invalid ;;
+              GERENTE) email=gerente@op63-ci.e2e.invalid ;;
+              GARCOM) email=garcom@op63-ci.e2e.invalid ;;
+              BARTENDER) email=bartender@op63-ci.e2e.invalid ;;
+              CAIXA) email=caixa@op63-ci.e2e.invalid ;;
+              COZINHEIRO) email=cozinheiro@op63-ci.e2e.invalid ;;
+            esac
+            password="$(openssl rand -hex 24)"
+            echo "::add-mask::$password"
+            printf -v "E2E_${role}_EMAIL" '%s' "$email"
+            printf -v "E2E_${role}_PASSWORD" '%s' "$password"
+            export "E2E_${role}_EMAIL" "E2E_${role}_PASSWORD"
+          done
+          npm run seed:e2e
+          bash scripts/verify-authenticated-playwright-bootstrap.sh
   # ============================================
   # JOB 1.5: Multi-Tenant Isolation Tests
   # ============================================
