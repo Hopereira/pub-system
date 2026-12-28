@@ -5,7 +5,7 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { COOKIE_CONSENT_VERSION } from './dto/record-cookie-consent.dto';
 import { withTenantRlsTransaction } from '../../common/tenant/tenant-rls-unit-of-work';
@@ -90,30 +90,37 @@ export class LegalService {
     }
 
     try {
-      const docRow = await this.dataSource.query(
-        `SELECT id FROM legal_documents WHERE type = $1 AND is_active = true ORDER BY effective_date DESC LIMIT 1`,
-        [dto.documentType],
-      );
+      const tenantId = dto.tenantId;
+      if (!isValidTenantId(tenantId)) {
+        throw new ForbiddenException('O aceite legal exige um tenant válido.');
+      }
 
-      const documentId = docRow?.[0]?.id ?? null;
+      await withTenantRlsTransaction(this.dataSource, tenantId, async (manager) => {
+        const docRow = await manager.query(
+          `SELECT id FROM legal_documents WHERE type = $1 AND is_active = true ORDER BY effective_date DESC LIMIT 1`,
+          [dto.documentType],
+        );
 
-      await this.dataSource.query(
-        `INSERT INTO legal_acceptances
-          (tenant_id, user_id, user_email, document_id, document_type, document_version, accepted_at, ip_address, user_agent, source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [
-          dto.tenantId,
-          dto.userId,
-          dto.userEmail,
-          documentId,
-          dto.documentType,
-          dto.documentVersion,
-          dto.acceptedAt,
-          dto.ipAddress,
-          dto.userAgent,
-          dto.source,
-        ],
-      );
+        const documentId = docRow?.[0]?.id ?? null;
+
+        await manager.query(
+          `INSERT INTO legal_acceptances
+            (tenant_id, user_id, user_email, document_id, document_type, document_version, accepted_at, ip_address, user_agent, source)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            tenantId,
+            dto.userId,
+            dto.userEmail,
+            documentId,
+            dto.documentType,
+            dto.documentVersion,
+            dto.acceptedAt,
+            dto.ipAddress,
+            dto.userAgent,
+            dto.source,
+          ],
+        );
+      });
       this.logger.log(
         `✅ Aceite salvo: ${dto.documentType} v${dto.documentVersion} — tenant=${dto.tenantId} user=${dto.userId}`,
       );
@@ -126,13 +133,19 @@ export class LegalService {
   }
 
   async getLatestAcceptances(userId: string, tenantId: string) {
-    const rows = await this.dataSource.query(
-      `SELECT DISTINCT ON (document_type)
-         document_type, document_version, accepted_at
-       FROM legal_acceptances
-       WHERE user_id = $1 AND tenant_id = $2
-       ORDER BY document_type, accepted_at DESC, id DESC`,
-      [userId, tenantId],
+    if (!isValidTenantId(tenantId) || !userId) {
+      throw new ForbiddenException('O aceite legal exige usuário e tenant autenticados.');
+    }
+
+    const rows = await withTenantRlsTransaction(this.dataSource, tenantId, (manager) =>
+      manager.query(
+        `SELECT DISTINCT ON (document_type)
+           document_type, document_version, accepted_at
+         FROM legal_acceptances
+         WHERE user_id = $1 AND tenant_id = $2
+         ORDER BY document_type, accepted_at DESC, id DESC`,
+        [userId, tenantId],
+      ),
     );
 
     return Object.fromEntries(
@@ -217,8 +230,11 @@ export class LegalService {
     if (this.configService.get<string>('LEGAL_ACCEPTANCE_V2_ENABLED') !== 'true') {
       throw new ForbiddenException('O registro de aceite legal está desabilitado.');
     }
+    if (!isValidTenantId(input.tenantId) || !input.userId) {
+      throw new ForbiddenException('O aceite exige usuário e tenant autenticados.');
+    }
 
-    return this.dataSource.transaction(async (manager: EntityManager) => {
+    return withTenantRlsTransaction(this.dataSource, input.tenantId, async (manager) => {
       const documents = await manager.query(
         `SELECT DISTINCT ON (type) id, type, version
          FROM legal_documents
