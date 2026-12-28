@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('selftest', 'build', 'run')]
+  [ValidateSet('selftest', 'build', 'run', 'preflight')]
   [string]$Mode = 'selftest',
   [string]$RunId,
   [string]$CandidateRoot = $env:OP41_R6_CANDIDATE_ROOT,
@@ -291,6 +291,36 @@ function Assert-NamesUnused([string]$NetworkName, [string[]]$ContainerNames) {
     $found = Invoke-Docker @('ps', '-aq', '--filter', "name=^/$name$") 'container name collision check'
     if ($found) { Stop-R6 'planned container name already exists; preserving it.' }
   }
+}
+
+function Invoke-NetworkPreflight {
+  $script:FailureStage = 'review'
+  Assert-ReviewManifest
+  $script:FailureStage = 'runid'
+  if (-not $RunId -or $RunId -notmatch '^[a-f0-9]{10}$') { Stop-R6 'preflight requires a unique ten-hex RunId.' }
+  $script:FailureStage = 'docker_context'
+  Assert-DockerContext
+  $script:FailureStage = 'candidate'
+  Assert-Candidate
+
+  $script:FailureStage = 'network_name_list'
+  $networkName = Get-RunName 'net'
+  $containerNames = @((Get-RunName 'pg'), (Get-RunName 'redis'), (Get-RunName 'migration'), (Get-RunName 'app'))
+  Assert-NamesUnused -NetworkName $networkName -ContainerNames $containerNames
+  $subnet = Select-NonOverlappingSubnet
+  $script:FailureStage = 'address_plan'
+  foreach ($offset in @(2, 3, 4, 5)) { $null = Get-AddressInSubnet $subnet $offset }
+
+  $diagnosticSuffix = [Guid]::NewGuid().ToString('N')
+  $diagnosticPath = Join-Path $ArtifactRoot "r6-preflight-diagnostic-$diagnosticSuffix.json"
+  $diagnostic = [ordered]@{
+    mode = 'preflight'; stage = 'complete'; category = 'preflight'; exitCode = 0
+    candidateSha = $ExpectedSourceSha; lockSha256 = $ExpectedLockSha
+    preflightResult = 'PASSED'; networkOrContainerCreated = $false
+    recordedAtUtc = [DateTime]::UtcNow.ToString('o')
+  }
+  [IO.File]::WriteAllText($diagnosticPath, ($diagnostic | ConvertTo-Json -Depth 4) + "`n")
+  Write-Output 'R6 diagnostic network preflight passed; no network or container was created.'
 }
 
 function Assert-RuntimeReviewScope([object]$Review) {
@@ -820,13 +850,15 @@ try {
     if ($LASTEXITCODE -ne 0) { Stop-R6 'pure local selftest failed.' }
   } elseif ($Mode -eq 'build') {
     Invoke-Build
+  } elseif ($Mode -eq 'preflight') {
+    Invoke-NetworkPreflight
   } else {
     Invoke-Run
   }
 } catch {
   $buildFailureStages = @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'context_creation', 'docker_build', 'identity')
   $runtimeDiagnosticSimulation = $Mode -eq 'selftest' -and $SimulateRuntimeFailureStage -eq $FailureStage
-  if (($Mode -eq 'run' -or $runtimeDiagnosticSimulation) -and $FailureStage -in $RuntimeFailureStages) {
+  if (($Mode -in @('run', 'preflight') -or $runtimeDiagnosticSimulation) -and $FailureStage -in $RuntimeFailureStages) {
     $diagnosticSuffix = [Guid]::NewGuid().ToString('N')
     $diagnosticPath = Join-Path $ArtifactRoot "r6-runtime-diagnostic-$diagnosticSuffix.json"
     $runtimeCategory = if ($FailureStage -in @('review', 'runid', 'candidate', 'docker_context', 'capacity', 'image', 'build_manifest', 'runner_identity', 'network_name_list', 'container_name_check', 'docker_network_list', 'docker_network_inspect', 'host_route_inventory', 'subnet_selection', 'address_plan', 'random_material', 'evidence_directory')) { 'preflight' }
@@ -841,7 +873,7 @@ try {
       }
     }
     $diagnostic = [ordered]@{
-      mode = 'run'; stage = $FailureStage; category = $runtimeCategory; exitCode = 1
+      mode = $Mode; stage = $FailureStage; category = $runtimeCategory; exitCode = 1
       candidateSha = $ExpectedSourceSha; lockSha256 = $ExpectedLockSha
       preflightResult = $preflightResult; evidenceSha256 = $evidenceHashes
       recordedAtUtc = [DateTime]::UtcNow.ToString('o')
