@@ -122,7 +122,7 @@ describe('retiradas_itens tenant RLS (PostgreSQL 17)', () => {
 
     const [pluralAfter] = await setup.query(`
       SELECT c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced,
-             (SELECT array_agg(p.polname ORDER BY p.polname)
+             (SELECT json_agg(p.polname ORDER BY p.polname)
                 FROM pg_policy p WHERE p.polrelid = c.oid) AS policy_names
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
        WHERE n.nspname = 'public' AND c.relname = 'retiradas_itens'
@@ -158,6 +158,7 @@ describe('retiradas_itens tenant RLS (PostgreSQL 17)', () => {
       username: runtimeRole,
       password: runtimePassword,
       entities: [RetiradaItemRlsSchema],
+      installExtensions: false,
       extra: { max: 1 },
     });
     await runtime.initialize();
