@@ -323,7 +323,7 @@ assert.match(artifactStep, /include-hidden-files: true/);
 const fallbackStepStart = workflow.indexOf('      - name: Record sanitized workflow-boundary diagnostic on failure');
 assert.ok(fallbackStepStart >= 0, 'failed runs without an existing diagnostic must produce a sanitized fallback');
 const fallbackStep = workflow.slice(fallbackStepStart, artifactStepStart);
-assert.match(fallbackStep, /if: failure\\(\\)/);
+assert.match(fallbackStep, /if: failure\(\)/);
 assert.match(fallbackStep, /workflow_boundary/);
 assert.match(fallbackStep, /r6-\\$\\{prefix\\}-diagnostic-workflow\\.json/);
 const fallbackRunIndex = fallbackStep.indexOf('        run: |');
