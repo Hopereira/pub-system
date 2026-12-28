@@ -14,7 +14,42 @@ type JourneyMilestone = {
   stage: string;
   status: 'started' | 'passed' | 'failed';
   elapsedSinceStartMs: number;
+  durationMs?: number;
 };
+
+type SanitizedFailure = {
+  stage: string;
+  operation: string;
+  errorName: string;
+  message: string;
+};
+
+const FIXTURE_REQUEST_TIMEOUT_MS = 15_000;
+const STAGE_TIMEOUT_MS = 20_000;
+const OPERATION_TIMEOUT_MS = 10_000;
+const KITCHEN_STAGE_TIMEOUT_MS = 60_000;
+const CLEANUP_TIMEOUT_MS = 5_000;
+const JOURNEY_TIMEOUT_MS = 180_000;
+
+function sanitizeFailure(error: unknown): Pick<SanitizedFailure, 'errorName' | 'message'> {
+  const rawName = error instanceof Error ? error.name : '';
+  const rawMessage = error instanceof Error ? error.message : '';
+  const errorName = rawName === 'TimeoutError'
+    ? 'TimeoutError'
+    : rawName === 'AssertionError'
+      ? 'AssertionError'
+      : error instanceof Error
+        ? 'Error'
+        : 'UnknownError';
+  const message = /timeout|timed out|exceeded.*time/i.test(rawMessage)
+    ? 'operation_timeout'
+    : /strict mode|locator|expect|expected|received/i.test(rawMessage)
+      ? 'locator_or_assertion_failure'
+      : /net::|econn|socket|navigation/i.test(rawMessage)
+        ? 'browser_or_network_failure'
+        : 'operation_failed';
+  return { errorName, message };
+}
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
@@ -31,142 +66,274 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
 
   test.skip(!tenantSlug || !adminEmail || !adminPassword, 'E2E tenant/admin fixture is required');
 
-  const loginResponse = await request.post(`${apiUrl}/auth/login`, {
-    headers: { 'x-tenant-slug': tenantSlug! },
-    data: { email: adminEmail!, senha: adminPassword! },
-  });
-  expect(loginResponse.ok()).toBeTruthy();
-  const login = await loginResponse.json();
-  expect(login.access_token).toBeTruthy();
-  expect(login.tenant_id).toBeTruthy();
+  // The observed run hit Playwright's 30s test timeout, which includes setup.
+  // Use a bounded 180s journey budget and tighter per-request, per-stage,
+  // per-operation, and cleanup deadlines so a hang fails at its exact step.
+  test.setTimeout(JOURNEY_TIMEOUT_MS);
 
-  const tenantHeaders = {
-    Authorization: `Bearer ${login.access_token}`,
-    'x-tenant-id': login.tenant_id,
-  };
-  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
-  const productName = `Produto E2E Fluxo Caixa ${suffix}`;
-  const mesaNumero = 1_000 + Math.floor(Math.random() * 999_000);
-
-  const ambienteResponse = await request.post(`${apiUrl}/ambientes`, {
-    headers: tenantHeaders,
-    data: { nome: `Ambiente E2E Fluxo ${suffix}`, tipo: 'PREPARO' },
-  });
-  expect(ambienteResponse.ok()).toBeTruthy();
-  const ambiente = await ambienteResponse.json();
-
-  const mesaResponse = await request.post(`${apiUrl}/mesas`, {
-    headers: tenantHeaders,
-    data: { numero: mesaNumero, ambienteId: ambiente.id },
-  });
-  expect(mesaResponse.ok()).toBeTruthy();
-  const mesa = await mesaResponse.json();
-
-  const comandaResponse = await request.post(`${apiUrl}/comandas`, {
-    headers: tenantHeaders,
-    data: { mesaId: mesa.id },
-  });
-  expect(comandaResponse.ok()).toBeTruthy();
-  const comanda = await comandaResponse.json();
-  expect(comanda.id).toBeTruthy();
-
-  const produtoResponse = await request.post(`${apiUrl}/produtos`, {
-    headers: tenantHeaders,
-    multipart: {
-      nome: productName,
-      descricao: 'Produto sintético para jornada hospedada de caixa',
-      preco: '12.50',
-      categoria: 'E2E',
-      ambienteId: ambiente.id,
-    },
-  });
-  expect(produtoResponse.ok()).toBeTruthy();
-  const produto = await produtoResponse.json();
-  expect(produto.id).toBeTruthy();
-
-  const cozinhaContext = await browser.newContext();
-  const caixaContext = await browser.newContext();
   const journeyStartedAt = Date.now();
   const journeyMilestones: JourneyMilestone[] = [];
-  let journeyFailed = false;
-  const stage = async <T>(name: string, action: () => Promise<T>): Promise<T> => {
-    const milestone: JourneyMilestone = {
-      stage: name,
-      status: 'started',
-      elapsedSinceStartMs: Date.now() - journeyStartedAt,
-    };
-    journeyMilestones.push(milestone);
-    try {
-      const result = await test.step(name, action);
-      milestone.status = 'passed';
-      return result;
-    } catch (error) {
-      milestone.status = 'failed';
-      throw error;
+  const cleanupFailures: SanitizedFailure[] = [];
+  let originalFailure: unknown;
+  let failureEvidence: SanitizedFailure | undefined;
+  let currentStage = 'fixture.admin-login';
+  let currentOperation = currentStage;
+
+  const recordFailure = (stageName: string, operationName: string, error: unknown) => {
+    if (!failureEvidence) {
+      failureEvidence = { stage: stageName, operation: operationName, ...sanitizeFailure(error) };
     }
   };
+  const markMilestone = (name: string) => {
+    const startedAt = Date.now();
+    const entry: JourneyMilestone = {
+      stage: name,
+      status: 'started',
+      elapsedSinceStartMs: startedAt - journeyStartedAt,
+    };
+    journeyMilestones.push(entry);
+    return {
+      pass: () => { entry.status = 'passed'; entry.durationMs = Date.now() - startedAt; },
+      fail: () => { entry.status = 'failed'; entry.durationMs = Date.now() - startedAt; },
+    };
+  };
+  const stage = async <T>(name: string, action: () => Promise<T>, timeoutMs = STAGE_TIMEOUT_MS): Promise<T> => {
+    const previousStage = currentStage;
+    const previousOperation = currentOperation;
+    currentStage = name;
+    currentOperation = name;
+    const progress = markMilestone(name);
+    try {
+      const result = await test.step(name, action, { timeout: timeoutMs });
+      progress.pass();
+      return result;
+    } catch (error) {
+      progress.fail();
+      recordFailure(name, currentOperation, error);
+      throw error;
+    } finally {
+      currentStage = previousStage;
+      currentOperation = previousOperation;
+    }
+  };
+  const operation = async <T>(name: string, action: () => Promise<T>, timeoutMs = OPERATION_TIMEOUT_MS): Promise<T> => {
+    const previousOperation = currentOperation;
+    currentOperation = name;
+    const progress = markMilestone(name);
+    try {
+      const result = await test.step(name, action, { timeout: timeoutMs });
+      progress.pass();
+      return result;
+    } catch (error) {
+      progress.fail();
+      recordFailure(currentStage, name, error);
+      throw error;
+    } finally {
+      currentOperation = previousOperation;
+    }
+  };
+  const writeFailureEvidence = async () => {
+    await writeFile(
+      testInfo.outputPath('sanitized-journey-progress.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        budgetsMs: {
+          journey: JOURNEY_TIMEOUT_MS,
+          fixtureRequest: FIXTURE_REQUEST_TIMEOUT_MS,
+          stage: STAGE_TIMEOUT_MS,
+          operation: OPERATION_TIMEOUT_MS,
+          kitchenStage: KITCHEN_STAGE_TIMEOUT_MS,
+          cleanup: CLEANUP_TIMEOUT_MS,
+        },
+        failure: failureEvidence,
+        cleanupFailures,
+        milestones: journeyMilestones,
+      }),
+      'utf8',
+    );
+  };
+  page.setDefaultTimeout(OPERATION_TIMEOUT_MS);
+  page.setDefaultNavigationTimeout(15_000);
+
+  let cozinhaContextForCleanup: Awaited<ReturnType<typeof browser.newContext>> | undefined;
+  let caixaContextForCleanup: Awaited<ReturnType<typeof browser.newContext>> | undefined;
+  let journeyFailed = false;
+  const closeContext = async (name: string, close: () => Promise<void>) => {
+    const progress = markMilestone(name);
+    try {
+      await test.step(name, close, { timeout: CLEANUP_TIMEOUT_MS });
+      progress.pass();
+    } catch (error) {
+      progress.fail();
+      cleanupFailures.push({ stage: 'cleanup', operation: name, ...sanitizeFailure(error) });
+      journeyFailed = true;
+    }
+  };
+
   try {
-    await stage('garcom.login-check-in', async () => {
-      await loginAsGarcom(page);
-      await page.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
-      await expect(page.getByText('Ativo', { exact: true })).toBeVisible();
-    });
-    await stage('garcom.adicionar-item', async () => {
-      await page.goto(`/dashboard/comandas/${comanda.id}`);
-      await expect(page.getByRole('heading', { name: `Comanda da Mesa ${mesaNumero}` })).toBeVisible();
-      await page.locator('button.fixed.bottom-24').click();
-      await expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeVisible();
-      await page.getByPlaceholder('Pesquisar produto...').fill(productName);
-      const productOption = page.getByText(productName, { exact: true }).first();
-      await expect(productOption).toBeVisible();
-      await productOption.click();
-      await page.getByRole('button', { name: /Adicionar 1 Iten/ }).click();
-      await expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeHidden();
-      await expect(page.locator('li').filter({ hasText: productName })).toContainText(productName);
+    const loginResponse = await stage('fixture.admin-login', () => request.post(`${apiUrl}/auth/login`, {
+      headers: { 'x-tenant-slug': tenantSlug! },
+      data: { email: adminEmail!, senha: adminPassword! },
+      timeout: FIXTURE_REQUEST_TIMEOUT_MS,
+    }), 20_000);
+    const login = await stage('fixture.validate-admin-tenant-context', async () => {
+      expect(loginResponse.ok()).toBeTruthy();
+      const body = await loginResponse.json();
+      expect(body.access_token).toBeTruthy();
+      expect(body.tenant_id).toBeTruthy();
+      return body;
     });
 
-    const cozinhaPage = await cozinhaContext.newPage();
+    const tenantHeaders = {
+      Authorization: `Bearer ${login.access_token}`,
+      'x-tenant-id': login.tenant_id,
+    };
+    const suffix = `${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+    const productName = `Produto E2E Fluxo Caixa ${suffix}`;
+    const mesaNumero = 1_000 + Math.floor(Math.random() * 999_000);
+
+    const ambiente = await stage('fixture.create-ambiente', async () => {
+      const response = await request.post(`${apiUrl}/ambientes`, {
+        headers: tenantHeaders,
+        data: { nome: `Ambiente E2E Fluxo ${suffix}`, tipo: 'PREPARO' },
+        timeout: FIXTURE_REQUEST_TIMEOUT_MS,
+      });
+      expect(response.ok()).toBeTruthy();
+      return response.json();
+    });
+
+    const mesa = await stage('fixture.create-mesa-associada-ao-ambiente', async () => {
+      const response = await request.post(`${apiUrl}/mesas`, {
+        headers: tenantHeaders,
+        data: { numero: mesaNumero, ambienteId: ambiente.id },
+        timeout: FIXTURE_REQUEST_TIMEOUT_MS,
+      });
+      expect(response.ok()).toBeTruthy();
+      const body = await response.json();
+      expect(body.ambienteId ?? body.ambiente?.id).toBe(ambiente.id);
+      return body;
+    });
+
+    const comanda = await stage('fixture.create-comanda', async () => {
+      const response = await request.post(`${apiUrl}/comandas`, {
+        headers: tenantHeaders,
+        data: { mesaId: mesa.id },
+        timeout: FIXTURE_REQUEST_TIMEOUT_MS,
+      });
+      expect(response.ok()).toBeTruthy();
+      const body = await response.json();
+      expect(body.id).toBeTruthy();
+      return body;
+    });
+
+    const produto = await stage('fixture.create-produto-associado-ao-ambiente', async () => {
+      const response = await request.post(`${apiUrl}/produtos`, {
+        headers: tenantHeaders,
+        multipart: {
+          nome: productName,
+          descricao: 'Produto sintético para jornada hospedada de caixa',
+          preco: '12.50',
+          categoria: 'E2E',
+          ambienteId: ambiente.id,
+        },
+        timeout: FIXTURE_REQUEST_TIMEOUT_MS,
+      });
+      expect(response.ok()).toBeTruthy();
+      const body = await response.json();
+      expect(body.id).toBeTruthy();
+      expect(body.ambienteId ?? body.ambiente?.id).toBe(ambiente.id);
+      return body;
+    });
+
+    const cozinhaContext = await stage('browser.create-kitchen-context', () => browser.newContext());
+    cozinhaContextForCleanup = cozinhaContext;
+    const caixaContext = await stage('browser.create-cash-context', () => browser.newContext());
+    caixaContextForCleanup = caixaContext;
+
+    await stage('garcom.login-check-in', async () => {
+      await operation('garcom.login', () => loginAsGarcom(page), 15_000);
+      await operation('garcom.clicar-check-in', () => page.getByRole('button', { name: 'Fazer Check-in', exact: true }).click());
+      await operation('garcom.confirmar-check-in-ativo', () => expect(page.getByText('Ativo', { exact: true })).toBeVisible());
+    });
+    await stage('garcom.adicionar-item', async () => {
+      await operation('garcom.abrir-comanda', () => page.goto(`/dashboard/comandas/${comanda.id}`), 15_000);
+      await operation('garcom.confirmar-mesa-da-comanda', () => expect(page.getByRole('heading', { name: `Comanda da Mesa ${mesaNumero}` })).toBeVisible());
+      await operation('garcom.abrir-seletor-de-itens', () => page.locator('button.fixed.bottom-24').click());
+      await operation('garcom.confirmar-dialogo-de-itens', () => expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeVisible());
+      await operation('garcom.filtrar-produto-de-fixture', () => page.getByPlaceholder('Pesquisar produto...').fill(productName));
+      const productOption = page.getByText(productName, { exact: true }).first();
+      await operation('garcom.localizar-produto-filtrado', () => expect(productOption).toBeVisible());
+      await operation('garcom.selecionar-produto', () => productOption.click());
+      await operation('garcom.adicionar-uma-unidade-a-comanda', () => page.getByRole('button', { name: /Adicionar 1 Iten/ }).click());
+      await operation('garcom.confirmar-dialogo-fechado', () => expect(page.getByRole('heading', { name: 'Adicionar Itens ao Pedido' })).toBeHidden());
+      await operation('garcom.confirmar-item-na-comanda', () => expect(page.locator('li').filter({ hasText: productName })).toContainText(productName));
+    });
+
+    await stage('pedido.validar-persistencia-antes-da-cozinha', async () => {
+      const persistedResponse = await operation('pedido.consultar-comanda-apos-adicao', () => request.get(`${apiUrl}/comandas/${comanda.id}`, {
+        headers: tenantHeaders,
+        timeout: FIXTURE_REQUEST_TIMEOUT_MS,
+      }), 15_000);
+      await operation('pedido.validar-http-da-consulta', async () => expect(persistedResponse.ok()).toBeTruthy());
+      const persistedComanda = await operation('pedido.ler-comanda-persistida', () => persistedResponse.json());
+      const persistedItem = persistedComanda.pedidos
+        ?.flatMap((pedido: PersistedPedido) => pedido.itens ?? [])
+        .find((item: PersistedItem) => item.produto?.id === produto.id);
+      await operation('pedido.confirmar-item-persistido-com-quantidade-e-status', async () => {
+        expect(persistedItem?.status).toBe('FEITO');
+        expect(persistedItem?.quantidade).toBe(1);
+      });
+    });
+
+    const cozinhaPage = await stage('browser.create-kitchen-page', () => cozinhaContext.newPage());
+    cozinhaPage.setDefaultTimeout(OPERATION_TIMEOUT_MS);
+    cozinhaPage.setDefaultNavigationTimeout(15_000);
     await stage('cozinha.preparar-e-marcar-pronto', async () => {
-      await loginAsCozinheiro(cozinhaPage);
-      await cozinhaPage.goto(`/dashboard/operacional/${ambiente.id}`);
-      await cozinhaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
-      await expect(cozinhaPage.getByText('Ativo', { exact: true })).toBeVisible();
-      const cozinhaItem = cozinhaPage.getByText(productName, { exact: true }).locator('xpath=../..');
-      await expect(cozinhaItem).toBeVisible();
-      await cozinhaItem.getByRole('button', { name: 'Em Preparo', exact: true }).click();
+      await operation('cozinha.login', () => loginAsCozinheiro(cozinhaPage), 15_000);
+      await operation('cozinha.abrir-pedidos-do-ambiente', () => cozinhaPage.goto(`/dashboard/operacional/${ambiente.id}`), 15_000);
+      await operation('cozinha.clicar-check-in', () => cozinhaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click());
+      await operation('cozinha.confirmar-check-in-ativo', () => expect(cozinhaPage.getByText('Ativo', { exact: true })).toBeVisible());
+      const mesaLabel = cozinhaPage.getByText(`Mesa ${mesaNumero}`, { exact: true });
+      const cozinhaPedidoCard = mesaLabel.locator('xpath=../..');
+      await operation('cozinha.confirmar-mesa-da-comanda-no-ambiente', () => expect(cozinhaPedidoCard).toBeVisible());
+      const cozinhaItem = cozinhaPedidoCard.getByText(productName, { exact: true }).locator('xpath=../..');
+      await operation('cozinha.localizar-pedido-do-produto-no-ambiente', () => expect(cozinhaItem).toBeVisible());
+      await operation('cozinha.marcar-em-preparo', () => cozinhaItem.getByRole('button', { name: 'Em Preparo', exact: true }).click());
 
       const itemEmPreparo = cozinhaPage
         .getByRole('heading', { name: 'Em Preparo', exact: true })
         .locator('..')
         .getByText(productName, { exact: true })
         .locator('xpath=../..');
-      await expect(itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true })).toBeVisible();
-      await itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true }).click();
+      await operation('cozinha.confirmar-botao-pronto', () => expect(itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true })).toBeVisible());
+      await operation('cozinha.marcar-pronto', () => itemEmPreparo.getByRole('button', { name: 'Pronto', exact: true }).click());
 
       const itemPronto = cozinhaPage
         .getByRole('heading', { name: 'Pronto', exact: true })
         .locator('..')
         .getByText(productName, { exact: true })
         .locator('xpath=../..');
-      await expect(itemPronto).toContainText('Disponível para retirada');
-    });
+      await operation('cozinha.confirmar-disponivel-para-retirada', () => expect(itemPronto).toContainText('Disponível para retirada'));
+    }, KITCHEN_STAGE_TIMEOUT_MS);
 
     await stage('garcom.retirar-e-entregar', async () => {
-      await page.goto('/dashboard/operacional/pedidos-prontos');
+      await operation('garcom.abrir-pedidos-prontos', () => page.goto('/dashboard/operacional/pedidos-prontos'), 15_000);
       const retirar = page.getByRole('button', { name: 'Retirar da cozinha', exact: true });
-      await expect(retirar).toBeVisible();
-      await retirar.click();
+      await operation('garcom.localizar-acao-de-retirada', () => expect(retirar).toBeVisible());
+      await operation('garcom.registrar-retirada', () => retirar.click());
       const entregar = page.getByRole('button', { name: 'Entregar ao cliente', exact: true });
-      await expect(entregar).toBeVisible();
-      await entregar.click();
-      await expect(page.getByText('ENTREGUE', { exact: true })).toBeVisible();
+      await operation('garcom.localizar-acao-de-entrega', () => expect(entregar).toBeVisible());
+      await operation('garcom.registrar-entrega', () => entregar.click());
+      await operation('garcom.confirmar-status-entregue', () => expect(page.getByText('ENTREGUE', { exact: true })).toBeVisible());
     });
 
-    const caixaPage = await caixaContext.newPage();
+    const caixaPage = await stage('browser.create-cash-page', () => caixaContext.newPage());
+    caixaPage.setDefaultTimeout(OPERATION_TIMEOUT_MS);
+    caixaPage.setDefaultNavigationTimeout(15_000);
     await stage('caixa.login-e-check-in', async () => {
-      await loginAsCaixa(caixaPage);
-      await caixaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click();
-      await expect(caixaPage.getByText('Ativo', { exact: true })).toBeVisible();
+      await operation('caixa.login', () => loginAsCaixa(caixaPage), 15_000);
+      await operation('caixa.clicar-check-in', () => caixaPage.getByRole('button', { name: 'Fazer Check-in', exact: true }).click());
+      await operation('caixa.confirmar-check-in-ativo', () => expect(caixaPage.getByText('Ativo', { exact: true })).toBeVisible());
     });
     await stage('caixa.abrir-dialogo', async () => {
       await caixaPage.getByRole('button', { name: 'Abrir Caixa', exact: true }).click();
@@ -208,6 +375,7 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
     await stage('caixa.validar-comanda-persistida', async () => {
       const persistedComandaResponse = await request.get(`${apiUrl}/comandas/${comanda.id}`, {
         headers: tenantHeaders,
+        timeout: FIXTURE_REQUEST_TIMEOUT_MS,
       });
       expect(persistedComandaResponse.ok()).toBeTruthy();
       const persistedComanda = await persistedComandaResponse.json();
@@ -241,6 +409,7 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
     await stage('caixa.validar-resumo-e-conciliacao', async () => {
       const resumoResponse = await request.get(`${apiUrl}/caixa/${abertura.id}/resumo`, {
         headers: tenantHeaders,
+        timeout: FIXTURE_REQUEST_TIMEOUT_MS,
       });
       expect(resumoResponse.ok()).toBeTruthy();
       const resumo = await resumoResponse.json();
@@ -253,39 +422,33 @@ test('GARCOM → preparo → entrega → CAIXA fecha e concilia a comanda', asyn
       expect(Number(vendas[0].valor)).toBe(12.5);
     });
   } catch (error) {
+    originalFailure = error;
     journeyFailed = true;
-    throw error;
-  } finally {
-    const closeContext = async (name: string, close: () => Promise<void>) => {
-      const milestone: JourneyMilestone = {
-        stage: name,
-        status: 'started',
-        elapsedSinceStartMs: Date.now() - journeyStartedAt,
-      };
-      journeyMilestones.push(milestone);
-      try {
-        await close();
-        milestone.status = 'passed';
-      } catch (error) {
-        milestone.status = 'failed';
-        journeyFailed = true;
-        throw error;
-      }
-    };
+    recordFailure(currentStage, currentOperation, error);
+    // Store the first failure before cleanup, which previously masked it.
     try {
-      await closeContext('cleanup.close-kitchen-context', () => cozinhaContext.close());
-    } finally {
-      try {
-        await closeContext('cleanup.close-cash-context', () => caixaContext.close());
-      } finally {
-        if (journeyFailed) {
-          await writeFile(
-            testInfo.outputPath('sanitized-journey-progress.json'),
-            JSON.stringify({ schemaVersion: 1, milestones: journeyMilestones }),
-            'utf8',
-          );
-        }
-      }
+      await writeFailureEvidence();
+    } catch {
+      // Preserve the journey error; try writing again after bounded cleanup.
     }
+  }
+
+  if (cozinhaContextForCleanup) {
+    await closeContext('cleanup.close-kitchen-context', () => cozinhaContextForCleanup!.close());
+  }
+  if (caixaContextForCleanup) {
+    await closeContext('cleanup.close-cash-context', () => caixaContextForCleanup!.close());
+  }
+
+  if (journeyFailed || cleanupFailures.length > 0) {
+    try {
+      await writeFailureEvidence();
+    } catch (error) {
+      if (!originalFailure) originalFailure = error;
+    }
+  }
+  if (originalFailure) throw originalFailure;
+  if (cleanupFailures.length > 0) {
+    throw new Error('Journey completed but browser context cleanup failed; see sanitized milestone artifact.');
   }
 });

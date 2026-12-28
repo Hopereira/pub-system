@@ -24,7 +24,9 @@ export default defineConfig({
   globalSetup: './e2e/next-server.setup.cjs',
   globalTeardown: './e2e/next-server.teardown.cjs',
   timeout: 30_000,
-  globalTimeout: 90_000,
+  // Reserve 180s for fixture, kitchen, delivery, and reconciliation, plus 30s for suite finalization.
+  // Fixture requests, operations, stages, kitchen, and cleanup still keep their tighter local deadlines.
+  globalTimeout: 210_000,
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
