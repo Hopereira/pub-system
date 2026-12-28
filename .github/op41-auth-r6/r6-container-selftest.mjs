@@ -464,5 +464,3 @@ assert.equal(ipv4Number('172.29.240.0') + 2, ipv4Number('172.29.240.2'));
 assert.equal(ipv4Number('172.29.240.0') + 5, ipv4Number('172.29.240.5'));
 
 process.stdout.write('PASS r6 container local policy selftest: pinned images, source/lock labels, role separation, internal-network isolation controls, no host mounts/ports/socket, preserved legacy hashes, and CIDR overlap logic\n');
-
-
