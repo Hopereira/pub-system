@@ -26,6 +26,21 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  auth-policy-selftest:
+    name: AUTH R6 policy selftest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run frozen R6 policy selftest (offline)
+        run: node .github/op41-auth-r6/r6-container-selftest.mjs
+
   # ============================================
   # JOB 1: Backend - Lint, Build, Test, Migrations
   # ============================================

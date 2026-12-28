@@ -325,7 +325,7 @@ assert.ok(fallbackStepStart >= 0, 'failed runs without an existing diagnostic mu
 const fallbackStep = workflow.slice(fallbackStepStart, artifactStepStart);
 assert.match(fallbackStep, /if: failure\(\)/);
 assert.match(fallbackStep, /workflow_boundary/);
-assert.match(fallbackStep, /r6-\\$\\{prefix\\}-diagnostic-workflow\\.json/);
+assert.match(fallbackStep, /r6-\$\{prefix\}-diagnostic-workflow\.json/);
 const fallbackRunIndex = fallbackStep.indexOf('        run: |');
 assert.ok(fallbackRunIndex >= 0, 'fallback step must have an executable script');
 const fallbackScriptLines = [];
@@ -464,4 +464,3 @@ assert.equal(ipv4Number('172.29.240.0') + 2, ipv4Number('172.29.240.2'));
 assert.equal(ipv4Number('172.29.240.0') + 5, ipv4Number('172.29.240.5'));
 
 process.stdout.write('PASS r6 container local policy selftest: pinned images, source/lock labels, role separation, internal-network isolation controls, no host mounts/ports/socket, preserved legacy hashes, and CIDR overlap logic\n');
-
