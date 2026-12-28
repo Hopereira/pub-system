@@ -2,10 +2,11 @@
 
 import { Injectable, Scope, Inject, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DeepPartial, Repository, SaveOptions } from 'typeorm';
 import { REQUEST } from '@nestjs/core';
 import { BaseTenantRepository } from '../../common/tenant/repositories/base-tenant.repository';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
+import { withTenantRlsTransaction } from '../../common/tenant/tenant-rls-unit-of-work';
 import { RetiradaItem } from './entities/retirada-item.entity';
 
 /**
@@ -23,5 +24,19 @@ export class RetiradaItemRepository extends BaseTenantRepository<RetiradaItem> {
     @Optional() @Inject(REQUEST) request?: any,
   ) {
     super(repository, tenantContext, request);
+  }
+
+  override async save(
+    entity: DeepPartial<RetiradaItem>,
+    options?: SaveOptions,
+  ): Promise<RetiradaItem> {
+    const tenantId = this.getTenantId();
+    const entityWithTenant = { ...entity, tenantId } as DeepPartial<RetiradaItem>;
+
+    return withTenantRlsTransaction(
+      this.repository.manager.connection,
+      tenantId,
+      (manager) => manager.getRepository(RetiradaItem).save(entityWithTenant, options),
+    );
   }
 }

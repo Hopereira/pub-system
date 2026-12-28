@@ -91,6 +91,10 @@ jobs:
           BACKUP_RESTORE_TEST_MAX_BACKUP_SIZE_MB: "512"
         run: npx jest --config ./test/jest-integration.json --runInBand --runTestsByPath ./test/integration/backup-restore-pg17.synthetic.postgres.spec.ts
 
+      - name: Prove retiradas_itens tenant isolation on PostgreSQL 17
+        working-directory: backend
+        run: npx jest --config ./test/jest-integration.json --runInBand --runTestsByPath ./test/integration/retiradas-itens-tenant-rls.postgres.spec.ts
+
       - name: Upload sanitized synthetic restore measurements
         if: always()
         uses: actions/upload-artifact@v4
