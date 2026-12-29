@@ -418,6 +418,13 @@ export class SuperAdminController {
     return this.superAdminService.getBackupStatus();
   }
 
+  @Get('tenants/:id/backups/overview')
+  @ApiOperation({ summary: 'Retorna política e recovery points persistidos de um tenant' })
+  async getTenantBackupOverview(@CurrentUser() user: any, @Param('id') id: string) {
+    this.checkSuperAdmin(user);
+    return this.superAdminService.getTenantBackupOverview(id);
+  }
+
   /**
    * Resumo do dashboard para o Super Admin
    */

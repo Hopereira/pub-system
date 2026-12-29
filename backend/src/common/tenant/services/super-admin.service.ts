@@ -1471,6 +1471,41 @@ export class SuperAdminService {
     }
   }
 
+  /** Tenant-specific backup policy and persisted recovery point metadata for SUPER_ADMIN. */
+  async getTenantBackupOverview(tenantId: string) {
+    const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado');
+    const plan = await this.planRepository.findOne({ where: { code: String(tenant.plano) } });
+    const points = await this.dataSource.transaction(async (manager) => {
+      await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+      return manager.query(
+        `SELECT id::text, state, created_at, completed_at, size_bytes::text AS size_bytes,
+                object_count, manifest_sha256, metadata_sha256, schema_version, registry_version
+           FROM tenant_recovery_points WHERE tenant_id = $1::uuid
+          ORDER BY created_at DESC LIMIT 100`,
+        [tenantId],
+      );
+    });
+    return {
+      tenantId,
+      plan: plan ? { code: plan.code, name: plan.name, backupPolicy: plan.limits?.backupPolicy ?? null } : null,
+      recoveryPoints: points.map((point: any) => ({
+        id: point.id,
+        state: point.state,
+        createdAt: point.created_at,
+        completedAt: point.completed_at,
+        sizeBytes: point.size_bytes,
+        objectCount: point.object_count,
+        manifestSha256: point.manifest_sha256,
+        metadataSha256: point.metadata_sha256,
+        schemaVersion: point.schema_version,
+        registryVersion: point.registry_version,
+      })),
+      scheduler: { status: 'not_connected', lastAttemptAt: null, nextScheduledAt: null },
+      restoreRequests: { status: 'not_connected', items: [] },
+    };
+  }
+
   /**
    * Retorna resumo do dashboard para o Super Admin.
    * Agrega métricas existentes + contagem de alertas + backup.
