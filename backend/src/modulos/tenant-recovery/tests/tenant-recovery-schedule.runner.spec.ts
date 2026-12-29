@@ -13,7 +13,7 @@ describe('TenantRecoveryScheduleRunner', () => {
   it('publishes only through the verified point service after capture', async () => {
     const h = setup();
     expect(await h.runner.runDue()).toBe(1);
-    expect(h.capture.capture).toHaveBeenCalledWith({ sourceTenantId: 'tenant-a' });
+    expect(h.capture.capture).toHaveBeenCalledWith({ sourceTenantId: 'tenant-a', schemaVersion: 'schema-v1' });
     expect(h.points.createPreRestorePoint).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-a', expectedManifestSha256: 'a'.repeat(64) }));
     expect(h.points.applyPlanRetention).toHaveBeenCalledWith('tenant-a', 'rp-a', claim.policy);
     expect(h.capture.capture.mock.results[0].value.handle.abort).toHaveBeenCalled();

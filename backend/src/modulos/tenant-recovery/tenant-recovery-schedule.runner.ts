@@ -22,9 +22,9 @@ export class TenantRecoveryScheduleRunner {
       let succeeded = false;
       let resultCode: string | null = null;
       try {
-        const capture = await this.capture.capture({ sourceTenantId: claim.tenantId });
-        captureHandle = capture.handle;
         const schemaVersion = await this.points.getCurrentSchemaVersion();
+        const capture = await this.capture.capture({ sourceTenantId: claim.tenantId, schemaVersion });
+        captureHandle = capture.handle;
         const point = await this.points.createPreRestorePoint({
           tenantId: claim.tenantId,
           operationId: capture.packageId,
