@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, QueryRunner } from 'typeorm';
 import { Cliente } from '../../src/modulos/cliente/entities/cliente.entity';
 import { LifecycleType, Tenant, TenantPlano, TenantStatus } from '../../src/common/tenant/entities/tenant.entity';
 import { Ambiente } from '../../src/modulos/ambiente/entities/ambiente.entity';
@@ -168,6 +168,98 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     admissionPools.length = 0;
     if (context?.observer?.isInitialized) await context.cleanup();
     await pointStorage?.dispose();
+  });
+
+  it('fences direct tenant writes at PostgreSQL, drains A, permits B, and rolls back on the fence-owning session', async () => {
+    const [tenantA, tenantB] = await Promise.all([
+      context.observer.getRepository(Tenant).save({ nome: 'Fence A original', slug: `fence-a-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE }),
+      context.observer.getRepository(Tenant).save({ nome: 'Fence B original', slug: `fence-b-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE }),
+    ]);
+    tenantIds.push(tenantA.id, tenantB.id);
+    const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
+    const operationId = randomUUID();
+    const priorWrite = context.dataSourceA.createQueryRunner();
+    const waitingWrite = context.dataSourceB.createQueryRunner();
+    let fence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
+    let fencePromise: Promise<Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>>> | undefined;
+    let priorConnected = false;
+    let waitingConnected = false;
+    let waitingUpdate: Promise<unknown> | undefined;
+
+    const waitForBlockedAdvisoryQuery = async (minimum: number): Promise<void> => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const rows = await context.observer.query(
+          `SELECT COUNT(*)::int AS count FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND (query ILIKE '%pg_advisory%' OR query ILIKE '%UPDATE tenants%')
+              AND pid <> pg_backend_pid()`,
+        ) as Array<{ count: number }>;
+        if (Number(rows[0]?.count ?? 0) >= minimum) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('Synthetic PG17 fence query did not reach its expected advisory-lock wait.');
+    };
+
+    try {
+      await priorWrite.connect();
+      priorConnected = true;
+      await priorWrite.startTransaction('READ COMMITTED');
+      await priorWrite.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'Fence A prior uncommitted']);
+
+      fencePromise = coordinator.acquire(tenantA.id, operationId);
+      await waitForBlockedAdvisoryQuery(1);
+
+      await waitingWrite.connect();
+      waitingConnected = true;
+      await waitingWrite.startTransaction('READ COMMITTED');
+      await waitingWrite.query("SELECT set_config('lock_timeout', '5000ms', true)");
+      let waitingSettled = false;
+      waitingUpdate = waitingWrite.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'Fence A concurrent write'])
+        .then((value) => { waitingSettled = true; return value; });
+      await waitForBlockedAdvisoryQuery(2);
+      expect(waitingSettled).toBe(false);
+
+      await context.observer.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantB.id, 'Fence B remains writable']);
+      await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantB.id }))
+        .resolves.toMatchObject({ nome: 'Fence B remains writable' });
+
+      await priorWrite.commitTransaction();
+      const acquiredFence = await fencePromise;
+      fence = acquiredFence;
+      await expect(waitingSettled).toBe(false);
+
+      const fencedRunner = await coordinator.beginFencedTransaction(acquiredFence);
+      const maintenanceSessions = (coordinator as unknown as {
+        maintenanceSessions: Map<string, { runner: QueryRunner }>;
+      }).maintenanceSessions;
+      const maintenanceSession = maintenanceSessions.get(`${tenantA.id}:${operationId}`);
+      if (!maintenanceSession) throw new Error('Synthetic test could not locate the active fence session.');
+      const [restoreBackend, fenceBackend] = await Promise.all([
+        fencedRunner.query('SELECT pg_backend_pid() AS pid') as Promise<Array<{ pid: number | string }>>,
+        maintenanceSession.runner.query('SELECT pg_backend_pid() AS pid') as Promise<Array<{ pid: number | string }>>,
+      ]);
+      expect(String(restoreBackend[0]?.pid)).toBe(String(fenceBackend[0]?.pid));
+      await fencedRunner.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'Fence A rolled back']);
+      await fencedRunner.rollbackTransaction();
+
+      await coordinator.release(acquiredFence);
+      fence = undefined;
+      await waitingUpdate;
+      await waitingWrite.commitTransaction();
+      expect(waitingSettled).toBe(true);
+      await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantA.id }))
+        .resolves.toMatchObject({ nome: 'Fence A concurrent write' });
+      await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantB.id }))
+        .resolves.toMatchObject({ nome: 'Fence B remains writable' });
+    } finally {
+      if (priorWrite.isTransactionActive) await priorWrite.rollbackTransaction();
+      if (waitingWrite.isTransactionActive) await waitingWrite.rollbackTransaction();
+      if (fencePromise && !fence) fence = await fencePromise.catch(() => undefined);
+      if (fence) await coordinator.release(fence).catch(() => undefined);
+      if (waitingUpdate) await waitingUpdate.catch(() => undefined);
+      if (priorConnected && !priorWrite.isReleased) await priorWrite.release();
+      if (waitingConnected && !waitingWrite.isReleased) await waitingWrite.release();
+    }
   });
 
   it('rolls back a failed production restore without changing tenant B or immutable finance', async () => {

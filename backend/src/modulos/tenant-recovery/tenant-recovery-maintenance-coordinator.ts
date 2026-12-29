@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { createHash } from 'node:crypto';
 import type { DataSource, QueryRunner } from 'typeorm';
 
 import { normalizeTenantRecoverySourceTenantId } from './tenant-recovery-idempotency';
+import { deriveTenantRecoveryAdvisoryLockKey } from './tenant-recovery-advisory-lock';
 import { TenantRecoveryAdmissionDataSource } from './tenant-recovery-admission-data-source';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -70,11 +70,10 @@ function returnedRows(result: unknown): Array<Record<string, unknown>> {
 
 /**
  * Durable per-tenant maintenance authority. This service only manages the
- * persisted fence and database admission drain. `acquire` queues an exclusive
- * advisory lock: existing shared write leases finish first, and try-lock
- * admissions fail while that exclusive request is queued. This only covers
- * paths using `acquireWriteAdmission`; callers must separately drain/fence
- * workers and hold this fence through every restore side effect.
+ * persisted fence and database admission drain. `acquire` queues the shared
+ * tenant key used by the PostgreSQL row triggers: in-flight writes finish
+ * first, and new writes wait behind the exclusive fence. The caller holds the
+ * fence through every restore side effect.
  */
 @Injectable()
 export class TenantRecoveryMaintenanceCoordinator {
@@ -105,8 +104,8 @@ export class TenantRecoveryMaintenanceCoordinator {
       await runner.query('SET TRANSACTION READ ONLY');
       await runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
       const lockRows = returnedRows(await runner.query(
-        'SELECT pg_try_advisory_lock($1::bigint) AS acquired',
-        [this.advisoryKey(tenantId)],
+        'SELECT pg_try_advisory_lock(hashtextextended($1::text, 0)) AS acquired',
+        [this.advisoryKeyMaterial(tenantId)],
       )) as Array<{ acquired: boolean }>;
       advisoryLockAcquired = lockRows[0]?.acquired === true;
       const maintenanceRows = returnedRows(await runner.query(
@@ -149,7 +148,7 @@ export class TenantRecoveryMaintenanceCoordinator {
         try { await runner.rollbackTransaction(); } catch { /* Read-only inspection is complete; release still follows. */ }
       }
       if (advisoryLockAcquired && !runner.isReleased) {
-        try { await runner.query('SELECT pg_advisory_unlock($1::bigint)', [this.advisoryKey(tenantId)]); } catch { /* Never mutate durable state during inspection. */ }
+        try { await runner.query('SELECT pg_advisory_unlock(hashtextextended($1::text, 0))', [this.advisoryKeyMaterial(tenantId)]); } catch { /* Never mutate durable state during inspection. */ }
       }
       if (!runner.isReleased) {
         try { await runner.release(); } catch { /* No durable state changed by inspection. */ }
@@ -168,9 +167,9 @@ export class TenantRecoveryMaintenanceCoordinator {
         `SELECT EXISTS (
            SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
              AND pid = pg_backend_pid() AND objsubid = 1
-             AND ((classid::bigint << 32) | objid::bigint) = $1::bigint
+             AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1::text, 0)
          ) AS held`,
-        [this.advisoryKey(tenant)],
+        [this.advisoryKeyMaterial(tenant)],
       ) as Array<{ held: boolean }>;
       if (rows[0]?.held === true) return active.fence;
       this.maintenanceSessions.delete(sessionKey);
@@ -198,7 +197,7 @@ export class TenantRecoveryMaintenanceCoordinator {
     try {
       await runner.connect();
       await runner.query("SELECT set_config('lock_timeout', '10s', false)");
-      await runner.query('SELECT pg_advisory_lock($1::bigint)', [this.advisoryKey(tenant)]);
+      await runner.query('SELECT pg_advisory_lock(hashtextextended($1::text, 0))', [this.advisoryKeyMaterial(tenant)]);
       advisoryLockHeld = true;
       await runner.startTransaction('READ COMMITTED');
       transactionStarted = true;
@@ -245,7 +244,7 @@ export class TenantRecoveryMaintenanceCoordinator {
         try { await runner.rollbackTransaction(); } catch { /* preserve primary error */ }
       }
       if (advisoryLockHeld) {
-        try { await runner.query('SELECT pg_advisory_unlock($1::bigint)', [this.advisoryKey(tenant)]); } catch { /* connection release also drops its lock */ }
+        try { await runner.query('SELECT pg_advisory_unlock(hashtextextended($1::text, 0))', [this.advisoryKeyMaterial(tenant)]); } catch { /* connection release also drops its lock */ }
       }
       try { await runner.release(); } catch { /* preserve primary error */ }
       throw error;
@@ -263,8 +262,8 @@ export class TenantRecoveryMaintenanceCoordinator {
       await runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant]);
       await runner.query("SELECT set_config('lock_timeout', '10s', true)");
       const lockRows = await runner.query(
-        'SELECT pg_try_advisory_xact_lock_shared($1::bigint) AS acquired',
-        [this.advisoryKey(tenant)],
+        'SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1::text, 0)) AS acquired',
+        [this.advisoryKeyMaterial(tenant)],
       ) as Array<{ acquired: boolean }>;
       if (lockRows[0]?.acquired !== true) {
         throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_ALREADY_ACTIVE);
@@ -332,9 +331,9 @@ export class TenantRecoveryMaintenanceCoordinator {
       `SELECT EXISTS (
          SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
            AND pid = pg_backend_pid() AND objsubid = 1
-           AND ((classid::bigint << 32) | objid::bigint) = $1::bigint
+           AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1::text, 0)
        ) AS held`,
-      [this.advisoryKey(normalized.tenantId)],
+      [this.advisoryKeyMaterial(normalized.tenantId)],
     ) as Array<{ held: boolean }>;
     if (lockRows[0]?.held !== true) {
       throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
@@ -365,6 +364,33 @@ export class TenantRecoveryMaintenanceCoordinator {
     } finally {
       if (!checkRunner.isReleased) await checkRunner.release();
     }
+  }
+
+  /**
+   * Starts restore DML on the very PostgreSQL backend that owns the exclusive
+   * session fence. Row triggers may then acquire their shared transaction lock
+   * reentrantly on that same session, while every other writer remains blocked.
+   */
+  async beginFencedTransaction(fence: TenantRecoveryMaintenanceFence): Promise<QueryRunner> {
+    const normalized = this.normalizeFence(fence);
+    const session = this.maintenanceSessions.get(`${normalized.tenantId}:${normalized.operationId}`);
+    if (!session || session.fence.fencingToken !== normalized.fencingToken
+      || session.runner.isReleased || session.runner.isTransactionActive) {
+      throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
+    }
+    const rows = await session.runner.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+           AND pid = pg_backend_pid() AND objsubid = 1
+           AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1::text, 0)
+       ) AS held`,
+      [this.advisoryKeyMaterial(normalized.tenantId)],
+    ) as Array<{ held: boolean }>;
+    if (rows[0]?.held !== true) {
+      throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
+    }
+    await session.runner.startTransaction('READ COMMITTED');
+    return session.runner;
   }
 
   /**
@@ -432,14 +458,13 @@ export class TenantRecoveryMaintenanceCoordinator {
       }
       throw error;
     }
-    await session.runner.query('SELECT pg_advisory_unlock($1::bigint)', [this.advisoryKey(normalized.tenantId)]);
+    await session.runner.query('SELECT pg_advisory_unlock(hashtextextended($1::text, 0))', [this.advisoryKeyMaterial(normalized.tenantId)]);
     this.maintenanceSessions.delete(sessionKey);
     await session.runner.release();
   }
 
-  private advisoryKey(tenantId: string): string {
-    const digest = createHash('sha256').update(`pubsystem:tenant-recovery-maintenance:v1\0${tenantId}`, 'utf8').digest();
-    return digest.readBigInt64BE(0).toString(10);
+  private advisoryKeyMaterial(tenantId: string): string {
+    return deriveTenantRecoveryAdvisoryLockKey(tenantId);
   }
 
   private normalizeOperationId(value: string): string {

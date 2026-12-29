@@ -77,6 +77,7 @@ function recoveryMigrationsGlobs(): string[] {
   return [
     join(__dirname, '../../src/database/migrations/1795130000000-CreateTenantRecoveryMaintenance.{ts,js}'),
     join(__dirname, '../../src/database/migrations/1795140000000-CreateTenantRecoveryPoints.{ts,js}'),
+    join(__dirname, '../../src/database/migrations/1799000000000-AddTenantRecoveryWriteFence.{ts,js}'),
   ];
 }
 
