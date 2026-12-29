@@ -92,6 +92,7 @@ export class LocalTenantRecoveryArtifactStore implements TenantRecoveryArtifactS
   async createWorkspace(packageId: string): Promise<RecoveryWorkspace> {
     if (!/^[a-zA-Z0-9-]{1,128}$/.test(packageId)) throw new Error('Invalid recovery package id');
     const directory = await fs.mkdtemp(join(tmpdir(), `pubsystem-recovery-${basename(packageId)}-`));
+    await fs.mkdir(join(directory, 'database'), { recursive: true });
     return new LocalRecoveryWorkspace(packageId, directory);
   }
 }
