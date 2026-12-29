@@ -48,6 +48,34 @@ describe('GcsStorageService tenant recovery storage', () => {
     );
   });
 
+  it('fails closed when the bucket default CMEK differs from the configured key', async () => {
+    const bucket = {
+      getMetadata: jest.fn().mockResolvedValue([{
+        iamConfiguration: { uniformBucketLevelAccess: { enabled: true }, publicAccessPrevention: 'enforced' },
+        encryption: { defaultKmsKeyName: 'projects/test/locations/global/keyRings/other/cryptoKeys/key' },
+      }]),
+      iam: { getPolicy: jest.fn().mockResolvedValue([{ bindings: [] }]) },
+    };
+    const service = serviceFor(bucket);
+
+    await expect(service.assertRecoveryStorageProtected()).rejects.toThrow(
+      'Recovery storage protection could not be verified',
+    );
+  });
+
+  it('fails closed before GCS writes when CMEK configuration is absent', async () => {
+    const bucket = { file: jest.fn() };
+    const service = serviceFor(bucket);
+    (service as any).configService.get.mockReturnValue(undefined);
+    const contents = Buffer.from('synthetic recovery artifact');
+    const checksum = require('node:crypto').createHash('sha256').update(contents).digest('hex');
+
+    await expect(service.writeTenantRecoveryObject(artifactKey, contents, checksum)).rejects.toThrow(
+      'Recovery storage protection could not be verified',
+    );
+    expect(bucket.file).not.toHaveBeenCalled();
+  });
+
   it('limits writes to the tenant and point prefix and creates objects once', async () => {
     const file = { save: jest.fn().mockResolvedValue(undefined) };
     const bucket = { file: jest.fn().mockReturnValue(file) };
@@ -97,6 +125,39 @@ describe('GcsStorageService tenant recovery storage', () => {
     await expect(service.readTenantRecoveryObject(`${prefix}database/../other`)).rejects.toThrow(
       'Invalid tenant recovery object key',
     );
+  });
+
+  it('rejects persisted bytes whose SHA-256 differs from the stored manifest metadata', async () => {
+    const file = {
+      download: jest.fn().mockResolvedValue([Buffer.from('tampered')]),
+      getMetadata: jest.fn().mockResolvedValue([{ metadata: {
+        sha256: require('node:crypto').createHash('sha256').update('original').digest('hex'),
+      } }]),
+    };
+    const service = serviceFor({ file: jest.fn().mockReturnValue(file) });
+
+    await expect(service.readTenantRecoveryObject(artifactKey)).rejects.toThrow(
+      'Persisted recovery artifact integrity verification failed',
+    );
+  });
+
+  it('publishes a streamed artifact only after attaching its SHA-256 and verifying readback', async () => {
+    const contents = Buffer.from('synthetic streamed artifact');
+    const checksum = require('node:crypto').createHash('sha256').update(contents).digest('hex');
+    const file = {
+      setMetadata: jest.fn().mockResolvedValue(undefined),
+      download: jest.fn().mockResolvedValue([contents]),
+      getMetadata: jest.fn().mockResolvedValue([{ metadata: { sha256: checksum } }]),
+    };
+    const service = serviceFor({ file: jest.fn().mockReturnValue(file) });
+
+    await expect(service.finalizeTenantRecoveryObject(artifactKey, checksum)).resolves.toBeUndefined();
+
+    expect(file.setMetadata).toHaveBeenCalledWith({
+      metadata: { purpose: 'tenant-recovery-point', sha256: checksum },
+    });
+    expect(file.download).toHaveBeenCalledTimes(1);
+    expect(file.getMetadata).toHaveBeenCalledTimes(1);
   });
 
   it('makes prefix cleanup idempotent while surfacing non-404 failures', async () => {
