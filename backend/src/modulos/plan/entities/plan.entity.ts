@@ -72,8 +72,9 @@ export interface TenantBackupPolicy {
 export function isTenantBackupPolicyConfigured(policy?: TenantBackupPolicy | null): boolean {
   if (!policy || Object.values(policy).some((value) => value === null || value === undefined)) return false;
   if (policy.frequencyHours <= 0 || policy.retentionDays <= 0 || policy.storageLimitGB < 0 || policy.recoveryPointLimit <= 0) return false;
-  // Every advertised recovery point needs a scheduled opportunity within the retention window.
-  return policy.recoveryPointLimit <= Math.floor((policy.retentionDays * 24) / policy.frequencyHours);
+  // Recovery point limit is a cap, not a promise that many points will exist.
+  // Require at least one scheduled opportunity within the retention window.
+  return policy.retentionDays * 24 >= policy.frequencyHours;
 }
 
 /**
