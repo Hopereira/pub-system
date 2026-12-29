@@ -2,6 +2,14 @@ import { Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 
 import { TenantModule } from '../../common/tenant/tenant.module';
+import { StorageModule } from '../../shared/storage/storage.module';
+import { GcsTenantRecoveryArtifactStore, TENANT_RECOVERY_ARTIFACT_STORE } from './tenant-recovery-artifact-store';
+import { TenantRecoveryCaptureService } from './tenant-recovery-capture.service';
+import { GcsTenantRecoveryPointObjectStorage, TENANT_RECOVERY_POINT_OBJECT_STORAGE } from './tenant-recovery-point-storage';
+import { TenantRecoveryPointService } from './tenant-recovery-point.service';
+import { TenantRecoveryIntegrityVerifier } from './tenant-recovery-integrity-verifier';
+import { TenantRecoveryScheduleRepository } from './tenant-recovery-schedule.repository';
+import { TenantRecoveryScheduleRunner } from './tenant-recovery-schedule.runner';
 import { TenantRecoveryAdmissionDataSource } from './tenant-recovery-admission-data-source';
 import { TenantRecoveryMaintenanceCoordinator } from './tenant-recovery-maintenance-coordinator';
 import { TenantRecoveryWriteAdmissionInterceptor } from './tenant-recovery-write-admission.interceptor';
@@ -12,12 +20,21 @@ import { TenantRecoveryWriteAdmissionInterceptor } from './tenant-recovery-write
  * pool or activate tenant write fencing until runtime integration is certified.
  */
 @Module({
-  imports: [TenantModule],
+  imports: [TenantModule, StorageModule],
   providers: [
     TenantRecoveryAdmissionDataSource,
     TenantRecoveryMaintenanceCoordinator,
+    GcsTenantRecoveryArtifactStore,
+    { provide: TENANT_RECOVERY_ARTIFACT_STORE, useExisting: GcsTenantRecoveryArtifactStore },
+    TenantRecoveryCaptureService,
+    GcsTenantRecoveryPointObjectStorage,
+    { provide: TENANT_RECOVERY_POINT_OBJECT_STORAGE, useExisting: GcsTenantRecoveryPointObjectStorage },
+    TenantRecoveryIntegrityVerifier,
+    TenantRecoveryPointService,
+    TenantRecoveryScheduleRepository,
+    TenantRecoveryScheduleRunner,
     { provide: APP_INTERCEPTOR, useClass: TenantRecoveryWriteAdmissionInterceptor },
   ],
-  exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator],
+  exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator, TenantRecoveryScheduleRunner, TenantRecoveryPointService],
 })
 export class TenantRecoveryRuntimeModule {}
