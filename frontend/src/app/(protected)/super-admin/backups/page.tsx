@@ -78,6 +78,9 @@ export default function BackupsPage() {
   const [cleanupReason, setCleanupReason] = useState('');
   const [cleanupConfirm, setCleanupConfirm] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  const [tenantBackupId, setTenantBackupId] = useState('');
+  const [tenantBackupOverview, setTenantBackupOverview] = useState<Awaited<ReturnType<typeof superAdminBackupService.getTenantBackupOverview>> | null>(null);
+  const [tenantBackupLoading, setTenantBackupLoading] = useState(false);
 
   useEffect(() => { if (!user||user.cargo!=='SUPER_ADMIN') router.push('/dashboard'); }, [user, router]);
 
@@ -114,6 +117,15 @@ export default function BackupsPage() {
       const err = e as { response?: { data?: { message?: string } } };
       setError(err?.response?.data?.message ?? 'Erro ao executar teste de restauração');
     } finally { setRestoreTestLoading(false); }
+  };
+
+  const loadTenantBackupOverview = async () => {
+    const id = tenantBackupId.trim();
+    if (!id) return;
+    setTenantBackupLoading(true);
+    try { setTenantBackupOverview(await superAdminBackupService.getTenantBackupOverview(id)); }
+    catch { toast.error('Não foi possível carregar os recovery points desse tenant'); }
+    finally { setTenantBackupLoading(false); }
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -246,6 +258,24 @@ export default function BackupsPage() {
           <button onClick={()=>{setCleanupOpen(true);setCleanupPreview(null);}} className="flex items-center gap-2 px-4 py-2 border border-red-300 text-red-700 rounded-lg hover:bg-red-50 text-sm"><Trash2 className="w-4 h-4" />Retencao</button>
         </div>
       </div>
+      <section className="rounded-lg border bg-white p-4 space-y-3">
+        <h2 className="font-semibold">Backup por tenant</h2>
+        <div className="flex gap-2">
+          <input aria-label="ID do tenant para consulta de backup" value={tenantBackupId} onChange={(e)=>setTenantBackupId(e.target.value)} placeholder="UUID do tenant" className="border rounded px-3 py-2 text-sm w-80" />
+          <button onClick={loadTenantBackupOverview} disabled={tenantBackupLoading || !tenantBackupId.trim()} className="rounded bg-blue-600 text-white px-3 py-2 text-sm disabled:opacity-50">{tenantBackupLoading ? 'Consultando...' : 'Consultar'}</button>
+        </div>
+        {tenantBackupOverview && <div className="space-y-2 text-sm">
+          <p>Plano: <strong>{tenantBackupOverview.plan?.name ?? 'Não encontrado'}</strong> ({tenantBackupOverview.plan?.code ?? '—'})</p>
+          <p>Política: <code>{JSON.stringify(tenantBackupOverview.plan?.backupPolicy ?? null)}</code></p>
+          <p>Agendamento: não conectado; sem último/ próximo backup informado.</p>
+          <p>Solicitações de restore: não conectadas; nenhum restore será iniciado por esta tela.</p>
+          <p>Recovery points persistidos: {tenantBackupOverview.recoveryPoints.length}</p>
+          <ul className="divide-y">{tenantBackupOverview.recoveryPoints.map((point)=><li key={point.id} className="py-2">
+            <span className="font-mono">{point.id}</span> · {point.state} · {point.sizeBytes} bytes · {point.objectCount} objetos · {new Date(point.createdAt).toLocaleString('pt-BR')}
+            <span className="block text-xs break-all text-gray-500">Manifest SHA-256: {point.manifestSha256}</span>
+          </li>)}</ul>
+        </div>}
+      </section>
       {error&&(<div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"><XCircle className="w-4 h-4" />{error}<button onClick={()=>setError(null)} className="ml-auto"><X className="w-4 h-4" /></button></div>)}
       {createResult&&(<div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm flex items-start gap-2"><CheckCircle className="w-4 h-4 text-green-600 flex-shrink-0 mt-0.5" /><div><p className="font-medium text-green-800">Backup criado com sucesso!</p><p className="text-green-700 font-mono text-xs break-all">{createResult.fileName}</p><p className="text-green-600 text-xs">{(createResult.fileSizeBytes/1024).toFixed(1)} KB · {createResult.durationMs}ms</p></div><button onClick={()=>setCreateResult(null)} className="ml-auto"><X className="w-4 h-4 text-green-500" /></button></div>)}
       {scanResult&&(<div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm"><p className="font-medium text-blue-800">Scan: {BACKUP_STATUS_CONFIG[scanResult.status]?.label}</p><p className="text-blue-700">{scanResult.scanned} escaneados, {scanResult.created} novos, {scanResult.missing} ausentes</p></div>)}
