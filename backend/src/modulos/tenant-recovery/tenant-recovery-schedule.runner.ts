@@ -1,0 +1,45 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { Cron } from '@nestjs/schedule';
+import type { DataSource } from 'typeorm';
+import { TenantRecoveryCaptureService } from './tenant-recovery-capture.service';
+import { TenantRecoveryPointService } from './tenant-recovery-point.service';
+import { TenantRecoveryScheduleRepository } from './tenant-recovery-schedule.repository';
+
+@Injectable()
+export class TenantRecoveryScheduleRunner {
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly schedules: TenantRecoveryScheduleRepository,
+    private readonly capture: TenantRecoveryCaptureService,
+    private readonly points: TenantRecoveryPointService,
+  ) {}
+
+  async runDue(now = new Date()): Promise<number> {
+    const claims = await this.schedules.claimDue(now);
+    for (const claim of claims) {
+      try {
+        const capture = await this.capture.capture({ sourceTenantId: claim.tenantId });
+        const schemaVersion = await this.points.getCurrentSchemaVersion();
+        await this.points.createPreRestorePoint({
+          tenantId: claim.tenantId,
+          operationId: capture.packageId,
+          handle: capture.handle,
+          expectedManifestSha256: capture.manifestChecksumSha256,
+          expectedSchemaVersion: schemaVersion,
+        });
+        await this.schedules.finish(claim.tenantId, true);
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+          ? error.code : 'BACKUP_EXECUTION_FAILED';
+        await this.schedules.finish(claim.tenantId, false, code);
+      }
+    }
+    return claims.length;
+  }
+
+  @Cron('0 * * * *', { name: 'tenant-recovery-schedule-hourly' })
+  async runScheduled(): Promise<void> {
+    await this.runDue(new Date());
+  }
+}
