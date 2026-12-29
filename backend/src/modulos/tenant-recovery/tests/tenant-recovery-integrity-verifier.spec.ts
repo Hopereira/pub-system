@@ -56,7 +56,6 @@ describe('TenantRecoveryIntegrityVerifier', () => {
   it('accepts GCS-published packages while preserving legacy stored=false manifests', async () => {
     const value = fixture();
     value.manifest.packageArtifactStorage.stored = true;
-    value.manifest.artifactMaterializedLocally = false;
     value.syncManifest();
     const result = await verifier.verifyHandle(value.handle(), value.manifestHash());
     expect(result.valid).toBe(true);
