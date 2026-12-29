@@ -430,6 +430,28 @@
       "reviewedAt": "2026-05-24"
     },
     {
+      "file": "src/common/tenant/services/super-admin.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1480,
+      "source": "await manager.query(\"SELECT set_config('app.current_tenant_id', $1, true)\", [tenantId]);",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "SUPER_ADMIN-only overview sets transaction-local RLS context to the explicitly selected tenant before reading that tenant's recovery point metadata; tenant ID is bound and no object access is performed.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-29"
+    },
+    {
+      "file": "src/common/tenant/services/super-admin.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1481,
+      "source": "return manager.query(",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Recovery point metadata query is constrained by a bound tenant UUID inside the transaction-local RLS context established immediately above.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-29"
+    },
+    {
       "file": "src/modulos/legal/legal.service.ts",
       "pattern": "dataSource.query",
       "reason": "PLATFORM_HEALTH",

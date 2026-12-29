@@ -197,6 +197,17 @@ export const RESTORE_TEST_STATUS_CONFIG: Record<RestoreTestStatus, { label: stri
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 const superAdminBackupService = {
+  async getTenantBackupOverview(tenantId: string): Promise<{
+    tenantId: string;
+    plan: { code: string; name: string; backupPolicy: Record<string, unknown> | null } | null;
+    recoveryPoints: Array<{ id: string; state: string; createdAt: string; completedAt: string | null; sizeBytes: string; objectCount: number; manifestSha256: string; metadataSha256: string | null; schemaVersion: string; registryVersion: string }>;
+    scheduler: { status: string; lastAttemptAt: string | null; nextScheduledAt: string | null };
+    restoreRequests: { status: string; items: unknown[] };
+  }> {
+    const { data } = await api.get(`/super-admin/tenants/${encodeURIComponent(tenantId)}/backups/overview`);
+    return data;
+  },
+
   async getBackupStatus(): Promise<BackupCurrentStatus> {
     const { data } = await api.get('/super-admin/backups/status');
     return data;
