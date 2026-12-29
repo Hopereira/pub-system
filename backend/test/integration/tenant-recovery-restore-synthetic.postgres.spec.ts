@@ -234,11 +234,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       }).maintenanceSessions;
       const maintenanceSession = maintenanceSessions.get(`${tenantA.id}:${operationId}`);
       if (!maintenanceSession) throw new Error('Synthetic test could not locate the active fence session.');
-      const [restoreBackend, fenceBackend] = await Promise.all([
-        fencedRunner.query('SELECT pg_backend_pid() AS pid') as Promise<Array<{ pid: number | string }>>,
-        maintenanceSession.runner.query('SELECT pg_backend_pid() AS pid') as Promise<Array<{ pid: number | string }>>,
-      ]);
-      expect(String(restoreBackend[0]?.pid)).toBe(String(fenceBackend[0]?.pid));
+      expect(fencedRunner).toBe(maintenanceSession.runner);
       await fencedRunner.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'Fence A rolled back']);
       await fencedRunner.rollbackTransaction();
 
