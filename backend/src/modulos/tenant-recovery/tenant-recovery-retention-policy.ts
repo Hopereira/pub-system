@@ -11,6 +11,7 @@ export type RetentionPackage = Readonly<{
 export type RetentionPlan = Readonly<{
   maxBytes: number;
   maxRecoveryPoints: number;
+  maxAgeDays: number;
 }>;
 
 export type RetentionDecision = Readonly<{
@@ -34,9 +35,11 @@ export function planTenantRecoveryRotation(
   plan: RetentionPlan,
 ): RetentionDecision {
   const validLimits = Number.isSafeInteger(plan.maxBytes) && plan.maxBytes > 0 &&
-    Number.isSafeInteger(plan.maxRecoveryPoints) && plan.maxRecoveryPoints > 0;
+    Number.isSafeInteger(plan.maxRecoveryPoints) && plan.maxRecoveryPoints > 0 &&
+    Number.isSafeInteger(plan.maxAgeDays) && plan.maxAgeDays > 0;
   const validCandidate = validLimits && candidate.status === TenantRecoveryPackageStatus.COMPLETED &&
     Number.isSafeInteger(candidate.sizeBytes) && candidate.sizeBytes > 0 &&
+    !Number.isNaN(candidate.createdAt.getTime()) &&
     SHA256_PATTERN.test(candidate.checksumSha256 ?? '');
 
   if (!validCandidate) {
@@ -45,13 +48,14 @@ export function planTenantRecoveryRotation(
 
   const validExisting = existing
     .filter((item) => item.status === TenantRecoveryPackageStatus.COMPLETED &&
-      Number.isSafeInteger(item.sizeBytes) && item.sizeBytes > 0 && SHA256_PATTERN.test(item.checksumSha256 ?? ''))
+      Number.isSafeInteger(item.sizeBytes) && item.sizeBytes > 0 && !Number.isNaN(item.createdAt.getTime()) && SHA256_PATTERN.test(item.checksumSha256 ?? ''))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const expiresBefore = candidate.createdAt.getTime() - plan.maxAgeDays * 24 * 60 * 60 * 1000;
   const all = [candidate, ...validExisting].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const kept: RetentionPackage[] = [];
   let bytes = 0;
   for (const item of all) {
-    if (kept.length < plan.maxRecoveryPoints && bytes + item.sizeBytes <= plan.maxBytes) {
+    if (item.createdAt.getTime() >= expiresBefore && kept.length < plan.maxRecoveryPoints && bytes + item.sizeBytes <= plan.maxBytes) {
       kept.push(item);
       bytes += item.sizeBytes;
     }
@@ -61,7 +65,7 @@ export function planTenantRecoveryRotation(
   // and report the quota breach so the caller can alert without losing recovery.
   if (!kept.some((item) => item.id === candidate.id)) {
     const preserveIds = [candidate.id];
-    return { accepted: false, reason: 'quota-exceeded', candidateId: candidate.id, preserveIds, rotationCandidates: [] };
+    return { accepted: false, reason: 'quota-exceeded', candidateId: candidate.id, preserveIds, rotationCandidates: validExisting.map((item) => item.id) };
   }
 
   const preserve = new Set(kept.map((item) => item.id));

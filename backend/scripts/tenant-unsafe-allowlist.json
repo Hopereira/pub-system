@@ -704,7 +704,7 @@
       "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
       "exactFile": true,
       "pattern": "manager.query",
-      "line": 94,
+      "line": 106,
       "source": "await manager.query(\"SELECT set_config('app.current_tenant_id', $1, true)\", [tenantId]);",
       "reason": "RLS_INFRASTRUCTURE",
       "justification": "Callsite fixado por arquivo, linha e texto. Define o tenant normalizado no escopo da transação antes de qualquer operação sujeita a FORCE RLS; a configuração expira ao encerrar a transação.",
@@ -715,12 +715,23 @@
       "file": "src/modulos/tenant-recovery/tenant-recovery-point.service.ts",
       "exactFile": true,
       "pattern": "manager.query",
-      "line": 95,
+      "line": 107,
       "source": "return manager.query(query, parameters);",
       "reason": "SAFE_TENANT_SCOPED",
       "justification": "Callsite fixado por arquivo, linha e texto. O helper executa SQL parametrizado com tenantId normalizado e contexto RLS definido na mesma transação; cada caller restringe as linhas ao tenant e aos identificadores informados.",
       "owner": "backend",
       "reviewedAt": "2026-12-24"
+    },
+    {
+      "file": "src/modulos/tenant-recovery/tenant-recovery-schedule.repository.ts",
+      "exactFile": true,
+      "pattern": "dataSource.query",
+      "line": 55,
+      "source": "await this.dataSource.query(`UPDATE public.tenant_backup_schedule_state SET execution_status=$2,last_error_code=$3,completed_at=now() WHERE tenant_id=$1 AND execution_status='RUNNING'`, [tenantId, succeeded ? 'READY' : 'FAILED', errorCode ?? (succeeded ? null : 'BACKUP_FAILED')]);",
+      "reason": "SAFE_TENANT_SCOPED",
+      "justification": "Atualiza exclusivamente o estado do agendamento do tenant identificado por bind parameter e somente enquanto a execução estiver RUNNING; não altera dados operacionais nem permite selecionar outro tenant.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-29"
     },
     {
       "file": "src/modulos/legal/legal.service.ts",

@@ -15,6 +15,7 @@ import { Tenant } from '../common/tenant/entities/tenant.entity';
 import { Funcionario } from '../modulos/funcionario/entities/funcionario.entity';
 import { Subscription } from '../modulos/payment/entities/subscription.entity';
 import { TenantModule } from '../common/tenant/tenant.module';
+import { TenantRecoveryModule } from '../modulos/tenant-recovery/tenant-recovery.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { TenantModule } from '../common/tenant/tenant.module';
     TenantTimelineModule,
     EmailModule,
     TenantModule,
+    TenantRecoveryModule,
     TypeOrmModule.forFeature([Tenant, Funcionario, Subscription]),
   ],
   // SuperAdminAlertService is provided by SupportModule (exported)

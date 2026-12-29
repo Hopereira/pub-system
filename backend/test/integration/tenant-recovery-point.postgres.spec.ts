@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { LocalTenantRecoveryArtifactStore, RecoveryWorkspace } from '../../src/modulos/tenant-recovery/tenant-recovery-artifact-store';
 import { TenantRecoveryIntegrityVerifier } from '../../src/modulos/tenant-recovery/tenant-recovery-integrity-verifier';
 import { TENANT_RECOVERY_ENTITY_REGISTRY } from '../../src/modulos/tenant-recovery/tenant-recovery-entity.registry';
@@ -116,10 +118,8 @@ async function createPackage(tenantId: string, schemaVersion: string) {
     ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf8')],
   ];
   for (const [path, contents] of files) {
-    const temporary = workspace.createTempPath(path);
-    await fs.mkdir(dirname(temporary), { recursive: true });
-    await fs.writeFile(temporary, contents);
-    await workspace.finalize(path, temporary);
+    await pipeline(Readable.from([contents]), workspace.createWriteStream(path));
+    await workspace.finalize(path, sha256(contents));
   }
   const manifestBytes = await workspace.read('manifest.json');
   return { handle: workspace as RecoveryWorkspace, manifest, manifestSha256: sha256(manifestBytes), artifacts };
@@ -207,9 +207,9 @@ describe('TenantRecoveryPointService PostgreSQL + temp filesystem integration', 
 
     const invalidRegistry = await createPackage(tenantB, schemaVersion); handles.push(invalidRegistry.handle);
     (invalidRegistry.manifest as { registryVersion: string }).registryVersion = 'unsupported';
-    const manifestTemporary = invalidRegistry.handle.createTempPath('manifest.json');
-    await fs.writeFile(manifestTemporary, JSON.stringify(invalidRegistry.manifest));
-    await invalidRegistry.handle.finalize('manifest.json', manifestTemporary);
+    const changedManifest = Buffer.from(JSON.stringify(invalidRegistry.manifest));
+    await pipeline(Readable.from([changedManifest]), invalidRegistry.handle.createWriteStream('manifest.json'));
+    await invalidRegistry.handle.finalize('manifest.json', sha256(changedManifest));
     const changedManifestHash = sha256(await invalidRegistry.handle.read('manifest.json'));
     await expect(service.createPreRestorePoint({
       tenantId: tenantB, operationId: randomUUID(), handle: invalidRegistry.handle,
@@ -218,9 +218,9 @@ describe('TenantRecoveryPointService PostgreSQL + temp filesystem integration', 
 
     const tampered = await createPackage(tenantB, schemaVersion); handles.push(tampered.handle);
     const path = tampered.artifacts[0].path;
-    const temporary = tampered.handle.createTempPath(path);
-    await fs.writeFile(temporary, Buffer.from('tampered content'));
-    await tampered.handle.finalize(path, temporary);
+    const tamperedBytes = Buffer.from('tampered content');
+    await pipeline(Readable.from([tamperedBytes]), tampered.handle.createWriteStream(path));
+    await tampered.handle.finalize(path, sha256(tamperedBytes));
     await expect(service.createPreRestorePoint({
       tenantId: tenantB, operationId: randomUUID(), handle: tampered.handle,
       expectedManifestSha256: tampered.manifestSha256, expectedSchemaVersion: schemaVersion,

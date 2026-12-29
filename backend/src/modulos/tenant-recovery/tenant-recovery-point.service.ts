@@ -3,8 +3,10 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DataSource, QueryRunner } from 'typeorm';
 import type { RecoveryPackageHandle } from './tenant-recovery-artifact-store';
+import { TenantRecoveryPackageStatus } from './enums/tenant-recovery-package.enum';
 import { TenantRecoveryIntegrityVerifier } from './tenant-recovery-integrity-verifier';
 import { TENANT_RECOVERY_REGISTRY_VERSION } from './tenant-recovery-manifest.contract';
+import { planTenantRecoveryRotation } from './tenant-recovery-retention-policy';
 import {
   TENANT_RECOVERY_POINT_OBJECT_STORAGE,
   TenantRecoveryPointObjectStorage,
@@ -39,6 +41,8 @@ export type CreateTenantRecoveryPointInput = Readonly<{
   expectedSchemaVersion: string;
 }>;
 
+export type TenantRecoveryRetentionResult = Readonly<{ quotaExceeded: boolean; cleanupFailed: boolean; rotatedPointIds: readonly string[] }>;
+
 export class TenantRecoveryPointError extends Error {
   constructor(readonly code:
     | 'INVALID_TENANT_OR_OPERATION'
@@ -51,6 +55,8 @@ export class TenantRecoveryPointError extends Error {
     | 'POINT_PERSISTENCE_FAILED'
     | 'POINT_STORAGE_FAILED'
     | 'POINT_CLEANUP_FAILED'
+    | 'RETENTION_POLICY_INVALID'
+    | 'POINT_RETENTION_FAILED'
     | 'POINT_NOT_FOUND'
     | 'POINT_NOT_READY'
     | 'POINT_INTEGRITY_FAILED') {
@@ -69,6 +75,12 @@ function normalizeUuid(value: string): string {
     throw new TenantRecoveryPointError('INVALID_TENANT_OR_OPERATION');
   }
   return value.toLowerCase();
+}
+
+function parseRecoveryPointDate(value: unknown): Date {
+  if (value instanceof Date) return new Date(value.getTime());
+  if (typeof value === 'string' || typeof value === 'number') return new Date(value);
+  return new Date(Number.NaN);
 }
 
 function returnedRows(value: unknown): Array<Record<string, unknown>> {
@@ -478,5 +490,69 @@ export class TenantRecoveryPointService {
       if (error instanceof TenantRecoveryPointError) throw error;
       throw new TenantRecoveryPointError('POINT_STORAGE_FAILED');
     }
+  }
+
+  /** Apply plan retention only after the newly published point is READY. */
+  async applyPlanRetention(
+    tenantIdInput: string,
+    candidateIdInput: string,
+    policy: Readonly<{ storageLimitGB: number | null; recoveryPointLimit: number | null; retentionDays: number | null }>,
+  ): Promise<TenantRecoveryRetentionResult> {
+    const tenantId = normalizeUuid(tenantIdInput);
+    const candidateId = normalizeUuid(candidateIdInput);
+    const maxBytes = (policy.storageLimitGB ?? 0) * 1024 * 1024 * 1024;
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0
+      || !Number.isSafeInteger(policy.recoveryPointLimit) || (policy.recoveryPointLimit ?? 0) <= 0
+      || !Number.isSafeInteger(policy.retentionDays) || (policy.retentionDays ?? 0) <= 0) {
+      throw new TenantRecoveryPointError('RETENTION_POLICY_INVALID');
+    }
+    const rows = returnedRows(await this.queryForTenant(tenantId,
+      `SELECT id::text, object_prefix, manifest_sha256, size_bytes, created_at
+         FROM tenant_recovery_points
+        WHERE tenant_id = $1::uuid AND state = 'READY'
+        ORDER BY created_at DESC, id`, [tenantId])) as Array<Record<string, unknown>>;
+    const candidateRow = rows.find((row) => String(row.id).toLowerCase() === candidateId);
+    if (!candidateRow) throw new TenantRecoveryPointError('POINT_NOT_READY');
+    const candidate = {
+      id: candidateId,
+      status: TenantRecoveryPackageStatus.COMPLETED,
+      createdAt: parseRecoveryPointDate(candidateRow.created_at),
+      sizeBytes: Number(candidateRow.size_bytes),
+      checksumSha256: String(candidateRow.manifest_sha256),
+    };
+    const existing = rows.filter((row) => String(row.id).toLowerCase() !== candidateId).map((row) => ({
+      id: String(row.id).toLowerCase(),
+      status: TenantRecoveryPackageStatus.COMPLETED,
+      createdAt: parseRecoveryPointDate(row.created_at),
+      sizeBytes: Number(row.size_bytes),
+      checksumSha256: String(row.manifest_sha256),
+    }));
+    const decision = planTenantRecoveryRotation(existing, candidate, {
+      maxBytes,
+      maxRecoveryPoints: policy.recoveryPointLimit!,
+      maxAgeDays: policy.retentionDays!,
+    });
+    if (decision.reason === 'invalid-candidate') throw new TenantRecoveryPointError('POINT_INTEGRITY_FAILED');
+    const rotatedPointIds: string[] = [];
+    let cleanupFailed = false;
+    for (const id of decision.rotationCandidates) {
+      const row = rows.find((item) => String(item.id).toLowerCase() === id);
+      if (!row || typeof row.object_prefix !== 'string') continue;
+      const expired = returnedRows(await this.queryForTenant(tenantId,
+        `UPDATE tenant_recovery_points SET state = 'EXPIRED', error_code = NULL
+          WHERE id = $1::uuid AND tenant_id = $2::uuid AND state = 'READY'
+          RETURNING id::text`, [id, tenantId]));
+      if (!expired.length) continue;
+      rotatedPointIds.push(id);
+      try {
+        await this.storage.deletePrefix(String(row.object_prefix));
+      } catch {
+        cleanupFailed = true;
+        await this.queryForTenant(tenantId,
+          `UPDATE tenant_recovery_points SET error_code = 'RETENTION_CLEANUP_FAILED'
+            WHERE id = $1::uuid AND tenant_id = $2::uuid AND state = 'EXPIRED'`, [id, tenantId]);
+      }
+    }
+    return { quotaExceeded: decision.reason === 'quota-exceeded', cleanupFailed, rotatedPointIds };
   }
 }

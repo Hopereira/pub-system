@@ -1,0 +1,45 @@
+import { createHash } from 'crypto';
+import { Writable } from 'stream';
+import { GcsTenantRecoveryArtifactStore } from '../tenant-recovery-artifact-store';
+
+describe('GcsTenantRecoveryArtifactStore', () => {
+  it('streams to a tenant and package bound prefix and verifies on finalize/read', async () => {
+    const objects = new Map<string, Buffer>();
+    const checksums = new Map<string, string>();
+    const bucket = {
+      getMetadata: jest.fn().mockResolvedValue([{ iamConfiguration: { uniformBucketLevelAccess: { enabled: true }, publicAccessPrevention: 'enforced' }, encryption: { defaultKmsKeyName: 'projects/test/locations/global/keyRings/test/cryptoKeys/recovery' } }]),
+      iam: { getPolicy: jest.fn().mockResolvedValue([{ bindings: [{ members: ['serviceAccount:synthetic@example.test'] }] }]) },
+      file: jest.fn((key: string) => ({
+        createWriteStream: jest.fn(() => new Writable({ write(chunk, _encoding, callback) { objects.set(key, Buffer.concat([objects.get(key) ?? Buffer.alloc(0), Buffer.from(chunk)])); callback(); } })),
+        setMetadata: jest.fn(async ({ metadata }: any) => { checksums.set(key, metadata.sha256); }),
+        getMetadata: jest.fn(async () => [{ size: String(objects.get(key)?.length ?? 0), metadata: { sha256: checksums.get(key) } }]),
+        download: jest.fn(async () => [objects.get(key)!]),
+      })),
+      getFiles: jest.fn(async ({ prefix }: { prefix: string }) => [[...objects.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name, delete: jest.fn() }))]),
+    };
+    const storage = { bucket: jest.fn(() => bucket) };
+    const tenantId = '11111111-1111-4111-8111-111111111111';
+    const packageId = '22222222-2222-4222-8222-222222222222';
+    const store = new GcsTenantRecoveryArtifactStore({ get: (key: string) => ({ GCS_BUCKET_NAME: 'synthetic', TENANT_RECOVERY_GCS_KMS_KEY: 'projects/test/locations/global/keyRings/test/cryptoKeys/recovery' } as Record<string,string>)[key] } as any);
+    (store as any).storage = storage;
+    const workspace = await store.createWorkspace(packageId, tenantId);
+    const path = 'database/tenant.jsonl.gz';
+    const stream = workspace.createWriteStream(path);
+    stream.end(Buffer.from('synthetic encrypted-at-rest payload'));
+    await new Promise<void>((resolve, reject) => { stream.once('finish', resolve); stream.once('error', reject); });
+    const checksum = createHash('sha256').update(objects.get(`tenant-recovery/tenants/${tenantId}/recovery-points/${packageId}/${path}`)!).digest('hex');
+    await workspace.finalize(path, checksum);
+    expect(await workspace.read(path)).toEqual(Buffer.from('synthetic encrypted-at-rest payload'));
+    expect(await workspace.size(path)).toBe(Buffer.byteLength('synthetic encrypted-at-rest payload'));
+    expect(bucket.file).toHaveBeenCalledWith(`tenant-recovery/tenants/${tenantId}/recovery-points/${packageId}/${path}`, expect.objectContaining({ kmsKeyName: expect.any(String), preconditionOpts: { ifGenerationMatch: 0 } }));
+    await workspace.dispose();
+    expect(objects.size).toBe(1);
+  });
+
+  it('requires tenant identity before opening durable storage', async () => {
+    const storage = { bucket: jest.fn() };
+    const store = new GcsTenantRecoveryArtifactStore({ get: () => 'synthetic' } as any); (store as any).storage = storage;
+    await expect(store.createWorkspace('22222222-2222-4222-8222-222222222222')).rejects.toThrow('Tenant id is required');
+    expect(storage.bucket).not.toHaveBeenCalled();
+  });
+});

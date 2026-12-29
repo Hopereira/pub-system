@@ -499,6 +499,15 @@ describe('synthetic PostgreSQL 17 backup restore', () => {
     );
     const metrics = {
       evidenceKind: 'synthetic-only-not-operational-sla',
+      backupArchiveFormat: 'pg_dump-custom-compressed',
+      backupArchiveCompressedBytes: statSync(record!.filePath).size,
+      backupArchiveSha256: record!.checksumSha256,
+      tenantPlanQuotaComparison: {
+        applicability: 'not-comparable-global-database-archive-is-not-a-tenant-package',
+        basicStorageLimitBytes: 1_000_000_000,
+        proStorageLimitBytes: 2_000_000_000,
+        enterpriseStorageLimitBytes: 5_000_000_000,
+      },
       publicTableCount: Object.keys(sourceTableSnapshot).length,
       publicSequenceCount: sourceSequenceSnapshot.length,
       rowCountCompared,

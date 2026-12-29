@@ -53,6 +53,14 @@ describe('TenantRecoveryIntegrityVerifier', () => {
     if (result.valid === true) { expect(result.manifestSha256).toBe(value.manifestHash()); expect(result.verifiedArtifactCount).toBe(TENANT_RECOVERY_ENTITY_REGISTRY.filter((entry) => entry.includePolicy !== 'EXCLUDE').length); expect(result.manifest.entities).toHaveLength(TENANT_RECOVERY_ENTITY_REGISTRY.filter((entry) => entry.includePolicy !== 'EXCLUDE').length); }
   });
 
+  it('accepts GCS-published packages while preserving legacy stored=false manifests', async () => {
+    const value = fixture();
+    value.manifest.packageArtifactStorage.stored = true;
+    value.syncManifest();
+    const result = await verifier.verifyHandle(value.handle(), value.manifestHash());
+    expect(result.valid).toBe(true);
+  });
+
   it('fails closed when an included entity is missing from the manifest', async () => {
     const value = fixture();
     const removed = value.manifest.entities.pop()!;
