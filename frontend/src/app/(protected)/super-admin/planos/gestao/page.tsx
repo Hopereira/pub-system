@@ -389,20 +389,39 @@ function PlanCard({
                 {isEditing ? (
                   <input
                     type="number"
-                    value={plan.limits[key]}
+                    value={typeof plan.limits[key] === 'number' ? plan.limits[key] : ''}
                     onChange={(e) => onUpdateLimit(key, Number(e.target.value))}
                     className="w-16 px-1 py-0.5 border rounded text-sm text-right"
                     min={-1}
                   />
                 ) : (
                   <span className="font-medium text-sm">
-                    {plan.limits[key] === -1 ? '∞' : plan.limits[key]}
+                    {plan.limits[key] === -1 ? '∞' : typeof plan.limits[key] === 'number' ? plan.limits[key] : '—'}
                   </span>
                 )}
               </div>
             ))}
           </div>
           <p className="text-xs text-gray-400 mt-2">-1 = ilimitado</p>
+          <h5 className="font-semibold text-sm mt-4 mb-2">Backup técnico por tenant</h5>
+          <p className="text-xs text-gray-500 mb-2">Vazio = não configurado; não concede direito comercial. Backup global permanece ativo para todos.</p>
+          {(['frequencyHours', 'retentionDays', 'storageLimitGB', 'recoveryPointLimit'] as const).map((key) => {
+            const labels = { frequencyHours: 'Frequência (horas)', retentionDays: 'Retenção (dias)', storageLimitGB: 'Limite (GB)', recoveryPointLimit: 'Recovery points' };
+            const value = plan.limits.backupPolicy?.[key] ?? null;
+            return <label key={key} className="flex items-center justify-between gap-2 text-xs mb-1">{labels[key]}
+              <input aria-label={labels[key]} type="number" min={key === 'storageLimitGB' ? 0 : 1} disabled={!isEditing} placeholder="Não configurado" value={value ?? ''}
+                onChange={(e) => onUpdateField('limits', { ...plan.limits, backupPolicy: { frequencyHours: null, retentionDays: null, storageLimitGB: null, recoveryPointLimit: null, exportEnabled: null, restoreRequestEnabled: null, ...plan.limits.backupPolicy, [key]: e.target.value === '' ? null : Number(e.target.value) } })} className="w-28 px-1 py-1 border rounded" />
+            </label>;
+          })}
+          {(['exportEnabled', 'restoreRequestEnabled'] as const).map((key) => {
+            const label = key === 'exportEnabled' ? 'Exportação manual' : 'Solicitação de restore';
+            const value = plan.limits.backupPolicy?.[key] ?? null;
+            return <label key={key} className="flex items-center justify-between gap-2 text-xs mb-1">{label}
+              <select aria-label={label} disabled={!isEditing} value={value === null ? '' : String(value)} onChange={(e) => onUpdateField('limits', { ...plan.limits, backupPolicy: { frequencyHours: null, retentionDays: null, storageLimitGB: null, recoveryPointLimit: null, exportEnabled: null, restoreRequestEnabled: null, ...plan.limits.backupPolicy, [key]: e.target.value === '' ? null : e.target.value === 'true' } })} className="w-28 px-1 py-1 border rounded">
+                <option value="">Não configurado</option><option value="true">Disponível</option><option value="false">Indisponível</option>
+              </select>
+            </label>;
+          })}
         </div>
 
         {/* Features */}

@@ -55,6 +55,25 @@ export interface PlanLimits {
   maxAmbientes: number;
   maxEventos: number;
   storageGB: number;
+  /** Contractual tenant recovery policy. Null/omitted means not configured by owner. */
+  backupPolicy?: TenantBackupPolicy | null;
+}
+
+export interface TenantBackupPolicy {
+  frequencyHours: number | null;
+  retentionDays: number | null;
+  storageLimitGB: number | null;
+  recoveryPointLimit: number | null;
+  exportEnabled: boolean | null;
+  restoreRequestEnabled: boolean | null;
+}
+
+/** Missing contractual values remain unavailable; global technical backup is independent. */
+export function isTenantBackupPolicyConfigured(policy?: TenantBackupPolicy | null): boolean {
+  if (!policy || Object.values(policy).some((value) => value === null || value === undefined)) return false;
+  if (policy.frequencyHours <= 0 || policy.retentionDays <= 0 || policy.storageLimitGB < 0 || policy.recoveryPointLimit <= 0) return false;
+  // Every advertised recovery point needs a scheduled opportunity within the retention window.
+  return policy.recoveryPointLimit <= Math.floor((policy.retentionDays * 24) / policy.frequencyHours);
 }
 
 /**

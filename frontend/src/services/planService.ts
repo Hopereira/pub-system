@@ -7,6 +7,14 @@ export interface PlanLimits {
   maxAmbientes: number;
   maxEventos: number;
   storageGB: number;
+  backupPolicy?: {
+    frequencyHours: number | null;
+    retentionDays: number | null;
+    storageLimitGB: number | null;
+    recoveryPointLimit: number | null;
+    exportEnabled: boolean | null;
+    restoreRequestEnabled: boolean | null;
+  } | null;
 }
 
 export interface Plan {
