@@ -3,6 +3,7 @@ import { Injectable, Logger, Scope, Inject, Optional } from '@nestjs/common';
 import { Storage } from '@google-cloud/storage';
 import { ConfigService } from '@nestjs/config';
 import { Express } from 'express';
+import { createHash } from 'node:crypto';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 
 /**
@@ -233,6 +234,8 @@ export class GcsStorageService {
     if (!this.bucket || typeof this.bucket !== 'string') {
       throw new Error('Recovery storage is unavailable');
     }
+    const expectedKmsKey = this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY');
+    if (!expectedKmsKey) throw new Error('Recovery storage protection could not be verified');
     try {
       const bucket = this.storage.bucket(this.bucket);
       const [metadata] = await bucket.getMetadata();
@@ -240,6 +243,7 @@ export class GcsStorageService {
       if (protection?.uniformBucketLevelAccess?.enabled !== true || protection.publicAccessPrevention !== 'enforced') {
         throw new Error('Recovery storage protection is not enforced');
       }
+      if (metadata.encryption?.defaultKmsKeyName !== expectedKmsKey) throw new Error('Recovery storage CMEK does not match configuration');
       const [policy] = await bucket.iam.getPolicy({ requestedPolicyVersion: 3 });
       if (policy.bindings.some((binding) => binding.members.some((member) => member === 'allUsers' || member === 'allAuthenticatedUsers'))) {
         throw new Error('Recovery storage protection is not enforced');
@@ -252,7 +256,11 @@ export class GcsStorageService {
   async writeTenantRecoveryObject(objectKey: string, contents: Buffer, checksumSha256: string): Promise<void> {
     this.assertTenantRecoveryObjectKey(objectKey, false);
     if (!/^[a-f0-9]{64}$/.test(checksumSha256)) throw new Error('Invalid recovery artifact checksum');
-    await this.storage.bucket(this.bucket).file(objectKey).save(contents, {
+    const expected = createHash('sha256').update(contents).digest('hex');
+    if (expected !== checksumSha256) throw new Error('Recovery artifact checksum mismatch');
+    const kmsKeyName = this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY');
+    if (!kmsKeyName) throw new Error('Recovery storage protection could not be verified');
+    await this.storage.bucket(this.bucket).file(objectKey, { kmsKeyName }).save(contents, {
       resumable: false,
       contentType: 'application/octet-stream',
       metadata: {
@@ -265,7 +273,14 @@ export class GcsStorageService {
 
   async readTenantRecoveryObject(objectKey: string): Promise<Buffer> {
     this.assertTenantRecoveryObjectKey(objectKey, false);
-    const [contents] = await this.storage.bucket(this.bucket).file(objectKey).download();
+    const file = this.storage.bucket(this.bucket).file(objectKey);
+    const [contents] = await file.download();
+    const [metadata] = await file.getMetadata();
+    const expectedValue = metadata.metadata?.sha256;
+    const expected = typeof expectedValue === 'string' ? expectedValue : '';
+    if (!/^[a-f0-9]{64}$/.test(expected ?? '') || createHash('sha256').update(contents).digest('hex') !== expected) {
+      throw new Error('Persisted recovery artifact integrity verification failed');
+    }
     return contents;
   }
 
