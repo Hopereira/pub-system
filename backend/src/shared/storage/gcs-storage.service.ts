@@ -271,6 +271,32 @@ export class GcsStorageService {
     });
   }
 
+  createTenantRecoveryWriteStream(objectKey: string): import('stream').Writable {
+    this.assertTenantRecoveryObjectKey(objectKey, false);
+    const kmsKeyName = this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY');
+    if (!kmsKeyName) throw new Error('Recovery storage protection could not be verified');
+    return this.storage.bucket(this.bucket).file(objectKey, { kmsKeyName, preconditionOpts: { ifGenerationMatch: 0 } }).createWriteStream({
+      resumable: true,
+      contentType: 'application/octet-stream',
+      metadata: { cacheControl: 'private, no-store', metadata: { purpose: 'tenant-recovery-point' } },
+    });
+  }
+
+  async finalizeTenantRecoveryObject(objectKey: string, checksumSha256: string): Promise<void> {
+    this.assertTenantRecoveryObjectKey(objectKey, false);
+    if (!/^[a-f0-9]{64}$/.test(checksumSha256)) throw new Error('Invalid recovery artifact checksum');
+    await this.storage.bucket(this.bucket).file(objectKey).setMetadata({ metadata: { purpose: 'tenant-recovery-point', sha256: checksumSha256 } });
+    await this.readTenantRecoveryObject(objectKey);
+  }
+
+  async getTenantRecoveryObjectSize(objectKey: string): Promise<number> {
+    this.assertTenantRecoveryObjectKey(objectKey, false);
+    const [metadata] = await this.storage.bucket(this.bucket).file(objectKey).getMetadata();
+    const size = Number(metadata.size);
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid recovery artifact size');
+    return size;
+  }
+
   async readTenantRecoveryObject(objectKey: string): Promise<Buffer> {
     this.assertTenantRecoveryObjectKey(objectKey, false);
     const file = this.storage.bucket(this.bucket).file(objectKey);

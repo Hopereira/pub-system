@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'crypto';
-import { createWriteStream, promises as fs } from 'fs';
-import { dirname } from 'path';
 import { pipeline } from 'stream/promises';
 import { Readable, Transform } from 'stream';
 import { createGzip } from 'zlib';
 import { DataSource, QueryRunner } from 'typeorm';
-import { RecoveryPackageHandle, RecoveryWorkspace, TenantRecoveryArtifactStore } from './tenant-recovery-artifact-store';
+import { Inject } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { RecoveryPackageHandle, RecoveryWorkspace, TenantRecoveryArtifactStore, TENANT_RECOVERY_ARTIFACT_STORE } from './tenant-recovery-artifact-store';
 import { assertTenantRecoveryColumnMappings, assertTenantRecoverySensitivePolicies, getTenantRecoveryColumnPolicies, ProjectedRecoveryColumn, TENANT_RECOVERY_ENTITY_REGISTRY, TenantRecoveryRegistryEntry } from './tenant-recovery-entity.registry';
 import { TenantRecoveryManifest, TenantRecoveryManifestEntityDescriptor, TENANT_RECOVERY_MANIFEST_FORMAT_VERSION, TENANT_RECOVERY_REDACTION_POLICY_VERSION, TENANT_RECOVERY_REGISTRY_VERSION } from './tenant-recovery-manifest.contract';
 import { redactRecoveryRecord, Sha256Passthrough, stableStringify } from './tenant-recovery-serialization';
@@ -46,7 +46,7 @@ export interface TenantRecoveryCaptureExecutionObserver {
 export interface TenantRecoveryCaptureResult {
   packageId: string;
   manifestChecksumSha256: string;
-  manifest: TenantRecoveryManifest & { artifactMaterializedLocally: true };
+  manifest: TenantRecoveryManifest & { artifactMaterializedLocally: false };
   handle: RecoveryPackageHandle;
 }
 
@@ -70,7 +70,7 @@ const validateTimeout = (value: number | undefined): number => {
 const throwIfAborted = (signal?: AbortSignal): void => { if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Tenant recovery capture aborted'); };
 
 export class TenantRecoveryCaptureService {
-  constructor(private readonly dataSource: DataSource, private readonly artifactStore: TenantRecoveryArtifactStore) {}
+  constructor(@InjectDataSource() private readonly dataSource: DataSource, @Inject(TENANT_RECOVERY_ARTIFACT_STORE) private readonly artifactStore: TenantRecoveryArtifactStore) {}
 
   async capture(options: TenantRecoveryCaptureOptions): Promise<TenantRecoveryCaptureResult> {
     const packageId = options.packageId ?? randomUUID(); const batchSize = validateBatchSize(options.batchSize); const timeoutMs = validateTimeout(options.timeoutMs);
@@ -79,7 +79,7 @@ export class TenantRecoveryCaptureService {
     options.signal?.addEventListener('abort', onAbort, { once: true });
     let workspace: RecoveryWorkspace | undefined; let primaryError: unknown; const queryRunner = this.dataSource.createQueryRunner();
     try {
-      throwIfAborted(controller.signal); workspace = await this.artifactStore.createWorkspace(packageId);
+      throwIfAborted(controller.signal); workspace = await this.artifactStore.createWorkspace(packageId, options.sourceTenantId);
       await queryRunner.connect(); await queryRunner.startTransaction('REPEATABLE READ');
       // PostgreSQL requires this to be the first command after BEGIN.
       await queryRunner.query('SET TRANSACTION READ ONLY');
@@ -94,10 +94,10 @@ export class TenantRecoveryCaptureService {
       const checksums = descriptors.map((item) => `${item.checksumSha256}  ${item.path}`).sort().join('\n') + '\n';
       await this.writeText(workspace, 'checksums.sha256', checksums, controller.signal);
       throwIfAborted(controller.signal);
-      const manifest: TenantRecoveryManifest & { artifactMaterializedLocally: true } = {
+      const manifest: TenantRecoveryManifest & { artifactMaterializedLocally: false } = {
         formatVersion: TENANT_RECOVERY_MANIFEST_FORMAT_VERSION, packageId, sourceTenantId: options.sourceTenantId, createdAt: new Date().toISOString(), registryVersion: TENANT_RECOVERY_REGISTRY_VERSION, redactionPolicyVersion: TENANT_RECOVERY_REDACTION_POLICY_VERSION,
         schemaVersion: options.schemaVersion ?? null, applicationVersion: options.applicationVersion ?? null, migrationVersion: options.migrationVersion ?? null,
-        packageArtifactStorage: { stored: false }, tenantBusinessFiles: { included: false }, capabilities: { productionRestore: false, isolatedRestoreTest: false }, checksums: { algorithm: 'sha256' }, artifactMaterializedLocally: true,
+        packageArtifactStorage: { stored: true }, tenantBusinessFiles: { included: false }, capabilities: { productionRestore: false, isolatedRestoreTest: false }, checksums: { algorithm: 'sha256' }, artifactMaterializedLocally: false,
         dataClassifications: [...new Set(descriptors.flatMap((item) => item.dataClassification))].sort(), exclusions: [], entities: descriptors,
       };
       await options.observer?.beforeManifestWrite?.();
@@ -109,7 +109,7 @@ export class TenantRecoveryCaptureService {
       const isPostgresTimeout = (resolvedError as { code?: unknown })?.code === '57014';
       primaryError = isPostgresTimeout || resolvedError === timeoutReason ? new TenantRecoveryCaptureTimeoutError(resolvedError) : resolvedError;
       if (queryRunner.isTransactionActive) { try { await queryRunner.rollbackTransaction(); } catch { /* primary capture error remains authoritative */ } }
-      try { await workspace?.dispose(); } catch { /* cleanup is best effort after primary failure */ }
+      try { await workspace?.abort(); } catch { /* cleanup is best effort after primary failure */ }
       throw primaryError;
     } finally {
       clearTimeout(timeout); options.signal?.removeEventListener('abort', onAbort);
@@ -132,8 +132,7 @@ export class TenantRecoveryCaptureService {
     if (!policies.length) throw new Error(`Missing column policy for ${entry.entityName}`);
     assertTenantRecoverySensitivePolicies(entry.entityName, entry.tableName, policies);
     const projectedColumns: ProjectedRecoveryColumn[] = assertTenantRecoveryColumnMappings(entry.entityName, entry.tableName, metadata.columns, policies);
-    const path = `database/${entry.tableName}.jsonl.gz`; const temporaryPath = workspace.createTempPath(path);
-    await fs.mkdir(dirname(temporaryPath), { recursive: true });
+    const path = `database/${entry.tableName}.jsonl.gz`;
     let count = 0; let cursor: unknown = undefined;
     const rows = async function* (): AsyncGenerator<Record<string, unknown>> {
       while (true) {
@@ -163,10 +162,10 @@ export class TenantRecoveryCaptureService {
     let pipelineChunks = 0;
     const jsonl = new Transform({ transform(chunk: Record<string, unknown>, _encoding, callback) { Promise.resolve().then(async () => { pipelineChunks += 1; await observer?.onPipelineChunk?.(path, pipelineChunks); return Buffer.from(`${stableStringify(chunk)}\n`, 'utf8'); }).then((value) => callback(null, value), (error) => callback(error as Error)); }, objectMode: true });
     const hash = new Sha256Passthrough();
-    await pipeline(Readable.from(rows(), { objectMode: true }), jsonl, createGzip({ mtime: 0 } as never), hash, createWriteStream(temporaryPath, { flags: 'wx' }), { signal });
-    await workspace.finalize(path, temporaryPath); await observer?.onArtifactWritten?.(path);
-    const stat = await fs.stat(workspace.filePath(path));
-    return { entityName: entry.entityName, tableName: entry.tableName, classification: entry.classification, path, count, sizeBytes: stat.size, checksumSha256: hash.digest(), futureCaptureOrder: entry.futureCaptureOrder, excludedFields: entry.excludedFields, scopeStrategy: entry.scopeStrategy, dependencies: entry.dependencies, dataClassification: entry.dataClassification, columnPolicies: policies.map((policy) => ({ propertyName: policy.propertyName, policy: policy.policy, dataClassification: policy.dataClassification })) };
+    await pipeline(Readable.from(rows(), { objectMode: true }), jsonl, createGzip({ mtime: 0 } as never), hash, workspace.createWriteStream(path), { signal });
+    const checksumSha256 = hash.digest();
+    await workspace.finalize(path, checksumSha256); await observer?.onArtifactWritten?.(path);
+    return { entityName: entry.entityName, tableName: entry.tableName, classification: entry.classification, path, count, sizeBytes: await workspace.size(path), checksumSha256, futureCaptureOrder: entry.futureCaptureOrder, excludedFields: entry.excludedFields, scopeStrategy: entry.scopeStrategy, dependencies: entry.dependencies, dataClassification: entry.dataClassification, columnPolicies: policies.map((policy) => ({ propertyName: policy.propertyName, policy: policy.policy, dataClassification: policy.dataClassification })) };
   }
-  private async writeText(workspace: RecoveryWorkspace, path: string, value: string, signal: AbortSignal): Promise<void> { throwIfAborted(signal); const temporary = workspace.createTempPath(path); await fs.mkdir(dirname(temporary), { recursive: true }); await fs.writeFile(temporary, value, 'utf8'); throwIfAborted(signal); await workspace.finalize(path, temporary); }
+  private async writeText(workspace: RecoveryWorkspace, path: string, value: string, signal: AbortSignal): Promise<void> { throwIfAborted(signal); const bytes = Buffer.from(value, 'utf8'); const checksum = createHash('sha256').update(bytes).digest('hex'); await pipeline(Readable.from([bytes]), workspace.createWriteStream(path), { signal }); throwIfAborted(signal); await workspace.finalize(path, checksum); }
 }
