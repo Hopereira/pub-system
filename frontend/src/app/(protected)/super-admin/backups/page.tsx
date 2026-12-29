@@ -12,6 +12,7 @@ import superAdminBackupService, {
 import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X, Plus, Terminal, Info, Play, Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { runBackupValidationFlow } from '@/services/backupValidationFlow';
+import { TenantRestoreRequestsPanel } from '@/components/super-admin/TenantRestoreRequestsPanel';
 
 function formatBytes(b: number | null): string {
   if (!b) return '0 B';
@@ -195,6 +196,7 @@ export default function BackupsPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
+      <TenantRestoreRequestsPanel />
       {deleteTarget&&(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="bg-white rounded-xl shadow-xl p-6 max-w-lg w-full mx-4 space-y-4">

@@ -7,9 +7,13 @@ import { TenantRecoveryPointService } from './tenant-recovery-point.service';
 import { TENANT_RECOVERY_POINT_OBJECT_STORAGE } from './tenant-recovery-point-storage';
 import { TenantRecoveryScheduleRepository } from './tenant-recovery-schedule.repository';
 import { TenantRecoveryScheduleRunner } from './tenant-recovery-schedule.runner';
+import { TenantRestoreRequestController } from './tenant-restore-request.controller';
+import { TenantRestoreRequestService } from './tenant-restore-request.service';
 
 @Module({
+  controllers: [TenantRestoreRequestController],
   providers: [
+    TenantRestoreRequestService,
     TenantRecoveryIntegrityVerifier,
     TenantRecoveryPointService,
     TenantRecoveryScheduleRepository,
