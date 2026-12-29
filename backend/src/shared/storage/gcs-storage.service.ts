@@ -3,6 +3,7 @@ import { Injectable, Logger, Scope, Inject, Optional } from '@nestjs/common';
 import { Storage } from '@google-cloud/storage';
 import { ConfigService } from '@nestjs/config';
 import { Express } from 'express';
+import { createHash } from 'node:crypto';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
 
 /**
@@ -54,6 +55,69 @@ export class GcsStorageService {
       ),
     });
     this.bucket = this.configService.get<string>('GCS_BUCKET_NAME');
+  }
+
+  /** Fail closed: recovery objects require a dedicated bucket and configured CMEK. */
+  async assertRecoveryStorageProtected(): Promise<void> {
+    const recoveryBucket = this.configService.get<string>('TENANT_RECOVERY_GCS_BUCKET');
+    const kmsKeyName = this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY');
+    if (!recoveryBucket || !kmsKeyName) throw new Error('Tenant recovery storage requires a bucket and CMEK key configuration');
+    await this.storage.bucket(recoveryBucket).getMetadata();
+  }
+
+  async writeTenantRecoveryObject(objectKey: string, contents: Buffer, checksumSha256: string): Promise<void> {
+    this.assertTenantRecoveryKey(objectKey);
+    const bucketName = this.configService.get<string>('TENANT_RECOVERY_GCS_BUCKET');
+    const kmsKeyName = this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY');
+    if (!bucketName || !kmsKeyName) throw new Error('Tenant recovery storage protection is not configured');
+    const actual = createHash('sha256').update(contents).digest('hex');
+    if (!/^[a-f0-9]{64}$/.test(checksumSha256) || actual !== checksumSha256) throw new Error('Tenant recovery content checksum mismatch');
+    const file = this.storage.bucket(bucketName).file(objectKey);
+    await file.save(contents, {
+      resumable: false,
+      kmsKeyName,
+      preconditionOpts: { ifGenerationMatch: 0 },
+      metadata: { metadata: { sha256: actual, objectScope: 'tenant-recovery' } },
+    });
+    const persisted = await this.readTenantRecoveryObject(objectKey);
+    if (createHash('sha256').update(persisted).digest('hex') !== actual) {
+      throw new Error('Persisted tenant recovery content checksum mismatch');
+    }
+  }
+
+  async readTenantRecoveryObject(objectKey: string): Promise<Buffer> {
+    this.assertTenantRecoveryKey(objectKey);
+    const bucketName = this.configService.get<string>('TENANT_RECOVERY_GCS_BUCKET');
+    if (!bucketName || !this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY')) throw new Error('Tenant recovery storage protection is not configured');
+    const [contents] = await this.storage.bucket(bucketName).file(objectKey).download();
+    const [metadata] = await this.storage.bucket(bucketName).file(objectKey).getMetadata();
+    const actual = createHash('sha256').update(contents).digest('hex');
+    if (metadata.metadata?.objectScope !== 'tenant-recovery' || metadata.metadata?.sha256 !== actual) throw new Error('Persisted tenant recovery integrity verification failed');
+    return contents;
+  }
+
+  async listTenantRecoveryPrefix(prefix: string): Promise<string[]> {
+    this.assertTenantRecoveryPrefix(prefix);
+    const bucketName = this.configService.get<string>('TENANT_RECOVERY_GCS_BUCKET');
+    if (!bucketName || !this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY')) throw new Error('Tenant recovery storage protection is not configured');
+    const [files] = await this.storage.bucket(bucketName).getFiles({ prefix });
+    return files.map((file) => file.name).sort();
+  }
+
+  async deleteTenantRecoveryPrefix(prefix: string): Promise<void> {
+    this.assertTenantRecoveryPrefix(prefix);
+    const bucketName = this.configService.get<string>('TENANT_RECOVERY_GCS_BUCKET');
+    if (!bucketName || !this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY')) throw new Error('Tenant recovery storage protection is not configured');
+    const [files] = await this.storage.bucket(bucketName).getFiles({ prefix });
+    for (const file of files) await file.delete({ ignoreNotFound: true });
+  }
+
+  private assertTenantRecoveryPrefix(prefix: string): void {
+    if (!/^tenant-recovery\/tenants\/[0-9a-f-]{36}\/recovery-points\/[a-zA-Z0-9-]{1,128}\/$/.test(prefix)) throw new Error('Invalid tenant recovery prefix');
+  }
+
+  private assertTenantRecoveryKey(objectKey: string): void {
+    if (objectKey.includes('..') || objectKey.includes('\\') || objectKey.startsWith('/') || !/^tenant-recovery\/tenants\/[0-9a-f-]{36}\/recovery-points\/[a-zA-Z0-9-]{1,128}\/[a-zA-Z0-9._/-]{1,512}$/.test(objectKey) || objectKey.split('/').some((part) => !part || part === '.' || part === '..')) throw new Error('Invalid tenant recovery object key');
   }
 
   /**
