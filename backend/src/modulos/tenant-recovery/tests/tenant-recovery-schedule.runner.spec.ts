@@ -16,7 +16,8 @@ describe('TenantRecoveryScheduleRunner', () => {
     expect(h.capture.capture).toHaveBeenCalledWith({ sourceTenantId: 'tenant-a', schemaVersion: 'schema-v1' });
     expect(h.points.createPreRestorePoint).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-a', expectedManifestSha256: 'a'.repeat(64) }));
     expect(h.points.applyPlanRetention).toHaveBeenCalledWith('tenant-a', 'rp-a', claim.policy);
-    expect(h.capture.capture.mock.results[0].value.handle.abort).toHaveBeenCalled();
+    const captured = await h.capture.capture.mock.results[0].value;
+    expect(captured.handle.abort).toHaveBeenCalled();
     expect(h.schedules.finish).toHaveBeenCalledWith('tenant-a', true, null);
   });
   it('records failure and never marks a recovery point valid if capture fails', async () => {
