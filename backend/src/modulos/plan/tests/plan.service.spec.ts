@@ -1,5 +1,5 @@
 import { PlanService } from '../plan.service';
-import { ALL_FEATURES } from '../entities/plan.entity';
+import { ALL_FEATURES, isTenantBackupPolicyConfigured } from '../entities/plan.entity';
 import { FeatureGuard } from '../../../common/tenant/guards/feature.guard';
 
 const makePlanRepository = () => ({
@@ -11,6 +11,18 @@ const makePlanRepository = () => ({
 });
 
 describe('PlanService — fonte unica de plans e cache', () => {
+  it('bloqueia entitlement de backup por plano enquanto qualquer valor estiver sem configurar', () => {
+    expect(isTenantBackupPolicyConfigured(undefined)).toBe(false);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: null, retentionDays: null, storageLimitGB: null, recoveryPointLimit: null, exportEnabled: null, restoreRequestEnabled: null })).toBe(false);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: 24, retentionDays: 30, storageLimitGB: 5, recoveryPointLimit: 10, exportEnabled: true, restoreRequestEnabled: false })).toBe(true);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: 360, retentionDays: 30, storageLimitGB: 1, recoveryPointLimit: 2, exportEnabled: false, restoreRequestEnabled: true })).toBe(true);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: 360, retentionDays: 30, storageLimitGB: 1, recoveryPointLimit: 3, exportEnabled: false, restoreRequestEnabled: true })).toBe(true);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: 721, retentionDays: 30, storageLimitGB: 1, recoveryPointLimit: 2, exportEnabled: false, restoreRequestEnabled: true })).toBe(false);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: 0, retentionDays: 30, storageLimitGB: 1, recoveryPointLimit: 2, exportEnabled: false, restoreRequestEnabled: true })).toBe(false);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: 360, retentionDays: 30, storageLimitGB: 1, recoveryPointLimit: 2, exportEnabled: false, restoreRequestEnabled: true })).toBe(true);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: 168, retentionDays: 30, storageLimitGB: 2, recoveryPointLimit: 5, exportEnabled: true, restoreRequestEnabled: true })).toBe(true);
+    expect(isTenantBackupPolicyConfigured({ frequencyHours: 24, retentionDays: 30, storageLimitGB: 5, recoveryPointLimit: 30, exportEnabled: true, restoreRequestEnabled: true })).toBe(true);
+  });
   afterEach(() => {
     jest.restoreAllMocks();
   });

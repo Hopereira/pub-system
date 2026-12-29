@@ -1,6 +1,27 @@
-import { IsString, IsNumber, IsArray, IsBoolean, IsOptional, IsObject, Min } from 'class-validator';
+import { IsString, IsNumber, IsArray, IsBoolean, IsOptional, IsObject, Min, ValidateNested, IsInt } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PlanLimits } from '../entities/plan.entity';
+import { PlanLimits, TenantBackupPolicy } from '../entities/plan.entity';
+
+export class TenantBackupPolicyDto implements TenantBackupPolicy {
+  @IsOptional() @IsInt() @Min(1) frequencyHours: number | null;
+  @IsOptional() @IsInt() @Min(1) retentionDays: number | null;
+  @IsOptional() @IsNumber() @Min(0) storageLimitGB: number | null;
+  @IsOptional() @IsInt() @Min(1) recoveryPointLimit: number | null;
+  @IsOptional() @IsBoolean() exportEnabled: boolean | null;
+  @IsOptional() @IsBoolean() restoreRequestEnabled: boolean | null;
+}
+
+export class PlanLimitsDto implements PlanLimits {
+  @IsNumber() maxMesas: number;
+  @IsNumber() maxFuncionarios: number;
+  @IsNumber() maxProdutos: number;
+  @IsNumber() maxAmbientes: number;
+  @IsNumber() maxEventos: number;
+  @IsNumber() storageGB: number;
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => TenantBackupPolicyDto)
+  backupPolicy?: TenantBackupPolicyDto | null;
+}
 
 export class CreatePlanDto {
   @ApiProperty({ example: 'STANDARD', description: 'Código único do plano' })
@@ -32,8 +53,8 @@ export class CreatePlanDto {
   features: string[];
 
   @ApiProperty({ description: 'Limites do plano' })
-  @IsObject()
-  limits: PlanLimits;
+  @IsObject() @ValidateNested() @Type(() => PlanLimitsDto)
+  limits: PlanLimitsDto;
 
   @ApiPropertyOptional({ example: true })
   @IsBoolean()
@@ -86,9 +107,9 @@ export class UpdatePlanDto {
   features?: string[];
 
   @ApiPropertyOptional()
-  @IsObject()
+  @IsObject() @ValidateNested() @Type(() => PlanLimitsDto)
   @IsOptional()
-  limits?: PlanLimits;
+  limits?: PlanLimitsDto;
 
   @ApiPropertyOptional()
   @IsBoolean()
