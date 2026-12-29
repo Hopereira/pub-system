@@ -18,21 +18,37 @@ export class TenantRecoveryScheduleRunner {
   async runDue(now = new Date()): Promise<number> {
     const claims = await this.schedules.claimDue(now);
     for (const claim of claims) {
+      let captureHandle: { abort?: () => Promise<void>; dispose: () => Promise<void> } | undefined;
+      let succeeded = false;
+      let resultCode: string | null = null;
       try {
         const capture = await this.capture.capture({ sourceTenantId: claim.tenantId });
+        captureHandle = capture.handle;
         const schemaVersion = await this.points.getCurrentSchemaVersion();
-        await this.points.createPreRestorePoint({
+        const point = await this.points.createPreRestorePoint({
           tenantId: claim.tenantId,
           operationId: capture.packageId,
           handle: capture.handle,
           expectedManifestSha256: capture.manifestChecksumSha256,
           expectedSchemaVersion: schemaVersion,
         });
-        await this.schedules.finish(claim.tenantId, true);
+        const retention = await this.points.applyPlanRetention(claim.tenantId, point.id, claim.policy);
+        succeeded = true;
+        if (retention.quotaExceeded) resultCode = 'RECOVERY_POINT_QUOTA_EXCEEDED';
+        if (retention.cleanupFailed) resultCode = 'RECOVERY_RETENTION_CLEANUP_FAILED';
       } catch (error) {
-        const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+        resultCode = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
           ? error.code : 'BACKUP_EXECUTION_FAILED';
-        await this.schedules.finish(claim.tenantId, false, code);
+      } finally {
+        if (captureHandle) {
+          try {
+            if (captureHandle.abort) await captureHandle.abort();
+            else await captureHandle.dispose();
+          } catch {
+            if (!resultCode) resultCode = 'BACKUP_CANDIDATE_CLEANUP_FAILED';
+          }
+        }
+        await this.schedules.finish(claim.tenantId, succeeded, resultCode);
       }
     }
     return claims.length;

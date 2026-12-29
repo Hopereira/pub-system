@@ -20,6 +20,8 @@ export interface RecoveryPackageHandle {
   read(relativePath: string): Promise<Buffer>;
   list(): Promise<string[]>;
   dispose(): Promise<void>;
+  /** Removes an unpublished capture candidate after a final recovery point is durable. */
+  abort?(): Promise<void>;
 }
 
 export interface RecoveryWorkspace extends RecoveryPackageHandle {
