@@ -173,9 +173,9 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
     // not apply app migrations. Build only the test entity schema in that guard.
     await context.dataSourceA.synchronize();
     const scenarios = [
-      { label: 'small', customerCount: 1 },
-      { label: 'medium', customerCount: 100 },
-      { label: 'large', customerCount: 1_000 },
+      { label: 'small', cpfPrefix: '1', customerCount: 1 },
+      { label: 'medium', cpfPrefix: '2', customerCount: 100 },
+      { label: 'large', cpfPrefix: '3', customerCount: 1_000 },
     ] as const;
     const measurements = [] as Array<Record<string, unknown>>;
 
@@ -183,7 +183,7 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
       const owner = await tenant(`size-${scenario.label}`);
       const customers = Array.from({ length: scenario.customerCount }, (_, index) => ({
         tenantId: owner.id,
-        cpf: `${String(index % 10)}${String(index).padStart(10, '0')}`,
+        cpf: `${scenario.cpfPrefix}${String(index).padStart(10, '0')}`,
         nome: `Synthetic ${scenario.label} customer ${String(index).padStart(5, '0')} ${'fixture'.repeat(8)}`,
       }));
       await context.observer.getRepository(Cliente).save(customers as any, { chunk: 100 });
