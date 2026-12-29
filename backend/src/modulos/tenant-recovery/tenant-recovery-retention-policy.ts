@@ -39,6 +39,7 @@ export function planTenantRecoveryRotation(
     Number.isSafeInteger(plan.maxAgeDays) && plan.maxAgeDays > 0;
   const validCandidate = validLimits && candidate.status === TenantRecoveryPackageStatus.COMPLETED &&
     Number.isSafeInteger(candidate.sizeBytes) && candidate.sizeBytes > 0 &&
+    !Number.isNaN(candidate.createdAt.getTime()) &&
     SHA256_PATTERN.test(candidate.checksumSha256 ?? '');
 
   if (!validCandidate) {
@@ -47,7 +48,7 @@ export function planTenantRecoveryRotation(
 
   const validExisting = existing
     .filter((item) => item.status === TenantRecoveryPackageStatus.COMPLETED &&
-      Number.isSafeInteger(item.sizeBytes) && item.sizeBytes > 0 && SHA256_PATTERN.test(item.checksumSha256 ?? ''))
+      Number.isSafeInteger(item.sizeBytes) && item.sizeBytes > 0 && !Number.isNaN(item.createdAt.getTime()) && SHA256_PATTERN.test(item.checksumSha256 ?? ''))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const expiresBefore = candidate.createdAt.getTime() - plan.maxAgeDays * 24 * 60 * 60 * 1000;
   const all = [candidate, ...validExisting].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());

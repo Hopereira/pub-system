@@ -77,6 +77,12 @@ function normalizeUuid(value: string): string {
   return value.toLowerCase();
 }
 
+function parseRecoveryPointDate(value: unknown): Date {
+  if (value instanceof Date) return new Date(value.getTime());
+  if (typeof value === 'string' || typeof value === 'number') return new Date(value);
+  return new Date(Number.NaN);
+}
+
 function returnedRows(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value)) return [];
   const rows = value.length === 2 && Array.isArray(value[0]) ? value[0] : value;
@@ -510,14 +516,14 @@ export class TenantRecoveryPointService {
     const candidate = {
       id: candidateId,
       status: TenantRecoveryPackageStatus.COMPLETED,
-      createdAt: new Date(candidateRow.created_at as string | Date),
+      createdAt: parseRecoveryPointDate(candidateRow.created_at),
       sizeBytes: Number(candidateRow.size_bytes),
       checksumSha256: String(candidateRow.manifest_sha256),
     };
     const existing = rows.filter((row) => String(row.id).toLowerCase() !== candidateId).map((row) => ({
       id: String(row.id).toLowerCase(),
       status: TenantRecoveryPackageStatus.COMPLETED,
-      createdAt: new Date(row.created_at as string | Date),
+      createdAt: parseRecoveryPointDate(row.created_at),
       sizeBytes: Number(row.size_bytes),
       checksumSha256: String(row.manifest_sha256),
     }));
