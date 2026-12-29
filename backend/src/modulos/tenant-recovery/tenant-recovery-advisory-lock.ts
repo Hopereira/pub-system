@@ -1,9 +1,8 @@
-import { createHash } from 'node:crypto';
 import type { QueryRunner } from 'typeorm';
 
 import { normalizeTenantRecoverySourceTenantId } from './tenant-recovery-idempotency';
 
-export const TENANT_RECOVERY_ADVISORY_LOCK_NAMESPACE = 'pubsystem:tenant-recovery-package-lifecycle:v1' as const;
+export const TENANT_RECOVERY_ADVISORY_LOCK_NAMESPACE = 'pubsystem:tenant-recovery-package-lifecycle:v2' as const;
 export const TENANT_RECOVERY_ADVISORY_LOCK_TIMEOUT_MS = 5000 as const;
 
 export const TENANT_RECOVERY_LOCK_TIMEOUT = 'TENANT_RECOVERY_LOCK_TIMEOUT' as const;
@@ -19,17 +18,14 @@ export class TenantRecoveryAdvisoryLockError extends Error {
 
 export function deriveTenantRecoveryAdvisoryLockKey(sourceTenantId: string): string {
   const normalizedTenantId = normalizeTenantRecoverySourceTenantId(sourceTenantId);
-  const material = `${TENANT_RECOVERY_ADVISORY_LOCK_NAMESPACE}\0${normalizedTenantId}`;
-  const digest = createHash('sha256').update(material, 'utf8').digest();
-
-  return digest.readBigInt64BE(0).toString(10);
+  return `${TENANT_RECOVERY_ADVISORY_LOCK_NAMESPACE}:${normalizedTenantId}`;
 }
 
 export async function acquireTenantRecoveryAdvisoryLock(
   queryRunner: QueryRunner,
   sourceTenantId: string,
 ): Promise<void> {
-  const lockKey = deriveTenantRecoveryAdvisoryLockKey(sourceTenantId);
+  const lockKeyMaterial = deriveTenantRecoveryAdvisoryLockKey(sourceTenantId);
 
   await queryRunner.query(
     "SELECT set_config('lock_timeout', $1, true)",
@@ -38,8 +34,8 @@ export async function acquireTenantRecoveryAdvisoryLock(
 
   try {
     await queryRunner.query(
-      'SELECT pg_advisory_xact_lock($1::bigint)',
-      [lockKey],
+        'SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))',
+        [lockKeyMaterial],
     );
   } catch (error) {
     if (isLockTimeoutError(error)) {

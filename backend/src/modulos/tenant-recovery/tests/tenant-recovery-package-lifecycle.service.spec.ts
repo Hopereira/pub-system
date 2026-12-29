@@ -211,7 +211,7 @@ describe('TenantRecoveryPackageLifecycleService', () => {
       await harness.service.createPendingPackage(validCreateInput() as never);
 
       expect(harness.queryRunnerControls.query).toHaveBeenNthCalledWith(1, "SELECT set_config('lock_timeout', $1, true)", ['5000ms']);
-      expect(harness.queryRunnerControls.query).toHaveBeenNthCalledWith(2, 'SELECT pg_advisory_xact_lock($1::bigint)', [deriveTenantRecoveryAdvisoryLockKey(TENANT_ID)]);
+      expect(harness.queryRunnerControls.query).toHaveBeenNthCalledWith(2, 'SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [deriveTenantRecoveryAdvisoryLockKey(TENANT_ID)]);
       expect(harness.queryRunnerControls.query.mock.invocationCallOrder[1]).toBeLessThan(
         (harness.queryRunner.manager.getRepository as jest.Mock).mock.invocationCallOrder[0],
       );

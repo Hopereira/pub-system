@@ -291,9 +291,7 @@ export class TenantRecoveryRestoreExecutor {
       });
       preRestorePointId = preRestorePoint.id;
 
-      runner = this.dataSource.createQueryRunner();
-      await runner.connect();
-      await runner.startTransaction('READ COMMITTED');
+      runner = await this.maintenanceCoordinator.beginFencedTransaction(fence);
       await this.maintenanceCoordinator.assertCurrentWithinTransaction(runner, fence);
       await runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
 
@@ -428,14 +426,7 @@ export class TenantRecoveryRestoreExecutor {
       }));
       await this.maintenanceCoordinator.assertCurrentWithinTransaction(runner, fence);
       await runner.commitTransaction();
-      const committedRunner = runner;
       runner = undefined;
-      try {
-        await committedRunner.release();
-      } catch {
-        retainMaintenance = true;
-        throw new TenantRecoveryRestoreError('RESTORE_RUNNER_RELEASE_FAILED');
-      }
 
       try {
         await this.maintenanceCoordinator.release(fence);
@@ -469,13 +460,9 @@ export class TenantRecoveryRestoreExecutor {
       if (retainMaintenance) throw new TenantRecoveryRestoreError('RESTORE_OUTCOME_UNKNOWN');
       throw new TenantRecoveryRestoreError('RESTORE_TRANSACTION_FAILED');
     } finally {
-      if (runner && !runner.isReleased) {
-        try {
-          await runner.release();
-        } catch {
-          retainMaintenance = true;
-        }
-      }
+      // The coordinator owns this session because its database fence is
+      // session-scoped. Releasing it here would drop the advisory lock before
+      // the durable maintenance row is safely reopened.
       try {
         await preRestoreHandle?.dispose();
       } catch {
