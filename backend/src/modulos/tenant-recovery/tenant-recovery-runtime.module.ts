@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
 
 import { TenantModule } from '../../common/tenant/tenant.module';
 import { StorageModule } from '../../shared/storage/storage.module';
@@ -12,12 +11,13 @@ import { TenantRecoveryScheduleRepository } from './tenant-recovery-schedule.rep
 import { TenantRecoveryScheduleRunner } from './tenant-recovery-schedule.runner';
 import { TenantRecoveryAdmissionDataSource } from './tenant-recovery-admission-data-source';
 import { TenantRecoveryMaintenanceCoordinator } from './tenant-recovery-maintenance-coordinator';
-import { TenantRecoveryWriteAdmissionInterceptor } from './tenant-recovery-write-admission.interceptor';
+import { TenantRecoveryRestoreExecutor } from './tenant-recovery-restore-executor.service';
 
 /**
  * Opt-in providers for a future restore consumer. This module is intentionally
- * not imported by AppModule or TenantModule, so it does not start the admission
- * pool or activate tenant write fencing until runtime integration is certified.
+ * not imported by AppModule or TenantModule. Its restore executor is available
+ * only to explicit runtime consumers; database fencing is enforced by the
+ * PostgreSQL migration and is not installed as a global HTTP interceptor here.
  */
 @Module({
   imports: [TenantModule, StorageModule],
@@ -33,7 +33,7 @@ import { TenantRecoveryWriteAdmissionInterceptor } from './tenant-recovery-write
     TenantRecoveryPointService,
     TenantRecoveryScheduleRepository,
     TenantRecoveryScheduleRunner,
-    { provide: APP_INTERCEPTOR, useClass: TenantRecoveryWriteAdmissionInterceptor },
+    TenantRecoveryRestoreExecutor,
   ],
   exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator, TenantRecoveryScheduleRunner, TenantRecoveryPointService],
 })
