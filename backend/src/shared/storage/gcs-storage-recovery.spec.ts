@@ -10,6 +10,7 @@ function serviceFor(bucket: Record<string, any>) {
   Object.assign(service as any, {
     bucket: 'synthetic-bucket',
     storage: { bucket: jest.fn().mockReturnValue(bucket) },
+    configService: { get: jest.fn().mockReturnValue('projects/test/locations/global/keyRings/test/cryptoKeys/recovery') },
     logger: { warn: jest.fn(), log: jest.fn(), error: jest.fn() },
   });
   return service;
@@ -20,6 +21,7 @@ describe('GcsStorageService tenant recovery storage', () => {
     const bucket = {
       getMetadata: jest.fn().mockResolvedValue([{
         iamConfiguration: { uniformBucketLevelAccess: { enabled: true }, publicAccessPrevention: 'enforced' },
+        encryption: { defaultKmsKeyName: 'projects/test/locations/global/keyRings/test/cryptoKeys/recovery' },
       }]),
       iam: { getPolicy: jest.fn().mockResolvedValue([{ bindings: [{ members: ['serviceAccount:synthetic@example.test'] }] }]) },
     };
@@ -36,7 +38,7 @@ describe('GcsStorageService tenant recovery storage', () => {
     ['bucket policy grants public access', { uniformBucketLevelAccess: { enabled: true }, publicAccessPrevention: 'enforced' }, [{ members: ['allUsers'] }]],
   ])('fails closed when %s', async (_label, iamConfiguration, bindings) => {
     const bucket = {
-      getMetadata: jest.fn().mockResolvedValue([{ iamConfiguration }]),
+      getMetadata: jest.fn().mockResolvedValue([{ iamConfiguration, encryption: { defaultKmsKeyName: 'projects/test/locations/global/keyRings/test/cryptoKeys/recovery' } }]),
       iam: { getPolicy: jest.fn().mockResolvedValue([{ bindings }]) },
     };
     const service = serviceFor(bucket);
@@ -51,13 +53,14 @@ describe('GcsStorageService tenant recovery storage', () => {
     const bucket = { file: jest.fn().mockReturnValue(file) };
     const service = serviceFor(bucket);
     const contents = Buffer.from('synthetic recovery artifact');
-    const checksum = 'a'.repeat(64);
+    const checksum = require('node:crypto').createHash('sha256').update(contents).digest('hex');
 
     await service.writeTenantRecoveryObject(artifactKey, contents, checksum);
 
     expect(file.save).toHaveBeenCalledWith(contents, expect.objectContaining({
       resumable: false,
       contentType: 'application/octet-stream',
+      kmsKeyName: 'projects/test/locations/global/keyRings/test/cryptoKeys/recovery',
       preconditionOpts: { ifGenerationMatch: 0 },
       metadata: { cacheControl: 'private, no-store', metadata: { purpose: 'tenant-recovery-point', sha256: checksum } },
     }));
@@ -71,7 +74,9 @@ describe('GcsStorageService tenant recovery storage', () => {
   });
 
   it('reads and lists only a validated point prefix', async () => {
-    const file = { download: jest.fn().mockResolvedValue([Buffer.from('synthetic')]) };
+    const contents = Buffer.from('synthetic');
+    const checksum = require('node:crypto').createHash('sha256').update(contents).digest('hex');
+    const file = { download: jest.fn().mockResolvedValue([contents]), getMetadata: jest.fn().mockResolvedValue([{ metadata: { sha256: checksum } }]) };
     const bucket = {
       file: jest.fn().mockReturnValue(file),
       getFiles: jest.fn().mockResolvedValue([[{ name: `${prefix}recovery-point.json` }, { name: artifactKey }]]),
