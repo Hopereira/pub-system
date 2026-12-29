@@ -57,10 +57,10 @@ describe('GcsStorageService tenant recovery storage', () => {
 
     await service.writeTenantRecoveryObject(artifactKey, contents, checksum);
 
+    expect(bucket.file).toHaveBeenCalledWith(artifactKey, { kmsKeyName: 'projects/test/locations/global/keyRings/test/cryptoKeys/recovery' });
     expect(file.save).toHaveBeenCalledWith(contents, expect.objectContaining({
       resumable: false,
       contentType: 'application/octet-stream',
-      kmsKeyName: 'projects/test/locations/global/keyRings/test/cryptoKeys/recovery',
       preconditionOpts: { ifGenerationMatch: 0 },
       metadata: { cacheControl: 'private, no-store', metadata: { purpose: 'tenant-recovery-point', sha256: checksum } },
     }));

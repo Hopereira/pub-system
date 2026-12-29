@@ -260,10 +260,9 @@ export class GcsStorageService {
     if (expected !== checksumSha256) throw new Error('Recovery artifact checksum mismatch');
     const kmsKeyName = this.configService.get<string>('TENANT_RECOVERY_GCS_KMS_KEY');
     if (!kmsKeyName) throw new Error('Recovery storage protection could not be verified');
-    await this.storage.bucket(this.bucket).file(objectKey).save(contents, {
+    await this.storage.bucket(this.bucket).file(objectKey, { kmsKeyName }).save(contents, {
       resumable: false,
       contentType: 'application/octet-stream',
-      kmsKeyName,
       metadata: {
         cacheControl: 'private, no-store',
         metadata: { purpose: 'tenant-recovery-point', sha256: checksumSha256 },
@@ -277,8 +276,9 @@ export class GcsStorageService {
     const file = this.storage.bucket(this.bucket).file(objectKey);
     const [contents] = await file.download();
     const [metadata] = await file.getMetadata();
-    const expected = metadata.metadata?.sha256;
-    if (!/^[a-f0-9]{64}$/.test(expected ?? '') || createHash('sha256').update(contents).digest('hex') !== expected) {
+    const expectedValue = metadata.metadata?.sha256;
+    const expected = typeof expectedValue === 'string' ? expectedValue : '';
+    if (!/^[a-f0-9]{64}$/.test(expected) || createHash('sha256').update(contents).digest('hex') !== expected) {
       throw new Error('Persisted recovery artifact integrity verification failed');
     }
     return contents;
