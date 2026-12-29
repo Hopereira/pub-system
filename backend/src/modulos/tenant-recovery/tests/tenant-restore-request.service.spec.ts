@@ -1,5 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { TenantRestoreRequestService } from '../tenant-restore-request.service';
+import { RestoreRequestTransitionDto } from '../tenant-restore-request.controller';
+import { validate } from 'class-validator';
 
 function serviceWith(query: jest.Mock) {
   const db = { transaction: (fn: (m: { query: jest.Mock }) => unknown) => fn({ query }) };
@@ -43,5 +45,11 @@ describe('TenantRestoreRequestService', () => {
   it('returns not found for another tenant request', async () => {
     const query = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     await expect(serviceWith(query).transition('tenant', 'r', 'APPROVED', 'actor')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('rejects unknown status and result fields via runtime DTO validation', async () => {
+    const invalid = Object.assign(new RestoreRequestTransitionDto(), { status: 'RESTORE_NOW', result: { code: 'SECRET', token: 'nope' } });
+    const errors = await validate(invalid, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.length).toBeGreaterThan(0);
   });
 });

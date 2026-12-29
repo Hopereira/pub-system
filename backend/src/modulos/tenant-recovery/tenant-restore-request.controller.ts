@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
-import { IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -7,13 +8,17 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { TenantRestoreRequestService } from './tenant-restore-request.service';
 
-class CreateRestoreRequestDto {
+export class CreateRestoreRequestDto {
   @IsUUID() recoveryPointId: string;
   @IsString() @MinLength(1) @MaxLength(1000) reason: string;
 }
-class RestoreRequestTransitionDto {
-  @IsString() status: string;
-  @IsOptional() @IsObject() result?: Record<string, unknown>;
+export class RestoreRequestResultDto {
+  @IsIn(['PRODUCTION_EXECUTION_DISABLED', 'MANUAL_REVIEW_REQUIRED', 'REQUEST_REJECTED']) code: string;
+  @IsOptional() @IsString() @MaxLength(500) message?: string;
+}
+export class RestoreRequestTransitionDto {
+  @IsIn(['APPROVED', 'REJECTED', 'CANCELLED', 'RESTORE_FAILED']) status: string;
+  @IsOptional() @ValidateNested() @Type(() => RestoreRequestResultDto) result?: RestoreRequestResultDto;
 }
 
 @Controller('super-admin/tenants/:tenantId/restore-requests')
