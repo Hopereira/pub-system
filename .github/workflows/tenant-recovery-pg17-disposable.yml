@@ -95,11 +95,26 @@ jobs:
         working-directory: backend
         run: npx jest --config ./test/jest-integration.json --runInBand --runTestsByPath ./test/integration/retiradas-itens-tenant-rls.postgres.spec.ts
 
+      - name: Measure synthetic tenant recovery package sizes
+        working-directory: backend
+        env:
+          TENANT_RECOVERY_PACKAGE_METRICS_PATH: ${{ runner.temp }}/tenant-recovery-package-sizes.json
+        run: npx jest --config ./test/jest-integration.json --runInBand --runTestsByPath ./test/integration/tenant-recovery-capture.postgres.spec.ts -t "measures sanitized small, medium, and large synthetic tenant recovery packages"
+
       - name: Upload sanitized synthetic restore measurements
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: op63-synthetic-restore-measurements
           path: ${{ runner.temp }}/op63-pg17-restore-measurements.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload sanitized synthetic tenant package sizes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-tenant-recovery-package-sizes
+          path: ${{ runner.temp }}/tenant-recovery-package-sizes.json
           if-no-files-found: ignore
           retention-days: 7
