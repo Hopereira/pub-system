@@ -169,6 +169,9 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
   });
 
   it('measures sanitized small, medium, and large synthetic tenant recovery packages', async () => {
+    // This workflow uses a fresh disposable PostgreSQL source database and does
+    // not apply app migrations. Build only the test entity schema in that guard.
+    await context.dataSourceA.synchronize();
     const scenarios = [
       { label: 'small', customerCount: 1 },
       { label: 'medium', customerCount: 100 },
