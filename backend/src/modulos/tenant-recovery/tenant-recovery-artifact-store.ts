@@ -161,6 +161,6 @@ export class GcsTenantRecoveryArtifactStore implements TenantRecoveryArtifactSto
   async createWorkspace(packageId: string, tenantId?: string): Promise<RecoveryWorkspace> {
     if (!tenantId) throw new Error('Tenant id is required for durable recovery storage');
     await this.assertProtected();
-    return new GcsRecoveryWorkspace(packageId, tenantId, this.storage);
+    return new GcsRecoveryWorkspace(packageId, tenantId, this);
   }
 }
