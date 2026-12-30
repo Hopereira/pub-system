@@ -1070,7 +1070,11 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       if (writeRunner.isTransactionActive) await writeRunner.rollbackTransaction();
       if (writeRunnerConnected && !writeRunner.isReleased) await writeRunner.release();
       if (!fence && fencePromise) fence = await fencePromise.catch(() => undefined);
-      if (fence) await coordinator.release(fence);
+      if (fence) {
+        await coordinator.release(fence).catch((error: unknown) => {
+          expect(error).toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
+        });
+      }
       if (runner.isTransactionActive) await runner.rollbackTransaction();
       if (runnerConnected && !runner.isReleased) await runner.release();
       if (nextFencePromise) await nextFencePromise;
