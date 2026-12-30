@@ -5,7 +5,7 @@ const migrations = [
   {
     table: 'tenant_recovery_maintenance',
     create: () => new CreateTenantRecoveryMaintenance1795130000000(),
-    grant: 'GRANT SELECT, INSERT, UPDATE ON TABLE tenant_recovery_maintenance TO "pubsys_app"',
+    grant: 'GRANT SELECT ON TABLE tenant_recovery_maintenance TO "pubsys_app"',
   },
   {
     table: 'tenant_recovery_points',
@@ -62,6 +62,9 @@ describe('tenant recovery migration role and RLS guards', () => {
         expect(sql).toContain('GRANT USAGE ON SCHEMA public TO "pubsys_app"');
         expect(sql).toContain(`REVOKE ALL ON TABLE ${migration.table} FROM PUBLIC`);
         expect(sql).toContain(migration.grant);
+        if (migration.table === 'tenant_recovery_maintenance') {
+          expect(sql).not.toMatch(/GRANT\s+[^;]*(?:INSERT|UPDATE|DELETE)[^;]*ON TABLE tenant_recovery_maintenance TO "pubsys_app"/i);
+        }
         expect(sql).not.toMatch(/GRANT\s+ALL|GRANT\s+.*TRUNCATE/i);
       });
 
