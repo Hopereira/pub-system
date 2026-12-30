@@ -1061,7 +1061,8 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       await runner.rollbackTransaction();
       expect(runner.isTransactionActive).toBe(false);
       const previousFencingToken = BigInt(fence.fencingToken);
-      await expect(coordinator.release(fence)).resolves.toBeUndefined();
+      await expect(coordinator.release(fence))
+        .rejects.toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
       fence = undefined;
       await recoveryUpdate;
       const nextResult = await nextFencePromise;
