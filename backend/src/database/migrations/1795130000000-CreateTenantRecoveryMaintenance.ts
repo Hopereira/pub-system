@@ -16,11 +16,36 @@ async function resolveApplicationRole(queryRunner: QueryRunner): Promise<string>
   return `"${applicationRole.replace(/"/g, '""')}"`;
 }
 
+async function resolveRestoreRole(queryRunner: QueryRunner, applicationRole: string): Promise<string | undefined> {
+  const restoreRole = process.env.TENANT_RECOVERY_RESTORE_DB_ROLE?.trim();
+  const restoreUsername = process.env.TENANT_RECOVERY_RESTORE_DB_USERNAME?.trim();
+  const restorePassword = process.env.TENANT_RECOVERY_RESTORE_DB_PASSWORD;
+  if (!restoreRole && !restoreUsername && !restorePassword) return undefined;
+  if (!restoreRole || !restoreUsername || !restorePassword || restoreRole !== restoreUsername || restoreRole === applicationRole) {
+    throw new Error('Tenant recovery restore role requires a distinct direct login and all restore DB credentials.');
+  }
+  const roleRows = await queryRunner.query(
+    `SELECT r.rolsuper, r.rolbypassrls, r.rolcanlogin, r.rolcreaterole, r.rolcreatedb, r.rolreplication,
+            pg_has_role($1, $2, 'MEMBER') AS app_can_assume_restore_role,
+            EXISTS (SELECT 1 FROM pg_auth_members am WHERE am.member = r.oid) AS restore_has_role_memberships,
+            current_user = $2 AS restore_is_migration_owner
+       FROM pg_roles r WHERE r.rolname = $2`,
+    [applicationRole, restoreRole],
+  ) as Array<{ rolsuper: boolean; rolbypassrls: boolean; rolcanlogin: boolean; rolcreaterole: boolean; rolcreatedb: boolean; rolreplication: boolean; app_can_assume_restore_role: boolean; restore_has_role_memberships: boolean; restore_is_migration_owner: boolean }>;
+  const role = roleRows[0];
+  if (!role || role.rolsuper || role.rolbypassrls || !role.rolcanlogin || role.rolcreaterole || role.rolcreatedb
+    || role.rolreplication || role.app_can_assume_restore_role || role.restore_has_role_memberships || role.restore_is_migration_owner) {
+    throw new Error('Tenant recovery restore DB role must be a separate non-privileged login unavailable to the app role.');
+  }
+  return `"${restoreRole.replace(/"/g, '""')}"`;
+}
+
 export class CreateTenantRecoveryMaintenance1795130000000 implements MigrationInterface {
   name = 'CreateTenantRecoveryMaintenance1795130000000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
     const applicationRole = await resolveApplicationRole(queryRunner);
+    const restoreRole = await resolveRestoreRole(queryRunner, process.env.TENANT_RECOVERY_APP_ROLE!.trim());
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS tenant_recovery_maintenance (
         tenant_id uuid PRIMARY KEY,
@@ -42,7 +67,11 @@ export class CreateTenantRecoveryMaintenance1795130000000 implements MigrationIn
       WITH CHECK (tenant_id::text = NULLIF(current_setting('app.current_tenant_id', true), ''))`);
     await queryRunner.query(`GRANT USAGE ON SCHEMA public TO ${applicationRole}`);
     await queryRunner.query('REVOKE ALL ON TABLE tenant_recovery_maintenance FROM PUBLIC');
-    await queryRunner.query(`GRANT SELECT, INSERT, UPDATE ON TABLE tenant_recovery_maintenance TO ${applicationRole}`);
+    await queryRunner.query(`GRANT SELECT ON TABLE tenant_recovery_maintenance TO ${applicationRole}`);
+    if (restoreRole) {
+      await queryRunner.query(`GRANT USAGE ON SCHEMA public TO ${restoreRole}`);
+      await queryRunner.query(`GRANT SELECT, INSERT, UPDATE ON TABLE tenant_recovery_maintenance TO ${restoreRole}`);
+    }
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {

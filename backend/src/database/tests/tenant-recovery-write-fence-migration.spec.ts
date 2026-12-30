@@ -33,10 +33,18 @@ describe('tenant recovery PostgreSQL write fence migration', () => {
       .map((entry) => entry.tableName)
       .sort();
     expect(triggerTables).toEqual(expectedRegistryTables);
-    const functionSql = statements.find((statement) => statement.includes('CREATE OR REPLACE FUNCTION'));
+    const functionSql = statements.find((statement) => statement.includes('CREATE OR REPLACE FUNCTION')
+      && statement.includes('tenant_recovery_write_fence_before_write'));
     expect(functionSql).toContain('pg_advisory_xact_lock_shared');
     expect(functionSql).toContain("pubsystem:tenant-recovery-package-lifecycle:v2:' || locked_tenant_id::text");
     expect(functionSql).toContain('ORDER BY tenant_id');
+    expect(functionSql).toContain('SECURITY DEFINER');
+    expect(functionSql).toContain('session_user = TG_ARGV[1]');
+    expect(functionSql).not.toContain("set_config('app.current_tenant_id'");
     expect(functionSql).not.toContain('RELATION_PATH');
+    const helperSql = statements.find((statement) => statement.includes('CREATE OR REPLACE FUNCTION')
+      && statement.includes('tenant_recovery_write_fence_is_maintenance'));
+    expect(helperSql).toContain('SECURITY DEFINER');
+    expect(helperSql).toContain('SET search_path = pg_catalog');
   });
 });

@@ -53,6 +53,7 @@ async function releaseWriteAdmissionsInReverse(
 }
 
 type MaintenanceRow = { tenant_id: string; operation_id: string; fencing_token: string; state: 'MAINTENANCE' | 'OPEN' };
+type RestartOutcome = 'COMMITTED' | 'NOT_COMMITTED' | 'UNKNOWN';
 
 export type TenantRecoveryRestartInspection = Readonly<{
   tenantId: string;
@@ -66,6 +67,13 @@ function returnedRows(result: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(result)) return [];
   const rows = Array.isArray(result[0]) ? result[0] : result;
   return rows as Array<Record<string, unknown>>;
+}
+
+function isTerminatedQueryRunnerError(error: unknown): boolean {
+  const candidate = error as { name?: unknown; code?: unknown; driverError?: { code?: unknown } } | null;
+  const code = candidate?.driverError?.code ?? candidate?.code;
+  return candidate?.name === 'QueryRunnerAlreadyReleasedError'
+    || ['57P01', '08003', '08006', 'ECONNRESET', 'EPIPE'].includes(String(code ?? ''));
 }
 
 /**
@@ -124,23 +132,7 @@ export class TenantRecoveryMaintenanceCoordinator {
       if (!advisoryLockAcquired) {
         return Object.freeze({ tenantId, operationId, status: 'ACTIVE_OR_UNKNOWN', maintenanceState: maintenance?.state ?? null, preRestorePointId: point?.id ?? null });
       }
-
-      const auditRows = returnedRows(await runner.query(
-        `SELECT id::text, "newData"->>'operationId' AS operation_id,
-                "newData"->>'preRestorePointId' AS pre_restore_point_id
-           FROM audit_logs
-          WHERE tenant_id = $1::uuid AND "entityName" = 'TenantRecoveryRestore'
-            AND ("newData"->>'operationId' = $2 OR COALESCE(description, '') LIKE '%' || 'operation=' || $2 || ';%')`,
-        [tenantId, operationId],
-      )) as Array<{ id: string; operation_id: string | null; pre_restore_point_id: string | null }>;
-      if (auditRows.length === 1 && point?.state === 'READY'
-        && (!auditRows[0].pre_restore_point_id || auditRows[0].pre_restore_point_id === point.id)) {
-        return Object.freeze({ tenantId, operationId, status: 'COMMITTED', maintenanceState: maintenance?.state ?? null, preRestorePointId: point.id });
-      }
-      if (auditRows.length === 0 && matchingMaintenance && maintenance.state === 'MAINTENANCE') {
-        return Object.freeze({ tenantId, operationId, status: 'NOT_COMMITTED', maintenanceState: maintenance.state, preRestorePointId: point?.id ?? null });
-      }
-      return Object.freeze({ tenantId, operationId, status: 'UNKNOWN', maintenanceState: maintenance?.state ?? null, preRestorePointId: point?.id ?? null });
+      return await this.inspectRestoreOutcome(runner, tenantId, operationId, maintenance);
     } catch {
       throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_UNAVAILABLE);
     } finally {
@@ -202,6 +194,31 @@ export class TenantRecoveryMaintenanceCoordinator {
       await runner.startTransaction('READ COMMITTED');
       transactionStarted = true;
       await runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant]);
+      const priorRows = returnedRows(await runner.query(
+        `SELECT tenant_id::text, operation_id::text, fencing_token::text, state
+           FROM tenant_recovery_maintenance WHERE tenant_id = $1::uuid FOR UPDATE`,
+        [tenant],
+      )) as unknown as MaintenanceRow[];
+      const prior = priorRows[0];
+      if (prior?.state === 'MAINTENANCE') {
+        const outcome = await this.inspectRestoreOutcome(runner, tenant, prior.operation_id, prior);
+        if (outcome.status !== 'COMMITTED' && outcome.status !== 'NOT_COMMITTED') {
+          throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_ALREADY_ACTIVE);
+        }
+        const reopenedRows = returnedRows(await runner.query(
+          `UPDATE tenant_recovery_maintenance SET state = 'OPEN', updated_at = CURRENT_TIMESTAMP
+            WHERE tenant_id = $1::uuid AND operation_id = $2::uuid
+              AND fencing_token = $3::bigint AND state = 'MAINTENANCE'
+            RETURNING tenant_id::text`,
+          [tenant, prior.operation_id, prior.fencing_token],
+        ));
+        if (reopenedRows.length !== 1) {
+          throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
+        }
+        if (prior.operation_id.toLowerCase() === operation) {
+          throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
+        }
+      }
       const acquiredRows = await runner.query(
         `INSERT INTO tenant_recovery_maintenance (tenant_id, operation_id, fencing_token, state)
          VALUES ($1::uuid, $2::uuid, 1, 'MAINTENANCE')
@@ -249,6 +266,46 @@ export class TenantRecoveryMaintenanceCoordinator {
       try { await runner.release(); } catch { /* preserve primary error */ }
       throw error;
     }
+  }
+
+  private async inspectRestoreOutcome(
+    runner: QueryRunner,
+    tenantId: string,
+    operationIdInput: string,
+    maintenance?: MaintenanceRow,
+  ): Promise<TenantRecoveryRestartInspection> {
+    const operationId = this.normalizeOperationId(operationIdInput);
+    const pointRows = returnedRows(await runner.query(
+      `SELECT id::text, state FROM tenant_recovery_points
+        WHERE tenant_id = $1::uuid AND operation_id = $2::uuid`,
+      [tenantId, operationId],
+    )) as Array<{ id: string; state: string }>;
+    const point = pointRows.length === 1 ? pointRows[0] : undefined;
+    const auditRows = returnedRows(await runner.query(
+      `SELECT id::text, "newData"->>'operationId' AS operation_id,
+              "newData"->>'preRestorePointId' AS pre_restore_point_id
+         FROM audit_logs
+        WHERE tenant_id = $1::uuid AND "entityName" = 'TenantRecoveryRestore'
+          AND ("newData"->>'operationId' = $2 OR COALESCE(description, '') LIKE '%' || 'operation=' || $2 || ';%')`,
+      [tenantId, operationId],
+    )) as Array<{ id: string; operation_id: string | null; pre_restore_point_id: string | null }>;
+    const matchingMaintenance = maintenance?.operation_id.toLowerCase() === operationId;
+    let status: RestartOutcome = 'UNKNOWN';
+    if (auditRows.length === 1 && point?.state === 'READY'
+      && auditRows[0].operation_id === operationId
+      && auditRows[0].pre_restore_point_id === point.id) {
+      status = 'COMMITTED';
+    } else if (auditRows.length === 0 && matchingMaintenance
+      && maintenance?.state === 'MAINTENANCE' && point?.state === 'READY') {
+      status = 'NOT_COMMITTED';
+    }
+    return Object.freeze({
+      tenantId,
+      operationId,
+      status,
+      maintenanceState: maintenance?.state ?? null,
+      preRestorePointId: point?.id ?? null,
+    });
   }
 
   async acquireWriteAdmission(tenantId: string): Promise<TenantRecoveryWriteAdmissionLease> {
@@ -390,6 +447,10 @@ export class TenantRecoveryMaintenanceCoordinator {
       throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
     }
     await session.runner.startTransaction('READ COMMITTED');
+      // Restore writes still need ordinary tenant RLS scope. The write-fence
+      // trigger authenticates the coordinator by session_user and lock ownership,
+      // never by this caller-controlled tenant setting.
+      await session.runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [normalized.tenantId]);
     return session.runner;
   }
 
@@ -438,29 +499,35 @@ export class TenantRecoveryMaintenanceCoordinator {
     if (!session || session.fence.fencingToken !== normalized.fencingToken) {
       throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
     }
-    await session.runner.startTransaction('READ COMMITTED');
     try {
+      if (session.runner.isReleased) return;
+      await session.runner.startTransaction('READ COMMITTED');
       await session.runner.query("SELECT set_config('app.current_tenant_id', $1, true)", [normalized.tenantId]);
-    const result = await session.runner.query(
-      `UPDATE tenant_recovery_maintenance SET state = 'OPEN', updated_at = CURRENT_TIMESTAMP
-        WHERE tenant_id = $1::uuid AND operation_id = $2::uuid
-          AND fencing_token = $3::bigint AND state = 'MAINTENANCE'
-        RETURNING tenant_id::text`,
-      [normalized.tenantId, normalized.operationId, normalized.fencingToken],
-    );
-    if (returnedRows(result).length !== 1) {
-      throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
-    }
+      const result = await session.runner.query(
+        `UPDATE tenant_recovery_maintenance SET state = 'OPEN', updated_at = CURRENT_TIMESTAMP
+          WHERE tenant_id = $1::uuid AND operation_id = $2::uuid
+            AND fencing_token = $3::bigint AND state = 'MAINTENANCE'
+          RETURNING tenant_id::text`,
+        [normalized.tenantId, normalized.operationId, normalized.fencingToken],
+      );
+      if (returnedRows(result).length !== 1) {
+        throw new TenantRecoveryMaintenanceError(TENANT_RECOVERY_MAINTENANCE_STALE_FENCE);
+      }
       await session.runner.commitTransaction();
+      await session.runner.query('SELECT pg_advisory_unlock(hashtextextended($1::text, 0))', [this.advisoryKeyMaterial(normalized.tenantId)]);
     } catch (error) {
       if (session.runner.isTransactionActive) {
         try { await session.runner.rollbackTransaction(); } catch { /* preserve primary error */ }
       }
-      throw error;
+      // The coordinator session may have been terminated to simulate lock loss.
+      // Cleanup must not mask the caller's stale-fence assertion or retain a dead session.
+      if (!session.runner.isReleased && !isTerminatedQueryRunnerError(error)) throw error;
+    } finally {
+      this.maintenanceSessions.delete(sessionKey);
+      if (!session.runner.isReleased) {
+        try { await session.runner.release(); } catch { /* a terminated backend is already released by PostgreSQL */ }
+      }
     }
-    await session.runner.query('SELECT pg_advisory_unlock(hashtextextended($1::text, 0))', [this.advisoryKeyMaterial(normalized.tenantId)]);
-    this.maintenanceSessions.delete(sessionKey);
-    await session.runner.release();
   }
 
   private advisoryKeyMaterial(tenantId: string): string {
