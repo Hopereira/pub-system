@@ -1,5 +1,7 @@
 import { gunzipSync } from 'zlib';
 import { createHash, randomUUID } from 'crypto';
+import { writeFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { In } from 'typeorm';
 import { Ambiente, TipoAmbiente } from '../../src/modulos/ambiente/entities/ambiente.entity';
 import { Cliente } from '../../src/modulos/cliente/entities/cliente.entity';
@@ -164,6 +166,80 @@ describe('TenantRecoveryCaptureService (PostgreSQL)', () => {
       const content = gunzipSync(await result.handle.read(descriptor.path)).toString('utf8');
       expect(content).toBe(''); expect(descriptor.count).toBe(0); expect(descriptor.sizeBytes).toBe((await result.handle.read(descriptor.path)).length);
     } finally { await result.handle.dispose(); }
+  });
+
+  it('measures sanitized small, medium, and large synthetic tenant recovery packages', async () => {
+    // This workflow uses a fresh disposable PostgreSQL source database and does
+    // not apply app migrations. Build only the test entity schema in that guard.
+    await context.dataSourceA.synchronize();
+    const scenarios = [
+      { label: 'small', cpfPrefix: '1', customerCount: 1 },
+      { label: 'medium', cpfPrefix: '2', customerCount: 100 },
+      { label: 'large', cpfPrefix: '3', customerCount: 1_000 },
+    ] as const;
+    const measurements = [] as Array<Record<string, unknown>>;
+
+    for (const scenario of scenarios) {
+      const owner = await tenant(`size-${scenario.label}`);
+      const customers = Array.from({ length: scenario.customerCount }, (_, index) => ({
+        tenantId: owner.id,
+        cpf: `${scenario.cpfPrefix}${String(index).padStart(10, '0')}`,
+        nome: `Synthetic ${scenario.label} customer ${String(index).padStart(5, '0')} ${'fixture'.repeat(8)}`,
+      }));
+      await context.observer.getRepository(Cliente).save(customers as any, { chunk: 100 });
+
+      const result = await new TenantRecoveryCaptureService(
+        context.dataSourceA,
+        new LocalTenantRecoveryArtifactStore(),
+      ).capture({
+        sourceTenantId: owner.id,
+        packageId: `size-${scenario.label}-${randomUUID()}`,
+      });
+      try {
+        const artifacts = await Promise.all((await result.handle.list()).sort().map(async (relativePath) => {
+          const bytes = await result.handle.read(relativePath);
+          return {
+            relativePath,
+            bytes: bytes.byteLength,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+          };
+        }));
+        const packageDigest = createHash('sha256');
+        for (const artifact of artifacts) packageDigest.update(`${artifact.relativePath}\0${artifact.bytes}\0${artifact.sha256}\n`);
+        measurements.push({
+          scenario: scenario.label,
+          syntheticTenant: true,
+          syntheticCustomerRows: scenario.customerCount,
+          compressedArtifactBytes: artifacts.filter((item) => item.relativePath.endsWith('.gz')).reduce((sum, item) => sum + item.bytes, 0),
+          allPackageBytes: artifacts.reduce((sum, item) => sum + item.bytes, 0),
+          packageSha256: packageDigest.digest('hex'),
+          artifactCount: artifacts.length,
+          manifestEntityCount: result.manifest.entities.length,
+          evidenceKind: 'synthetic-fixture-size-only-not-tenant-capacity-or-rpo',
+        });
+      } finally {
+        await result.handle.dispose();
+      }
+    }
+
+    const quotas = [
+      { plan: 'BASIC', storageLimitBytes: 1_000_000_000, recoveryPointLimit: 2 },
+      { plan: 'PRO', storageLimitBytes: 2_000_000_000, recoveryPointLimit: 5 },
+      { plan: 'ENTERPRISE', storageLimitBytes: 5_000_000_000, recoveryPointLimit: 30 },
+    ];
+    const measurement = {
+      evidenceKind: 'synthetic-fixture-size-only-not-tenant-capacity-or-rpo',
+      scenarios: measurements,
+      planQuotaReferences: quotas,
+      measurementMethod: 'sum of persisted gzip artifact bytes plus manifest bytes; per-artifact SHA-256; no row values emitted',
+    };
+    const outputPath = process.env.TENANT_RECOVERY_PACKAGE_METRICS_PATH;
+    if (outputPath) {
+      writeFileSync(path.resolve(outputPath), JSON.stringify(measurement, null, 2), { mode: 0o600 });
+    }
+    console.info(JSON.stringify({ event: 'synthetic-tenant-recovery-package-size', ...measurement }));
+    expect(measurements).toHaveLength(scenarios.length);
+    expect(measurements.every((item) => typeof item.packageSha256 === 'string')).toBe(true);
   });
 
   it('captures exactly one tenant-scoped record', async () => {
