@@ -13,6 +13,7 @@ import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, C
 import { toast } from 'sonner';
 import { runBackupValidationFlow } from '@/services/backupValidationFlow';
 import { TenantRestoreRequestsPanel } from '@/components/super-admin/TenantRestoreRequestsPanel';
+import { tenantRestoreRequestService, TenantRestoreExecutionStatus } from '@/services/tenantRestoreRequestService';
 
 function formatBytes(b: number | null): string {
   if (!b) return '0 B';
@@ -81,6 +82,7 @@ export default function BackupsPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [tenantBackupId, setTenantBackupId] = useState('');
   const [tenantBackupOverview, setTenantBackupOverview] = useState<Awaited<ReturnType<typeof superAdminBackupService.getTenantBackupOverview>> | null>(null);
+  const [tenantRestoreExecution, setTenantRestoreExecution] = useState<TenantRestoreExecutionStatus | null>(null);
   const [tenantBackupLoading, setTenantBackupLoading] = useState(false);
 
   useEffect(() => { if (!user||user.cargo!=='SUPER_ADMIN') router.push('/dashboard'); }, [user, router]);
@@ -124,8 +126,14 @@ export default function BackupsPage() {
     const id = tenantBackupId.trim();
     if (!id) return;
     setTenantBackupLoading(true);
-    try { setTenantBackupOverview(await superAdminBackupService.getTenantBackupOverview(id)); }
-    catch { toast.error('Não foi possível carregar os recovery points desse tenant'); }
+    try {
+      const [overview, execution] = await Promise.all([
+        superAdminBackupService.getTenantBackupOverview(id),
+        tenantRestoreRequestService.executionStatus(id),
+      ]);
+      setTenantBackupOverview(overview);
+      setTenantRestoreExecution(execution);
+    } catch { toast.error('Não foi possível carregar os recovery points e a prontidão de restore desse tenant'); }
     finally { setTenantBackupLoading(false); }
   };
 
@@ -271,7 +279,7 @@ export default function BackupsPage() {
           <p>Política: <code>{JSON.stringify(tenantBackupOverview.plan?.backupPolicy ?? null)}</code></p>
           <p>Agendamento: <strong>{tenantBackupOverview.scheduler.status}</strong> · última tentativa: {formatDate(tenantBackupOverview.scheduler.lastAttemptAt)} · próximo agendamento: {formatDate(tenantBackupOverview.scheduler.nextScheduledAt)}{tenantBackupOverview.scheduler.lastErrorCode ? ` · erro: ${tenantBackupOverview.scheduler.lastErrorCode}` : ''}</p>
           <p>Storage dos recovery points READY: {formatBytes(Number(tenantBackupOverview.storage.usedBytes))}{tenantBackupOverview.storage.quotaBytes !== null ? ` / ${formatBytes(tenantBackupOverview.storage.quotaBytes)}` : ' · sem quota individual contratada'} · {tenantBackupOverview.storage.readyRecoveryPoints} pontos READY</p>
-          <p>Solicitações de restore: {tenantBackupOverview.restoreRequests.items.length} · execução produtiva: {tenantBackupOverview.restoreRequests.executionEnabled ? 'habilitada' : 'desabilitada'}.</p>
+          <p>Solicitações de restore: {tenantBackupOverview.restoreRequests.items.length} · execução: <strong>{tenantRestoreExecution?.status ?? 'não consultada'}</strong>{tenantRestoreExecution?.reason ? ` · ${tenantRestoreExecution.reason}` : ''}</p>
           <p>Recovery points persistidos: {tenantBackupOverview.recoveryPoints.length}</p>
           <ul className="divide-y">{tenantBackupOverview.recoveryPoints.map((point)=><li key={point.id} className="py-2">
             <span className="font-mono">{point.id}</span> · {point.state} · {point.sizeBytes} bytes · {point.objectCount} objetos · {new Date(point.createdAt).toLocaleString('pt-BR')}

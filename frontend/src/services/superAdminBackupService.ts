@@ -203,7 +203,7 @@ const superAdminBackupService = {
     recoveryPoints: Array<{ id: string; state: string; createdAt: string; completedAt: string | null; sizeBytes: string; objectCount: number; manifestSha256: string; metadataSha256: string | null; schemaVersion: string; registryVersion: string }>;
     storage: { usedBytes: string; readyRecoveryPoints: number; quotaBytes: number | null };
     scheduler: { status: string; lastAttemptAt: string | null; nextScheduledAt: string | null; completedAt: string | null; lastErrorCode: string | null };
-    restoreRequests: { status: string; executionEnabled: false; items: Array<{ id: string; recoveryPointId: string; reason: string; status: string; statusActorId: string | null; statusChangedAt: string | null; result: { code?: string; message?: string } | null; history: Array<Record<string, unknown>>; createdAt: string; updatedAt: string }> };
+    restoreRequests: { status: string; items: Array<{ id: string; recoveryPointId: string; reason: string; status: string; statusActorId: string | null; statusChangedAt: string | null; result: { code?: string; message?: string } | null; history: Array<Record<string, unknown>>; createdAt: string; updatedAt: string }> };
   }> {
     const { data } = await api.get(`/super-admin/tenants/${encodeURIComponent(tenantId)}/backups/overview`);
     return data;
