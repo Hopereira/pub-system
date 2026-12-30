@@ -1,0 +1,141 @@
+name: Recovery GCS readiness — Read Only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: none
+
+concurrency:
+  group: gcs-recovery-readonly
+  cancel-in-progress: false
+
+jobs:
+  gcs-recovery:
+    name: SSH recovery GCS metadata (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect recovery bucket from active runtime using existing SDK
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ -z "$ORACLE_HOST" || -z "$ORACLE_USER" || -z "$ORACLE_SSH_KEY" || -z "$ORACLE_KNOWN_HOSTS" ]]; then
+            echo 'BLOCKED: canonical read-only SSH inputs unavailable.'; exit 1
+          fi
+          key_file="$(mktemp)"; known_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$known_file"' EXIT
+          umask 077
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$key_file"
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$known_file"
+          chmod 600 "$key_file" "$known_file"
+          if ! ssh-keygen -F "$ORACLE_HOST" -f "$known_file" >/dev/null 2>&1; then
+            echo 'BLOCKED: configured host key pin missing.'; exit 1
+          fi
+          ssh -i "$key_file" -o IdentitiesOnly=yes -o UserKnownHostsFile="$known_file" -o StrictHostKeyChecking=yes -o ConnectTimeout=15 "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          set +x
+          color="$(cat "$HOME/pub-system/deploy/active-color")"
+          case "$color" in blue) container=pub-backend-blue ;; green) container=pub-backend-green ;; *) echo 'BLOCKED: active color invalid'; exit 1 ;; esac
+          docker exec -i "$container" node - <<'NODE'
+          const { Storage } = require('@google-cloud/storage');
+          const storage = new Storage();
+          const bucketName = process.env.TENANT_RECOVERY_GCS_BUCKET_NAME || '';
+          const kmsKey = process.env.TENANT_RECOVERY_GCS_KMS_KEY || '';
+          const mediaBucket = process.env.GCS_BUCKET_NAME || '';
+          const out = {
+            bucketConfigured: Boolean(bucketName),
+            kmsConfigured: Boolean(kmsKey),
+            recoveryDiffersFromMedia: Boolean(bucketName && mediaBucket && bucketName !== mediaBucket),
+            bucketDiscoveryAllowed: false,
+            candidateCount: 0,
+            candidateBucketNames: [],
+            candidates: [],
+            bucketReadable: false,
+            uniformBucketLevelAccess: false,
+            publicAccessPreventionEnforced: false,
+            defaultCmekMatches: false,
+            noPublicIamMembers: false,
+            iamPolicyReadable: false,
+            permissionsTested: false,
+            bucketGet: false,
+            bucketGetIamPolicy: false,
+            objectCreate: false,
+            objectGet: false,
+            objectList: false,
+            objectUpdate: false,
+            objectDelete: false,
+          };
+          (async () => {
+            let candidates = bucketName ? [bucketName] : [];
+            if (!bucketName) {
+              try {
+                const [buckets] = await storage.getBuckets({ maxResults: 100 });
+                out.bucketDiscoveryAllowed = true;
+                const recoveryBuckets = buckets.filter((candidate) => /backup|recovery/i.test(candidate.name)
+                  && candidate.name !== mediaBucket);
+                out.candidateCount = recoveryBuckets.length;
+                out.candidateBucketNames = recoveryBuckets.map((candidate) => candidate.name);
+                candidates = recoveryBuckets.map((candidate) => candidate.name);
+              } catch {}
+            }
+            for (const candidateName of candidates) {
+              const bucket = storage.bucket(candidateName);
+              const result = {
+                name: candidateName,
+                bucketReadable: false,
+                uniformBucketLevelAccess: false,
+                publicAccessPreventionEnforced: false,
+                defaultCmekMatches: false,
+                noPublicIamMembers: false,
+                iamPolicyReadable: false,
+                permissionsTested: false,
+                bucketGet: false,
+                bucketGetIamPolicy: false,
+                objectCreate: false,
+                objectGet: false,
+                objectList: false,
+                objectUpdate: false,
+                objectDelete: false,
+              };
+              out.candidates.push(result);
+              try {
+                const [meta] = await bucket.getMetadata();
+                result.bucketReadable = true;
+                result.uniformBucketLevelAccess = meta.iamConfiguration?.uniformBucketLevelAccess?.enabled === true;
+                result.publicAccessPreventionEnforced = meta.iamConfiguration?.publicAccessPrevention === 'enforced';
+                result.defaultCmekMatches = Boolean(kmsKey && meta.encryption?.defaultKmsKeyName === kmsKey);
+                try {
+                  const [policy] = await bucket.iam.getPolicy({ requestedPolicyVersion: 3 });
+                  result.iamPolicyReadable = true;
+                  result.noPublicIamMembers = !policy.bindings.some((b) => b.members.some((m) => m === 'allUsers' || m === 'allAuthenticatedUsers'));
+                } catch {}
+                try {
+                  const [permissions] = await bucket.iam.testPermissions([
+                    'storage.buckets.get', 'storage.buckets.getIamPolicy',
+                    'storage.objects.create', 'storage.objects.get', 'storage.objects.list',
+                    'storage.objects.update', 'storage.objects.delete',
+                  ]);
+                  result.permissionsTested = true;
+                  result.bucketGet = permissions['storage.buckets.get'] === true;
+                  result.bucketGetIamPolicy = permissions['storage.buckets.getIamPolicy'] === true;
+                  result.objectCreate = permissions['storage.objects.create'] === true;
+                  result.objectGet = permissions['storage.objects.get'] === true;
+                  result.objectList = permissions['storage.objects.list'] === true;
+                  result.objectUpdate = permissions['storage.objects.update'] === true;
+                  result.objectDelete = permissions['storage.objects.delete'] === true;
+                } catch {}
+              } catch {}
+            }
+            process.stdout.write(`${JSON.stringify(out)}\n`);
+            const ready = out.candidates.length > 0 && out.candidates.every((candidate) => candidate.bucketReadable && candidate.uniformBucketLevelAccess && candidate.publicAccessPreventionEnforced && candidate.defaultCmekMatches && candidate.iamPolicyReadable && candidate.noPublicIamMembers && candidate.permissionsTested);
+            if (!out.bucketConfigured || !out.kmsConfigured || !out.recoveryDiffersFromMedia || !ready) process.exitCode = 1;
+          })().catch(() => { process.stdout.write(`${JSON.stringify(out)}\n`); process.exitCode = 1; });
+          NODE
+          REMOTE
