@@ -18,7 +18,7 @@ import { TenantRecoveryWriteAdmissionInterceptor } from './tenant-recovery-write
 import { TenantRecoveryRestoreExecutor } from './tenant-recovery-restore-executor.service';
 import { TenantRecoveryRuntimeReadiness } from './tenant-recovery-runtime-readiness.service';
 
-/** Opt-in restore runtime. Importing it requires an explicit flag; readiness is independently preflighted. */
+/** Opt-in restore runtime; readiness validates external prerequisites before execution. */
 @Module({
   imports: [TenantModule, StorageModule],
   providers: [
@@ -31,7 +31,6 @@ import { TenantRecoveryRuntimeReadiness } from './tenant-recovery-runtime-readin
     { provide: TENANT_RECOVERY_POINT_OBJECT_STORAGE, useExisting: GcsTenantRecoveryPointObjectStorage },
     TenantRecoveryIntegrityVerifier,
     TenantRecoveryPointService,
-    TenantRecoveryRestoreExecutor,
     TenantRecoveryRuntimeReadiness,
     {
       provide: getDataSourceToken('tenant-recovery-restore'),
@@ -59,6 +58,7 @@ import { TenantRecoveryRuntimeReadiness } from './tenant-recovery-runtime-readin
     },
     TenantRecoveryScheduleRepository,
     TenantRecoveryScheduleRunner,
+    TenantRecoveryRestoreExecutor,
     { provide: APP_INTERCEPTOR, useClass: TenantRecoveryWriteAdmissionInterceptor },
   ],
   exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator, TenantRecoveryScheduleRunner, TenantRecoveryPointService, TenantRecoveryRestoreExecutor, TenantRecoveryRuntimeReadiness],

@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, QueryRunner } from 'typeorm';
 import { Cliente } from '../../src/modulos/cliente/entities/cliente.entity';
 import { LifecycleType, Tenant, TenantPlano, TenantStatus } from '../../src/common/tenant/entities/tenant.entity';
 import { Ambiente } from '../../src/modulos/ambiente/entities/ambiente.entity';
@@ -28,6 +28,7 @@ import { TenantRecoveryAdmissionDataSource } from '../../src/modulos/tenant-reco
 import { LocalTenantRecoveryArtifactStore } from '../../src/modulos/tenant-recovery/tenant-recovery-artifact-store';
 import { TenantRecoveryIntegrityVerifier } from '../../src/modulos/tenant-recovery/tenant-recovery-integrity-verifier';
 import { TenantRecoveryMaintenanceCoordinator } from '../../src/modulos/tenant-recovery/tenant-recovery-maintenance-coordinator';
+import { deriveTenantRecoveryAdvisoryLockKey } from '../../src/modulos/tenant-recovery/tenant-recovery-advisory-lock';
 import { TenantRecoveryPointService } from '../../src/modulos/tenant-recovery/tenant-recovery-point.service';
 import { TenantRecoveryRestoreError, TenantRecoveryRestoreExecutor } from '../../src/modulos/tenant-recovery/tenant-recovery-restore-executor.service';
 import { TenantRecoveryPointObjectStorage } from '../../src/modulos/tenant-recovery/tenant-recovery-point-storage';
@@ -168,6 +169,158 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     admissionPools.length = 0;
     if (context?.observer?.isInitialized) await context.cleanup();
     await pointStorage?.dispose();
+  });
+
+  it('fences direct tenant writes at PostgreSQL, drains A, permits B, and rolls back on the fence-owning session', async () => {
+    const [tenantA, tenantB] = await Promise.all([
+      context.observer.getRepository(Tenant).save({ nome: 'Fence A original', slug: `fence-a-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE }),
+      context.observer.getRepository(Tenant).save({ nome: 'Fence B original', slug: `fence-b-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE }),
+    ]);
+    tenantIds.push(tenantA.id, tenantB.id);
+    const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
+    const operationId = randomUUID();
+    const priorWrite = context.dataSourceA.createQueryRunner();
+    const waitingWrite = context.dataSourceB.createQueryRunner();
+    let fence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
+    let fencePromise: Promise<Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>>> | undefined;
+    let priorConnected = false;
+    let waitingConnected = false;
+    let waitingUpdate: Promise<unknown> | undefined;
+
+    const waitForBlockedAdvisoryQuery = async (minimum: number): Promise<void> => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const rows = await context.observer.query(
+          `SELECT COUNT(*)::int AS count FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND (query ILIKE '%pg_advisory%' OR query ILIKE '%UPDATE tenants%')
+              AND pid <> pg_backend_pid()`,
+        ) as Array<{ count: number }>;
+        if (Number(rows[0]?.count ?? 0) >= minimum) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('Synthetic PG17 fence query did not reach its expected advisory-lock wait.');
+    };
+
+    try {
+      await priorWrite.connect();
+      priorConnected = true;
+      await priorWrite.startTransaction('READ COMMITTED');
+      await priorWrite.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantA.id]);
+      await priorWrite.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'Fence A prior uncommitted']);
+
+      fencePromise = coordinator.acquire(tenantA.id, operationId);
+      await waitForBlockedAdvisoryQuery(1);
+
+      await waitingWrite.connect();
+      waitingConnected = true;
+      await waitingWrite.startTransaction('READ COMMITTED');
+      await waitingWrite.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantA.id]);
+      await waitingWrite.query("SELECT set_config('lock_timeout', '5000ms', true)");
+      let waitingSettled = false;
+      waitingUpdate = waitingWrite.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'Fence A concurrent write'])
+        .then((value) => { waitingSettled = true; return value; });
+      await waitForBlockedAdvisoryQuery(2);
+      expect(waitingSettled).toBe(false);
+
+      await context.observer.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantB.id, 'Fence B remains writable']);
+      await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantB.id }))
+        .resolves.toMatchObject({ nome: 'Fence B remains writable' });
+
+      await priorWrite.commitTransaction();
+      const acquiredFence = await fencePromise;
+      fence = acquiredFence;
+      await expect(waitingSettled).toBe(false);
+
+      const fencedRunner = await coordinator.beginFencedTransaction(acquiredFence);
+      const maintenanceSessions = (coordinator as unknown as {
+        maintenanceSessions: Map<string, { runner: QueryRunner }>;
+      }).maintenanceSessions;
+      const maintenanceSession = maintenanceSessions.get(`${tenantA.id}:${operationId}`);
+      if (!maintenanceSession) throw new Error('Synthetic test could not locate the active fence session.');
+      expect(fencedRunner).toBe(maintenanceSession.runner);
+      await fencedRunner.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'Fence A rolled back']);
+      await fencedRunner.rollbackTransaction();
+
+      await coordinator.release(acquiredFence);
+      fence = undefined;
+      await waitingUpdate;
+      await waitingWrite.commitTransaction();
+      expect(waitingSettled).toBe(true);
+      await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantA.id }))
+        .resolves.toMatchObject({ nome: 'Fence A concurrent write' });
+      await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantB.id }))
+        .resolves.toMatchObject({ nome: 'Fence B remains writable' });
+    } finally {
+      if (priorWrite.isTransactionActive) await priorWrite.rollbackTransaction();
+      if (waitingWrite.isTransactionActive) await waitingWrite.rollbackTransaction();
+      if (fencePromise && !fence) fence = await fencePromise.catch(() => undefined);
+      if (fence) await coordinator.release(fence).catch(() => undefined);
+      if (waitingUpdate) await waitingUpdate.catch(() => undefined);
+      if (priorConnected && !priorWrite.isReleased) await priorWrite.release();
+      if (waitingConnected && !waitingWrite.isReleased) await waitingWrite.release();
+    }
+  });
+
+  it('denies app maintenance writes and allows ordinary A writes after coordinator session loss', async () => {
+    const tenant = await context.observer.getRepository(Tenant).save({ nome: 'Fence recovery target', slug: `fence-restart-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE });
+    tenantIds.push(tenant.id);
+    const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
+    const operationId = randomUUID();
+    const fence = await coordinator.acquire(tenant.id, operationId);
+    const sessions = (coordinator as unknown as { maintenanceSessions: Map<string, { runner: QueryRunner }> }).maintenanceSessions;
+    const coordinatorSession = sessions.get(`${tenant.id}:${operationId}`);
+    if (!coordinatorSession) throw new Error('Synthetic test could not locate the active restore identity.');
+
+    const permissionRunner = context.dataSourceA.createQueryRunner();
+    await permissionRunner.connect();
+    try {
+      await permissionRunner.startTransaction('READ COMMITTED');
+      await permissionRunner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+      await expect(permissionRunner.query(
+        `INSERT INTO tenant_recovery_maintenance (tenant_id, operation_id, fencing_token, state)
+         VALUES ($1::uuid, $2::uuid, 2, 'MAINTENANCE')`,
+        [tenant.id, randomUUID()],
+      )).rejects.toMatchObject({ driverError: { code: '42501' } });
+      await permissionRunner.rollbackTransaction();
+    } finally {
+      if (permissionRunner.isTransactionActive) await permissionRunner.rollbackTransaction();
+      if (!permissionRunner.isReleased) await permissionRunner.release();
+    }
+
+    const appRunner = context.dataSourceA.createQueryRunner();
+    let connected = false;
+    let transactionStarted = false;
+    let fakeLockAcquired = false;
+    const lockMaterial = deriveTenantRecoveryAdvisoryLockKey(tenant.id);
+    try {
+      await appRunner.connect();
+      connected = true;
+      await appRunner.startTransaction('READ COMMITTED');
+      transactionStarted = true;
+      await appRunner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+      const pid = (await coordinatorSession.runner.query('SELECT pg_backend_pid() AS pid'))[0].pid;
+      await context.observer.query('SELECT pg_terminate_backend($1::int)', [pid]);
+      await appRunner.query('SELECT pg_advisory_lock(hashtextextended($1::text, 0))', [lockMaterial]);
+      fakeLockAcquired = true;
+      await appRunner.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenant.id, 'Fence recovery write after owner loss']);
+      await appRunner.commitTransaction();
+      transactionStarted = false;
+      await appRunner.query('SELECT pg_advisory_unlock(hashtextextended($1::text, 0))', [lockMaterial]);
+      fakeLockAcquired = false;
+      await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenant.id }))
+        .resolves.toMatchObject({ nome: 'Fence recovery write after owner loss' });
+      await expect(context.observer.query(
+        'SELECT state, operation_id::text FROM tenant_recovery_maintenance WHERE tenant_id = $1::uuid', [tenant.id],
+      )).resolves.toEqual([{ state: 'MAINTENANCE', operation_id: operationId }]);
+      await expect(coordinator.release(fence)).resolves.toBeUndefined();
+    } finally {
+      if (transactionStarted && appRunner.isTransactionActive) await appRunner.rollbackTransaction();
+      if (fakeLockAcquired && !appRunner.isReleased) {
+        await appRunner.query('SELECT pg_advisory_unlock(hashtextextended($1::text, 0))', [lockMaterial]).catch(() => undefined);
+      }
+      if (connected && !appRunner.isReleased) await appRunner.release();
+      if (!appRunner.isReleased) await coordinator.release(fence).catch(() => undefined);
+    }
   });
 
   it('rolls back a failed production restore without changing tenant B or immutable finance', async () => {
@@ -583,6 +736,111 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     }
   });
 
+  it('reopens a stale fence only with READY-point rollback evidence before a new operation', async () => {
+    const [tenantA, tenantB] = await Promise.all([
+      context.observer.getRepository(Tenant).save({ nome: 'Stale A before rollback', slug: `stale-a-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE }),
+      context.observer.getRepository(Tenant).save({ nome: 'Stale B stays writable', slug: `stale-b-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE }),
+    ]);
+    tenantIds.push(tenantA.id, tenantB.id);
+    const oldOperationId = randomUUID();
+    const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
+    const oldFence = await coordinator.acquire(tenantA.id, oldOperationId);
+    const integrity = new TenantRecoveryIntegrityVerifier();
+    const points = new TenantRecoveryPointService(context.dataSourceA, pointStorage, integrity);
+    const capture = await new TenantRecoveryCaptureService(context.dataSourceA, new LocalTenantRecoveryArtifactStore()).capture({
+      sourceTenantId: tenantA.id,
+      packageId: `stale-fence-${randomUUID()}`,
+      schemaVersion: await points.getCurrentSchemaVersion(),
+      applicationVersion: 'synthetic',
+      migrationVersion: 'schema-sync-plus-recovery-migrations',
+    });
+    let newCoordinator: TenantRecoveryMaintenanceCoordinator | undefined;
+    let newFence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
+    try {
+      const point = await points.createPreRestorePoint({
+        tenantId: tenantA.id,
+        operationId: oldOperationId,
+        handle: capture.handle,
+        expectedManifestSha256: capture.manifestChecksumSha256,
+        expectedSchemaVersion: await points.getCurrentSchemaVersion(),
+      });
+      const restoreRunner = await coordinator.beginFencedTransaction(oldFence);
+      await coordinator.assertCurrentWithinTransaction(restoreRunner, oldFence);
+      await restoreRunner.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'rolled back restore mutation']);
+      await restoreRunner.rollbackTransaction();
+      const beforeRestart = await context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantA.id });
+      expect(beforeRestart.nome).toBe('Stale A before rollback');
+
+      const sessions = (coordinator as unknown as { maintenanceSessions: Map<string, { runner: QueryRunner }> }).maintenanceSessions;
+      const oldSession = sessions.get(`${tenantA.id}:${oldOperationId}`);
+      if (!oldSession) throw new Error('Synthetic test could not locate the old restore session.');
+      const oldPid = (await oldSession.runner.query('SELECT pg_backend_pid() AS pid'))[0].pid;
+      await context.observer.query('SELECT pg_terminate_backend($1::int)', [oldPid]);
+
+      const applicationRunner = context.dataSourceA.createQueryRunner();
+      try {
+        await applicationRunner.connect();
+        await applicationRunner.startTransaction('READ COMMITTED');
+        await applicationRunner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantA.id]);
+        await applicationRunner.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'A resumes after lost owner']);
+        await applicationRunner.commitTransaction();
+      } finally {
+        if (applicationRunner.isTransactionActive) await applicationRunner.rollbackTransaction();
+        if (!applicationRunner.isReleased) await applicationRunner.release();
+      }
+
+      newCoordinator = await createMaintenanceCoordinator(context.dataSourceB);
+      const newOperationId = randomUUID();
+      newFence = await newCoordinator.acquire(tenantA.id, newOperationId);
+      expect(BigInt(newFence.fencingToken)).toBe(BigInt(oldFence.fencingToken) + 1n);
+      const tenantBRunner = context.dataSourceB.createQueryRunner();
+      try {
+        await tenantBRunner.connect();
+        await tenantBRunner.startTransaction('READ COMMITTED');
+        await tenantBRunner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantB.id]);
+        await tenantBRunner.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantB.id, 'B remains writable during new A fence']);
+        await tenantBRunner.commitTransaction();
+      } finally {
+        if (tenantBRunner.isTransactionActive) await tenantBRunner.rollbackTransaction();
+        if (!tenantBRunner.isReleased) await tenantBRunner.release();
+      }
+      await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenantB.id }))
+        .resolves.toMatchObject({ nome: 'B remains writable during new A fence' });
+      const durable = await context.observer.query(
+        'SELECT state, operation_id::text, fencing_token::text FROM tenant_recovery_maintenance WHERE tenant_id = $1::uuid',
+        [tenantA.id],
+      );
+      expect(durable).toEqual([{ state: 'MAINTENANCE', operation_id: newOperationId, fencing_token: newFence.fencingToken }]);
+      await expect(points.verifyReadyPoint(tenantA.id, point.id, point.schemaVersion))
+        .resolves.toMatchObject({ id: point.id, tenantId: tenantA.id });
+      await newCoordinator.release(newFence);
+      newFence = undefined;
+    } finally {
+      if (newFence && newCoordinator) await newCoordinator.release(newFence).catch(() => undefined);
+      await coordinator.release(oldFence).catch(() => undefined);
+      await capture.handle.dispose();
+    }
+  });
+
+  it('does not clear an unknown stale maintenance row without recovery-point evidence', async () => {
+    const tenant = await context.observer.getRepository(Tenant).save({ nome: 'Unknown stale fence', slug: `stale-unknown-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE });
+    tenantIds.push(tenant.id);
+    const oldOperationId = randomUUID();
+    const nextOperationId = randomUUID();
+    await context.observer.query(
+      `INSERT INTO tenant_recovery_maintenance (tenant_id, operation_id, fencing_token, state)
+       VALUES ($1::uuid, $2::uuid, 19, 'MAINTENANCE')`,
+      [tenant.id, oldOperationId],
+    );
+    const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
+    await expect(coordinator.acquire(tenant.id, nextOperationId))
+      .rejects.toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_ALREADY_ACTIVE' });
+    await expect(context.observer.query(
+      'SELECT state, operation_id::text, fencing_token::text FROM tenant_recovery_maintenance WHERE tenant_id = $1::uuid',
+      [tenant.id],
+    )).resolves.toEqual([{ state: 'MAINTENANCE', operation_id: oldOperationId, fencing_token: '19' }]);
+  });
+
   it('rejects unsupported tenant records before maintenance and rolls back a failed executor transaction', async () => {
     const [tenantUnsupported, tenantRollback] = await Promise.all([
       context.observer.getRepository(Tenant).save({ nome: 'Unsupported record tenant', slug: `unsupported-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE }),
@@ -736,38 +994,46 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     }
   });
 
-  it('prevents a stale transaction from committing after coordinator lock loss while a newer fence waits', async () => {
+  it('keeps a stale fence closed after coordinator lock loss without READY-point evidence', async () => {
     const tenant = await context.observer.getRepository(Tenant).save({ nome: 'Fencing race original', slug: `fence-race-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE });
     tenantIds.push(tenant.id);
     const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
     const nextCoordinator = await createMaintenanceCoordinator(context.dataSourceB);
     const operationId = randomUUID();
-    const fence = await coordinator.acquire(tenant.id, operationId);
-    const runner = context.dataSourceA.createQueryRunner();
+    const writeRunner = context.dataSourceA.createQueryRunner();
+    let writeRunnerConnected = false;
+    let fencePromise: ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']> | undefined;
+    let fence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
+    const admissionDataSource = (coordinator as unknown as { admissionDataSource(): DataSource }).admissionDataSource();
+    const runner = admissionDataSource.createQueryRunner();
     let runnerConnected = false;
-    let recoveryUpdate: Promise<unknown> | undefined;
     let nextFencePromise: Promise<{ value: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> } | { error: unknown }> | undefined;
-    let nextFence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
     try {
+      // A normal A write acquires the shared DB fence before the exclusive maintenance fence.
+      await writeRunner.connect();
+      writeRunnerConnected = true;
+      await writeRunner.startTransaction('READ COMMITTED');
+      await writeRunner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+      await writeRunner.manager.getRepository(Tenant).update(tenant.id, { nome: 'Fencing race drained write' });
+      fencePromise = coordinator.acquire(tenant.id, operationId);
+      let fenceSettled = false;
+      void fencePromise.then(() => { fenceSettled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(fenceSettled).toBe(false);
+      await writeRunner.commitTransaction();
+      fence = await fencePromise;
+      if (!fence) throw new Error('Synthetic test could not acquire maintenance fence after draining A write');
+
       await runner.connect();
       runnerConnected = true;
       await runner.startTransaction('READ COMMITTED');
       await coordinator.assertCurrentWithinTransaction(runner, fence);
-      await runner.manager.getRepository(Tenant).update(tenant.id, { nome: 'Fencing race uncommitted write' });
 
       const sessions = (coordinator as unknown as { maintenanceSessions: Map<string, { runner: { query(sql: string): Promise<Array<{ pid: number | string }>> } }> }).maintenanceSessions;
       const lockSession = sessions.get(`${tenant.id}:${operationId}`);
       if (!lockSession) throw new Error('Synthetic test could not locate the coordinator lock session');
       const pidRow = (await lockSession.runner.query('SELECT pg_backend_pid() AS pid'))[0];
       await context.observer.query('SELECT pg_terminate_backend($1::int)', [pidRow.pid]);
-
-      let recoveryUpdateSettled = false;
-      recoveryUpdate = context.observer.query(
-        "UPDATE tenant_recovery_maintenance SET state = 'OPEN', updated_at = CURRENT_TIMESTAMP WHERE tenant_id = $1::uuid",
-        [tenant.id],
-      ).then((result) => { recoveryUpdateSettled = true; return result; });
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(recoveryUpdateSettled).toBe(false);
 
       let nextFenceSettled = false;
       nextFencePromise = nextCoordinator.acquire(tenant.id, randomUUID()).then((value) => {
@@ -784,27 +1050,34 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
         .rejects.toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
       await runner.rollbackTransaction();
       expect(runner.isTransactionActive).toBe(false);
-      await recoveryUpdate;
+      const oldFenceRelease = await coordinator.release(fence).then(() => 'released' as const, (error: unknown) => error);
+      fence = undefined;
+      if (oldFenceRelease !== 'released') {
+        expect(oldFenceRelease).toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
+      }
       const nextResult = await nextFencePromise;
-      if ('error' in nextResult) throw nextResult.error;
-      nextFence = nextResult.value;
-      expect(BigInt(nextFence.fencingToken)).toBeGreaterThan(BigInt(fence.fencingToken));
+      expect('error' in nextResult).toBe(true);
+      if (!('error' in nextResult)) throw new Error('Synthetic stale maintenance unexpectedly reopened without READY-point evidence.');
+      expect(nextResult.error).toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_ALREADY_ACTIVE' });
       await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenant.id }))
-        .resolves.toMatchObject({ nome: 'Fencing race original' });
+        .resolves.toMatchObject({ nome: 'Fencing race drained write' });
       const durable = await context.observer.query(
         'SELECT operation_id::text, fencing_token::text, state FROM tenant_recovery_maintenance WHERE tenant_id = $1::uuid',
         [tenant.id],
       );
-      expect(durable[0]).toMatchObject({ operation_id: nextFence.operationId, fencing_token: nextFence.fencingToken, state: 'MAINTENANCE' });
+      expect(durable[0]).toMatchObject({ operation_id: operationId, state: 'MAINTENANCE' });
     } finally {
+      if (writeRunner.isTransactionActive) await writeRunner.rollbackTransaction();
+      if (writeRunnerConnected && !writeRunner.isReleased) await writeRunner.release();
+      if (!fence && fencePromise) fence = await fencePromise.catch(() => undefined);
+      if (fence) {
+        await coordinator.release(fence).catch((error: unknown) => {
+          expect(error).toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
+        });
+      }
       if (runner.isTransactionActive) await runner.rollbackTransaction();
       if (runnerConnected && !runner.isReleased) await runner.release();
-      if (recoveryUpdate) await recoveryUpdate.catch(() => undefined);
-      if (nextFencePromise && !nextFence) {
-        const pending = await nextFencePromise;
-        if ('value' in pending) nextFence = pending.value;
-      }
-      if (nextFence) await nextCoordinator.release(nextFence);
+      if (nextFencePromise) await nextFencePromise;
     }
   });
 });

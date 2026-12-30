@@ -10,7 +10,7 @@ type RuntimeHistoryPrivilegeOptions = {
 };
 
 type RuntimePrivilege = 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
-const RUNTIME_PRIVILEGE_POLICY_VERSION = 2;
+const RUNTIME_PRIVILEGE_POLICY_VERSION = 3;
 const RUNTIME_PRIVILEGE_STATE_TABLE = 'public.op41_runtime_privilege_state';
 
 /**
@@ -72,7 +72,7 @@ export const RUNTIME_TABLE_PRIVILEGES: ReadonlyArray<{
   { table: 'tenant_lifecycle_notification_outbox', privileges: ['SELECT', 'INSERT'] },
   { table: 'tenant_lifecycle_notification_recipient_operations', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
   { table: 'tenant_lifecycle_notification_recipients', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
-  { table: 'tenant_recovery_maintenance', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
+  { table: 'tenant_recovery_maintenance', privileges: ['SELECT'] },
   { table: 'tenant_recovery_packages', privileges: ['SELECT', 'INSERT', 'UPDATE'] },
   { table: 'tenant_recovery_points', privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
   { table: 'tenant_support_notifications', privileges: ['SELECT', 'INSERT', 'UPDATE'] },

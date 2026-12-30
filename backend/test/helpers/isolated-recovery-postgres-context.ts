@@ -77,6 +77,8 @@ function recoveryMigrationsGlobs(): string[] {
   return [
     join(__dirname, '../../src/database/migrations/1795130000000-CreateTenantRecoveryMaintenance.{ts,js}'),
     join(__dirname, '../../src/database/migrations/1795140000000-CreateTenantRecoveryPoints.{ts,js}'),
+    join(__dirname, '../../src/database/migrations/1799000000000-AddTenantRecoveryWriteFence.{ts,js}'),
+    join(__dirname, '../../src/database/migrations/1799010000000-RestrictTenantRecoveryRestoreRole.{ts,js}'),
   ];
 }
 
@@ -91,16 +93,26 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
   const baseDatabase = environment.DB_DATABASE!;
   const databaseName = makeRecoveryTestDatabaseName();
   const applicationRole = makeRecoveryTestApplicationRole();
+  const restoreRole = `${applicationRole}_exec`;
+  const migrationRole = `${applicationRole}_migrator`;
   const applicationPassword = randomUUID().replaceAll('-', '');
+  const restorePassword = randomUUID().replaceAll('-', '');
+  const migrationPassword = randomUUID().replaceAll('-', '');
   const baseOptions = createPostgresIntegrationDataSourceOptions(environment);
   const admin = new DataSource({ ...baseOptions, migrations: [] });
   let roleCreated = false;
+  let restoreRoleCreated = false;
+  let migrationRoleCreated = false;
   let databaseCreated = false;
   let databaseOwnershipVerified = false;
   let migrationSource: DataSource | undefined;
+  let observerSource: DataSource | undefined;
   let dataSourceA: DataSource | undefined;
   let dataSourceB: DataSource | undefined;
   const priorApplicationRole = process.env.TENANT_RECOVERY_APP_ROLE;
+  const priorRestoreRole = process.env.TENANT_RECOVERY_RESTORE_DB_ROLE;
+  const priorRestoreUsername = process.env.TENANT_RECOVERY_RESTORE_DB_USERNAME;
+  const priorRestorePassword = process.env.TENANT_RECOVERY_RESTORE_DB_PASSWORD;
   let applicationRoleEnvironmentSet = false;
 
   const dropCreatedResources = async (): Promise<void> => {
@@ -109,7 +121,7 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
         'SELECT datname, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = $1',
         [databaseName],
       ) as Array<{ datname: string; owner: string }>;
-      if (databases.length === 1 && databases[0].datname === databaseName && databases[0].owner === environment.DB_USER) {
+      if (databases.length === 1 && databases[0].datname === databaseName && databases[0].owner === migrationRole) {
         await admin.query(`DROP DATABASE ${quoteIdentifier(databaseName)} WITH (FORCE)`);
       }
     }
@@ -120,6 +132,24 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
       ) as Array<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>;
       if (roles.length === 1 && roles[0].rolname === applicationRole && !roles[0].rolsuper && !roles[0].rolbypassrls) {
         await admin.query(`DROP ROLE ${quoteIdentifier(applicationRole)}`);
+      }
+    }
+    if (admin.isInitialized && restoreRoleCreated) {
+      const roles = await admin.query(
+        'SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1',
+        [restoreRole],
+      ) as Array<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>;
+      if (roles.length === 1 && roles[0].rolname === restoreRole && !roles[0].rolsuper && !roles[0].rolbypassrls) {
+        await admin.query(`DROP ROLE ${quoteIdentifier(restoreRole)}`);
+      }
+    }
+    if (admin.isInitialized && migrationRoleCreated) {
+      const roles = await admin.query(
+        'SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1',
+        [migrationRole],
+      ) as Array<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>;
+      if (roles.length === 1 && roles[0].rolname === migrationRole && !roles[0].rolsuper && !roles[0].rolbypassrls) {
+        await admin.query(`DROP ROLE ${quoteIdentifier(migrationRole)}`);
       }
     }
   };
@@ -135,13 +165,17 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
 
     await admin.query(`CREATE ROLE ${quoteIdentifier(applicationRole)} LOGIN PASSWORD '${applicationPassword}' NOSUPERUSER NOBYPASSRLS`);
     roleCreated = true;
-    await admin.query(`CREATE DATABASE ${quoteIdentifier(databaseName)} OWNER ${quoteIdentifier(environment.DB_USER!)}`);
+    await admin.query(`CREATE ROLE ${quoteIdentifier(restoreRole)} LOGIN PASSWORD '${restorePassword}' NOSUPERUSER NOBYPASSRLS`);
+    restoreRoleCreated = true;
+    await admin.query(`CREATE ROLE ${quoteIdentifier(migrationRole)} LOGIN PASSWORD '${migrationPassword}' NOSUPERUSER NOBYPASSRLS`);
+    migrationRoleCreated = true;
+    await admin.query(`CREATE DATABASE ${quoteIdentifier(databaseName)} OWNER ${quoteIdentifier(migrationRole)}`);
     databaseCreated = true;
     const ownerRows = await admin.query(
       'SELECT datname, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = $1',
       [databaseName],
     ) as Array<{ datname: string; owner: string }>;
-    if (ownerRows.length !== 1 || ownerRows[0].datname !== databaseName || ownerRows[0].owner !== environment.DB_USER) {
+    if (ownerRows.length !== 1 || ownerRows[0].datname !== databaseName || ownerRows[0].owner !== migrationRole) {
       throw new Error('Synthetic recovery database ownership did not match the guarded test role.');
     }
     databaseOwnershipVerified = true;
@@ -155,12 +189,21 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
       migrations: recoveryMigrationsGlobs(),
       extra: { max: 4 },
     };
-    const schemaSource = new DataSource({ ...targetOptions, migrations: [], synchronize: true });
+    const bootstrapSource = new DataSource({ ...targetOptions, migrations: [], synchronize: false });
+    await bootstrapSource.initialize();
+    await bootstrapSource.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
+    await bootstrapSource.query('CREATE EXTENSION IF NOT EXISTS "pgcrypto"');
+    await bootstrapSource.destroy();
+
+    const schemaSource = new DataSource({
+      ...targetOptions, username: migrationRole, password: migrationPassword,
+      migrations: [], synchronize: true,
+    });
     await schemaSource.initialize();
     const schemaIdentity = await schemaSource.query(
       'SELECT current_database() AS database, current_user AS role, current_setting(\'server_version_num\') AS version',
     ) as Array<{ database: string; role: string; version: string }>;
-    if (schemaIdentity.length !== 1 || schemaIdentity[0].database !== databaseName || schemaIdentity[0].role !== environment.DB_USER) {
+    if (schemaIdentity.length !== 1 || schemaIdentity[0].database !== databaseName || schemaIdentity[0].role !== migrationRole) {
       throw new Error('Recovery schema-sync identity did not match the generated disposable database.');
     }
     const recoveryTablesBeforeMigration = await schemaSource.query(
@@ -172,22 +215,22 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
     }
     await schemaSource.destroy();
 
-    migrationSource = new DataSource(targetOptions);
+    migrationSource = new DataSource({ ...targetOptions, username: migrationRole, password: migrationPassword });
     await migrationSource.initialize();
     const targetIdentity = await migrationSource.query(
       'SELECT current_database() AS database, current_user AS role, current_setting(\'server_version_num\') AS version',
     ) as Array<{ database: string; role: string; version: string }>;
-    if (targetIdentity.length !== 1 || targetIdentity[0].database !== databaseName || targetIdentity[0].role !== environment.DB_USER) {
+    if (targetIdentity.length !== 1 || targetIdentity[0].database !== databaseName || targetIdentity[0].role !== migrationRole) {
       throw new Error('Recovery PostgreSQL target identity did not match the generated disposable database.');
     }
     const version = Number(targetIdentity[0].version);
     if (!Number.isSafeInteger(version) || Math.floor(version / 10000) !== 17) {
       throw new Error('Recovery PostgreSQL proof requires the synthetic PostgreSQL 17 service.');
     }
-    await migrationSource.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
-    await migrationSource.query('CREATE EXTENSION IF NOT EXISTS "pgcrypto"');
-
     process.env.TENANT_RECOVERY_APP_ROLE = applicationRole;
+    process.env.TENANT_RECOVERY_RESTORE_DB_ROLE = restoreRole;
+    process.env.TENANT_RECOVERY_RESTORE_DB_USERNAME = restoreRole;
+    process.env.TENANT_RECOVERY_RESTORE_DB_PASSWORD = restorePassword;
     applicationRoleEnvironmentSet = true;
     try {
       await migrationSource.runMigrations({ transaction: 'all' });
@@ -200,9 +243,48 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
     ) as Array<{ id: number | string; timestamp: number | string; name: string }>;
     assertConfiguredMigrationHistory(migrationSource.migrations, history);
     await admin.query(`GRANT CONNECT ON DATABASE ${quoteIdentifier(databaseName)} TO ${quoteIdentifier(applicationRole)}`);
+    await admin.query(`GRANT CONNECT ON DATABASE ${quoteIdentifier(databaseName)} TO ${quoteIdentifier(restoreRole)}`);
     await migrationSource.query(`GRANT USAGE ON SCHEMA public TO ${quoteIdentifier(applicationRole)}`);
+    await migrationSource.query(`GRANT USAGE ON SCHEMA public TO ${quoteIdentifier(restoreRole)}`);
     await migrationSource.query(`GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO ${quoteIdentifier(applicationRole)}`);
+    await migrationSource.query(`REVOKE ALL ON TABLE tenant_recovery_maintenance FROM ${quoteIdentifier(applicationRole)}`);
+    await migrationSource.query(`GRANT SELECT ON TABLE tenant_recovery_maintenance TO ${quoteIdentifier(applicationRole)}`);
     await migrationSource.query(`GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO ${quoteIdentifier(applicationRole)}`);
+    const roleGrants = await migrationSource.query(
+      `SELECT has_table_privilege($1, 'tenant_recovery_maintenance', 'INSERT') AS app_can_create_maintenance,
+              has_table_privilege($1, 'tenant_recovery_maintenance', 'UPDATE') AS app_can_update_maintenance,
+              has_table_privilege($2, 'tenant_recovery_maintenance', 'INSERT') AS restore_can_create_maintenance,
+              has_table_privilege($2, 'tenant_recovery_maintenance', 'UPDATE') AS restore_can_update_maintenance,
+              has_table_privilege($2, 'tenants', 'UPDATE') AS restore_can_update_root,
+              has_table_privilege($2, 'clientes', 'DELETE') AS restore_can_replace_operational_rows,
+              has_table_privilege($2, 'itens_pedido', 'SELECT') AS restore_can_read_immutable_items,
+              has_table_privilege($2, 'itens_pedido', 'UPDATE') AS restore_can_modify_immutable_items,
+              has_table_privilege($2, 'comandas', 'SELECT') AS restore_can_read_immutable_commands,
+              has_table_privilege($2, 'comandas', 'UPDATE') AS restore_can_modify_immutable_commands,
+              has_table_privilege($2, 'audit_logs', 'INSERT') AS restore_can_append_restore_audit,
+              has_table_privilege($2, 'tenant_recovery_points', 'SELECT') AS restore_can_inspect_points,
+              pg_has_role($1, $2, 'MEMBER') AS app_can_assume_restore_role`,
+      [applicationRole, restoreRole],
+    ) as Array<Record<string, boolean>>;
+    if (roleGrants.length !== 1
+      || roleGrants[0].app_can_create_maintenance !== false
+      || roleGrants[0].app_can_update_maintenance !== false
+      || roleGrants[0].restore_can_create_maintenance !== true
+      || roleGrants[0].restore_can_update_maintenance !== true
+      || roleGrants[0].restore_can_update_root !== true
+      || roleGrants[0].restore_can_replace_operational_rows !== true
+      || roleGrants[0].restore_can_read_immutable_items !== true
+      || roleGrants[0].restore_can_modify_immutable_items !== false
+      || roleGrants[0].restore_can_read_immutable_commands !== true
+      || roleGrants[0].restore_can_modify_immutable_commands !== false
+      || roleGrants[0].restore_can_append_restore_audit !== true
+      || roleGrants[0].restore_can_inspect_points !== true
+      || roleGrants[0].app_can_assume_restore_role !== false) {
+      throw new Error('Synthetic recovery DB role grants do not match the isolated restore privilege contract.');
+    }
+
+    observerSource = new DataSource(targetOptions);
+    await observerSource.initialize();
 
     const runtimeOptions = { ...targetOptions, username: applicationRole, password: applicationPassword };
     dataSourceA = new DataSource(runtimeOptions);
@@ -215,7 +297,7 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
       || runtimeIdentity[0].role !== applicationRole || runtimeIdentity[0].rolsuper || runtimeIdentity[0].rolbypassrls) {
       throw new Error('Recovery runtime identity was not a restricted role in the generated disposable database.');
     }
-    const observer = migrationSource;
+    const observer = observerSource;
 
     return {
       databaseName,
@@ -223,18 +305,24 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
       dataSourceB,
       observer,
       async cleanup(): Promise<void> {
-        await Promise.all([dataSourceA!.destroy(), dataSourceB!.destroy(), observer.destroy()]);
+        await Promise.all([dataSourceA!.destroy(), dataSourceB!.destroy(), observer.destroy(), migrationSource!.destroy()]);
         await dropCreatedResources();
         await admin.destroy();
         if (applicationRoleEnvironmentSet) {
           if (priorApplicationRole === undefined) delete process.env.TENANT_RECOVERY_APP_ROLE;
           else process.env.TENANT_RECOVERY_APP_ROLE = priorApplicationRole;
+          if (priorRestoreRole === undefined) delete process.env.TENANT_RECOVERY_RESTORE_DB_ROLE;
+          else process.env.TENANT_RECOVERY_RESTORE_DB_ROLE = priorRestoreRole;
+          if (priorRestoreUsername === undefined) delete process.env.TENANT_RECOVERY_RESTORE_DB_USERNAME;
+          else process.env.TENANT_RECOVERY_RESTORE_DB_USERNAME = priorRestoreUsername;
+          if (priorRestorePassword === undefined) delete process.env.TENANT_RECOVERY_RESTORE_DB_PASSWORD;
+          else process.env.TENANT_RECOVERY_RESTORE_DB_PASSWORD = priorRestorePassword;
           applicationRoleEnvironmentSet = false;
         }
       },
     };
   } catch (error) {
-    for (const dataSource of [dataSourceA, dataSourceB, migrationSource]) {
+    for (const dataSource of [dataSourceA, dataSourceB, observerSource, migrationSource]) {
       if (dataSource?.isInitialized) await dataSource.destroy().catch(() => undefined);
     }
     if (admin.isInitialized) {
@@ -244,6 +332,12 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
     if (applicationRoleEnvironmentSet) {
       if (priorApplicationRole === undefined) delete process.env.TENANT_RECOVERY_APP_ROLE;
       else process.env.TENANT_RECOVERY_APP_ROLE = priorApplicationRole;
+      if (priorRestoreRole === undefined) delete process.env.TENANT_RECOVERY_RESTORE_DB_ROLE;
+      else process.env.TENANT_RECOVERY_RESTORE_DB_ROLE = priorRestoreRole;
+      if (priorRestoreUsername === undefined) delete process.env.TENANT_RECOVERY_RESTORE_DB_USERNAME;
+      else process.env.TENANT_RECOVERY_RESTORE_DB_USERNAME = priorRestoreUsername;
+      if (priorRestorePassword === undefined) delete process.env.TENANT_RECOVERY_RESTORE_DB_PASSWORD;
+      else process.env.TENANT_RECOVERY_RESTORE_DB_PASSWORD = priorRestorePassword;
     }
     throw error;
   }

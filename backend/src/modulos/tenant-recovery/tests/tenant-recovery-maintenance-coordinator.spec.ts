@@ -30,19 +30,20 @@ function createHarness() {
 }
 
 describe('TenantRecoveryMaintenanceCoordinator', () => {
-  it('persists a per-tenant fence and returns the same fence for an idempotent retry', async () => {
+  it('persists a per-tenant fence and returns the same in-process fence for a retry', async () => {
     const harness = createHarness();
     harness.runner.query
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ tenant_id: TENANT, operation_id: OPERATION, fencing_token: '7', state: 'MAINTENANCE' }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ tenant_id: TENANT, operation_id: OPERATION, fencing_token: '1', state: 'MAINTENANCE' }])
       .mockResolvedValueOnce([{ held: true }]);
 
     const first = await harness.coordinator.acquire(TENANT, OPERATION);
     const retry = await harness.coordinator.acquire(TENANT, OPERATION);
 
-    expect(first).toEqual({ tenantId: TENANT, operationId: OPERATION, fencingToken: '7' });
+    expect(first).toEqual({ tenantId: TENANT, operationId: OPERATION, fencingToken: '1' });
     expect(retry).toEqual(first);
     expect(harness.runner.commitTransaction).toHaveBeenCalledTimes(1);
     expect(harness.runner.release).not.toHaveBeenCalled();
@@ -52,14 +53,15 @@ describe('TenantRecoveryMaintenanceCoordinator', () => {
     );
   });
 
-  it('rejects a second operation while a tenant has an active maintenance fence', async () => {
+  it('fails closed when a prior maintenance fence has no persisted restore outcome', async () => {
     const harness = createHarness();
     harness.runner.query
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ tenant_id: TENANT, operation_id: OPERATION, fencing_token: '7', state: 'MAINTENANCE' }])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ tenant_id: TENANT, operation_id: OPERATION, fencing_token: '7', state: 'MAINTENANCE' }]);
+      .mockResolvedValueOnce([]);
 
     await expect(harness.coordinator.acquire(TENANT, OTHER_OPERATION)).rejects.toMatchObject({
       code: TENANT_RECOVERY_MAINTENANCE_ALREADY_ACTIVE,
@@ -78,12 +80,13 @@ describe('TenantRecoveryMaintenanceCoordinator', () => {
     });
   });
 
-  it('does not reopen a completed operation when its acquire is retried', async () => {
+  it('does not reopen an operation already marked OPEN when its acquire is retried', async () => {
     const harness = createHarness();
     harness.runner.query
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ tenant_id: TENANT, operation_id: OPERATION, fencing_token: '7', state: 'OPEN' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ tenant_id: TENANT, operation_id: OPERATION, fencing_token: '7', state: 'OPEN' }]);
 
