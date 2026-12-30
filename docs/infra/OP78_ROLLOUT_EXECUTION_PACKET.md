@@ -47,6 +47,10 @@ Abortar/acionar rollback se o candidato não ficar healthy/ready, cor/Nginx/imag
 
 Rollback de código não desfaz migrations. Se o código anterior não for compatível com schema posterior, não fazer troca de cor isolada: manter a decisão de rollback bloqueada e seguir o plano de forward-fix/recuperação de dados aprovado. Backup pré-update não autoriza restore; restore produtivo continua exigindo autorização específica.
 
+## Evidência sintética reutilizável de PG17
+
+O run `52810552488` publicou o artifact `op63-synthetic-restore-measurements` (SHA-256 `dc650d0c5ade7ef3132e88658950bccbb447da6fcc6d52cef18b9615d780a0b7`). Nesse exercício sintético, o catálogo reportou 53 tabelas públicas, 1 sequência e 5 linhas. Métricas medidas: RPO sintético 233 ms, restore RTO 1006 ms, replay 779 ms e replay repetido para o mesmo alvo 954 ms. Isso é evidência reutilizável do mecanismo e dos cenários cobertos naquele run; não representa RPO/RTO contratual nem cobre GCS, cópia offsite ou recuperação operacional completa. Portanto, não conclui #497 nem satisfaz o gate de backup pré-atualização desta janela.
+
 ## Decisão única do owner
 
 Na reunião da janela, agrupar apenas estas decisões:
