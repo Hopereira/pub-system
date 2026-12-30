@@ -810,7 +810,8 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
         [tenantA.id],
       );
       expect(durable).toEqual([{ state: 'MAINTENANCE', operation_id: newOperationId, fencing_token: newFence.fencingToken }]);
-      expect(point.state).toBe('READY');
+      await expect(points.verifyReadyPoint(tenantA.id, point.id, point.schemaVersion))
+        .resolves.toMatchObject({ id: point.id, tenantId: tenantA.id });
       await newCoordinator.release(newFence);
       newFence = undefined;
     } finally {
