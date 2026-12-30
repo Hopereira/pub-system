@@ -157,7 +157,7 @@ function materializeRestoreRelations(
 @Injectable()
 export class TenantRecoveryRestoreExecutor {
   constructor(
-    @InjectDataSource() private readonly dataSource: DataSource,
+    @InjectDataSource('tenant-recovery-restore') private readonly dataSource: DataSource,
     private readonly maintenanceCoordinator: TenantRecoveryMaintenanceCoordinator,
     private readonly pointService: TenantRecoveryPointService,
     private readonly integrityVerifier: TenantRecoveryIntegrityVerifier,
