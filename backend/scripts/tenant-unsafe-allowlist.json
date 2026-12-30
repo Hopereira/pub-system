@@ -831,6 +831,50 @@
       "justification": "INSERT em legal_acceptances com tenant_id e user_id vindos do contexto autenticado e bind parameters, dentro de withTenantRlsTransaction para manter o contexto RLS durante a gravação.",
       "owner": "backend",
       "reviewedAt": "2026-12-28"
+    },
+    {
+      "file": "src/common/tenant/services/super-admin.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1481,
+      "source": "const points = await manager.query(",
+      "reason": "SUPER_ADMIN_TENANT_BACKUP_READ",
+      "justification": "Leitura de recovery points no endpoint SUPER_ADMIN, com contexto RLS do tenant definido na mesma transação e tenant_id explícito em query parametrizada.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-30"
+    },
+    {
+      "file": "src/common/tenant/services/super-admin.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1488,
+      "source": "const schedulerRows = await manager.query(",
+      "reason": "SUPER_ADMIN_TENANT_BACKUP_READ",
+      "justification": "Leitura do estado do agendador para o tenant selecionado, com tenant_id explícito e GUC RLS definido na mesma transação.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-30"
+    },
+    {
+      "file": "src/common/tenant/services/super-admin.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1493,
+      "source": "const restoreRequests = await manager.query(",
+      "reason": "SUPER_ADMIN_TENANT_BACKUP_READ",
+      "justification": "Leitura de solicitações de restore para o tenant selecionado, com tenant_id explícito e GUC RLS definido na mesma transação; a resposta mantém execução produtiva desabilitada.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-30"
+    },
+    {
+      "file": "src/common/tenant/services/super-admin.service.ts",
+      "exactFile": true,
+      "pattern": "manager.query",
+      "line": 1500,
+      "source": "const storage = await manager.query(",
+      "reason": "SUPER_ADMIN_TENANT_BACKUP_READ",
+      "justification": "Agrega bytes e quantidade de recovery points READY do tenant selecionado, com tenant_id explícito e GUC RLS definido na mesma transação.",
+      "owner": "backend",
+      "reviewedAt": "2026-12-30"
     }
   ]
 }
