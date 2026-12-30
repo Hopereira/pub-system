@@ -116,10 +116,10 @@ async function createPackage(tenantId: string, schemaVersion: string) {
     ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf8')],
   ];
   for (const [path, contents] of files) {
-    const temporary = workspace.createTempPath(path);
+    const temporary = workspace.createTempPath!(path);
     await fs.mkdir(dirname(temporary), { recursive: true });
     await fs.writeFile(temporary, contents);
-    await workspace.finalize(path, temporary);
+    await workspace.finalizeFromTemp!(path, temporary);
   }
   const manifestBytes = await workspace.read('manifest.json');
   return { handle: workspace as RecoveryWorkspace, manifest, manifestSha256: sha256(manifestBytes), artifacts };
@@ -207,9 +207,9 @@ describe('TenantRecoveryPointService PostgreSQL + temp filesystem integration', 
 
     const invalidRegistry = await createPackage(tenantB, schemaVersion); handles.push(invalidRegistry.handle);
     (invalidRegistry.manifest as { registryVersion: string }).registryVersion = 'unsupported';
-    const manifestTemporary = invalidRegistry.handle.createTempPath('manifest.json');
+    const manifestTemporary = invalidRegistry.handle.createTempPath!('manifest.json');
     await fs.writeFile(manifestTemporary, JSON.stringify(invalidRegistry.manifest));
-    await invalidRegistry.handle.finalize('manifest.json', manifestTemporary);
+    await invalidRegistry.handle.finalizeFromTemp!('manifest.json', manifestTemporary);
     const changedManifestHash = sha256(await invalidRegistry.handle.read('manifest.json'));
     await expect(service.createPreRestorePoint({
       tenantId: tenantB, operationId: randomUUID(), handle: invalidRegistry.handle,
@@ -218,9 +218,9 @@ describe('TenantRecoveryPointService PostgreSQL + temp filesystem integration', 
 
     const tampered = await createPackage(tenantB, schemaVersion); handles.push(tampered.handle);
     const path = tampered.artifacts[0].path;
-    const temporary = tampered.handle.createTempPath(path);
+    const temporary = tampered.handle.createTempPath!(path);
     await fs.writeFile(temporary, Buffer.from('tampered content'));
-    await tampered.handle.finalize(path, temporary);
+    await tampered.handle.finalizeFromTemp!(path, temporary);
     await expect(service.createPreRestorePoint({
       tenantId: tenantB, operationId: randomUUID(), handle: tampered.handle,
       expectedManifestSha256: tampered.manifestSha256, expectedSchemaVersion: schemaVersion,

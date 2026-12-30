@@ -30,6 +30,9 @@ export interface RecoveryWorkspace extends RecoveryPackageHandle {
   abort(): Promise<void>;
   /** Test adapter compatibility only; production durable workspaces do not expose local paths. */
   filePath?(relativePath: string): string;
+  /** Test-only compatibility for local staging; unavailable on durable GCS workspaces. */
+  createTempPath?(relativePath: string): string;
+  finalizeFromTemp?(relativePath: string, temporaryPath: string): Promise<void>;
 }
 
 export interface TenantRecoveryArtifactStore {
@@ -54,6 +57,17 @@ class LocalRecoveryWorkspace implements RecoveryWorkspace {
     return createWriteStream(temporaryPath, { flags: 'wx' });
   }
   private readonly pending = new Map<string, string>();
+  async finalizeFromTemp(relativePath: string, temporaryPath: string): Promise<void> {
+    assertRelativePath(relativePath);
+    const expectedPrefix = `${this.directory}${sep}`;
+    if (!temporaryPath.startsWith(expectedPrefix) || !temporaryPath.endsWith('.tmp')) {
+      throw new Error('Temporary recovery artifact escaped workspace');
+    }
+    const finalPath = this.filePath(relativePath);
+    await fs.mkdir(resolve(finalPath, '..'), { recursive: true });
+    await fs.rename(temporaryPath, finalPath);
+    this.pending.delete(relativePath);
+  }
   async finalize(relativePath: string, checksumSha256: string): Promise<void> {
     const temporaryPath = this.pending.get(relativePath);
     const finalPath = this.filePath(relativePath);

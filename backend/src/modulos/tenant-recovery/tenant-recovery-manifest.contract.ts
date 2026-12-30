@@ -8,5 +8,5 @@ export interface TenantRecoveryManifestEntityDescriptor {
 
 export interface TenantRecoveryManifest {
   formatVersion: typeof TENANT_RECOVERY_MANIFEST_FORMAT_VERSION; packageId: string; sourceTenantId: string; createdAt: string; registryVersion: typeof TENANT_RECOVERY_REGISTRY_VERSION; redactionPolicyVersion: typeof TENANT_RECOVERY_REDACTION_POLICY_VERSION; schemaVersion: string | null; applicationVersion: string | null; migrationVersion: string | null;
-  packageArtifactStorage: { stored: false }; tenantBusinessFiles: { included: false }; capabilities: { productionRestore: false; isolatedRestoreTest: false }; checksums: { algorithm: 'sha256' }; artifactMaterializedLocally?: boolean; dataClassifications: string[]; exclusions: Array<{ entityName: string; policy: string; justification: string }>; entities: TenantRecoveryManifestEntityDescriptor[];
+  packageArtifactStorage: { stored: boolean }; tenantBusinessFiles: { included: false }; capabilities: { productionRestore: false; isolatedRestoreTest: false }; checksums: { algorithm: 'sha256' }; artifactMaterializedLocally?: boolean; dataClassifications: string[]; exclusions: Array<{ entityName: string; policy: string; justification: string }>; entities: TenantRecoveryManifestEntityDescriptor[];
 }
