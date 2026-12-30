@@ -269,8 +269,9 @@ export default function BackupsPage() {
         {tenantBackupOverview && <div className="space-y-2 text-sm">
           <p>Plano: <strong>{tenantBackupOverview.plan?.name ?? 'Não encontrado'}</strong> ({tenantBackupOverview.plan?.code ?? '—'})</p>
           <p>Política: <code>{JSON.stringify(tenantBackupOverview.plan?.backupPolicy ?? null)}</code></p>
-          <p>Agendamento: não conectado; sem último/ próximo backup informado.</p>
-          <p>Solicitações de restore: não conectadas; nenhum restore será iniciado por esta tela.</p>
+          <p>Agendamento: <strong>{tenantBackupOverview.scheduler.status}</strong> · última tentativa: {formatDate(tenantBackupOverview.scheduler.lastAttemptAt)} · próximo agendamento: {formatDate(tenantBackupOverview.scheduler.nextScheduledAt)}{tenantBackupOverview.scheduler.lastErrorCode ? ` · erro: ${tenantBackupOverview.scheduler.lastErrorCode}` : ''}</p>
+          <p>Storage dos recovery points READY: {formatBytes(Number(tenantBackupOverview.storage.usedBytes))}{tenantBackupOverview.storage.quotaBytes !== null ? ` / ${formatBytes(tenantBackupOverview.storage.quotaBytes)}` : ' · sem quota individual contratada'} · {tenantBackupOverview.storage.readyRecoveryPoints} pontos READY</p>
+          <p>Solicitações de restore: {tenantBackupOverview.restoreRequests.items.length} · execução produtiva: {tenantBackupOverview.restoreRequests.executionEnabled ? 'habilitada' : 'desabilitada'}.</p>
           <p>Recovery points persistidos: {tenantBackupOverview.recoveryPoints.length}</p>
           <ul className="divide-y">{tenantBackupOverview.recoveryPoints.map((point)=><li key={point.id} className="py-2">
             <span className="font-mono">{point.id}</span> · {point.state} · {point.sizeBytes} bytes · {point.objectCount} objetos · {new Date(point.createdAt).toLocaleString('pt-BR')}
