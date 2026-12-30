@@ -325,6 +325,9 @@ class SafeEnvUpdaterTests(unittest.TestCase):
                 "SENTRY_ENVIRONMENT",
                 "SENTRY_TRACES_SAMPLE_RATE",
                 "BACKUP_DIR",
+                "TENANT_RECOVERY_GCS_BUCKET_NAME",
+                "TENANT_RECOVERY_GCS_KMS_KEY",
+                "GLOBAL_BACKUP_GCS_WRITE_ENABLED",
                 "PUBLIC_COMANDA_TOKEN_SECRET",
                 "PAYMENT_WEBHOOK_REQUIRE_SIGNATURE",
                 "SUPER_ADMIN_HARD_DELETE_ENABLED",
@@ -769,6 +772,46 @@ class SafeEnvUpdaterTests(unittest.TestCase):
         payload = json.loads(self.patch_file.read_text(encoding="utf-8"))
         self.assertEqual(set(payload["values"]), {"SMTP_PASS"})
         self.assertEqual(stat.S_IMODE(self.patch_file.stat().st_mode), 0o600)
+
+    def test_recovery_gcs_values_are_paired_and_global_gate_fails_closed(self) -> None:
+        bucket_only = self.run_cli(
+            "prepare", "--output", str(self.patch_file),
+            extra_env={"TENANT_RECOVERY_GCS_BUCKET_NAME": "pub-system-recovery-backups"},
+        )
+        self.assertNotEqual(bucket_only.returncode, 0)
+        self.assertIn("configured together", bucket_only.stderr)
+
+        gate_without_storage = self.run_cli(
+            "prepare", "--output", str(self.patch_file),
+            extra_env={"GLOBAL_BACKUP_GCS_WRITE_ENABLED": "true"},
+        )
+        self.assertNotEqual(gate_without_storage.returncode, 0)
+        self.assertIn("require the recovery bucket", gate_without_storage.stderr)
+
+        invalid_gate = self.run_cli(
+            "prepare", "--output", str(self.patch_file),
+            extra_env={"GLOBAL_BACKUP_GCS_WRITE_ENABLED": "yes"},
+        )
+        self.assertNotEqual(invalid_gate.returncode, 0)
+        self.assertIn("must be true or false", invalid_gate.stderr)
+
+    def test_recovery_gcs_settings_round_trip_in_safe_runtime_patch(self) -> None:
+        values = {
+            "TENANT_RECOVERY_GCS_BUCKET_NAME": "pub-system-recovery-backups",
+            "TENANT_RECOVERY_GCS_KMS_KEY": "projects/p/locations/us-central1/keyRings/r/cryptoKeys/k",
+            "GLOBAL_BACKUP_GCS_WRITE_ENABLED": "false",
+        }
+        self.env_file.write_text("DB_HOST=postgres\n", encoding="utf-8")
+        result = self.run_cli("prepare", "--output", str(self.patch_file), extra_env=values)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_cli("apply", "--patch", str(self.patch_file), "--env-file", str(self.env_file))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered_path = self.root / "runtime.env"
+        result = self._render_result(self.env_file, rendered_path, "runtime")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = rendered_path.read_text(encoding="utf-8")
+        for key, value in values.items():
+            self.assertIn(f"{key}={value}\n", rendered)
 
 
 if __name__ == "__main__":

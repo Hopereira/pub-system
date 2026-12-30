@@ -1174,6 +1174,9 @@ jobs:
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           PUBLIC_COMANDA_TOKEN_SECRET: ${{ secrets.PUBLIC_COMANDA_TOKEN_SECRET }}
+          TENANT_RECOVERY_GCS_BUCKET_NAME: ${{ vars.TENANT_RECOVERY_GCS_BUCKET_NAME }}
+          TENANT_RECOVERY_GCS_KMS_KEY: ${{ vars.TENANT_RECOVERY_GCS_KMS_KEY }}
+          GLOBAL_BACKUP_GCS_WRITE_ENABLED: ${{ vars.GLOBAL_BACKUP_GCS_WRITE_ENABLED }}
         run: |
           set -euo pipefail
           bash scripts/prepare-pinned-ssh.sh
