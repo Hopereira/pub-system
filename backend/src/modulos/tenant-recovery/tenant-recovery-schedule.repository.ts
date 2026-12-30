@@ -24,7 +24,7 @@ export class TenantRecoveryScheduleRepository {
       for (const row of rows) {
         const policy = resolveTenantBackupPolicy([row], row.tenantId);
         if (!policy) continue;
-        const state = (await runner.query(`SELECT next_scheduled_at FROM public.tenant_backup_schedule_state WHERE tenant_id=$1 FOR UPDATE`, [row.tenantId))?.[0];
+        const state = (await runner.query(`SELECT next_scheduled_at FROM public.tenant_backup_schedule_state WHERE tenant_id=$1 FOR UPDATE`, [row.tenantId]))?.[0];
         const dueAt = state?.next_scheduled_at ? new Date(state.next_scheduled_at) : new Date(0);
         if (dueAt > now) continue;
         const next = getNextTenantBackupAt(policy, now);

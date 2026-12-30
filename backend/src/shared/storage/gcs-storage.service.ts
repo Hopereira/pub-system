@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Express } from 'express';
 import { createHash } from 'node:crypto';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
+import { GcsClientProvider } from './gcs-client.provider';
 
 /**
  * Módulos suportados para organização de arquivos por tenant
@@ -46,14 +47,11 @@ export class GcsStorageService {
 
   constructor(
     private configService: ConfigService,
+    private readonly gcsClient: GcsClientProvider,
     @Optional() @Inject(TenantContextService) 
     private tenantContext?: TenantContextService,
   ) {
-    this.storage = new Storage({
-      keyFilename: this.configService.get<string>(
-        'GOOGLE_APPLICATION_CREDENTIALS',
-      ),
-    });
+    this.storage = this.gcsClient.storage;
     this.bucket = this.configService.get<string>('GCS_BUCKET_NAME');
   }
 
