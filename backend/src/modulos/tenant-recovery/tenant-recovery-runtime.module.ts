@@ -35,6 +35,6 @@ import { TenantRecoveryRestoreExecutor } from './tenant-recovery-restore-executo
     TenantRecoveryScheduleRunner,
     TenantRecoveryRestoreExecutor,
   ],
-  exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator, TenantRecoveryScheduleRunner, TenantRecoveryPointService],
+  exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator, TenantRecoveryScheduleRunner, TenantRecoveryPointService, TenantRecoveryRestoreExecutor],
 })
 export class TenantRecoveryRuntimeModule {}
