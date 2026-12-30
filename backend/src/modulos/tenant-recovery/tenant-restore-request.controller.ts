@@ -7,6 +7,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { TenantRestoreRequestService } from './tenant-restore-request.service';
+import { SkipTenantRecoveryWriteAdmission } from './tenant-recovery-write-admission.interceptor';
 
 export class CreateRestoreRequestDto {
   @IsUUID() recoveryPointId: string;
@@ -27,12 +28,14 @@ export class RestoreRequestTransitionDto {
 export class TenantRestoreRequestController {
   constructor(private readonly requests: TenantRestoreRequestService) {}
   @Get() list(@Param('tenantId') tenantId: string) { return this.requests.list(tenantId); }
+  @Get('execution-status') executionStatus() { return this.requests.executionStatus(); }
   @Get(':requestId/status') status(@Param('tenantId') tenantId: string, @Param('requestId') id: string) {
     return this.requests.status(tenantId, id);
   }
   @Post() create(@Param('tenantId') tenantId: string, @Body() dto: CreateRestoreRequestDto, @CurrentUser() user: any) {
     return this.requests.create(tenantId, dto.recoveryPointId, String(user.sub ?? user.id), dto.reason);
   }
+  @SkipTenantRecoveryWriteAdmission()
   @Patch(':requestId') async transition(@Param('tenantId') tenantId: string, @Param('requestId') id: string, @Body() dto: RestoreRequestTransitionDto, @CurrentUser() user: any) {
     const result = dto.result ? { code: dto.result.code, message: dto.result.message } : undefined;
     const actorId = String(user.sub ?? user.id);
@@ -43,6 +46,7 @@ export class TenantRestoreRequestController {
     return updated;
   }
 
+  @SkipTenantRecoveryWriteAdmission()
   @Post(':requestId/retry') retry(@Param('tenantId') tenantId: string, @Param('requestId') id: string) {
     return this.requests.executeApprovedRequest(tenantId, id);
   }

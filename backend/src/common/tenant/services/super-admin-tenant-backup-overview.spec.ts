@@ -43,7 +43,7 @@ describe('SuperAdminService tenant backup overview', () => {
     });
     expect(result.storage).toEqual({ usedBytes: '12345', readyRecoveryPoints: 1, quotaBytes: 1024 ** 3 });
     expect(result.restoreRequests.status).toBe('CONNECTED');
-    expect(result.restoreRequests.executionEnabled).toBe(false);
+    expect(result.restoreRequests).not.toHaveProperty('executionEnabled');
     expect(result.restoreRequests.items[0]).toMatchObject({ status: 'REQUESTED', reason: 'Recovery solicitada pelo owner' });
     expect(manager.query.mock.calls[0][1]).toEqual(['00000000-0000-4000-8000-000000000001']);
   });
