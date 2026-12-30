@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { getDataSourceToken } from '@nestjs/typeorm';
+import { StorageModule } from '../../shared/storage/storage.module';
 import { GcsTenantRecoveryArtifactStore, TENANT_RECOVERY_ARTIFACT_STORE } from './tenant-recovery-artifact-store';
 import { TenantRecoveryCaptureService } from './tenant-recovery-capture.service';
 import { TenantRecoveryIntegrityVerifier } from './tenant-recovery-integrity-verifier';
@@ -15,7 +16,7 @@ const restoreRuntimeEnabled = process.env.TENANT_RECOVERY_RESTORE_EXECUTION_ENAB
 const restoreRuntimeImports = restoreRuntimeEnabled ? [TenantRecoveryRuntimeModule] : [];
 
 @Module({
-  imports: restoreRuntimeImports,
+  imports: [StorageModule, ...restoreRuntimeImports],
   controllers: [TenantRestoreRequestController],
   providers: [
     TenantRestoreRequestService,

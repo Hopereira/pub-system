@@ -1552,7 +1552,6 @@ export class SuperAdminService {
           createdAt: request.created_at,
           updatedAt: request.updated_at,
         })),
-        executionEnabled: false,
       },
     };
   }

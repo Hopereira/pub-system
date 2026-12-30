@@ -4,8 +4,11 @@ import {
   Injectable,
   Logger,
   NestInterceptor,
+  Optional,
+  SetMetadata,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { defer, from, lastValueFrom, Observable } from 'rxjs';
 
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
@@ -15,6 +18,10 @@ import {
 } from './tenant-recovery-maintenance-coordinator';
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const SKIP_RESTORE_EXECUTION_ADMISSION = 'tenant-recovery:skip-write-admission';
+
+/** Restore orchestration must reach its own exclusive fence without holding a shared write lease. */
+export const SkipTenantRecoveryWriteAdmission = () => SetMetadata(SKIP_RESTORE_EXECUTION_ADMISSION, true);
 
 @Injectable()
 export class TenantRecoveryWriteAdmissionInterceptor implements NestInterceptor {
@@ -23,12 +30,17 @@ export class TenantRecoveryWriteAdmissionInterceptor implements NestInterceptor 
   constructor(
     private readonly tenantContext: TenantContextService,
     private readonly maintenance: TenantRecoveryMaintenanceCoordinator,
+    @Optional() private readonly reflector?: Reflector,
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (context.getType() !== 'http') return next.handle();
     const request = context.switchToHttp().getRequest();
     if (!request || !WRITE_METHODS.has(String(request.method ?? '').toUpperCase())) return next.handle();
+    const handler = context.getHandler?.();
+    const skipAdmission = this.reflector?.getAllAndOverride<boolean>(SKIP_RESTORE_EXECUTION_ADMISSION, [handler, context.getClass?.()])
+      ?? (handler ? Reflect.getMetadata(SKIP_RESTORE_EXECUTION_ADMISSION, handler) : false);
+    if (skipAdmission === true) return next.handle();
 
     const tenantId = this.resolveTenantId(request);
     if (!tenantId) return next.handle();
