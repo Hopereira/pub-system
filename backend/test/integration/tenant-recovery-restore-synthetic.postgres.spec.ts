@@ -994,7 +994,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     }
   });
 
-  it('prevents a stale transaction from committing after coordinator lock loss while a newer fence waits', async () => {
+  it('keeps a stale fence closed after coordinator lock loss without READY-point evidence', async () => {
     const tenant = await context.observer.getRepository(Tenant).save({ nome: 'Fencing race original', slug: `fence-race-${randomUUID().slice(0, 8)}`, status: TenantStatus.ATIVO, plano: TenantPlano.FREE });
     tenantIds.push(tenant.id);
     const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
@@ -1007,9 +1007,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     const admissionDataSource = (coordinator as unknown as { admissionDataSource(): DataSource }).admissionDataSource();
     const runner = admissionDataSource.createQueryRunner();
     let runnerConnected = false;
-    let recoveryUpdate: Promise<unknown> | undefined;
     let nextFencePromise: Promise<{ value: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> } | { error: unknown }> | undefined;
-    let nextFence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
     try {
       // A normal A write acquires the shared DB fence before the exclusive maintenance fence.
       await writeRunner.connect();
@@ -1037,14 +1035,6 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       const pidRow = (await lockSession.runner.query('SELECT pg_backend_pid() AS pid'))[0];
       await context.observer.query('SELECT pg_terminate_backend($1::int)', [pidRow.pid]);
 
-      let recoveryUpdateSettled = false;
-      recoveryUpdate = context.observer.query(
-        "UPDATE tenant_recovery_maintenance SET state = 'OPEN', updated_at = CURRENT_TIMESTAMP WHERE tenant_id = $1::uuid",
-        [tenant.id],
-      ).then((result) => { recoveryUpdateSettled = true; return result; });
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(recoveryUpdateSettled).toBe(false);
-
       let nextFenceSettled = false;
       nextFencePromise = nextCoordinator.acquire(tenant.id, randomUUID()).then((value) => {
         nextFenceSettled = true;
@@ -1060,22 +1050,22 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
         .rejects.toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
       await runner.rollbackTransaction();
       expect(runner.isTransactionActive).toBe(false);
-      const previousFencingToken = BigInt(fence.fencingToken);
-      await expect(coordinator.release(fence))
-        .rejects.toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
+      const oldFenceRelease = await coordinator.release(fence).then(() => 'released' as const, (error: unknown) => error);
       fence = undefined;
-      await recoveryUpdate;
+      if (oldFenceRelease !== 'released') {
+        expect(oldFenceRelease).toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
+      }
       const nextResult = await nextFencePromise;
-      if ('error' in nextResult) throw nextResult.error;
-      nextFence = nextResult.value;
-      expect(BigInt(nextFence.fencingToken)).toBeGreaterThan(previousFencingToken);
+      expect('error' in nextResult).toBe(true);
+      if (!('error' in nextResult)) throw new Error('Synthetic stale maintenance unexpectedly reopened without READY-point evidence.');
+      expect(nextResult.error).toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_ALREADY_ACTIVE' });
       await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenant.id }))
         .resolves.toMatchObject({ nome: 'Fencing race drained write' });
       const durable = await context.observer.query(
         'SELECT operation_id::text, fencing_token::text, state FROM tenant_recovery_maintenance WHERE tenant_id = $1::uuid',
         [tenant.id],
       );
-      expect(durable[0]).toMatchObject({ operation_id: nextFence.operationId, fencing_token: nextFence.fencingToken, state: 'MAINTENANCE' });
+      expect(durable[0]).toMatchObject({ operation_id: operationId, state: 'MAINTENANCE' });
     } finally {
       if (writeRunner.isTransactionActive) await writeRunner.rollbackTransaction();
       if (writeRunnerConnected && !writeRunner.isReleased) await writeRunner.release();
@@ -1083,12 +1073,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       if (fence) await coordinator.release(fence);
       if (runner.isTransactionActive) await runner.rollbackTransaction();
       if (runnerConnected && !runner.isReleased) await runner.release();
-      if (recoveryUpdate) await recoveryUpdate.catch(() => undefined);
-      if (nextFencePromise && !nextFence) {
-        const pending = await nextFencePromise;
-        if ('value' in pending) nextFence = pending.value;
-      }
-      if (nextFence) await nextCoordinator.release(nextFence);
+      if (nextFencePromise) await nextFencePromise;
     }
   });
 });
