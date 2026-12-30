@@ -10,7 +10,7 @@ export function TenantRestoreRequestsPanel() {
   const [error, setError] = useState('');
   const refresh = async () => { if (!tenantId.trim()) return; try { setError(''); setRows(await tenantRestoreRequestService.list(tenantId.trim())); } catch { setError('Não foi possível carregar solicitações desse tenant.'); } };
   const create = async () => { try { setError(''); await tenantRestoreRequestService.create(tenantId.trim(), pointId.trim(), reason.trim()); setReason(''); await refresh(); } catch (e: any) { setError(e?.response?.data?.message ?? 'Solicitação recusada pela política ou pelo estado do recovery point.'); } };
-  const transition = async (row: TenantRestoreRequest, status: string) => { try { setError(''); await tenantRestoreRequestService.transition(tenantId.trim(), row.id, status); await refresh(); } catch (e: any) { setError(e?.response?.data?.message ?? 'Transição inválida.'); } };
+  const transition = async (row: TenantRestoreRequest, status: string, result?: Record<string, unknown>) => { try { setError(''); await tenantRestoreRequestService.transition(tenantId.trim(), row.id, status, result); await refresh(); } catch (e: any) { setError(e?.response?.data?.message ?? 'Transição inválida.'); } };
   return <section className="mt-8 rounded-lg border bg-white p-5 space-y-3">
     <h2 className="text-lg font-semibold">Solicitações de recuperação por tenant</h2>
     <p className="text-sm text-slate-600">Consulta estados persistidos. Aprovar registra decisão e não executa restore produtivo.</p>

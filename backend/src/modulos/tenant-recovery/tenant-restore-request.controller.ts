@@ -1,10 +1,10 @@
 import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { Roles } from '../auth/decorators/roles.decorator';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { Roles } from '../../auth/decorators/roles.decorator';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Cargo } from '../funcionario/enums/cargo.enum';
 import { TenantRestoreRequestService } from './tenant-restore-request.service';
 
@@ -31,6 +31,7 @@ export class TenantRestoreRequestController {
     return this.requests.create(tenantId, dto.recoveryPointId, String(user.sub ?? user.id), dto.reason);
   }
   @Patch(':requestId') transition(@Param('tenantId') tenantId: string, @Param('requestId') id: string, @Body() dto: RestoreRequestTransitionDto, @CurrentUser() user: any) {
-    return this.requests.transition(tenantId, id, dto.status, String(user.sub ?? user.id), dto.result);
+    const result = dto.result ? { code: dto.result.code, message: dto.result.message } : undefined;
+    return this.requests.transition(tenantId, id, dto.status, String(user.sub ?? user.id), result);
   }
 }
