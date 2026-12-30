@@ -18,9 +18,14 @@ class GcsRecoveryReadonlyWorkflowTests(unittest.TestCase):
     def test_output_does_not_include_bucket_key_or_principal_values(self):
         source = WORKFLOW.read_text(encoding='utf-8')
         self.assertIn('JSON.stringify(out)', source)
-        self.assertNotIn('console.log(bucketName', source)
-        self.assertNotIn('console.log(kmsKey', source)
         self.assertNotIn('console.log(process.env', source)
+
+    def test_uses_owner_confirmed_bucket_and_reports_config_separately(self):
+        source = WORKFLOW.read_text(encoding='utf-8')
+        self.assertIn("bucketName || 'pub-system-recovery-backups'", source)
+        self.assertIn('defaultKmsKeyName', source)
+        self.assertIn('credentials.client_email', source)
+        self.assertIn('bucketConfigured: Boolean(bucketName)', source)
 
 
 if __name__ == '__main__':

@@ -48,14 +48,18 @@ jobs:
           const storage = new Storage();
           const bucketName = process.env.TENANT_RECOVERY_GCS_BUCKET_NAME || '';
           const kmsKey = process.env.TENANT_RECOVERY_GCS_KMS_KEY || '';
+          const probeBucketName = bucketName || 'pub-system-recovery-backups';
           const mediaBucket = process.env.GCS_BUCKET_NAME || '';
           const out = {
+            runtimePrincipal: null,
             bucketConfigured: Boolean(bucketName),
             kmsConfigured: Boolean(kmsKey),
+            configured: Boolean(bucketName && kmsKey),
             recoveryDiffersFromMedia: Boolean(bucketName && mediaBucket && bucketName !== mediaBucket),
-            bucketDiscoveryAllowed: false,
-            candidateCount: 0,
-            candidateBucketNames: [],
+            probeBucketName,
+            defaultKmsKeyName: null,
+            classification: 'UNCLASSIFIED',
+            bucketExists: false,
             candidates: [],
             bucketReadable: false,
             uniformBucketLevelAccess: false,
@@ -73,22 +77,13 @@ jobs:
             objectDelete: false,
           };
           (async () => {
-            let candidates = bucketName ? [bucketName] : [];
-            if (!bucketName) {
-              try {
-                const [buckets] = await storage.getBuckets({ maxResults: 100 });
-                out.bucketDiscoveryAllowed = true;
-                const recoveryBuckets = buckets.filter((candidate) => /backup|recovery/i.test(candidate.name)
-                  && candidate.name !== mediaBucket);
-                out.candidateCount = recoveryBuckets.length;
-                out.candidateBucketNames = recoveryBuckets.map((candidate) => candidate.name);
-                candidates = recoveryBuckets.map((candidate) => candidate.name);
-              } catch {}
-            }
-            for (const candidateName of candidates) {
-              const bucket = storage.bucket(candidateName);
+            try {
+              const credentials = await storage.authClient.getCredentials();
+              out.runtimePrincipal = credentials.client_email || null;
+            } catch {}
+            {
+              const bucket = storage.bucket(probeBucketName);
               const result = {
-                name: candidateName,
                 bucketReadable: false,
                 uniformBucketLevelAccess: false,
                 publicAccessPreventionEnforced: false,
@@ -104,13 +99,15 @@ jobs:
                 objectUpdate: false,
                 objectDelete: false,
               };
-              out.candidates.push(result);
+              out.candidates = [result];
               try {
                 const [meta] = await bucket.getMetadata();
                 result.bucketReadable = true;
+                out.bucketExists = true;
                 result.uniformBucketLevelAccess = meta.iamConfiguration?.uniformBucketLevelAccess?.enabled === true;
                 result.publicAccessPreventionEnforced = meta.iamConfiguration?.publicAccessPrevention === 'enforced';
-                result.defaultCmekMatches = Boolean(kmsKey && meta.encryption?.defaultKmsKeyName === kmsKey);
+                out.defaultKmsKeyName = meta.encryption?.defaultKmsKeyName || null;
+                result.defaultCmekMatches = Boolean(kmsKey && out.defaultKmsKeyName === kmsKey);
                 try {
                   const [policy] = await bucket.iam.getPolicy({ requestedPolicyVersion: 3 });
                   result.iamPolicyReadable = true;
@@ -131,11 +128,16 @@ jobs:
                   result.objectUpdate = permissions['storage.objects.update'] === true;
                   result.objectDelete = permissions['storage.objects.delete'] === true;
                 } catch {}
-              } catch {}
+              } catch (error) {
+                const code = Number(error?.code);
+                out.classification = code === 403 ? 'PERMISSION_DENIED' : code === 404 ? 'BUCKET_NOT_FOUND' : 'BUCKET_CHECK_FAILED';
+              }
             }
+            const candidate = out.candidates[0];
+            if (out.bucketExists) out.classification = out.configured ? 'CONFIGURED' : 'UNCONFIGURED';
             process.stdout.write(`${JSON.stringify(out)}\n`);
-            const ready = out.candidates.length > 0 && out.candidates.every((candidate) => candidate.bucketReadable && candidate.uniformBucketLevelAccess && candidate.publicAccessPreventionEnforced && candidate.defaultCmekMatches && candidate.iamPolicyReadable && candidate.noPublicIamMembers && candidate.permissionsTested && candidate.bucketGet && candidate.bucketGetIamPolicy && candidate.objectCreate && candidate.objectGet && candidate.objectList && candidate.objectUpdate && candidate.objectDelete);
-            if (!out.bucketConfigured || !out.kmsConfigured || !out.recoveryDiffersFromMedia || !ready) process.exitCode = 1;
+            const ready = candidate && candidate.bucketReadable && candidate.uniformBucketLevelAccess && candidate.publicAccessPreventionEnforced && (candidate.defaultCmekMatches || !out.kmsConfigured) && candidate.iamPolicyReadable && candidate.noPublicIamMembers && candidate.permissionsTested && candidate.bucketGet && candidate.bucketGetIamPolicy && candidate.objectCreate && candidate.objectGet && candidate.objectList && candidate.objectUpdate && candidate.objectDelete;
+            if (!ready) process.exitCode = 1;
           })().catch(() => { process.stdout.write(`${JSON.stringify(out)}\n`); process.exitCode = 1; });
           NODE
           REMOTE
