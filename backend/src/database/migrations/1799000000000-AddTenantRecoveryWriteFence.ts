@@ -24,6 +24,7 @@ const FENCE_TARGETS: readonly FenceTarget[] = [
 ];
 
 const FUNCTION_NAME = 'tenant_recovery_write_fence_before_write';
+const STATEMENT_FUNCTION_NAME = 'tenant_recovery_write_fence_before_statement';
 const MAINTENANCE_HELPER_NAME = 'tenant_recovery_write_fence_is_maintenance';
 const TRIGGER_PREFIX = 'trg_tenant_recovery_write_fence';
 const LOCK_NAMESPACE = 'pubsystem:tenant-recovery-package-lifecycle:v2:';
@@ -138,8 +139,61 @@ export class AddTenantRecoveryWriteFence1799000000000 implements MigrationInterf
     `);
     await queryRunner.query(`REVOKE ALL ON FUNCTION ${this.qualified(schema, FUNCTION_NAME)}() FROM PUBLIC`);
 
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION ${this.qualified(schema, STATEMENT_FUNCTION_NAME)}()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = pg_catalog
+      AS $tenant_recovery_statement_fence$
+      DECLARE
+        tenant_text text;
+        target_tenant_id uuid;
+        lock_key bigint;
+        maintenance_active boolean;
+        coordinator_owns_fence boolean;
+      BEGIN
+        tenant_text := NULLIF(current_setting('app.current_tenant_id', true), '');
+        IF tenant_text IS NULL THEN
+          RETURN NULL;
+        END IF;
+        target_tenant_id := tenant_text::uuid;
+        lock_key := hashtextextended('${LOCK_NAMESPACE}' || target_tenant_id::text, 0);
+        SELECT ${this.qualified(schema, MAINTENANCE_HELPER_NAME)}(target_tenant_id)
+          INTO maintenance_active;
+        SELECT EXISTS (
+          SELECT 1 FROM pg_locks l
+           WHERE l.locktype = 'advisory' AND l.pid = pg_backend_pid()
+             AND l.granted AND l.mode = 'ExclusiveLock' AND l.objsubid = 1
+             AND l.classid = ((lock_key >> 32) & 4294967295)::oid
+             AND l.objid = (lock_key & 4294967295)::oid
+        ) INTO coordinator_owns_fence;
+        coordinator_owns_fence := session_user = TG_ARGV[0]
+          AND coordinator_owns_fence AND maintenance_active;
+        IF NOT coordinator_owns_fence THEN
+          -- Acquire before PostgreSQL takes any target-row lock. The row trigger
+          -- repeats this idempotently as a defense for writes without tenant GUC.
+          PERFORM pg_advisory_xact_lock_shared(lock_key);
+        END IF;
+        RETURN NULL;
+      END;
+      $tenant_recovery_statement_fence$;
+    `);
+    await queryRunner.query(`REVOKE ALL ON FUNCTION ${this.qualified(schema, STATEMENT_FUNCTION_NAME)}() FROM PUBLIC`);
+
     for (const target of resolvedTargets) {
       const triggerName = `${TRIGGER_PREFIX}_${target.table}`;
+      const statementTriggerName = `${TRIGGER_PREFIX}_statement_${target.table}`;
+      await queryRunner.query(
+        `DROP TRIGGER IF EXISTS ${this.quote(statementTriggerName)} ON ${this.qualified(schema, target.table)}`,
+      );
+      await queryRunner.query(
+        `CREATE TRIGGER ${this.quote(statementTriggerName)}
+         BEFORE INSERT OR UPDATE OR DELETE ON ${this.qualified(schema, target.table)}
+         FOR EACH STATEMENT EXECUTE FUNCTION ${this.qualified(schema, STATEMENT_FUNCTION_NAME)}(
+           ${this.quoteLiteral(process.env.TENANT_RECOVERY_RESTORE_DB_ROLE?.trim() ?? '')}
+         )`,
+      );
       await queryRunner.query(
         `DROP TRIGGER IF EXISTS ${this.quote(triggerName)} ON ${this.qualified(schema, target.table)}`,
       );
@@ -160,10 +214,14 @@ export class AddTenantRecoveryWriteFence1799000000000 implements MigrationInterf
     if (!schema || !/^[A-Za-z_][A-Za-z0-9_$]*$/.test(schema)) return;
     for (const target of FENCE_TARGETS) {
       await queryRunner.query(
+        `DROP TRIGGER IF EXISTS ${this.quote(`${TRIGGER_PREFIX}_statement_${target.table}`)} ON ${this.qualified(schema, target.table)}`,
+      );
+      await queryRunner.query(
         `DROP TRIGGER IF EXISTS ${this.quote(`${TRIGGER_PREFIX}_${target.table}`)} ON ${this.qualified(schema, target.table)}`,
       );
     }
     await queryRunner.query(`DROP FUNCTION IF EXISTS ${this.qualified(schema, FUNCTION_NAME)}()`);
+    await queryRunner.query(`DROP FUNCTION IF EXISTS ${this.qualified(schema, STATEMENT_FUNCTION_NAME)}()`);
     await queryRunner.query(`DROP FUNCTION IF EXISTS ${this.qualified(schema, MAINTENANCE_HELPER_NAME)}(uuid)`);
   }
 

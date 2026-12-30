@@ -205,6 +205,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       await priorWrite.connect();
       priorConnected = true;
       await priorWrite.startTransaction('READ COMMITTED');
+      await priorWrite.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantA.id]);
       await priorWrite.query('UPDATE tenants SET nome = $2 WHERE id = $1::uuid', [tenantA.id, 'Fence A prior uncommitted']);
 
       fencePromise = coordinator.acquire(tenantA.id, operationId);
@@ -1003,7 +1004,8 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     let writeRunnerConnected = false;
     let fencePromise: ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']> | undefined;
     let fence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
-    const runner = context.dataSourceA.createQueryRunner();
+    const admissionDataSource = (coordinator as unknown as { admissionDataSource(): DataSource }).admissionDataSource();
+    const runner = admissionDataSource.createQueryRunner();
     let runnerConnected = false;
     let recoveryUpdate: Promise<unknown> | undefined;
     let nextFencePromise: Promise<{ value: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> } | { error: unknown }> | undefined;
@@ -1013,6 +1015,7 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       await writeRunner.connect();
       writeRunnerConnected = true;
       await writeRunner.startTransaction('READ COMMITTED');
+      await writeRunner.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
       await writeRunner.manager.getRepository(Tenant).update(tenant.id, { nome: 'Fencing race drained write' });
       fencePromise = coordinator.acquire(tenant.id, operationId);
       let fenceSettled = false;
@@ -1057,13 +1060,14 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
         .rejects.toMatchObject({ code: 'TENANT_RECOVERY_MAINTENANCE_STALE_FENCE' });
       await runner.rollbackTransaction();
       expect(runner.isTransactionActive).toBe(false);
+      const previousFencingToken = BigInt(fence.fencingToken);
       await expect(coordinator.release(fence)).resolves.toBeUndefined();
       fence = undefined;
       await recoveryUpdate;
       const nextResult = await nextFencePromise;
       if ('error' in nextResult) throw nextResult.error;
       nextFence = nextResult.value;
-      expect(BigInt(nextFence.fencingToken)).toBeGreaterThan(BigInt(fence.fencingToken));
+      expect(BigInt(nextFence.fencingToken)).toBeGreaterThan(previousFencingToken);
       await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenant.id }))
         .resolves.toMatchObject({ nome: 'Fencing race drained write' });
       const durable = await context.observer.query(

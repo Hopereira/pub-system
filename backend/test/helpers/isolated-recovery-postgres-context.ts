@@ -257,6 +257,10 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
               has_table_privilege($2, 'tenant_recovery_maintenance', 'UPDATE') AS restore_can_update_maintenance,
               has_table_privilege($2, 'tenants', 'UPDATE') AS restore_can_update_root,
               has_table_privilege($2, 'clientes', 'DELETE') AS restore_can_replace_operational_rows,
+              has_table_privilege($2, 'itens_pedido', 'SELECT') AS restore_can_read_immutable_items,
+              has_table_privilege($2, 'itens_pedido', 'UPDATE') AS restore_can_modify_immutable_items,
+              has_table_privilege($2, 'comandas', 'SELECT') AS restore_can_read_immutable_commands,
+              has_table_privilege($2, 'comandas', 'UPDATE') AS restore_can_modify_immutable_commands,
               has_table_privilege($2, 'audit_logs', 'INSERT') AS restore_can_append_restore_audit,
               has_table_privilege($2, 'tenant_recovery_points', 'SELECT') AS restore_can_inspect_points,
               pg_has_role($1, $2, 'MEMBER') AS app_can_assume_restore_role`,
@@ -269,6 +273,10 @@ export async function createIsolatedRecoveryPostgresContext(): Promise<PostgresI
       || roleGrants[0].restore_can_update_maintenance !== true
       || roleGrants[0].restore_can_update_root !== true
       || roleGrants[0].restore_can_replace_operational_rows !== true
+      || roleGrants[0].restore_can_read_immutable_items !== true
+      || roleGrants[0].restore_can_modify_immutable_items !== false
+      || roleGrants[0].restore_can_read_immutable_commands !== true
+      || roleGrants[0].restore_can_modify_immutable_commands !== false
       || roleGrants[0].restore_can_append_restore_audit !== true
       || roleGrants[0].restore_can_inspect_points !== true
       || roleGrants[0].app_can_assume_restore_role !== false) {

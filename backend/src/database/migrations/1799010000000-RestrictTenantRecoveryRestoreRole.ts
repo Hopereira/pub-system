@@ -4,6 +4,8 @@ import { TENANT_RECOVERY_ENTITY_REGISTRY } from '../../modulos/tenant-recovery/t
 import { TENANT_RECOVERY_RESTORABLE_ENTITY_NAMES } from '../../modulos/tenant-recovery/tenant-recovery-restore-coverage';
 import { AddTenantRecoveryWriteFence1799000000000 } from './1799000000000-AddTenantRecoveryWriteFence';
 
+const RESTORE_REFERENCE_READ_TABLES = ['comandas', 'itens_pedido'] as const;
+
 async function resolveRoles(queryRunner: QueryRunner): Promise<{ applicationRole: string; restoreRole?: string }> {
   const applicationRole = process.env.TENANT_RECOVERY_APP_ROLE?.trim();
   if (!applicationRole) throw new Error('TENANT_RECOVERY_APP_ROLE must explicitly name the application database role.');
@@ -88,6 +90,13 @@ export class RestrictTenantRecoveryRestoreRole1799010000000 implements Migration
         await queryRunner.query(
           `GRANT ${narrowPrivileges.join(', ')} ON TABLE public."${table.replace(/"/g, '""')}" TO ${restore}`,
         );
+      }
+      for (const table of RESTORE_REFERENCE_READ_TABLES) {
+        const policy = RUNTIME_TABLE_PRIVILEGES.find((entry) => entry.table === table);
+        if (!policy?.privileges.includes('SELECT')) {
+          throw new Error(`Tenant recovery restore reference table lacks an explicit SELECT runtime policy: ${table}`);
+        }
+        await queryRunner.query(`GRANT SELECT ON TABLE public."${table}" TO ${restore}`);
       }
       await queryRunner.query('GRANT SELECT, INSERT ON TABLE public.audit_logs TO ' + restore);
       await queryRunner.query('GRANT SELECT ON TABLE public.tenant_recovery_points TO ' + restore);
