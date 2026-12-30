@@ -101,6 +101,10 @@ jobs:
           TENANT_RECOVERY_PACKAGE_METRICS_PATH: ${{ runner.temp }}/tenant-recovery-package-sizes.json
         run: npx jest --config ./test/jest-integration.json --runInBand --runTestsByPath ./test/integration/tenant-recovery-capture.postgres.spec.ts -t "measures sanitized small, medium, and large synthetic tenant recovery packages"
 
+      - name: Prove selective tenant restore fencing on PostgreSQL 17
+        working-directory: backend
+        run: npx jest --config ./test/jest-integration.json --runInBand --runTestsByPath ./test/integration/tenant-recovery-restore-synthetic.postgres.spec.ts
+
       - name: Upload sanitized synthetic restore measurements
         if: always()
         uses: actions/upload-artifact@v4
