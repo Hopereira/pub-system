@@ -134,7 +134,7 @@ jobs:
               } catch {}
             }
             process.stdout.write(`${JSON.stringify(out)}\n`);
-            const ready = out.candidates.length > 0 && out.candidates.every((candidate) => candidate.bucketReadable && candidate.uniformBucketLevelAccess && candidate.publicAccessPreventionEnforced && candidate.defaultCmekMatches && candidate.iamPolicyReadable && candidate.noPublicIamMembers && candidate.permissionsTested);
+            const ready = out.candidates.length > 0 && out.candidates.every((candidate) => candidate.bucketReadable && candidate.uniformBucketLevelAccess && candidate.publicAccessPreventionEnforced && candidate.defaultCmekMatches && candidate.iamPolicyReadable && candidate.noPublicIamMembers && candidate.permissionsTested && candidate.bucketGet && candidate.bucketGetIamPolicy && candidate.objectCreate && candidate.objectGet && candidate.objectList && candidate.objectUpdate && candidate.objectDelete);
             if (!out.bucketConfigured || !out.kmsConfigured || !out.recoveryDiffersFromMedia || !ready) process.exitCode = 1;
           })().catch(() => { process.stdout.write(`${JSON.stringify(out)}\n`); process.exitCode = 1; });
           NODE
