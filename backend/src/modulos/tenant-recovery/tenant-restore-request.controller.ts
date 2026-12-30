@@ -27,6 +27,9 @@ export class RestoreRequestTransitionDto {
 export class TenantRestoreRequestController {
   constructor(private readonly requests: TenantRestoreRequestService) {}
   @Get() list(@Param('tenantId') tenantId: string) { return this.requests.list(tenantId); }
+  @Get(':requestId/status') status(@Param('tenantId') tenantId: string, @Param('requestId') id: string) {
+    return this.requests.status(tenantId, id);
+  }
   @Post() create(@Param('tenantId') tenantId: string, @Body() dto: CreateRestoreRequestDto, @CurrentUser() user: any) {
     return this.requests.create(tenantId, dto.recoveryPointId, String(user.sub ?? user.id), dto.reason);
   }
@@ -35,12 +38,12 @@ export class TenantRestoreRequestController {
     const actorId = String(user.sub ?? user.id);
     const updated = await this.requests.transition(tenantId, id, dto.status, actorId, result, typeof user.email === 'string' ? user.email : undefined);
     if (dto.status === 'APPROVED' && updated.execution_authorized === true) {
-      return this.requests.executeApprovedRequest(tenantId, id, actorId);
+      return this.requests.executeApprovedRequest(tenantId, id);
     }
     return updated;
   }
 
-  @Post(':requestId/retry') retry(@Param('tenantId') tenantId: string, @Param('requestId') id: string, @CurrentUser() user: any) {
-    return this.requests.executeApprovedRequest(tenantId, id, String(user.sub ?? user.id));
+  @Post(':requestId/retry') retry(@Param('tenantId') tenantId: string, @Param('requestId') id: string) {
+    return this.requests.executeApprovedRequest(tenantId, id);
   }
 }
