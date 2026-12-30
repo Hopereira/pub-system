@@ -277,11 +277,11 @@ def _atomic_write(path: Path, data: bytes, mode: int) -> None:
 def prepare(output_path: Path) -> None:
     bucket = os.environ.get("TENANT_RECOVERY_GCS_BUCKET_NAME", "").strip()
     kms_key = os.environ.get("TENANT_RECOVERY_GCS_KMS_KEY", "").strip()
-    archive_enabled = os.environ.get("GLOBAL_BACKUP_GCS_WRITE_ENABLED", "").strip().lower()
+    archive_enabled = os.environ.get("GLOBAL_BACKUP_GCS_WRITE_ENABLED", "")
     if bool(bucket) != bool(kms_key):
         raise SafeEnvError("tenant recovery bucket and KMS key must be configured together")
     if archive_enabled not in ("", "true", "false"):
-        raise SafeEnvError("global backup GCS write gate must be true or false")
+        raise SafeEnvError("global backup GCS write gate must be exactly true or false")
     if archive_enabled == "true" and not bucket:
         raise SafeEnvError("global backup GCS writes require the recovery bucket and KMS key")
     values = {

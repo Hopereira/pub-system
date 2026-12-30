@@ -793,7 +793,14 @@ class SafeEnvUpdaterTests(unittest.TestCase):
             extra_env={"GLOBAL_BACKUP_GCS_WRITE_ENABLED": "yes"},
         )
         self.assertNotEqual(invalid_gate.returncode, 0)
-        self.assertIn("must be true or false", invalid_gate.stderr)
+        self.assertIn("exactly true or false", invalid_gate.stderr)
+
+        noncanonical_gate = self.run_cli(
+            "prepare", "--output", str(self.patch_file),
+            extra_env={"GLOBAL_BACKUP_GCS_WRITE_ENABLED": "TRUE "},
+        )
+        self.assertNotEqual(noncanonical_gate.returncode, 0)
+        self.assertIn("exactly true or false", noncanonical_gate.stderr)
 
     def test_recovery_gcs_settings_round_trip_in_safe_runtime_patch(self) -> None:
         values = {
