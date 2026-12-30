@@ -37,6 +37,9 @@ WHITELIST = (
     "SENTRY_ENVIRONMENT",
     "SENTRY_TRACES_SAMPLE_RATE",
     "BACKUP_DIR",
+    "TENANT_RECOVERY_GCS_BUCKET_NAME",
+    "TENANT_RECOVERY_GCS_KMS_KEY",
+    "GLOBAL_BACKUP_GCS_WRITE_ENABLED",
     "PUBLIC_COMANDA_TOKEN_SECRET",
     "PAYMENT_WEBHOOK_REQUIRE_SIGNATURE",
     "SUPER_ADMIN_HARD_DELETE_ENABLED",
@@ -272,6 +275,15 @@ def _atomic_write(path: Path, data: bytes, mode: int) -> None:
 
 
 def prepare(output_path: Path) -> None:
+    bucket = os.environ.get("TENANT_RECOVERY_GCS_BUCKET_NAME", "").strip()
+    kms_key = os.environ.get("TENANT_RECOVERY_GCS_KMS_KEY", "").strip()
+    archive_enabled = os.environ.get("GLOBAL_BACKUP_GCS_WRITE_ENABLED", "")
+    if bool(bucket) != bool(kms_key):
+        raise SafeEnvError("tenant recovery bucket and KMS key must be configured together")
+    if archive_enabled not in ("", "true", "false"):
+        raise SafeEnvError("global backup GCS write gate must be exactly true or false")
+    if archive_enabled == "true" and not bucket:
+        raise SafeEnvError("global backup GCS writes require the recovery bucket and KMS key")
     values = {
         key: encode_value(key, os.environ[key])
         for key in WHITELIST
