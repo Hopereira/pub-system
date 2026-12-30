@@ -1476,16 +1476,37 @@ export class SuperAdminService {
     const tenant = await this.tenantRepository.findOne({ where: { id: tenantId } });
     if (!tenant) throw new NotFoundException('Tenant não encontrado');
     const plan = await this.planRepository.findOne({ where: { code: String(tenant.plano) } });
-    const points = await this.dataSource.transaction(async (manager) => {
+    const backupState = await this.dataSource.transaction(async (manager) => {
       await manager.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
-      return manager.query(
+      const points = await manager.query(
         `SELECT id::text, state, created_at, completed_at, size_bytes::text AS size_bytes,
                 object_count, manifest_sha256, metadata_sha256, schema_version, registry_version
            FROM tenant_recovery_points WHERE tenant_id = $1::uuid
           ORDER BY created_at DESC LIMIT 100`,
         [tenantId],
       );
+      const schedulerRows = await manager.query(
+        `SELECT last_attempt_at, next_scheduled_at, execution_status, last_error_code, completed_at
+           FROM public.tenant_backup_schedule_state WHERE tenant_id = $1::uuid`,
+        [tenantId],
+      );
+      const restoreRequests = await manager.query(
+        `SELECT id::text, recovery_point_id::text, reason, status, status_actor_id::text,
+                status_changed_at, result, history, created_at, updated_at
+           FROM public.tenant_restore_requests WHERE tenant_id = $1::uuid
+          ORDER BY created_at DESC LIMIT 100`,
+        [tenantId],
+      );
+      const storage = await manager.query(
+        `SELECT COALESCE(SUM(size_bytes), 0)::text AS used_bytes,
+                COUNT(*)::int AS ready_recovery_points
+           FROM public.tenant_recovery_points WHERE tenant_id = $1::uuid AND state = 'READY'`,
+        [tenantId],
+      );
+      return { points, scheduler: schedulerRows[0] ?? null, restoreRequests, storage: storage[0] };
     });
+    const points = backupState.points;
+    const scheduler = backupState.scheduler;
     return {
       tenantId,
       plan: plan ? { code: plan.code, name: plan.name, backupPolicy: plan.limits?.backupPolicy ?? null } : null,
@@ -1501,8 +1522,38 @@ export class SuperAdminService {
         schemaVersion: point.schema_version,
         registryVersion: point.registry_version,
       })),
-      scheduler: { status: 'not_connected', lastAttemptAt: null, nextScheduledAt: null },
-      restoreRequests: { status: 'not_connected', items: [] },
+      storage: {
+        usedBytes: backupState.storage?.used_bytes ?? '0',
+        readyRecoveryPoints: Number(backupState.storage?.ready_recovery_points ?? 0),
+        quotaBytes: typeof plan?.limits?.backupPolicy?.storageLimitGB === 'number'
+          ? Math.round(plan.limits.backupPolicy.storageLimitGB * 1024 * 1024 * 1024)
+          : null,
+      },
+      scheduler: {
+        status: plan?.limits?.backupPolicy
+          ? (scheduler?.execution_status ?? 'NOT_STARTED')
+          : 'NOT_CONTRACTED',
+        lastAttemptAt: scheduler?.last_attempt_at ?? null,
+        nextScheduledAt: scheduler?.next_scheduled_at ?? null,
+        completedAt: scheduler?.completed_at ?? null,
+        lastErrorCode: scheduler?.last_error_code ?? null,
+      },
+      restoreRequests: {
+        status: 'CONNECTED',
+        items: backupState.restoreRequests.map((request: any) => ({
+          id: request.id,
+          recoveryPointId: request.recovery_point_id,
+          reason: request.reason,
+          status: request.status,
+          statusActorId: request.status_actor_id,
+          statusChangedAt: request.status_changed_at,
+          result: request.result,
+          history: request.history,
+          createdAt: request.created_at,
+          updatedAt: request.updated_at,
+        })),
+        executionEnabled: false,
+      },
     };
   }
 

@@ -12,6 +12,7 @@ import superAdminBackupService, {
 import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, ChevronRight, ChevronLeft, FileText, Shield, Clock, Search, X, Plus, Terminal, Info, Play, Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { runBackupValidationFlow } from '@/services/backupValidationFlow';
+import { TenantRestoreRequestsPanel } from '@/components/super-admin/TenantRestoreRequestsPanel';
 
 function formatBytes(b: number | null): string {
   if (!b) return '0 B';
@@ -195,6 +196,7 @@ export default function BackupsPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
+      <TenantRestoreRequestsPanel />
       {deleteTarget&&(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="bg-white rounded-xl shadow-xl p-6 max-w-lg w-full mx-4 space-y-4">
@@ -267,8 +269,9 @@ export default function BackupsPage() {
         {tenantBackupOverview && <div className="space-y-2 text-sm">
           <p>Plano: <strong>{tenantBackupOverview.plan?.name ?? 'Não encontrado'}</strong> ({tenantBackupOverview.plan?.code ?? '—'})</p>
           <p>Política: <code>{JSON.stringify(tenantBackupOverview.plan?.backupPolicy ?? null)}</code></p>
-          <p>Agendamento: não conectado; sem último/ próximo backup informado.</p>
-          <p>Solicitações de restore: não conectadas; nenhum restore será iniciado por esta tela.</p>
+          <p>Agendamento: <strong>{tenantBackupOverview.scheduler.status}</strong> · última tentativa: {formatDate(tenantBackupOverview.scheduler.lastAttemptAt)} · próximo agendamento: {formatDate(tenantBackupOverview.scheduler.nextScheduledAt)}{tenantBackupOverview.scheduler.lastErrorCode ? ` · erro: ${tenantBackupOverview.scheduler.lastErrorCode}` : ''}</p>
+          <p>Storage dos recovery points READY: {formatBytes(Number(tenantBackupOverview.storage.usedBytes))}{tenantBackupOverview.storage.quotaBytes !== null ? ` / ${formatBytes(tenantBackupOverview.storage.quotaBytes)}` : ' · sem quota individual contratada'} · {tenantBackupOverview.storage.readyRecoveryPoints} pontos READY</p>
+          <p>Solicitações de restore: {tenantBackupOverview.restoreRequests.items.length} · execução produtiva: {tenantBackupOverview.restoreRequests.executionEnabled ? 'habilitada' : 'desabilitada'}.</p>
           <p>Recovery points persistidos: {tenantBackupOverview.recoveryPoints.length}</p>
           <ul className="divide-y">{tenantBackupOverview.recoveryPoints.map((point)=><li key={point.id} className="py-2">
             <span className="font-mono">{point.id}</span> · {point.state} · {point.sizeBytes} bytes · {point.objectCount} objetos · {new Date(point.createdAt).toLocaleString('pt-BR')}

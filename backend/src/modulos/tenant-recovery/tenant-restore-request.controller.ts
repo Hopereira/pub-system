@@ -1,0 +1,37 @@
+import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Type } from 'class-transformer';
+import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { Roles } from '../../auth/decorators/roles.decorator';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../auth/guards/roles.guard';
+import { Cargo } from '../funcionario/enums/cargo.enum';
+import { TenantRestoreRequestService } from './tenant-restore-request.service';
+
+export class CreateRestoreRequestDto {
+  @IsUUID() recoveryPointId: string;
+  @IsString() @MinLength(1) @MaxLength(1000) reason: string;
+}
+export class RestoreRequestResultDto {
+  @IsIn(['PRODUCTION_EXECUTION_DISABLED', 'MANUAL_REVIEW_REQUIRED', 'REQUEST_REJECTED']) code: string;
+  @IsOptional() @IsString() @MaxLength(500) message?: string;
+}
+export class RestoreRequestTransitionDto {
+  @IsIn(['APPROVED', 'REJECTED', 'CANCELLED', 'RESTORE_FAILED']) status: string;
+  @IsOptional() @ValidateNested() @Type(() => RestoreRequestResultDto) result?: RestoreRequestResultDto;
+}
+
+@Controller('super-admin/tenants/:tenantId/restore-requests')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(Cargo.SUPER_ADMIN)
+export class TenantRestoreRequestController {
+  constructor(private readonly requests: TenantRestoreRequestService) {}
+  @Get() list(@Param('tenantId') tenantId: string) { return this.requests.list(tenantId); }
+  @Post() create(@Param('tenantId') tenantId: string, @Body() dto: CreateRestoreRequestDto, @CurrentUser() user: any) {
+    return this.requests.create(tenantId, dto.recoveryPointId, String(user.sub ?? user.id), dto.reason);
+  }
+  @Patch(':requestId') transition(@Param('tenantId') tenantId: string, @Param('requestId') id: string, @Body() dto: RestoreRequestTransitionDto, @CurrentUser() user: any) {
+    const result = dto.result ? { code: dto.result.code, message: dto.result.message } : undefined;
+    return this.requests.transition(tenantId, id, dto.status, String(user.sub ?? user.id), result);
+  }
+}
