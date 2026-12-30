@@ -1,10 +1,11 @@
 // Caminho: backend/src/shared/storage/gcs-storage.service.ts
 import { Injectable, Logger, Scope, Inject, Optional } from '@nestjs/common';
-import { Storage } from '@google-cloud/storage';
+import type { Storage as GoogleCloudStorage } from '@google-cloud/storage';
 import { ConfigService } from '@nestjs/config';
 import { Express } from 'express';
 import { createHash } from 'node:crypto';
 import { TenantContextService } from '../../common/tenant/tenant-context.service';
+import { GcsClientProvider } from './gcs-client.provider';
 
 /**
  * Módulos suportados para organização de arquivos por tenant
@@ -40,20 +41,17 @@ export interface TenantStorageCleanupResult extends TenantStorageReport {
  */
 @Injectable({ scope: Scope.REQUEST })
 export class GcsStorageService {
-  private storage: Storage;
+  private storage: GoogleCloudStorage;
   private bucket: string;
   private readonly logger = new Logger(GcsStorageService.name);
 
   constructor(
     private configService: ConfigService,
+    private readonly gcsClient: GcsClientProvider,
     @Optional() @Inject(TenantContextService) 
     private tenantContext?: TenantContextService,
   ) {
-    this.storage = new Storage({
-      keyFilename: this.configService.get<string>(
-        'GOOGLE_APPLICATION_CREDENTIALS',
-      ),
-    });
+    this.storage = this.gcsClient.storage;
     this.bucket = this.configService.get<string>('GCS_BUCKET_NAME');
   }
 

@@ -7,6 +7,7 @@ import { Writable } from 'stream';
 import { Storage } from '@google-cloud/storage';
 import { ConfigService } from '@nestjs/config';
 import { Injectable } from '@nestjs/common';
+import { GcsClientProvider } from '../../shared/storage/gcs-client.provider';
 import type { TenantRecoveryPointObjectStorage } from './tenant-recovery-point-storage';
 
 const assertRelativePath = (value: string): void => {
@@ -119,9 +120,9 @@ export class GcsTenantRecoveryArtifactStore implements TenantRecoveryArtifactSto
   private readonly storage: Storage;
   private readonly bucket: string;
   private readonly kmsKey: string;
-  constructor(config: ConfigService) {
-    this.storage = new Storage({ keyFilename: config.get<string>('GOOGLE_APPLICATION_CREDENTIALS') });
-    this.bucket = config.get<string>('GCS_BUCKET_NAME') ?? '';
+  constructor(config: ConfigService, client: GcsClientProvider) {
+    this.storage = client.storage;
+    this.bucket = config.get<string>('TENANT_RECOVERY_GCS_BUCKET_NAME') ?? '';
     this.kmsKey = config.get<string>('TENANT_RECOVERY_GCS_KMS_KEY') ?? '';
   }
   private async assertProtected(): Promise<void> {
@@ -134,6 +135,7 @@ export class GcsTenantRecoveryArtifactStore implements TenantRecoveryArtifactSto
   }
   async prepare(): Promise<void> { await this.assertProtected(); }
   async writeObject(key: string, contents: Buffer, checksumSha256: string): Promise<void> {
+    await this.assertProtected();
     this.assertObjectKey(key);
     if (createHash('sha256').update(contents).digest('hex') !== checksumSha256) throw new Error('Recovery artifact checksum mismatch');
     const kmsKeyName = this.kmsKey;
