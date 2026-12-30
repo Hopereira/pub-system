@@ -46,16 +46,17 @@ jobs:
           docker exec -i "$container" node - <<'NODE'
           const { Storage } = require('@google-cloud/storage');
           const storage = new Storage();
-          const bucketName = process.env.TENANT_RECOVERY_GCS_BUCKET_NAME || '';
+          const configuredBucketName = process.env.TENANT_RECOVERY_GCS_BUCKET_NAME || '';
           const kmsKey = process.env.TENANT_RECOVERY_GCS_KMS_KEY || '';
-          const probeBucketName = bucketName || 'pub-system-recovery-backups';
+          const probeBucketName = 'pub-system-recovery-backups';
           const mediaBucket = process.env.GCS_BUCKET_NAME || '';
           const out = {
             runtimePrincipal: null,
-            bucketConfigured: Boolean(bucketName),
+            configuredBucketMatchesTarget: configuredBucketName === probeBucketName,
             kmsConfigured: Boolean(kmsKey),
-            configured: Boolean(bucketName && kmsKey),
-            recoveryDiffersFromMedia: Boolean(bucketName && mediaBucket && bucketName !== mediaBucket),
+            deploymentConfiguration: 'UNCONFIGURED',
+            infrastructureReady: false,
+            recoveryDiffersFromMedia: Boolean(mediaBucket && probeBucketName !== mediaBucket),
             probeBucketName,
             defaultKmsKeyName: null,
             classification: 'UNCLASSIFIED',
@@ -107,7 +108,7 @@ jobs:
                 result.uniformBucketLevelAccess = meta.iamConfiguration?.uniformBucketLevelAccess?.enabled === true;
                 result.publicAccessPreventionEnforced = meta.iamConfiguration?.publicAccessPrevention === 'enforced';
                 out.defaultKmsKeyName = meta.encryption?.defaultKmsKeyName || null;
-                result.defaultCmekMatches = Boolean(kmsKey && out.defaultKmsKeyName === kmsKey);
+                result.defaultCmekMatches = Boolean(out.defaultKmsKeyName && (!kmsKey || out.defaultKmsKeyName === kmsKey));
                 try {
                   const [policy] = await bucket.iam.getPolicy({ requestedPolicyVersion: 3 });
                   result.iamPolicyReadable = true;
@@ -134,10 +135,13 @@ jobs:
               }
             }
             const candidate = out.candidates[0];
-            if (out.bucketExists) out.classification = out.configured ? 'CONFIGURED' : 'UNCONFIGURED';
+            out.deploymentConfiguration = out.configuredBucketMatchesTarget && out.kmsConfigured ? 'CONFIGURED' : configuredBucketName || kmsKey ? 'MISCONFIGURED' : 'UNCONFIGURED';
+            if (out.bucketExists) out.classification = out.deploymentConfiguration;
+            const ready = candidate && candidate.bucketReadable && candidate.uniformBucketLevelAccess && candidate.publicAccessPreventionEnforced && candidate.defaultCmekMatches && candidate.iamPolicyReadable && candidate.noPublicIamMembers && candidate.permissionsTested && candidate.bucketGet && candidate.bucketGetIamPolicy && candidate.objectCreate && candidate.objectGet && candidate.objectList && candidate.objectUpdate && candidate.objectDelete;
+            out.infrastructureReady = Boolean(ready && candidate.defaultCmekMatches);
+            if (!out.bucketExists && out.classification === 'UNCLASSIFIED') out.classification = 'BUCKET_CHECK_FAILED';
             process.stdout.write(`${JSON.stringify(out)}\n`);
-            const ready = candidate && candidate.bucketReadable && candidate.uniformBucketLevelAccess && candidate.publicAccessPreventionEnforced && (candidate.defaultCmekMatches || !out.kmsConfigured) && candidate.iamPolicyReadable && candidate.noPublicIamMembers && candidate.permissionsTested && candidate.bucketGet && candidate.bucketGetIamPolicy && candidate.objectCreate && candidate.objectGet && candidate.objectList && candidate.objectUpdate && candidate.objectDelete;
-            if (!ready) process.exitCode = 1;
+            if (!out.infrastructureReady) process.exitCode = 1;
           })().catch(() => { process.stdout.write(`${JSON.stringify(out)}\n`); process.exitCode = 1; });
           NODE
           REMOTE
