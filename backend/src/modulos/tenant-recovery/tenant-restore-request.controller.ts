@@ -30,8 +30,17 @@ export class TenantRestoreRequestController {
   @Post() create(@Param('tenantId') tenantId: string, @Body() dto: CreateRestoreRequestDto, @CurrentUser() user: any) {
     return this.requests.create(tenantId, dto.recoveryPointId, String(user.sub ?? user.id), dto.reason);
   }
-  @Patch(':requestId') transition(@Param('tenantId') tenantId: string, @Param('requestId') id: string, @Body() dto: RestoreRequestTransitionDto, @CurrentUser() user: any) {
+  @Patch(':requestId') async transition(@Param('tenantId') tenantId: string, @Param('requestId') id: string, @Body() dto: RestoreRequestTransitionDto, @CurrentUser() user: any) {
     const result = dto.result ? { code: dto.result.code, message: dto.result.message } : undefined;
-    return this.requests.transition(tenantId, id, dto.status, String(user.sub ?? user.id), result);
+    const actorId = String(user.sub ?? user.id);
+    const updated = await this.requests.transition(tenantId, id, dto.status, actorId, result, typeof user.email === 'string' ? user.email : undefined);
+    if (dto.status === 'APPROVED' && updated.execution_authorized === true) {
+      return this.requests.executeApprovedRequest(tenantId, id, actorId);
+    }
+    return updated;
+  }
+
+  @Post(':requestId/retry') retry(@Param('tenantId') tenantId: string, @Param('requestId') id: string, @CurrentUser() user: any) {
+    return this.requests.executeApprovedRequest(tenantId, id, String(user.sub ?? user.id));
   }
 }

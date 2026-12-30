@@ -13,6 +13,7 @@ import { TenantRecoveryScheduleRunner } from './tenant-recovery-schedule.runner'
 import { TenantRecoveryAdmissionDataSource } from './tenant-recovery-admission-data-source';
 import { TenantRecoveryMaintenanceCoordinator } from './tenant-recovery-maintenance-coordinator';
 import { TenantRecoveryWriteAdmissionInterceptor } from './tenant-recovery-write-admission.interceptor';
+import { TenantRecoveryRestoreExecutor } from './tenant-recovery-restore-executor.service';
 
 /**
  * Opt-in providers for a future restore consumer. This module is intentionally
@@ -31,10 +32,11 @@ import { TenantRecoveryWriteAdmissionInterceptor } from './tenant-recovery-write
     { provide: TENANT_RECOVERY_POINT_OBJECT_STORAGE, useExisting: GcsTenantRecoveryPointObjectStorage },
     TenantRecoveryIntegrityVerifier,
     TenantRecoveryPointService,
+    TenantRecoveryRestoreExecutor,
     TenantRecoveryScheduleRepository,
     TenantRecoveryScheduleRunner,
     { provide: APP_INTERCEPTOR, useClass: TenantRecoveryWriteAdmissionInterceptor },
   ],
-  exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator, TenantRecoveryScheduleRunner, TenantRecoveryPointService],
+  exports: [TenantRecoveryAdmissionDataSource, TenantRecoveryMaintenanceCoordinator, TenantRecoveryScheduleRunner, TenantRecoveryPointService, TenantRecoveryRestoreExecutor],
 })
 export class TenantRecoveryRuntimeModule {}

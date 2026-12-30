@@ -9,8 +9,13 @@ import { TenantRecoveryScheduleRepository } from './tenant-recovery-schedule.rep
 import { TenantRecoveryScheduleRunner } from './tenant-recovery-schedule.runner';
 import { TenantRestoreRequestController } from './tenant-restore-request.controller';
 import { TenantRestoreRequestService } from './tenant-restore-request.service';
+import { TenantRecoveryRuntimeModule } from './tenant-recovery-runtime.module';
+
+const restoreRuntimeEnabled = process.env.TENANT_RECOVERY_RESTORE_EXECUTION_ENABLED === 'true';
+const restoreRuntimeImports = restoreRuntimeEnabled ? [TenantRecoveryRuntimeModule] : [];
 
 @Module({
+  imports: restoreRuntimeImports,
   controllers: [TenantRestoreRequestController],
   providers: [
     TenantRestoreRequestService,

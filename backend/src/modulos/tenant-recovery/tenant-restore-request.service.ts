@@ -1,6 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
+import { randomUUID } from 'node:crypto';
+import { Optional } from '@nestjs/common';
+import { TenantRecoveryPointService } from './tenant-recovery-point.service';
+import { TenantRecoveryRestoreExecutor } from './tenant-recovery-restore-executor.service';
 
 const allowed: Record<string, readonly string[]> = {
   REQUESTED: ['APPROVED', 'REJECTED', 'CANCELLED'],
@@ -10,7 +14,19 @@ const allowed: Record<string, readonly string[]> = {
 
 @Injectable()
 export class TenantRestoreRequestService {
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  constructor(@InjectDataSource() private readonly db: DataSource,
+    @Optional() private readonly restoreExecutor?: TenantRecoveryRestoreExecutor,
+    @Optional() private readonly points?: TenantRecoveryPointService) {}
+
+  executionStatus(): { enabled: boolean; status: 'DISABLED' | 'UNAVAILABLE' | 'READY'; reason: string | null } {
+    const enabled = process.env.TENANT_RECOVERY_RESTORE_EXECUTION_ENABLED === 'true';
+    if (!enabled) return { enabled: false, status: 'DISABLED', reason: 'Restore automático está desativado por configuração.' };
+    const configured = Boolean(process.env.TENANT_RECOVERY_RESTORE_DB_ROLE?.trim()
+      && process.env.TENANT_RECOVERY_RESTORE_DB_USERNAME?.trim()
+      && process.env.TENANT_RECOVERY_RESTORE_DB_PASSWORD);
+    if (!configured) return { enabled: false, status: 'UNAVAILABLE', reason: 'Identidade PostgreSQL dedicada não está configurada.' };
+    return { enabled: true, status: 'READY', reason: null };
+  }
 
   async create(tenantId: string, pointId: string, actorId: string, reason: string) {
     if (!reason?.trim() || reason.length > 1000) throw new BadRequestException('Informe um motivo válido.');
@@ -32,15 +48,85 @@ export class TenantRestoreRequestService {
     });
   }
 
-  async transition(tenantId: string, id: string, status: string, actorId: string, result?: Record<string, unknown>) {
+  async transition(tenantId: string, id: string, status: string, actorId: string, result?: Record<string, unknown>, actorEmail?: string) {
     return this.db.transaction(async (m) => {
       await m.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenantId]);
       const rows = await m.query('SELECT * FROM public.tenant_restore_requests WHERE id=$1::uuid AND tenant_id=$2::uuid FOR UPDATE', [id, tenantId]);
       const request = rows[0];
       if (!request) throw new NotFoundException('Solicitação não encontrada.');
       if (!allowed[request.status]?.includes(status)) throw new BadRequestException('Transição de estado inválida.');
-      const updated = await m.query(`UPDATE public.tenant_restore_requests SET status=$3,status_actor_id=$4::uuid,status_changed_at=now(),result=$5::jsonb,history=history||jsonb_build_array(jsonb_build_object('status',$3,'actorId',$4,'at',now(),'result',$5::jsonb)),updated_at=now() WHERE id=$1::uuid AND tenant_id=$2::uuid RETURNING *`, [id, tenantId, status, actorId, JSON.stringify(result ?? null)]);
+      const executionAuthorized = status === 'APPROVED' && this.executionStatus().status === 'READY';
+      if (status === 'APPROVED' && executionAuthorized && !/^\S+@\S+\.\S+$/.test(actorEmail ?? '')) throw new BadRequestException('Identidade de auditoria do aprovador indisponível.');
+      const updated = await m.query(`UPDATE public.tenant_restore_requests SET status=$3,status_actor_id=$4::uuid,status_changed_at=now(),result=$5::jsonb,execution_authorized=$6,execution_actor_email=$7,history=history||jsonb_build_array(jsonb_build_object('status',$3,'actorId',$4,'at',now(),'result',$5::jsonb)),updated_at=now() WHERE id=$1::uuid AND tenant_id=$2::uuid RETURNING *`, [id, tenantId, status, actorId, JSON.stringify(result ?? null), executionAuthorized, executionAuthorized ? actorEmail!.trim() : null]);
       return updated[0];
     });
+  }
+
+  /** Atomically claims one approved request. Expired claims become ambiguous and are never replayed. */
+  async claimNext(tenantId: string, actorId: string, requestId: string, leaseMs = 60_000): Promise<Record<string, unknown> | null> {
+    if (this.executionStatus().status !== 'READY') return null;
+    const claimId = randomUUID();
+    return this.db.transaction(async (m) => {
+      await m.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenantId]);
+      const rows = await m.query(`WITH candidate AS (
+        SELECT id FROM public.tenant_restore_requests
+         WHERE tenant_id=$4::uuid AND id=$5::uuid AND status='APPROVED' AND execution_authorized=true
+           AND execution_claim_id IS NULL AND execution_outcome_unknown=false
+         ORDER BY created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1
+      ) UPDATE public.tenant_restore_requests r
+           SET execution_claim_id=$1::uuid, execution_lease_until=now()+($2::int * interval '1 millisecond'),
+               execution_started_at=now(), execution_attempts=execution_attempts+1,
+               status_actor_id=$3::uuid, updated_at=now()
+          FROM candidate c WHERE r.id=c.id
+          RETURNING r.id::text, r.tenant_id::text, r.recovery_point_id::text, r.reason,
+                    r.requested_by_id::text, r.status_actor_id::text, r.execution_actor_email`, [claimId, leaseMs, actorId, tenantId, requestId]);
+      return rows[0] ?? null;
+    });
+  }
+
+  async executeApprovedRequest(tenantId: string, requestId: string, actorId: string): Promise<Record<string, unknown>> {
+    if (!this.restoreExecutor || !this.points || this.executionStatus().status !== 'READY') {
+      throw new BadRequestException('Restore execution is unavailable.');
+    }
+    const claim = await this.claimNext(tenantId, actorId, requestId);
+    if (!claim) throw new BadRequestException('Request is not approved, eligible, or already claimed.');
+    const claimId = String(claim.execution_claim_id);
+    try {
+      const expectedSchemaVersion = await this.points.getCurrentSchemaVersion();
+      const result = await this.restoreExecutor.execute({
+        tenantId,
+        recoveryPointId: String(claim.recovery_point_id),
+        expectedSchemaVersion,
+        confirmation: `RESTORE ${tenantId} ${String(claim.recovery_point_id)}`,
+        reason: String(claim.reason),
+        actor: { id: String(claim.status_actor_id), email: String(claim.execution_actor_email), cargo: 'SUPER_ADMIN' },
+      });
+      await this.db.transaction(async (m) => {
+        await m.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenantId]);
+        await m.query(`UPDATE public.tenant_restore_requests SET status='RESTORED',execution_completed_at=now(),execution_lease_until=NULL,result=$3::jsonb,updated_at=now()
+          WHERE tenant_id=$1::uuid AND id=$2::uuid AND execution_claim_id=$4::uuid AND execution_outcome_unknown=false`,
+        [tenantId, requestId, JSON.stringify(result), claimId]);
+      });
+      return result as unknown as Record<string, unknown>;
+    } catch (error) {
+      const outcomeUnknown = (error as { code?: string })?.code === 'RESTORE_OUTCOME_UNKNOWN';
+      await this.db.transaction(async (m) => {
+        await m.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenantId]);
+        await m.query(`UPDATE public.tenant_restore_requests SET execution_outcome_unknown=$4,execution_completed_at=CASE WHEN $4 THEN NULL ELSE now() END,
+          execution_lease_until=NULL,result=jsonb_build_object('code',$5),updated_at=now()
+          WHERE tenant_id=$1::uuid AND id=$2::uuid AND execution_claim_id=$3::uuid`, [tenantId, requestId, claimId, outcomeUnknown, outcomeUnknown ? 'RESTORE_OUTCOME_UNKNOWN' : 'RESTORE_FAILED']);
+      });
+      throw error;
+    }
+  }
+
+  async markExpiredClaimsUnknown(): Promise<number> {
+    const result = await this.db.query(`UPDATE public.tenant_restore_requests
+      SET execution_outcome_unknown=true, execution_lease_until=NULL, updated_at=now(),
+          result=jsonb_build_object('code','RESTORE_OUTCOME_UNKNOWN'),
+          history=history||jsonb_build_array(jsonb_build_object('status','APPROVED','result',jsonb_build_object('code','RESTORE_OUTCOME_UNKNOWN'),'at',now()))
+      WHERE execution_claim_id IS NOT NULL AND execution_completed_at IS NULL
+        AND execution_lease_until < now() AND execution_outcome_unknown=false`);
+    return Number(result?.[1] ?? 0);
   }
 }
