@@ -13,6 +13,7 @@ import { Database, RefreshCw, CheckCircle, AlertTriangle, XCircle, HelpCircle, C
 import { toast } from 'sonner';
 import { runBackupValidationFlow } from '@/services/backupValidationFlow';
 import { TenantRestoreRequestsPanel } from '@/components/super-admin/TenantRestoreRequestsPanel';
+import { TenantBackupPolicySummary } from '@/components/super-admin/TenantBackupPolicySummary';
 import { tenantRestoreRequestService, TenantRestoreExecutionStatus } from '@/services/tenantRestoreRequestService';
 
 function formatBytes(b: number | null): string {
@@ -276,8 +277,8 @@ export default function BackupsPage() {
         </div>
         {tenantBackupOverview && <div className="space-y-2 text-sm">
           <p>Plano: <strong>{tenantBackupOverview.plan?.name ?? 'Não encontrado'}</strong> ({tenantBackupOverview.plan?.code ?? '—'})</p>
-          <p>Política: <code>{JSON.stringify(tenantBackupOverview.plan?.backupPolicy ?? null)}</code></p>
-          <p>Agendamento: <strong>{tenantBackupOverview.scheduler.status}</strong> · última tentativa: {formatDate(tenantBackupOverview.scheduler.lastAttemptAt)} · próximo agendamento: {formatDate(tenantBackupOverview.scheduler.nextScheduledAt)}{tenantBackupOverview.scheduler.lastErrorCode ? ` · erro: ${tenantBackupOverview.scheduler.lastErrorCode}` : ''}</p>
+          <div className="rounded border p-3"><h3 className="mb-2 font-medium">Política comercial do plano</h3><TenantBackupPolicySummary policy={tenantBackupOverview.plan?.backupPolicy ?? null} /></div>
+          <p>Agendamento: <strong>{tenantBackupOverview.scheduler.status}</strong> · última tentativa: {formatDate(tenantBackupOverview.scheduler.lastAttemptAt)} · último término: {formatDate(tenantBackupOverview.scheduler.completedAt)} · próximo agendamento: {formatDate(tenantBackupOverview.scheduler.nextScheduledAt)}{tenantBackupOverview.scheduler.lastErrorCode ? ` · erro: ${tenantBackupOverview.scheduler.lastErrorCode}` : ''}</p>
           <p>Storage dos recovery points READY: {formatBytes(Number(tenantBackupOverview.storage.usedBytes))}{tenantBackupOverview.storage.quotaBytes !== null ? ` / ${formatBytes(tenantBackupOverview.storage.quotaBytes)}` : ' · sem quota individual contratada'} · {tenantBackupOverview.storage.readyRecoveryPoints} pontos READY</p>
           <p>Solicitações de restore: {tenantBackupOverview.restoreRequests.items.length} · execução: <strong>{tenantRestoreExecution?.status ?? 'não consultada'}</strong>{tenantRestoreExecution?.reason ? ` · ${tenantRestoreExecution.reason}` : ''}</p>
           <p>Recovery points persistidos: {tenantBackupOverview.recoveryPoints.length}</p>

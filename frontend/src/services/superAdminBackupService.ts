@@ -161,6 +161,15 @@ export interface RestoreTestResult {
   sanityCounts: Record<string, number> | null;
 }
 
+export interface TenantBackupPolicy {
+  frequencyHours?: number | null;
+  retentionDays?: number | null;
+  storageLimitGB?: number | null;
+  recoveryPointLimit?: number | null;
+  exportEnabled?: boolean | null;
+  restoreRequestEnabled?: boolean | null;
+}
+
 // ─── Label configs ────────────────────────────────────────────────────────────
 
 export const BACKUP_STATUS_CONFIG: Record<BackupStatus, { label: string; className: string }> = {
@@ -199,7 +208,7 @@ export const RESTORE_TEST_STATUS_CONFIG: Record<RestoreTestStatus, { label: stri
 const superAdminBackupService = {
   async getTenantBackupOverview(tenantId: string): Promise<{
     tenantId: string;
-    plan: { code: string; name: string; backupPolicy: Record<string, unknown> | null } | null;
+    plan: { code: string; name: string; backupPolicy: TenantBackupPolicy | null } | null;
     recoveryPoints: Array<{ id: string; state: string; createdAt: string; completedAt: string | null; sizeBytes: string; objectCount: number; manifestSha256: string; metadataSha256: string | null; schemaVersion: string; registryVersion: string }>;
     storage: { usedBytes: string; readyRecoveryPoints: number; quotaBytes: number | null };
     scheduler: { status: string; lastAttemptAt: string | null; nextScheduledAt: string | null; completedAt: string | null; lastErrorCode: string | null };
