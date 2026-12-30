@@ -830,18 +830,34 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
     const coordinator = await createMaintenanceCoordinator(context.dataSourceA);
     const nextCoordinator = await createMaintenanceCoordinator(context.dataSourceB);
     const operationId = randomUUID();
-    const fence = await coordinator.acquire(tenant.id, operationId);
+    const writeRunner = context.dataSourceA.createQueryRunner();
+    let writeRunnerConnected = false;
+    let fencePromise: ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']> | undefined;
+    let fence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
     const runner = context.dataSourceA.createQueryRunner();
     let runnerConnected = false;
     let recoveryUpdate: Promise<unknown> | undefined;
     let nextFencePromise: Promise<{ value: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> } | { error: unknown }> | undefined;
     let nextFence: Awaited<ReturnType<TenantRecoveryMaintenanceCoordinator['acquire']>> | undefined;
     try {
+      // A normal A write acquires the shared DB fence before the exclusive maintenance fence.
+      await writeRunner.connect();
+      writeRunnerConnected = true;
+      await writeRunner.startTransaction('READ COMMITTED');
+      await writeRunner.manager.getRepository(Tenant).update(tenant.id, { nome: 'Fencing race drained write' });
+      fencePromise = coordinator.acquire(tenant.id, operationId);
+      let fenceSettled = false;
+      void fencePromise.then(() => { fenceSettled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(fenceSettled).toBe(false);
+      await writeRunner.commitTransaction();
+      fence = await fencePromise;
+      if (!fence) throw new Error('Synthetic test could not acquire maintenance fence after draining A write');
+
       await runner.connect();
       runnerConnected = true;
       await runner.startTransaction('READ COMMITTED');
       await coordinator.assertCurrentWithinTransaction(runner, fence);
-      await runner.manager.getRepository(Tenant).update(tenant.id, { nome: 'Fencing race uncommitted write' });
 
       const sessions = (coordinator as unknown as { maintenanceSessions: Map<string, { runner: { query(sql: string): Promise<Array<{ pid: number | string }>> } }> }).maintenanceSessions;
       const lockSession = sessions.get(`${tenant.id}:${operationId}`);
@@ -878,13 +894,17 @@ describe('Synthetic tenant restore path (PostgreSQL + local protected recovery s
       nextFence = nextResult.value;
       expect(BigInt(nextFence.fencingToken)).toBeGreaterThan(BigInt(fence.fencingToken));
       await expect(context.observer.getRepository(Tenant).findOneByOrFail({ id: tenant.id }))
-        .resolves.toMatchObject({ nome: 'Fencing race original' });
+        .resolves.toMatchObject({ nome: 'Fencing race drained write' });
       const durable = await context.observer.query(
         'SELECT operation_id::text, fencing_token::text, state FROM tenant_recovery_maintenance WHERE tenant_id = $1::uuid',
         [tenant.id],
       );
       expect(durable[0]).toMatchObject({ operation_id: nextFence.operationId, fencing_token: nextFence.fencingToken, state: 'MAINTENANCE' });
     } finally {
+      if (writeRunner.isTransactionActive) await writeRunner.rollbackTransaction();
+      if (writeRunnerConnected && !writeRunner.isReleased) await writeRunner.release();
+      if (!fence && fencePromise) fence = await fencePromise.catch(() => undefined);
+      if (fence) await coordinator.release(fence);
       if (runner.isTransactionActive) await runner.rollbackTransaction();
       if (runnerConnected && !runner.isReleased) await runner.release();
       if (recoveryUpdate) await recoveryUpdate.catch(() => undefined);
