@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID, createHash } from 'crypto';
 import { execFile, spawn, ChildProcessWithoutNullStreams } from 'child_process';
@@ -12,6 +12,7 @@ import { BackupCoverageBatch, BackupCoverageBatchStatus, BackupCoverageSafeError
 import { BackupCoverageMembership } from './entities/backup-coverage-membership.entity';
 import { BackupOrigin, BackupRecord } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
+import { GlobalBackupArchiveResult, GlobalBackupArchiveStore } from './global-backup-archive.store';
 
 export const BACKUP_COVERAGE_MANIFEST_HASH_VERSION = 1;
 const BACKUP_COVERAGE_MANIFEST_PREFIX = 'pubsystem.backupCoverageManifest.v1';
@@ -46,6 +47,7 @@ export interface BackupCoverageCreateResult {
   checksumSha256: string;
   backupRunId: string;
   coverageBatchId: string;
+  globalArchive?: GlobalBackupArchiveResult;
 }
 
 export interface BackupCoverageCreateOptions {
@@ -115,6 +117,7 @@ export class BackupCoverageCoordinatorService {
     @InjectRepository(BackupValidationEvent)
     private readonly eventRepo: Repository<BackupValidationEvent>,
     private readonly dataSource: DataSource,
+    @Optional() private readonly globalArchiveStore?: GlobalBackupArchiveStore,
   ) {}
 
   async createBackupWithCoverage(options: BackupCoverageCreateOptions): Promise<BackupCoverageCreateResult> {
@@ -139,6 +142,7 @@ export class BackupCoverageCoordinatorService {
     let exporterReleased = false;
     let verificationCompleted = false;
     let publishedRecordId: string | null = null;
+    let publishedArchive: GlobalBackupArchiveResult | null = null;
 
     const runner = this.dataSource.createQueryRunner();
     try {
@@ -227,6 +231,27 @@ export class BackupCoverageCoordinatorService {
         throw new CoverageCoordinatorError('ARTIFACT_CHECKSUM_MISMATCH', 'BackupRecord checksum does not match coverage artifact');
       }
 
+      if (this.globalArchiveStore) {
+        publishedArchive = await this.globalArchiveStore.publish({
+          backupRunId,
+          fileName,
+          databasePath: filePath,
+          databaseSizeBytes: fileSizeBytes,
+          databaseSha256: checksumSha256,
+          tenantCount: persistedTenantIds.length,
+          tenantManifestSha256: persistedManifestHash,
+        });
+        if (publishedArchive.status === 'PUBLISHED') {
+          await this.recordRepo.save(this.recordRepo.create({
+            ...record,
+            metadata: {
+              ...(record.metadata ?? {}),
+              globalBackupArchive: publishedArchive,
+            },
+          }));
+        }
+      }
+
       const durationMs = Date.now() - startMs;
       await this.recordValidationEvent({
         backupRecordId: record.id,
@@ -242,6 +267,11 @@ export class BackupCoverageCoordinatorService {
           checksumFingerprint: checksumSha256.slice(0, 16),
           manifestFingerprint: manifestHashSha256.slice(0, 16),
           tenantCount: tenantIds.length,
+            ...(publishedArchive ? {
+              globalArchiveStatus: publishedArchive.status,
+              globalArchiveManifestSha256: publishedArchive.manifestSha256,
+              globalArchiveMediaObjectCount: publishedArchive.mediaObjectCount,
+            } : {}),
         },
       });
 
@@ -260,11 +290,19 @@ export class BackupCoverageCoordinatorService {
         checksumSha256,
         backupRunId,
         coverageBatchId: batch.id,
+          ...(publishedArchive ? { globalArchive: publishedArchive } : {}),
       };
     } catch (error) {
       this.safeUnlink(tempPath);
       if (!verificationCompleted) {
         await this.cleanupUnverifiedPublication(filePath, checksumPath, publishedRecordId);
+          if (publishedArchive?.status === 'PUBLISHED') {
+            try {
+              await this.globalArchiveStore?.discardUnverifiedBackup(backupRunId);
+            } catch (cleanupError) {
+              this.logger.error(`Unverified global backup archive cleanup failed for ${backupRunId}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+            }
+          }
       }
       if (!exporterReleased) {
         await this.releaseExporter(runner);

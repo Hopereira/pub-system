@@ -10,6 +10,8 @@ import { BackupCoverageCoordinatorService } from './backup-coverage-coordinator.
 import { BackupMonitorController } from './backup-monitor.controller';
 import { IncidentsModule } from '../incidents/incidents.module';
 import { SupportModule } from '../support/support.module';
+import { StorageModule } from '../../shared/storage/storage.module';
+import { GlobalBackupArchiveStore } from './global-backup-archive.store';
 
 @Module({
   imports: [
@@ -21,9 +23,10 @@ import { SupportModule } from '../support/support.module';
     ]),
     forwardRef(() => IncidentsModule),
     forwardRef(() => SupportModule),
+    StorageModule,
   ],
   controllers: [BackupMonitorController],
-  providers: [BackupMonitorService, BackupRestoreTestService, BackupCoverageCoordinatorService],
+  providers: [BackupMonitorService, BackupRestoreTestService, BackupCoverageCoordinatorService, GlobalBackupArchiveStore],
   exports: [BackupMonitorService, BackupRestoreTestService, BackupCoverageCoordinatorService],
 })
 export class BackupMonitorModule {}

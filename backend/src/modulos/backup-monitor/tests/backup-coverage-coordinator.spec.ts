@@ -28,6 +28,7 @@ function makeCreateBackupService(overrides: Partial<{
   recordRepo: any;
   eventRepo: any;
   dataSource: any;
+  globalArchiveStore: any;
 }> = {}): BackupCoverageCoordinatorService {
   const batch = { id: '66666666-6666-4666-8666-666666666666' };
   const batchRepo = overrides.batchRepo ?? {
@@ -73,6 +74,7 @@ function makeCreateBackupService(overrides: Partial<{
     recordRepo as any,
     eventRepo as any,
     dataSource as any,
+    overrides.globalArchiveStore,
   );
   (service as any).assertPgDumpAvailable = jest.fn(async () => undefined);
   (service as any).getDbConfig = jest.fn(() => ({
@@ -335,5 +337,38 @@ describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
     const service = makeCreateBackupService({ membershipRepo, recordRepo });
 
     await expectFailureWithoutEligibleArtifact(service, recordRepo);
+  });
+
+  it('publishes the verified C3 database and tenant inventory through the configured archive adapter', async () => {
+    const archiveResult = {
+      status: 'PUBLISHED' as const,
+      objectPrefix: 'global-recovery/backups/44444444-4444-4444-8444-444444444444/',
+      manifestSha256: 'c'.repeat(64),
+      mediaObjectCount: 3,
+    };
+    const globalArchiveStore = { publish: jest.fn(async () => archiveResult), discardUnverifiedBackup: jest.fn() };
+    const recordRepo = {
+      findOne: jest.fn(async () => null),
+      create: jest.fn((value) => value),
+      save: jest.fn(async (value) => ({ id: '77777777-7777-4777-8777-777777777777', ...value })),
+      update: jest.fn(async () => ({ affected: 1 })),
+    };
+    const service = makeCreateBackupService({ globalArchiveStore, recordRepo });
+
+    const result = await service.createBackupWithCoverage({ backupDir, minSizeBytes: 1, origin: 'automatic' });
+
+    expect(globalArchiveStore.publish).toHaveBeenCalledWith(expect.objectContaining({
+      backupRunId: expect.any(String),
+      fileName: result.fileName,
+      databasePath: path.join(backupDir, result.fileName),
+      databaseSizeBytes: 123,
+      databaseSha256: 'b'.repeat(64),
+      tenantCount: 2,
+      tenantManifestSha256: computeTenantManifestSha256([idA, idB]),
+    }));
+    expect(result.globalArchive).toEqual(archiveResult);
+    expect(recordRepo.save).toHaveBeenLastCalledWith(expect.objectContaining({
+      metadata: { globalBackupArchive: archiveResult },
+    }));
   });
 });

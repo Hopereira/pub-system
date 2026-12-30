@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { execFile } from 'child_process';
@@ -8,6 +8,7 @@ import * as crypto from 'crypto';
 import { BackupRecord } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
 import { sanitizeAuditData } from '../audit/helpers/sanitize-audit-data.helper';
+import { GlobalBackupArchiveStore } from './global-backup-archive.store';
 
 const PSQL_STRICT_ARGS = ['-v', 'ON_ERROR_STOP=1'];
 
@@ -48,6 +49,7 @@ export class BackupRestoreTestService {
     private readonly recordRepo: Repository<BackupRecord>,
     @InjectRepository(BackupValidationEvent)
     private readonly eventRepo: Repository<BackupValidationEvent>,
+    @Optional() private readonly globalArchiveStore?: GlobalBackupArchiveStore,
   ) {}
 
   // ─── isEnabled ────────────────────────────────────────────────────────────
@@ -177,14 +179,21 @@ export class BackupRestoreTestService {
     }
 
     // Encontrar backup mais recente elegível
-    const backupFile = await this.findLatestEligibleBackup();
+      let backupFile: { record: BackupRecord; filePath: string; temporaryDirectory?: string } | null;
+      try {
+        backupFile = await this.findLatestEligibleBackup();
+      } catch (err) {
+        const safeMessage = this.safeguardError(err);
+        await this.recordEvent(null, 'restore_test_failed', BackupRestoreTestStatus.FAILED, `Backup global não pôde ser lido e validado: ${safeMessage}`);
+        return this.buildResult(BackupRestoreTestStatus.FAILED, null, null, safeMessage);
+      }
     if (!backupFile) {
       const msg = 'Nenhum backup válido encontrado para teste de restauração.';
       await this.recordEvent(null, 'restore_test_skipped', BackupRestoreTestStatus.SKIPPED, msg);
       return this.buildResult(BackupRestoreTestStatus.SKIPPED, null, null, msg);
     }
 
-    const { record, filePath } = backupFile;
+      const { record, filePath, temporaryDirectory } = backupFile;
     this.isRunning = true;
     const startedAt = new Date();
     const tempDbName = `restore_test_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -300,6 +309,10 @@ export class BackupRestoreTestService {
       return this.buildResult(BackupRestoreTestStatus.FAILED, record, startedAt.toISOString(), safeError, durationMs, null, restoreStatus, cleanupStatus);
     } finally {
       this.isRunning = false;
+        if (temporaryDirectory) {
+          try { fs.rmSync(temporaryDirectory, { recursive: true, force: true }); }
+          catch (err) { this.logger.warn(`Falha ao remover workspace temporário do restore global: ${this.safeguardError(err)}`, 'BackupRestoreTestService'); }
+        }
     }
   }
 
@@ -342,10 +355,8 @@ export class BackupRestoreTestService {
 
   // ─── findLatestEligibleBackup ──────────────────────────────────────────────
 
-  private async findLatestEligibleBackup(): Promise<{ record: BackupRecord; filePath: string } | null> {
+  private async findLatestEligibleBackup(): Promise<{ record: BackupRecord; filePath: string; temporaryDirectory?: string } | null> {
     const backupDir = process.env.BACKUP_DIR ?? '';
-    if (!backupDir || !fs.existsSync(backupDir)) return null;
-
     const records = await this.recordRepo.find({
       where: {
         isEmpty: false,
@@ -359,6 +370,21 @@ export class BackupRestoreTestService {
     if (!records.length) return null;
 
     const record = records[0];
+    const archiveMetadata = record.metadata?.globalBackupArchive as { status?: unknown } | undefined;
+    if (record.backupRunId && record.checksumSha256 && archiveMetadata?.status === 'PUBLISHED' && this.globalArchiveStore) {
+      const materialized = await this.globalArchiveStore.materializeDatabaseBackup(record.backupRunId, record.fileName, record.checksumSha256);
+      const maxBytes = this.getMaxSizeMb() * 1024 * 1024;
+      const stat = fs.statSync(materialized.filePath);
+      if (stat.size > maxBytes) {
+        fs.rmSync(materialized.temporaryDirectory, { recursive: true, force: true });
+        this.logger.warn(`Backup ${record.fileName} (${(stat.size / 1024 / 1024).toFixed(1)} MB) excede limite de ${this.getMaxSizeMb()} MB. Ignorando.`, 'BackupRestoreTestService');
+        await this.recordEvent(record.id, 'restore_test_skipped', BackupRestoreTestStatus.SKIPPED,
+          `Backup excede tamanho máximo (${(stat.size / 1024 / 1024).toFixed(1)} MB > ${this.getMaxSizeMb()} MB)`);
+        return null;
+      }
+      return { record, filePath: materialized.filePath, temporaryDirectory: materialized.temporaryDirectory };
+    }
+    if (!backupDir || !fs.existsSync(backupDir)) return null;
     const filePath = path.join(backupDir, record.fileName);
     if (!fs.existsSync(filePath)) return null;
 
