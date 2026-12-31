@@ -346,14 +346,17 @@ jobs:
               }
               stage = "verify-current-exact-live-and-soft-delete-state";
               const currentStateAfterCleanup = await exactObjectState(bucket, key, "verify-current-exact-live-and-soft-delete-state");
+              stage = "evaluate-current-soft-delete-tombstone";
               const expectedTombstonePresent = tombstoneMatches(
                 currentStateAfterCleanup.softDeleted,
                 runId,
                 expectedSha256,
                 cleanupGeneration,
               );
+              stage = "evaluate-current-cleanup-result";
               cleanupPassed = !currentStateAfterCleanup.live && expectedTombstonePresent;
               if (!cleanupPassed) {
+                stage = "emit-current-cleanup-diagnostics";
                 const tombstone = currentStateAfterCleanup.softDeleted?.metadata;
                 const custom = tombstone?.metadata;
                 process.stderr.write("OP78 cleanup verification flags: live=" + Boolean(currentStateAfterCleanup.live)
@@ -366,6 +369,7 @@ jobs:
                   + "; runIdMatches=" + String(custom?.runId === runId)
                   + "; sha256Matches=" + String(custom?.sha256 === expectedSha256) + ".\n");
               }
+              stage = "assert-current-cleanup-result";
               if (!cleanupPassed) throw new Error("Exact live listing or expected run-owned soft-delete tombstone did not confirm cleanup");
             }
             process.stderr.write(JSON.stringify({
