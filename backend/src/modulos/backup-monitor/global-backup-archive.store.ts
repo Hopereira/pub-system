@@ -241,9 +241,9 @@ export class GlobalBackupArchiveStore {
         const source = this.storage.bucket(mediaBucket).file(sourceObject.name);
         const [sourceMetadata] = await source.getMetadata();
         const expectedSize = Number(sourceMetadata.size);
-        const sourceGeneration = Number(sourceMetadata.generation);
+        const sourceGeneration = String(sourceMetadata.generation ?? '');
         if (!Number.isSafeInteger(expectedSize) || expectedSize < 0
-          || !Number.isSafeInteger(sourceGeneration) || sourceGeneration <= 0) {
+          || !/^[1-9][0-9]*$/.test(sourceGeneration)) {
           throw new Error('Media object generation or size is invalid');
         }
         // Read the exact generation that was inventoried. A replacement during

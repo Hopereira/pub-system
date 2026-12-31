@@ -47,7 +47,7 @@ function createFakeArchiveStore(enabled = true) {
           const contents = MEDIA.get(name);
           if (!contents) throw new Error(`Missing fixture media ${name}`);
           return {
-            getMetadata: async () => [{ size: String(contents.length), generation: '73', crc32c: 'source-crc' }],
+            getMetadata: async () => [{ size: String(contents.length), generation: '9007199254740993', crc32c: 'source-crc' }],
             createReadStream: () => Readable.from([contents]),
           };
         }
@@ -141,7 +141,7 @@ describe('GlobalBackupArchiveStore', () => {
         && entry.options?.preconditionOpts === undefined)).toBe(true);
       expect(fake.writeStreamOptions.every((entry) =>
         (entry.options?.preconditionOpts as { ifGenerationMatch: number }).ifGenerationMatch === 0)).toBe(true);
-      const pinnedMediaReads = fake.fileOptions.filter((entry) => entry.options?.generation === 73);
+      const pinnedMediaReads = fake.fileOptions.filter((entry) => entry.options?.generation === '9007199254740993');
       expect(pinnedMediaReads.map((entry) => entry.name).sort()).toEqual([
         'global/geral/logo.svg',
         'tenants/11111111-1111-4111-8111-111111111111/produtos/a.png',

@@ -20,7 +20,9 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('op78-synthetic/recovery/');
     expect(workflow).toContain('preconditionOpts: { ifGenerationMatch: 0 }');
     expect(workflow).toContain('metadata.kmsKeyName !== kmsKey');
-    expect(workflow).toContain('bucket.file(key).delete({ ifGenerationMatch: Number(metadata.generation) })');
+    expect(workflow).toContain('bucket.file(key).delete({ ifGenerationMatch: String(metadata.generation) })');
+    expect(workflow).toContain('generation: String(metadata.generation)');
+    expect(workflow).toContain('^[1-9][0-9]*$');
     expect(workflow).toContain('generationFile.setMetadata');
     expect(workflow).toContain('updatedMetadata.metadata?.validatedBy !== "op78-synthetic-recovery-proof"');
     expect(workflow).toContain('"storage.objects.update"');

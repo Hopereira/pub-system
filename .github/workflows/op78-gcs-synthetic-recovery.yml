@@ -218,11 +218,11 @@ jobs:
               const [metadata] = await file.getMetadata();
               if (metadata.kmsKeyName !== kmsKey || metadata.metadata?.purpose !== "op78-synthetic-pg17"
                 || metadata.metadata?.runId !== runId || metadata.metadata?.sha256 !== expectedSha256
-                || Number(metadata.size) !== source.length) {
+                || Number(metadata.size) !== source.length || !/^[1-9][0-9]*$/.test(String(metadata.generation ?? ""))) {
                 throw new Error("Synthetic object metadata, CMEK, or source checksum did not match");
               }
               stage = "update-synthetic-object-metadata";
-              const generationFile = bucket.file(key, { generation: metadata.generation });
+              const generationFile = bucket.file(key, { generation: String(metadata.generation) });
               await generationFile.setMetadata({
                 metadata: {
                   purpose: "op78-synthetic-pg17",
@@ -235,7 +235,7 @@ jobs:
               if (updatedMetadata.kmsKeyName !== kmsKey
                 || updatedMetadata.metadata?.validatedBy !== "op78-synthetic-recovery-proof"
                 || updatedMetadata.metadata?.sha256 !== expectedSha256
-                || updatedMetadata.generation !== metadata.generation) {
+                || String(updatedMetadata.generation) !== String(metadata.generation)) {
                 throw new Error("Synthetic object metadata update did not persist on the created generation");
               }
               stage = "download-and-verify-object";
@@ -250,10 +250,11 @@ jobs:
               if (exists) {
                 const [metadata] = await file.getMetadata();
                 if (metadata.metadata?.purpose !== "op78-synthetic-pg17" || metadata.metadata?.runId !== runId
-                  || metadata.metadata?.sha256 !== expectedSha256 || !metadata.generation) {
+                  || metadata.metadata?.sha256 !== expectedSha256
+                  || !/^[1-9][0-9]*$/.test(String(metadata.generation ?? ""))) {
                   throw new Error("Refusing to clean up an object not owned by this synthetic run");
                 }
-                await bucket.file(key).delete({ ifGenerationMatch: Number(metadata.generation) });
+                await bucket.file(key).delete({ ifGenerationMatch: String(metadata.generation) });
               }
               const [stillExists] = await file.exists();
               cleanupPassed = !stillExists;
