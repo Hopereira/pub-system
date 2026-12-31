@@ -83,6 +83,7 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(cleanupStep).toContain('if: always() && steps.runtime.outputs.container !=');
     expect(cleanupStep).toContain('ifGenerationMatch: deletedGeneration');
     expect(cleanupStep).toContain('get({ softDeleted: true })');
+    expect(cleanupStep).toContain('const tombstoneMatches = async (expectedGeneration) =>');
     expect(cleanupStep).toContain('Number.isSafeInteger(numericGeneration)');
     expect(cleanupStep).toContain('typeof metadata?.softDeleteTime === "string"');
     expect(cleanupStep).toContain(".result == \"PASS\" and .active == false and (.notCreated == true or .tombstone == true)");
