@@ -399,7 +399,7 @@ Comercialização não pode avançar à custa de estabilidade, tenant isolation,
 ## OP78-FINAL — checkpoint de rollout (2026-12-31)
 
 - #752 integrada em `ac3904f689091a66ce6af71b075df021066aeb12`; PG17 pós-merge passou e CI/CD estava em execução na última consulta.
-- A prova GCS `52958435316` falhou na verificação da tombstone após exclusão; o restore A/B não executou. #753 contém uma correção candidata e deve passar gates e prova completa antes de avançar.
+- As provas GCS `52958435316` e `52961145960` falharam na verificação da tombstone; o restore A/B não executou. #753 passou gates e integrou, mas não resolveu o estado em runtime. Corrigir após diagnóstico sanitizado e somente então repetir a prova.
 - Manter `GLOBAL_BACKUP_GCS_WRITE_ENABLED=false` até aprovação da prova GCS, backup C3 de banco+objetos e demais evidências operacionais aplicáveis da #497 e do OP74.
 - Rollout Blue-Green autorizado permanece condicionado. Não declarar `GO_RELEASE` nem SHA implantado sem checks atuais, backup pré-atualização recuperável e smoke pós-cutover.
 

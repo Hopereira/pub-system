@@ -342,6 +342,19 @@ jobs:
                 cleanupGeneration,
               );
               cleanupPassed = !currentStateAfterCleanup.live && expectedTombstonePresent;
+              if (!cleanupPassed) {
+                const tombstone = currentStateAfterCleanup.softDeleted?.metadata;
+                const custom = tombstone?.metadata;
+                process.stderr.write("OP78 cleanup verification flags: live=" + Boolean(currentStateAfterCleanup.live)
+                  + "; tombstone=" + Boolean(tombstone)
+                  + "; expectedGeneration=" + (cleanupGeneration ?? "none")
+                  + "; observedGeneration=" + String(tombstone?.generation ?? "none")
+                  + "; softDeleteTimePresent=" + Boolean(tombstone?.softDeleteTime)
+                  + "; customOwnershipPresent=" + Boolean(custom?.purpose || custom?.runId || custom?.sha256)
+                  + "; purposeMatches=" + String(custom?.purpose === "op78-synthetic-pg17")
+                  + "; runIdMatches=" + String(custom?.runId === runId)
+                  + "; sha256Matches=" + String(custom?.sha256 === expectedSha256) + ".\n");
+              }
               if (!cleanupPassed) throw new Error("Exact live listing or expected run-owned soft-delete tombstone did not confirm cleanup");
             }
             process.stderr.write(JSON.stringify({
