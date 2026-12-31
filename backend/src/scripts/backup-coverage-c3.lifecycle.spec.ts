@@ -4,6 +4,7 @@ import * as path from 'node:path';
 type ChildResult = {
   code: number | null;
   stderr: string;
+  stdout: string;
 };
 
 function runIsolatedCli(shouldFail = false): Promise<ChildResult> {
@@ -32,12 +33,16 @@ function runIsolatedCli(shouldFail = false): Promise<ChildResult> {
       env: { ...process.env, BACKUP_CLI_DIAGNOSTICS: 'true' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    let stdout = '';
     let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
     child.stderr.on('data', (chunk: Buffer) => {
       stderr += chunk.toString();
     });
     child.once('error', reject);
-    child.once('exit', (code) => resolve({ code, stderr }));
+    child.once('exit', (code) => resolve({ code, stderr, stdout }));
   });
 }
 
@@ -48,6 +53,9 @@ describe('backup C3 CLI lifecycle', () => {
     const result = await runIsolatedCli();
 
     expect(result.code).toBe(0);
+    expect(result.stdout.trimStart()).toMatch(/^\{/);
+    expect(JSON.parse(result.stdout.trim()).c3Verified).toBe(true);
+    expect(result.stdout).not.toContain('C3_BACKUP_RESULT=');
     expect(result.stderr).toContain('C3_DIAG CLI_START');
     expect(result.stderr).toContain('C3_DIAG APP_CREATED');
     expect(result.stderr).toContain('C3_DIAG BACKUP_START');

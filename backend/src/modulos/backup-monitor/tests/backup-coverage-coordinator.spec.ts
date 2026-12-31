@@ -371,4 +371,44 @@ describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
       metadata: { globalBackupArchive: archiveResult },
     }));
   });
+
+  it('requires a read-verified GCS manifest and object checksums for the pre-update gate', async () => {
+    const archiveResult = {
+      status: 'PUBLISHED' as const,
+      objectPrefix: 'global-recovery/backups/44444444-4444-4444-8444-444444444444/',
+      manifestSha256: 'c'.repeat(64),
+      mediaObjectCount: 3,
+    };
+    const archiveVerification = {
+      status: 'VERIFIED' as const,
+      objectPrefix: archiveResult.objectPrefix,
+      manifestSha256: archiveResult.manifestSha256,
+      checksumsSha256: 'd'.repeat(64),
+      verifiedObjectCount: 4,
+      mediaObjectCount: 3,
+      kmsProtected: true as const,
+    };
+    const globalArchiveStore = {
+      publish: jest.fn(async () => archiveResult),
+      verifyPublishedArchive: jest.fn(async () => archiveVerification),
+      discardUnverifiedBackup: jest.fn(),
+    };
+    const recordRepo = {
+      findOne: jest.fn(async () => null),
+      create: jest.fn((value) => value),
+      save: jest.fn(async (value) => ({ id: '77777777-7777-4777-8777-777777777777', ...value })),
+      update: jest.fn(async () => ({ affected: 1 })),
+    };
+    const service = makeCreateBackupService({ globalArchiveStore, recordRepo });
+
+    const result = await service.createBackupWithCoverage({
+      backupDir,
+      minSizeBytes: 1,
+      origin: 'manual',
+      requireGlobalArchiveVerification: true,
+    });
+
+    expect(globalArchiveStore.verifyPublishedArchive).toHaveBeenCalledWith(result.backupRunId, archiveResult.manifestSha256);
+    expect(result.globalArchiveVerification).toEqual(archiveVerification);
+  });
 });

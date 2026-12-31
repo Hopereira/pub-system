@@ -47,6 +47,17 @@ case "$mode" in
     export TENANT_RECOVERY_APP_ROLE="$runtime_user"
     exec node /app/dist/src/main.js "$@"
     ;;
+  backup-c3)
+    require_database_target
+    [ -n "$runtime_user" ] || { echo "DB_USER is required" >&2; exit 64; }
+    [ -n "$runtime_password" ] || { echo "DB_PASSWORD is required" >&2; exit 64; }
+    [ -z "$migration_user$migration_password" ] || { echo "Migration credentials must not be present in backup-c3 mode" >&2; exit 64; }
+    [ -z "${DB_RUNTIME_USER:-}" ] || { echo "Migration role metadata must not be present in backup-c3 mode" >&2; exit 64; }
+    [ -z "${TENANT_RECOVERY_APP_ROLE:-}" ] || [ "$TENANT_RECOVERY_APP_ROLE" = "$runtime_user" ] || { echo "TENANT_RECOVERY_APP_ROLE must match DB_USER" >&2; exit 64; }
+    export TENANT_RECOVERY_APP_ROLE="$runtime_user"
+    export BACKUP_REQUIRE_GLOBAL_ARCHIVE=true
+    exec node /app/dist/src/scripts/backup-coverage-c3.js "$@"
+    ;;
   start)
     [ -n "$runtime_user" ] || { echo "DB_USER is required" >&2; exit 64; }
     [ -n "$runtime_password" ] || { echo "DB_PASSWORD is required" >&2; exit 64; }
@@ -61,7 +72,7 @@ case "$mode" in
     exec node /app/dist/src/main.js "$@"
     ;;
   *)
-    echo "Usage: pubsystem-container-entrypoint [start|migrate|app]" >&2
+    echo "Usage: pubsystem-container-entrypoint [start|migrate|app|backup-c3]" >&2
     exit 64
     ;;
 esac

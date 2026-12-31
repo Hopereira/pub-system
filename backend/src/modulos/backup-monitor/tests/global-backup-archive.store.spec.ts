@@ -8,6 +8,7 @@ import { GlobalBackupArchiveStore } from '../global-backup-archive.store';
 const RUN_ID = '44444444-4444-4444-8444-444444444444';
 const FILE_NAME = 'pub_system_auto_2026-12-30_123456_44444444-4444-4444-8444-444444444444.sql.gz';
 const DATABASE = Buffer.from('synthetic database dump');
+const KMS_KEY = 'projects/demo/locations/us/keyRings/backup/cryptoKeys/recovery';
 const MEDIA = new Map([
   ['tenants/11111111-1111-4111-8111-111111111111/produtos/a.png', Buffer.from('tenant-image')],
   ['global/geral/logo.svg', Buffer.from('global-image')],
@@ -23,7 +24,7 @@ function createFakeArchiveStore(enabled = true) {
     bucket: jest.fn((bucketName: string) => ({
       getMetadata: async () => [{
         iamConfiguration: { uniformBucketLevelAccess: { enabled: true }, publicAccessPrevention: 'enforced' },
-        encryption: { defaultKmsKeyName: 'projects/demo/locations/us/keyRings/backup/cryptoKeys/recovery' },
+        encryption: { defaultKmsKeyName: KMS_KEY },
       }],
       iam: {
         getPolicy: async () => [{ bindings: [] }],
@@ -61,7 +62,7 @@ function createFakeArchiveStore(enabled = true) {
             });
           },
           setMetadata: async (value: { metadata: Record<string, string> }) => { customMetadata.set(name, value.metadata); },
-          getMetadata: async () => [{ size: String(uploaded.get(name)?.length ?? 0), crc32c: 'destination-crc', metadata: customMetadata.get(name) ?? {} }],
+          getMetadata: async () => [{ size: String(uploaded.get(name)?.length ?? 0), generation: '9007199254740994', crc32c: 'destination-crc', kmsKeyName: KMS_KEY, metadata: customMetadata.get(name) ?? {} }],
           download: async () => [Buffer.from(uploaded.get(name) ?? Buffer.alloc(0))],
           createReadStream: () => Readable.from([Buffer.from(uploaded.get(name) ?? Buffer.alloc(0))]),
           delete: async () => { uploaded.delete(name); },
@@ -72,7 +73,7 @@ function createFakeArchiveStore(enabled = true) {
   const config = { get: (key: string) => ({
     GLOBAL_BACKUP_GCS_WRITE_ENABLED: enabled ? 'true' : 'false',
     TENANT_RECOVERY_GCS_BUCKET_NAME: 'private-archive',
-    TENANT_RECOVERY_GCS_KMS_KEY: 'projects/demo/locations/us/keyRings/backup/cryptoKeys/recovery',
+    TENANT_RECOVERY_GCS_KMS_KEY: KMS_KEY,
     GCS_BUCKET_NAME: 'media',
   } as Record<string, string>)[key] };
   return {
@@ -146,6 +147,25 @@ describe('GlobalBackupArchiveStore', () => {
         'global/geral/logo.svg',
         'tenants/11111111-1111-4111-8111-111111111111/produtos/a.png',
       ]);
+
+      await expect(fake.store.verifyPublishedArchive(RUN_ID, manifestDigest)).resolves.toMatchObject({
+        status: 'VERIFIED',
+        objectPrefix: `global-recovery/backups/${RUN_ID}/`,
+        manifestSha256: manifestDigest,
+        verifiedObjectCount: 3,
+        mediaObjectCount: 2,
+        kmsProtected: true,
+      });
+      const pinnedArchiveReadNames = new Set(fake.fileOptions
+        .filter((entry) => entry.bucketName === 'private-archive' && entry.options?.generation === '9007199254740994')
+        .map((entry) => entry.name));
+      expect([...pinnedArchiveReadNames].sort()).toEqual([
+        `global-recovery/backups/${RUN_ID}/checksums.json`,
+        `global-recovery/backups/${RUN_ID}/database/${FILE_NAME}`,
+        `global-recovery/backups/${RUN_ID}/manifest.json`,
+        `global-recovery/backups/${RUN_ID}/media/global/geral/logo.svg`,
+        `global-recovery/backups/${RUN_ID}/media/tenants/11111111-1111-4111-8111-111111111111/produtos/a.png`,
+      ].sort());
 
       const restored = await fake.store.materializeDatabaseBackup(RUN_ID, FILE_NAME, createDatabaseChecksum());
       expect(await readFile(restored.filePath)).toEqual(DATABASE);

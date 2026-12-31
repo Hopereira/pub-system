@@ -24,6 +24,7 @@ DEPLOY_DIR="${HOME}/pub-system/deploy"
 ACTIVE_COLOR_FILE="${DEPLOY_DIR}/active-color"
 RELEASES_FILE="${DEPLOY_DIR}/releases.json"
 LOG_FILE="${DEPLOY_DIR}/deploy.log"
+PREVIOUS_CODE_HEALTH_READINESS_FILE="${DEPLOY_DIR}/previous-code-health-readiness-after-migrations"
 
 # Cores
 BLUE_PORT=3001
@@ -96,6 +97,9 @@ notify_internal_deploy() {
 
 # Criar diretório de deploy se não existir
 mkdir -p "${DEPLOY_DIR}"
+# Reset this per-attempt health/readiness marker after the directory exists so
+# stale success cannot authorize a later code-only rollback.
+printf 'false\n' > "${PREVIOUS_CODE_HEALTH_READINESS_FILE}"
 
 cleanup_docker_env_projection() {
     if [[ -n "${DOCKER_ENV_FILE}" && -f "${DOCKER_ENV_FILE}" ]]; then
@@ -634,6 +638,26 @@ main() {
     fi
     success "Credenciais GCS OK: ${GCS_CREDENTIALS_HOST_PATH} (${gcs_size} bytes)"
 
+    # Require the candidate's C3 coordinator to publish and read-verify a
+    # protected DB+object archive before any schema migration or color change.
+    if ! python3 - "${DOCKER_ENV_FILE}" <<'PY'
+import sys
+values = {}
+for raw in open(sys.argv[1], encoding='utf-8'):
+    line = raw.rstrip('\n')
+    if not line or line.startswith('#') or '=' not in line:
+        continue
+    key, value = line.split('=', 1)
+    values[key] = value
+required = ('TENANT_RECOVERY_GCS_BUCKET_NAME', 'TENANT_RECOVERY_GCS_KMS_KEY')
+if values.get('GLOBAL_BACKUP_GCS_WRITE_ENABLED') != 'true' or any(not values.get(key) for key in required):
+    raise SystemExit(1)
+PY
+    then
+        error "Arquivo runtime não habilita um archive privado de backup verificável"
+        exit 1
+    fi
+
     # Verificar imagem Docker
     if ! docker image inspect "pub-backend:${IMAGE_TAG}" > /dev/null 2>&1; then
         error "Imagem pub-backend:${IMAGE_TAG} não encontrada localmente"
@@ -661,6 +685,69 @@ main() {
     log "Porta da cor inativa: ${INACTIVE_PORT}"
     log "Nome do container candidato: ${INACTIVE_NAME}"
 
+    local c3_output c3_result
+    log "Executando o C3 da imagem candidata antes de migrations e cutover..."
+    if ! c3_output=$(docker run --rm \
+        --name "pub-predeploy-c3-${IMAGE_TAG:0:12}-$$" \
+        --env-file "${DOCKER_ENV_FILE}" \
+        -e DB_HOST=postgres \
+        -e DB_PORT=5432 \
+        -e NODE_ENV=production \
+        -v "${GCS_CREDENTIALS_HOST_PATH}:/app/gcs-credentials.json:ro" \
+        -v "${HOME}/pub-system/backups:/backups" \
+        -e BACKUP_DIR=/backups \
+        --network pub-network \
+        "pub-backend:${IMAGE_TAG}" backup-c3 2>&1); then
+        error "Backup C3 pré-atualização falhou; nenhuma migration ou troca de cor foi executada"
+        exit 1
+    fi
+    c3_result=$(printf '%s\n' "${c3_output}" | sed -n 's/^C3_BACKUP_RESULT=//p' | tail -n 1)
+    if [[ -z "${c3_result}" ]] || ! python3 - "${c3_result}" "${HOME}/pub-system/backups" <<'PY'
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+try:
+    result = json.loads(sys.argv[1])
+    backup_dir = Path(sys.argv[2])
+    name = result['fileName']
+    checksum = result['checksumSha256']
+    archive = result['globalArchiveVerification']
+    if not re.fullmatch(r'pub_system_manual_[0-9TZ_-]+_[0-9a-f-]{36}\.sql\.gz', name):
+        raise ValueError()
+    if not re.fullmatch(r'[a-f0-9]{64}', checksum):
+        raise ValueError()
+    if result.get('c3Verified') is not True or not result.get('backupRunId') or not result.get('coverageBatchId'):
+        raise ValueError()
+    if archive.get('status') != 'VERIFIED' or archive.get('kmsProtected') is not True:
+        raise ValueError()
+    if not re.fullmatch(r'[a-f0-9]{64}', archive.get('manifestSha256', '')) or not re.fullmatch(r'[a-f0-9]{64}', archive.get('checksumsSha256', '')):
+        raise ValueError()
+    if archive.get('objectPrefix') != f"global-recovery/backups/{result['backupRunId']}/":
+        raise ValueError()
+    if archive.get('verifiedObjectCount') != archive.get('mediaObjectCount', -1) + 1:
+        raise ValueError()
+    path = backup_dir / name
+    sidecar = backup_dir / f'{name}.sha256'
+    if not path.is_file() or not sidecar.is_file() or path.stat().st_size != result.get('fileSizeBytes') or path.stat().st_size <= 0:
+        raise ValueError()
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    if digest.hexdigest() != checksum or sidecar.read_text(encoding='utf-8').strip() != f'{checksum}  {name}':
+        raise ValueError()
+except Exception:
+    raise SystemExit(1)
+PY
+    then
+        error "A evidência C3, checksums, manifesto ou CMEK não passou na validação; deploy bloqueado"
+        exit 1
+    fi
+    success "Backup C3 e archive privado verificados; migrations podem prosseguir"
+
     # 1. Substituir somente um candidate anterior parado, depois de provar
     # que o ativo atual continua running/healthy/ready.
     log "Verificando candidate inativo anterior antes da substituição..."
@@ -677,6 +764,19 @@ main() {
         error "Migrations falharam; candidato não será iniciado"
         exit 1
     fi
+
+    local active_port
+    case "${ACTIVE_COLOR}" in
+        blue|green) active_port=$(get_port_for_color "${ACTIVE_COLOR}") ;;
+        *) error "Cor ativa inválida antes da verificação pós-migration"; exit 1 ;;
+    esac
+    log "Verificando o código ativo contra o schema pós-migration antes de iniciar a candidata..."
+    if ! health_check "${active_port}" 3 || ! readiness_check "${active_port}" 3; then
+        error "A versão ativa não permaneceu healthy/ready após migrations; candidata não será iniciada"
+        exit 1
+    fi
+    printf 'true\n' > "${PREVIOUS_CODE_HEALTH_READINESS_FILE}"
+    success "Health/readiness da versão ativa confirmados após migrations"
 
     # 2. Subir nova versão na cor inativa
     log "Subindo nova versão na cor ${INACTIVE_COLOR}..."
