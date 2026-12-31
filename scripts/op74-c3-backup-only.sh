@@ -36,6 +36,7 @@ done
 [[ "$OP74_WRITE_ENABLED" == "true" ]] || fail "GLOBAL_WRITE_GATE_CLOSED"
 [[ "$OP74_PRIVATE_BUCKET" =~ ^[A-Za-z0-9._-]{3,222}$ ]] || fail "PRIVATE_BUCKET_INVALID"
 [[ "$OP74_KMS_KEY" =~ ^projects/[A-Za-z0-9._-]+/locations/[A-Za-z0-9._-]+/keyRings/[A-Za-z0-9._-]+/cryptoKeys/[A-Za-z0-9._-]+$ ]] || fail "KMS_KEY_INVALID"
+[[ "${OP74_PREFLIGHT_ONLY:-false}" == "true" || "${OP74_PREFLIGHT_ONLY:-false}" == "false" ]] || fail "PREFLIGHT_MODE_INVALID"
 
 ACTIVE_COLOR_FILE="${PROJECT_DIR}/deploy/active-color"
 GCS_CREDENTIALS="${PROJECT_DIR}/gcs-credentials.json"
@@ -169,6 +170,12 @@ with open(destination, "w", encoding="utf-8") as stream:
         stream.write(f"{key}={value}\n")
 os.chmod(destination, 0o600)
 PY
+
+if [[ "${OP74_PREFLIGHT_ONLY:-false}" == "true" ]]; then
+  STAGE="COMPLETE"
+  printf 'OP74_C3_PREFLIGHT=VERIFIED\n'
+  exit 0
+fi
 
 STAGE="C3_COORDINATOR"
 if ! timeout --signal=TERM 120m docker run --rm --pull=never --name "$CONTAINER" \
