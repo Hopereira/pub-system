@@ -246,10 +246,17 @@ jobs:
               });
               stage = "verify-object-metadata-and-cmek";
               const [metadata] = await file.getMetadata();
-              if (metadata.kmsKeyName !== kmsKey || metadata.metadata?.purpose !== "op78-synthetic-pg17"
-                || metadata.metadata?.runId !== runId || metadata.metadata?.sha256 !== expectedSha256
-                || Number(metadata.size) !== source.length || !/^[1-9][0-9]*$/.test(String(metadata.generation ?? ""))) {
-                throw new Error("Synthetic object metadata, CMEK, or source checksum did not match");
+              const metadataChecks = {
+                cmekMatched: metadata.kmsKeyName === kmsKey,
+                purposeMatched: metadata.metadata?.purpose === "op78-synthetic-pg17",
+                runIdMatched: metadata.metadata?.runId === runId,
+                checksumMatched: metadata.metadata?.sha256 === expectedSha256,
+                sizeMatched: Number(metadata.size) === source.length,
+                generationValid: /^[1-9][0-9]*$/.test(String(metadata.generation ?? "")),
+              };
+              if (Object.values(metadataChecks).some((matched) => !matched)) {
+                process.stderr.write(JSON.stringify({ result: "FAIL", stage, ...metadataChecks }) + "\n");
+                throw Object.assign(new Error("Synthetic object metadata verification failed"), { code: "GCS_OBJECT_METADATA_MISMATCH" });
               }
               stage = "update-synthetic-object-metadata";
               const generationFile = bucket.file(key, { generation: String(metadata.generation) });
