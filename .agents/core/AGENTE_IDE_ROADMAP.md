@@ -437,3 +437,16 @@ Quando houver conflito entre velocidade e segurança, escolher segurança. Quand
 **Documentos históricos citados:** `docs/2026-07-31-P0-auditoria-docker-oracle.md`, `docs/roadmaps/2026-07-31-P0-RECUPERACAO-DOCKER-ORACLE.md` e `docs/sessions/2026-07-31/RELATORIO_SESSAO_RECUPERACAO_DOCKER_VM.md`. Se não estiverem versionados no baseline auditado, tratar como referência histórica local e não como evidência disponível.
 
 **Última atualização:** 2026-07-31.
+
+## OP78-R — checkpoint operacional (2026-12-31)
+
+- Main atual: `c1a2d0119895a8fe9ed67e2100da42948f3fe9cd`. #760/#761/#763/#764/#765 integradas após CI/CD e PostgreSQL 17 verdes; #762 fechada como PR duplicada.
+- Prova sintética GCS completa `53010605615`: CMEK/metadata/checksum/readback, recuperação seletiva A sem alterar B e cleanup separado com tombstone exata. Soft delete observado em sete dias; sem mudança na configuração do bucket.
+- Gate global de escrita GCS habilitado e verificado `true` após as provas sintéticas. Isso não é recibo C3.
+- Estado final honesto: `GCS_STORAGE=COMPROVADO`, `GCS_CLEANUP=COMPROVADO`, `RESTORE_SELECTIVE=COMPROVADO` apenas no fixture sintético; `BACKUP_GLOBAL=C3 NÃO COMPROVADO`, `BACKUP_TENANT=NÃO COMPROVADO`, `PREDEPLOY_BACKUP=NÃO VALIDADO`.
+- Runtime read-only `53015157039`: PASS, release commit implantado `00f2bd98636c2812000d9803f950838731ddd51d`, imagem `sha256:b1f75a95d6a0c75c8344054b9d85ced262d28ceef6ed55e1c982ece9f027ec34`, container saudável e health local/externo 200. Sem deploy nesta operação.
+- Diagnóstico de backup `53015630106` ficou indisponível por `DOCKER_DAEMON_TIMEOUT`; não atribuir PASS nem inferir recibo C3/objetos a partir dele.
+- OP74 permanece **NO-GO**: faltam responsáveis/substituto, canal e janela, cópia offsite correlacionada, janela de retenção e plano de compatibilidade de migrations. Autorização Blue-Green anterior permanece condicional e não foi reaberta.
+- Não iniciar outra operação automaticamente. Próximo trabalho depende de resolver exclusivamente esses gates e confirmar os artefatos C3/backup individual por plano; manter checkout raiz dirty `73433a65` e worktrees preservados.
+
+---

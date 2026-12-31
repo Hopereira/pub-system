@@ -542,3 +542,18 @@
 
 <!-- APPEND-SESSIONS-BELOW -->
 
+### OP78-R — 2026-12-31 — Recuperação GCS e decisão de rollout
+
+- **Objetivo:** Retomar OP78 após interrupção, corrigir GCS cleanup, separar restore de cleanup, validar A/B, atualizar gates e preparar Blue-Green.
+- **Resultado:** PARTIAL; `GO_RELEASE=NO-GO` por gates OP74/C3 e evidência comercial de backup individual ausentes.
+- **Main:** `c1a2d0119895a8fe9ed67e2100da42948f3fe9cd`. Integradas #760 `39628b3c`, #761 `c0101a84`, #763 `230f1d2a`, #764 `de5127f4` e #765 `c1a2d011`; checks CI/CD e PG17 verdes nos respectivos heads. #762 fechada como duplicata. Não iniciar OP79.
+- **Prova GCS:** Run `53010605615` passou o preflight com gate global ainda fechado, upload e metadata CMEK, readback/checksum, restore para PG17 descartável, recuperação seletiva A sem alteração do fingerprint B, RLS A/B, cleanup em etapa independente e remoção do fixture. Soft-delete: 604.800 segundos. O bucket não foi alterado.
+- **Causa corrigida:** GCS devolvia `kmsKeyName` versionada (`cryptoKeyVersions/<n>`); comparação exata contra o recurso CryptoKey sem versão marcava CMEK falso. A validação agora aceita somente o recurso configurado ou sua versão numérica. Um segundo defeito no restore usava `pg_restore ... -` como se aceitasse stdin; o arquivo foi copiado para dentro do container descartável e restaurado por caminho.
+- **Gate de escrita:** `GLOBAL_BACKUP_GCS_WRITE_ENABLED` atualizado de false para true após a prova integral e verificado por leitura do valor booleano. Nenhum recibo C3 global foi produzido nesta janela.
+- **Falhas intermediárias preservadas:** `53004114852` identificou mismatch apenas na comparação CMEK e cleanup passou; `53006500443` confirmou somente `cmekMatched=false`, cleanup passou; `53007844780` passou GCS e cleanup, mas restore falhou por `pg_restore` lendo `-`; `53009167387` falhou ao criar fixture antes de GCS, sem limpeza; o diagnóstico do container foi melhorado em #765 e a execução posterior passou.
+- **Runtime de produção:** workflow read-only `53015157039` PASS em `2026-12-31T18:15:10Z`, azul ativo, commit `00f2bd98636c2812000d9803f950838731ddd51d`, imagem `sha256:b1f75a95d6a0c75c8344054b9d85ced262d28ceef6ed55e1c982ece9f027ec34`, container healthy, health local e externo 200. Nenhum rollout foi disparado.
+- **Backup global/per-tenant:** C3 global e backup individual conforme contratos permanecem não comprovados. Diagnóstico read-only `53015630106` ficou `AUDIT_UNAVAILABLE` em `DOCKER_DAEMON_TIMEOUT`, sem receipt corrente ou manifest de objetos. Scheduler/retention/SUPER_ADMIN existem no código, mas falta evidência runtime por tenant/plano.
+- **OP74:** GO bloqueado por evidências pendentes: C3 correlacionado banco+objetos e offsite, checksum/ACL/destino, janela de preservação, compatibilidade de migrations, operador de cutover, substituto de rollback, canal e limite de decisão/observação. A autorização condicional anterior permanece válida; não foi solicitada de novo.
+- **Preservação:** checkout raiz em `73433a65186826448fc8031218da5a6c1022ae4e` permaneceu dirty sem reset/merge. Worktrees, arquivos locais e backups foram preservados. Sem restore destrutivo, mudança no bucket de imagens ou infraestrutura paga adicional.
+- **Próxima ação:** Nenhuma operação automática. Após receber os dados OP74 e anexar as evidências C3/backup aplicáveis, reavaliar o gate antes de qualquer dispatch Blue-Green.
+
