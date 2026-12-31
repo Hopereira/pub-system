@@ -123,7 +123,9 @@ jobs:
           remoteStage="REMOTE_SHELL_OK"
           dockerCommandStage="NOT_REACHED"
           dockerDaemonStage="NOT_REACHED"
+          dockerDaemonElapsedMs=null
           dockerInspectStage="NOT_REACHED"
+          dockerInspectElapsedMs=null
           failureStage="NONE"
           selectedBackupId=""
           selectedRelativePath=""
@@ -175,7 +177,7 @@ jobs:
             reasons_json="$(json_array)"
             cat <<JSON
           AUDIT_JSON_BEGIN
-          {"auditStatus":"$auditStatus","sourceAvailable":$sourceAvailable,"backupFound":$backupFound,"backupIdSanitized":$(json_string "$backupIdSanitized"),"backupStatus":"$backupStatus","backupStartedAt":$(json_string "$backupStartedAt"),"backupCompletedAt":$(json_string "$backupCompletedAt"),"backupAgeSeconds":$backupAgeSeconds,"within24h":$within24h,"artifactPresent":$artifactPresent,"artifactSizeMatches":$(json_string "$artifactSizeMatches"),"checksumPresent":$checksumPresent,"checksumMatches":$checksumMatches,"checksumFingerprint":$(json_string "$checksumFingerprint"),"integrityStatus":"$integrityStatus","restoreStatus":"$restoreStatus","restoreSameRecord":$(json_string "$restoreSameRecord"),"restoreByteIdentity":"$restoreByteIdentity","blockingIncident":$blockingIncident,"blockingIncidentCount":$blockingIncidentCount,"schedulerObserved":$schedulerObserved,"backupScheduleEntryObserved":$backupScheduleEntryObserved,"lastBackupExecutionObserved":$lastBackupExecutionObserved,"coverageStatus":"$coverageStatus","dbCapability":"$dbCapability","remoteStage":"$remoteStage","dockerCommandStage":"$dockerCommandStage","dockerDaemonStage":"$dockerDaemonStage","dockerInspectStage":"$dockerInspectStage","failureStage":"$failureStage","blockingReasons":$reasons_json}
+          {"auditStatus":"$auditStatus","sourceAvailable":$sourceAvailable,"backupFound":$backupFound,"backupIdSanitized":$(json_string "$backupIdSanitized"),"backupStatus":"$backupStatus","backupStartedAt":$(json_string "$backupStartedAt"),"backupCompletedAt":$(json_string "$backupCompletedAt"),"backupAgeSeconds":$backupAgeSeconds,"within24h":$within24h,"artifactPresent":$artifactPresent,"artifactSizeMatches":$(json_string "$artifactSizeMatches"),"checksumPresent":$checksumPresent,"checksumMatches":$checksumMatches,"checksumFingerprint":$(json_string "$checksumFingerprint"),"integrityStatus":"$integrityStatus","restoreStatus":"$restoreStatus","restoreSameRecord":$(json_string "$restoreSameRecord"),"restoreByteIdentity":"$restoreByteIdentity","blockingIncident":$blockingIncident,"blockingIncidentCount":$blockingIncidentCount,"schedulerObserved":$schedulerObserved,"backupScheduleEntryObserved":$backupScheduleEntryObserved,"lastBackupExecutionObserved":$lastBackupExecutionObserved,"coverageStatus":"$coverageStatus","dbCapability":"$dbCapability","remoteStage":"$remoteStage","dockerCommandStage":"$dockerCommandStage","dockerDaemonStage":"$dockerDaemonStage","dockerDaemonElapsedMs":$dockerDaemonElapsedMs,"dockerInspectStage":"$dockerInspectStage","dockerInspectElapsedMs":$dockerInspectElapsedMs,"failureStage":"$failureStage","blockingReasons":$reasons_json}
           AUDIT_JSON_END
           JSON
           }
@@ -202,11 +204,17 @@ jobs:
           fi
           dockerCommandStage="AVAILABLE"
 
+          # A 10s deadline was too short to distinguish an overloaded Docker
+          # daemon from a failed daemon. Allow one bounded 60s server query and
+          # report its duration; never restart or retry the daemon check.
           dockerDaemonStage="CHECKING"
+          docker_daemon_started_ms="$(date +%s%3N)"
           set +e
-          timeout 10 docker version >/dev/null 2>&1
+          timeout 60 docker version --format '{{.Server.Version}}' >/dev/null 2>&1
           docker_daemon_code=$?
           set -e
+          docker_daemon_finished_ms="$(date +%s%3N)"
+          dockerDaemonElapsedMs="$((docker_daemon_finished_ms - docker_daemon_started_ms))"
           if [ "$docker_daemon_code" -eq 124 ]; then
             dockerDaemonStage="TIMEOUT"
             failureStage="DOCKER_DAEMON_TIMEOUT"
@@ -221,10 +229,13 @@ jobs:
           dockerDaemonStage="OK"
 
           dockerInspectStage="CHECKING"
+          docker_inspect_started_ms="$(date +%s%3N)"
           set +e
-          timeout 10 docker inspect pub-postgres >/dev/null 2>&1
+          timeout 30 docker inspect pub-postgres >/dev/null 2>&1
           docker_inspect_code=$?
           set -e
+          docker_inspect_finished_ms="$(date +%s%3N)"
+          dockerInspectElapsedMs="$((docker_inspect_finished_ms - docker_inspect_started_ms))"
           if [ "$docker_inspect_code" -eq 124 ]; then
             dockerInspectStage="TIMEOUT"
             failureStage="DOCKER_INSPECT_TIMEOUT"
