@@ -199,10 +199,18 @@ jobs:
               maxResults: 10,
               autoPaginate: false,
             });
+            stage = stageLabel + "-live-result-shape";
+            if (!Array.isArray(liveFiles)) throw Object.assign(new Error("GCS live listing returned an unexpected result shape"), { code: "GCS_RESULT_SHAPE" });
+            stage = stageLabel + "-soft-deleted-result-shape";
+            if (!Array.isArray(softDeletedFiles)) throw Object.assign(new Error("GCS soft-deleted listing returned an unexpected result shape"), { code: "GCS_RESULT_SHAPE" });
+            stage = stageLabel + "-live-match";
+            const live = liveFiles.find((candidate) => candidate?.name === objectKey);
+            stage = stageLabel + "-soft-deleted-match";
+            const softDeleted = softDeletedFiles.find((candidate) => candidate?.name === objectKey);
             stage = stageLabel;
             return {
-              live: liveFiles.find((candidate) => candidate.name === objectKey),
-              softDeleted: softDeletedFiles.find((candidate) => candidate.name === objectKey),
+              live,
+              softDeleted,
             };
           };
           (async () => {
