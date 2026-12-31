@@ -62,6 +62,8 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('postgres:17-alpine');
     expect(workflow).toContain('pg_dump --format=custom');
     expect(workflow).toContain('pg_restore --exit-on-error');
+    expect(workflow).toContain('docker cp "$ROUNDTRIP_PATH" "$PG17_CONTAINER:$container_roundtrip_path"');
+    expect(workflow).toContain('--dbname=op78_restored "$container_roundtrip_path"');
     expect(workflow).toContain("SET app.tenant_id='tenant-A'");
     expect(workflow).toContain("SET app.tenant_id='tenant-B'");
     expect(workflow).toContain('b_before');
