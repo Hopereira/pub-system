@@ -166,10 +166,19 @@ jobs:
           const runId = process.env.OP78_RUN_ID + "-" + process.env.OP78_RUN_ATTEMPT;
           const prefix = "op78-synthetic/recovery/" + runId + "/";
           const key = prefix + "pg17.dump";
-          const previousFailedRunId = "52869648642-1";
+          const previousFailedRunId = "52872186634-1";
           const previousFailedKey = "op78-synthetic/recovery/" + previousFailedRunId + "/pg17.dump";
           const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
           const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
+          const waitForInactive = async (bucket, objectKey) => {
+            const startedAt = Date.now();
+            for (let attempt = 1; attempt <= 16; attempt += 1) {
+              const [isActive] = await bucket.file(objectKey).exists();
+              if (!isActive) return { inactive: true, attempts: attempt, elapsedMs: Date.now() - startedAt };
+              if (attempt < 16) await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+            return { inactive: false, attempts: 16, elapsedMs: Date.now() - startedAt };
+          };
           let stage = "read-synthetic-dump";
           (async () => {
             const chunks = [];
@@ -219,8 +228,8 @@ jobs:
               stage = "delete-previous-failed-synthetic-object";
               await previousFile.delete({ ifGenerationMatch: String(previousMetadata.generation) });
               stage = "verify-previous-failed-synthetic-object-absence";
-              const [previousStillActive] = await previousFile.exists();
-              if (previousStillActive) throw new Error("Previous synthetic object remains active after cleanup");
+              const previousVisibility = await waitForInactive(bucket, previousFailedKey);
+              if (!previousVisibility.inactive) throw new Error("Previous synthetic object remains active after bounded verification");
               previousActiveGenerationDeleted = true;
             }
             stage = "inspect-previous-synthetic-soft-delete";
@@ -237,6 +246,7 @@ jobs:
             if (alreadyExists) throw new Error("Unique synthetic object key already exists");
             let roundtrip;
             let cleanupPassed = false;
+            let cleanupVisibility = { attempts: 0, elapsedMs: 0 };
             try {
               stage = "create-only-gcs-upload";
               await file.save(source, {
@@ -289,8 +299,8 @@ jobs:
                 await bucket.file(key).delete({ ifGenerationMatch: String(metadata.generation) });
               }
               stage = "verify-current-synthetic-object-absence";
-              const [stillExists] = await file.exists();
-              cleanupPassed = !stillExists;
+              cleanupVisibility = await waitForInactive(bucket, key);
+              cleanupPassed = cleanupVisibility.inactive;
               if (!cleanupPassed) throw new Error("Synthetic object cleanup did not complete");
             }
             process.stderr.write(JSON.stringify({
@@ -307,6 +317,8 @@ jobs:
               objectReadBackVerified: true,
               activeGenerationDeleted: cleanupPassed,
               generationPreconditionedCleanup: true,
+              cleanupVisibilityAttempts: cleanupVisibility.attempts,
+              cleanupVisibilityMs: cleanupVisibility.elapsedMs,
               previousFailedRunId,
               previousActiveGenerationDeleted,
               previousSoftDeleteTombstonePresent,
