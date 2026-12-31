@@ -24,6 +24,7 @@ DEPLOY_DIR="${HOME}/pub-system/deploy"
 ACTIVE_COLOR_FILE="${DEPLOY_DIR}/active-color"
 RELEASES_FILE="${DEPLOY_DIR}/releases.json"
 LOG_FILE="${DEPLOY_DIR}/deploy.log"
+PREVIOUS_CODE_SCHEMA_COMPATIBILITY_FILE="${DEPLOY_DIR}/previous-code-schema-compatibility"
 
 # Cores
 BLUE_PORT=3001
@@ -48,6 +49,10 @@ BUILD_RUN_URL="${BUILD_RUN_URL:-}"
 # Deve coincidir com GCS_CREDENTIALS_HOST_PATH no docker-compose.micro.yml
 # Sobrescritível por variável de ambiente para consistência com o compose
 GCS_CREDENTIALS_HOST_PATH="${GCS_CREDENTIALS_HOST_PATH:-${HOME}/pub-system/gcs-credentials.json}"
+
+# Reset the per-attempt proof before provenance checks so stale success cannot
+# authorize a later code-only rollback.
+printf 'false\n' > "${PREVIOUS_CODE_SCHEMA_COMPATIBILITY_FILE}"
 
 # Cores para output
 RED='\033[0;31m'
@@ -760,6 +765,19 @@ PY
         error "Migrations falharam; candidato não será iniciado"
         exit 1
     fi
+
+    local active_port
+    case "${ACTIVE_COLOR}" in
+        blue|green) active_port=$(get_port_for_color "${ACTIVE_COLOR}") ;;
+        *) error "Cor ativa inválida antes da verificação pós-migration"; exit 1 ;;
+    esac
+    log "Verificando o código ativo contra o schema pós-migration antes de iniciar a candidata..."
+    if ! health_check "${active_port}" 3 || ! readiness_check "${active_port}" 3; then
+        error "A versão ativa não permaneceu healthy/ready após migrations; candidata não será iniciada"
+        exit 1
+    fi
+    printf 'true\n' > "${PREVIOUS_CODE_SCHEMA_COMPATIBILITY_FILE}"
+    success "Compatibilidade operacional mínima da versão ativa confirmada por health/readiness pós-migration"
 
     # 2. Subir nova versão na cor inativa
     log "Subindo nova versão na cor ${INACTIVE_COLOR}..."
