@@ -1,0 +1,179 @@
+name: OP78 exact cleanup for failed synthetic GCS proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: none
+
+concurrency:
+  group: op78-gcs-synthetic-recovery
+  cancel-in-progress: false
+
+jobs:
+  exact-synthetic-object-cleanup:
+    name: Inspect and clean only the failed OP78 synthetic object
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    env:
+      OP78_RECOVERY_BUCKET: ${{ vars.TENANT_RECOVERY_GCS_BUCKET_NAME }}
+      OP78_RECOVERY_KMS_KEY: ${{ vars.TENANT_RECOVERY_GCS_KMS_KEY }}
+      ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+      ORACLE_USER: ${{ secrets.ORACLE_USER }}
+      ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+      ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+    steps:
+      - name: Validate exact cleanup target
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ "$OP78_RECOVERY_BUCKET" != "pub-system-recovery-backups" || -z "$OP78_RECOVERY_KMS_KEY" ]]; then
+            echo 'BLOCKED: approved private recovery target is unavailable.'
+            exit 1
+          fi
+          if [[ -z "$ORACLE_HOST" || -z "$ORACLE_USER" || -z "$ORACLE_SSH_KEY" || -z "$ORACLE_KNOWN_HOSTS" ]]; then
+            echo 'BLOCKED: canonical SSH inputs are unavailable.'
+            exit 1
+          fi
+          echo 'Cleanup is restricted to op78-synthetic/recovery/52869648642-1/pg17.dump.'
+
+      - name: Resolve the active backend container over pinned SSH
+        id: runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+          umask 077
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$key_file"
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$known_hosts_file"
+          chmod 600 "$key_file" "$known_hosts_file"
+          if ! ssh-keygen -F "$ORACLE_HOST" -f "$known_hosts_file" >/dev/null 2>&1; then
+            echo 'BLOCKED: configured host key pin is missing.'
+            exit 1
+          fi
+          ssh_options=(
+            -i "$key_file"
+            -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$known_hosts_file"
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15
+            -o ConnectionAttempts=1
+          )
+          container="$(ssh "${ssh_options[@]}" "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          set +x
+          color="$(cat "$HOME/pub-system/deploy/active-color")"
+          case "$color" in
+            blue) printf '%s' 'pub-backend-blue' ;;
+            green) printf '%s' 'pub-backend-green' ;;
+            *) echo 'BLOCKED: active color is invalid.' >&2; exit 1 ;;
+          esac
+          REMOTE
+          )"
+          if [[ "$container" != "pub-backend-blue" && "$container" != "pub-backend-green" ]]; then
+            echo 'BLOCKED: active backend container could not be resolved.'
+            exit 1
+          fi
+          echo "container=$container" >> "$GITHUB_OUTPUT"
+
+      - name: Inspect and clean only the exact failed synthetic generation
+        shell: bash
+        env:
+          RUNTIME_CONTAINER: ${{ steps.runtime.outputs.container }}
+        run: |
+          set -euo pipefail
+          set +x
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          diagnostics_path="$RUNNER_TEMP/op78-gcs-stale-cleanup-${GITHUB_RUN_ID}.json"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+          umask 077
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$key_file"
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$known_hosts_file"
+          chmod 600 "$key_file" "$known_hosts_file"
+          ssh_options=(
+            -i "$key_file"
+            -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$known_hosts_file"
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15
+            -o ConnectionAttempts=1
+          )
+          node_program=$(cat <<'NODE'
+          const { Storage } = require("@google-cloud/storage");
+          const bucketName = process.env.OP78_RECOVERY_BUCKET;
+          const kmsKey = process.env.OP78_RECOVERY_KMS_KEY;
+          const runId = "52869648642-1";
+          const key = "op78-synthetic/recovery/" + runId + "/pg17.dump";
+          const generationPattern = /^[1-9][0-9]*$/;
+          let stage = "inspect-exact-key";
+          (async () => {
+            const bucket = new Storage().bucket(bucketName);
+            const file = bucket.file(key);
+            const [activeBefore] = await file.exists();
+            let generation = null;
+            let activeGenerationDeleted = false;
+            if (activeBefore) {
+              stage = "verify-exact-key-ownership";
+              const [metadata] = await file.getMetadata();
+              if (metadata.name !== key || metadata.kmsKeyName !== kmsKey
+                || metadata.metadata?.purpose !== "op78-synthetic-pg17"
+                || metadata.metadata?.runId !== runId
+                || !/^[a-f0-9]{64}$/.test(String(metadata.metadata?.sha256 ?? ""))
+                || !generationPattern.test(String(metadata.generation ?? ""))) {
+                throw new Error("Exact key metadata did not prove ownership by the failed synthetic run");
+              }
+              generation = String(metadata.generation);
+              stage = "delete-exact-owned-generation";
+              await file.delete({ ifGenerationMatch: generation });
+              stage = "verify-exact-key-inactive";
+              const [stillActive] = await file.exists();
+              if (stillActive) throw new Error("Exact synthetic generation remains active after delete");
+              activeGenerationDeleted = true;
+            }
+            stage = "inspect-exact-key-soft-delete-state";
+            const [softDeletedFiles] = await bucket.getFiles({
+              prefix: key,
+              matchGlob: key,
+              softDeleted: true,
+              maxResults: 10,
+              autoPaginate: false,
+            });
+            const tombstone = softDeletedFiles.find((candidate) => candidate.name === key);
+            process.stdout.write(JSON.stringify({
+              result: "PASS",
+              exactKey: key,
+              activeBefore,
+              generation,
+              activeGenerationDeleted,
+              softDeleteTombstonePresent: Boolean(tombstone),
+              softDeletedGeneration: tombstone ? String(tombstone.metadata?.generation ?? "unknown") : null,
+            }) + "\n");
+          })().catch((error) => {
+            const rawCode = error && typeof error === "object" && "code" in error ? error.code : undefined;
+            const errorCode = (typeof rawCode === "number" && Number.isInteger(rawCode))
+              || (typeof rawCode === "string" && /^[A-Z0-9_-]{1,32}$/.test(rawCode))
+              ? String(rawCode) : "UNKNOWN";
+            process.stderr.write("OP78 exact synthetic cleanup failed at stage=" + stage + "; code=" + errorCode + ".\n");
+            process.exitCode = 1;
+          });
+          NODE
+          )
+          printf -v remote_command 'docker exec -i -e OP78_RECOVERY_BUCKET=%q -e OP78_RECOVERY_KMS_KEY=%q %q node -e %q' \
+            "$OP78_RECOVERY_BUCKET" "$OP78_RECOVERY_KMS_KEY" "$RUNTIME_CONTAINER" "$node_program"
+          if ! ssh "${ssh_options[@]}" "$ORACLE_USER@$ORACLE_HOST" "$remote_command" > "$diagnostics_path"; then
+            cat "$diagnostics_path"
+            exit 1
+          fi
+          cat "$diagnostics_path"
+          jq -e '.result == "PASS" and ((.activeBefore == false) or .activeGenerationDeleted == true)' "$diagnostics_path" >/dev/null
+          {
+            echo '## OP78 exact failed synthetic object cleanup'
+            echo
+            jq -r '"- Exact key: `" + .exactKey + "`", "- Active before: `" + (.activeBefore|tostring) + "`", "- Generation inspected: `" + (.generation // "none") + "`", "- Active generation deleted: `" + (.activeGenerationDeleted|tostring) + "`", "- Soft-delete tombstone present: `" + (.softDeleteTombstonePresent|tostring) + "`", "- Soft-deleted generation: `" + (.softDeletedGeneration // "none") + "`"' "$diagnostics_path"
+          } >> "$GITHUB_STEP_SUMMARY"

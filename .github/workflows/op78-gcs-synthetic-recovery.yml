@@ -166,7 +166,10 @@ jobs:
           const runId = process.env.OP78_RUN_ID + "-" + process.env.OP78_RUN_ATTEMPT;
           const prefix = "op78-synthetic/recovery/" + runId + "/";
           const key = prefix + "pg17.dump";
+          const previousFailedRunId = "52869648642-1";
+          const previousFailedKey = "op78-synthetic/recovery/" + previousFailedRunId + "/pg17.dump";
           const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
+          const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
           let stage = "read-synthetic-dump";
           (async () => {
             const chunks = [];
@@ -201,6 +204,34 @@ jobs:
               || !permissions["storage.objects.update"] || !permissions["storage.objects.delete"]) {
               throw new Error("Recovery bucket runtime permissions are incomplete");
             }
+            stage = "inspect-previous-synthetic-object";
+            const previousFile = bucket.file(previousFailedKey);
+            const [previousActive] = await previousFile.exists();
+            let previousActiveGenerationDeleted = false;
+            if (previousActive) {
+              const [previousMetadata] = await previousFile.getMetadata();
+              if (previousMetadata.metadata?.purpose !== "op78-synthetic-pg17"
+                || previousMetadata.metadata?.runId !== previousFailedRunId
+                || !/^[a-f0-9]{64}$/.test(String(previousMetadata.metadata?.sha256 ?? ""))
+                || !isGeneration(previousMetadata.generation)) {
+                throw new Error("Previous synthetic object is not owned by the expected failed run");
+              }
+              stage = "delete-previous-failed-synthetic-object";
+              await previousFile.delete({ ifGenerationMatch: String(previousMetadata.generation) });
+              stage = "verify-previous-failed-synthetic-object-absence";
+              const [previousStillActive] = await previousFile.exists();
+              if (previousStillActive) throw new Error("Previous synthetic object remains active after cleanup");
+              previousActiveGenerationDeleted = true;
+            }
+            stage = "inspect-previous-synthetic-soft-delete";
+            const [previousSoftDeletedFiles] = await bucket.getFiles({
+              prefix: previousFailedKey,
+              matchGlob: previousFailedKey,
+              softDeleted: true,
+              maxResults: 10,
+              autoPaginate: false,
+            });
+            const previousSoftDeleteTombstonePresent = previousSoftDeletedFiles.some((candidate) => candidate.name === previousFailedKey);
             const file = bucket.file(key, { kmsKeyName: kmsKey });
             const [alreadyExists] = await file.exists();
             if (alreadyExists) throw new Error("Unique synthetic object key already exists");
@@ -245,17 +276,19 @@ jobs:
               }
               roundtrip = downloaded;
             } finally {
-              stage = "delete-exact-synthetic-object";
+              stage = "inspect-current-synthetic-object-for-cleanup";
               const [exists] = await file.exists();
               if (exists) {
                 const [metadata] = await file.getMetadata();
                 if (metadata.metadata?.purpose !== "op78-synthetic-pg17" || metadata.metadata?.runId !== runId
                   || metadata.metadata?.sha256 !== expectedSha256
-                  || !/^[1-9][0-9]*$/.test(String(metadata.generation ?? ""))) {
+                  || !isGeneration(metadata.generation)) {
                   throw new Error("Refusing to clean up an object not owned by this synthetic run");
                 }
+                stage = "delete-exact-synthetic-object";
                 await bucket.file(key).delete({ ifGenerationMatch: String(metadata.generation) });
               }
+              stage = "verify-current-synthetic-object-absence";
               const [stillExists] = await file.exists();
               cleanupPassed = !stillExists;
               if (!cleanupPassed) throw new Error("Synthetic object cleanup did not complete");
@@ -274,11 +307,19 @@ jobs:
               objectReadBackVerified: true,
               activeGenerationDeleted: cleanupPassed,
               generationPreconditionedCleanup: true,
+              previousFailedRunId,
+              previousActiveGenerationDeleted,
+              previousSoftDeleteTombstonePresent,
             }) + "\n");
             stage = "return-verified-dump";
             process.stdout.write(roundtrip);
-          })().catch(() => {
-            process.stderr.write("OP78 synthetic GCS proof failed at stage=" + stage + "; no production database or media bucket was used.\n");
+          })().catch((error) => {
+            const rawCode = error && typeof error === "object" && "code" in error ? error.code : undefined;
+            const errorCode = (typeof rawCode === "number" && Number.isInteger(rawCode))
+              || (typeof rawCode === "string" && /^[A-Z0-9_-]{1,32}$/.test(rawCode))
+              ? String(rawCode) : "UNKNOWN";
+            process.stderr.write("OP78 synthetic GCS proof failed at stage=" + stage + "; code=" + errorCode
+              + "; no production database or media bucket was used.\n");
             process.exitCode = 1;
           });
           NODE
