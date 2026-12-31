@@ -35,6 +35,13 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('softDeleted: true');
     expect(workflow).toContain('const tombstoneMatches =');
     expect(workflow).toContain('get({ softDeleted: true })');
+    expect(workflow).toContain('cmekMatched: metadata.kmsKeyName === kmsKey');
+    expect(workflow).toContain('purposeMatched: metadata.metadata?.purpose === "op78-synthetic-pg17"');
+    expect(workflow).toContain('runIdMatched: metadata.metadata?.runId === runId');
+    expect(workflow).toContain('checksumMatched: metadata.metadata?.sha256 === expectedSha256');
+    expect(workflow).toContain('sizeMatched: Number(metadata.size) === source.length');
+    expect(workflow).toContain('generationValid: /^[1-9][0-9]*$/.test(String(metadata.generation ?? ""))');
+    expect(workflow).toContain('GCS_OBJECT_METADATA_MISMATCH');
     expect(workflow).not.toContain('tombstoneMetadata.metadata?.validatedBy === "op78-synthetic-recovery-proof"');
     expect(workflow).toContain('typeof metadata?.softDeleteTime === "string"');
     expect(workflow).toContain('Number.isSafeInteger(numericGeneration)');
