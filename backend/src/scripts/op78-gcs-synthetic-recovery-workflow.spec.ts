@@ -44,6 +44,9 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('get({ softDeleted: true })');
     expect(workflow).toContain('typeof metadata?.softDeleteTime === "string"');
     expect(workflow).toContain('error.code === 404');
+    expect(workflow).toContain('Number.isSafeInteger(numericGeneration)');
+    expect(workflow).toContain('String(numericGeneration) !== expectedGeneration');
+    expect(workflow).toContain('(previousLiveFile && !previousSoftDeleteTombstonePresent)');
     expect(workflow).toContain('fetch-current-exact-soft-deleted-generation');
     expect(workflow).toContain('stageLabel + "-live-result-shape"');
     expect(workflow).toContain('stageLabel + "-soft-deleted-match"');

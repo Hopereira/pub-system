@@ -173,8 +173,10 @@ jobs:
           const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
           const tombstoneMatches = async (bucket, objectKey, expectedGeneration) => {
             if (!isGeneration(expectedGeneration)) return false;
+            const numericGeneration = Number(expectedGeneration);
+            if (!Number.isSafeInteger(numericGeneration) || String(numericGeneration) !== expectedGeneration) return false;
             try {
-              const [deletedFile] = await bucket.file(objectKey, { generation: expectedGeneration }).get({ softDeleted: true });
+              const [deletedFile] = await bucket.file(objectKey, { generation: numericGeneration }).get({ softDeleted: true });
               const metadata = deletedFile?.metadata;
               return String(metadata?.generation ?? "") === expectedGeneration
                 && typeof metadata?.softDeleteTime === "string"
@@ -250,7 +252,10 @@ jobs:
             stage = "inspect-previous-synthetic-object";
             const previousStateBefore = await exactObjectState(bucket, previousFailedKey, "inspect-previous-synthetic-object");
             const previousLiveFile = previousStateBefore.live;
-            let previousExpectedGeneration = null;
+            let previousExpectedGeneration = previousLiveFile
+              ? null
+              : String(previousStateBefore.softDeleted?.metadata?.generation ?? "");
+            if (!isGeneration(previousExpectedGeneration)) previousExpectedGeneration = null;
             let previousActiveGenerationDeleted = false;
             if (previousLiveFile) {
               const [previousMetadata] = await previousLiveFile.getMetadata();
@@ -272,7 +277,7 @@ jobs:
             const previousStateAfter = await exactObjectState(bucket, previousFailedKey, "verify-previous-exact-live-and-soft-delete-state");
             const previousTombstone = previousStateAfter.softDeleted;
             const previousSoftDeleteTombstonePresent = await tombstoneMatches(bucket, previousFailedKey, previousExpectedGeneration);
-            if (previousStateAfter.live || !previousSoftDeleteTombstonePresent) {
+            if (previousStateAfter.live || (previousLiveFile && !previousSoftDeleteTombstonePresent)) {
               throw new Error("Previous exact synthetic generation is not conclusively soft-deleted");
             }
             previousActiveGenerationDeleted = Boolean(previousLiveFile);
