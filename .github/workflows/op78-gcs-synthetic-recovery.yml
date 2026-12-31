@@ -1,0 +1,390 @@
+name: OP78 synthetic GCS recovery proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: none
+
+concurrency:
+  group: op78-gcs-synthetic-recovery
+  cancel-in-progress: false
+
+jobs:
+  synthetic-pg17-gcs-roundtrip:
+    name: Synthetic PostgreSQL 17 dump through private recovery GCS
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      OP78_RECOVERY_BUCKET: ${{ vars.TENANT_RECOVERY_GCS_BUCKET_NAME }}
+      OP78_RECOVERY_KMS_KEY: ${{ vars.TENANT_RECOVERY_GCS_KMS_KEY }}
+      GLOBAL_BACKUP_GCS_WRITE_ENABLED: ${{ vars.GLOBAL_BACKUP_GCS_WRITE_ENABLED }}
+      ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+      ORACLE_USER: ${{ secrets.ORACLE_USER }}
+      ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+      ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+    steps:
+      - name: Check explicit private target and keep application gate off
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ "$OP78_RECOVERY_BUCKET" != "pub-system-recovery-backups" || -z "$OP78_RECOVERY_KMS_KEY" ]]; then
+            echo 'BLOCKED: approved recovery bucket or CMEK variable is unavailable.'
+            exit 1
+          fi
+          if [[ "$GLOBAL_BACKUP_GCS_WRITE_ENABLED" != "false" ]]; then
+            echo 'BLOCKED: the global application write gate must remain false.'
+            exit 1
+          fi
+          if [[ -z "$ORACLE_HOST" || -z "$ORACLE_USER" || -z "$ORACLE_SSH_KEY" || -z "$ORACLE_KNOWN_HOSTS" ]]; then
+            echo 'BLOCKED: canonical SSH inputs are unavailable.'
+            exit 1
+          fi
+          echo 'Private recovery target is configured; application backup gate remains disabled.'
+
+      - name: Create a disposable PostgreSQL 17 A/B fixture and dump
+        id: fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          container="op78-pg17-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          dump_path="$RUNNER_TEMP/op78-pg17-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.dump"
+          echo "container=$container" >> "$GITHUB_OUTPUT"
+          echo "dump_path=$dump_path" >> "$GITHUB_OUTPUT"
+          docker run --detach --rm --name "$container" \
+            --env POSTGRES_USER=op78_fixture \
+            --env POSTGRES_PASSWORD=op78-local-disposable-only \
+            --env POSTGRES_DB=postgres \
+            postgres:17-alpine >/dev/null
+          for _ in $(seq 1 60); do
+            if docker exec "$container" pg_isready --username=op78_fixture --dbname=postgres >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec "$container" pg_isready --username=op78_fixture --dbname=postgres >/dev/null
+          docker exec "$container" createdb --username=op78_fixture op78_source
+          docker exec -i "$container" psql --set ON_ERROR_STOP=1 --username=op78_fixture --dbname=op78_source <<'SQL'
+          CREATE TABLE tenant_fixture (
+            tenant_id text NOT NULL,
+            row_id integer NOT NULL,
+            payload text NOT NULL,
+            PRIMARY KEY (tenant_id, row_id)
+          );
+          ALTER TABLE tenant_fixture ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE tenant_fixture FORCE ROW LEVEL SECURITY;
+          CREATE POLICY synthetic_tenant_scope ON tenant_fixture
+            USING (tenant_id = current_setting('app.tenant_id', true));
+          INSERT INTO tenant_fixture (tenant_id, row_id, payload) VALUES
+            ('tenant-A', 1, 'synthetic-a-1'),
+            ('tenant-A', 2, 'synthetic-a-2'),
+            ('tenant-B', 1, 'synthetic-b-1');
+          SQL
+          docker exec "$container" pg_dump --format=custom --no-owner --no-acl \
+            --username=op78_fixture --dbname=op78_source > "$dump_path"
+          test -s "$dump_path"
+          capture_completed_ms="$(date +%s%3N)"
+          echo "capture_completed_ms=$capture_completed_ms" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve the active backend container over pinned SSH
+        id: runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+          umask 077
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$key_file"
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$known_hosts_file"
+          chmod 600 "$key_file" "$known_hosts_file"
+          if ! ssh-keygen -F "$ORACLE_HOST" -f "$known_hosts_file" >/dev/null 2>&1; then
+            echo 'BLOCKED: configured host key pin is missing.'
+            exit 1
+          fi
+          ssh_options=(
+            -i "$key_file"
+            -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$known_hosts_file"
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15
+            -o ConnectionAttempts=1
+          )
+          container="$(ssh "${ssh_options[@]}" "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          set +x
+          color="$(cat "$HOME/pub-system/deploy/active-color")"
+          case "$color" in
+            blue) printf '%s' 'pub-backend-blue' ;;
+            green) printf '%s' 'pub-backend-green' ;;
+            *) echo 'BLOCKED: active color is invalid.' >&2; exit 1 ;;
+          esac
+          REMOTE
+          )"
+          if [[ "$container" != "pub-backend-blue" && "$container" != "pub-backend-green" ]]; then
+            echo 'BLOCKED: active backend container could not be resolved.'
+            exit 1
+          fi
+          echo "container=$container" >> "$GITHUB_OUTPUT"
+
+      - name: Round-trip the synthetic dump through the private recovery bucket
+        id: gcs
+        shell: bash
+        env:
+          PG17_DUMP_PATH: ${{ steps.fixture.outputs.dump_path }}
+          RUNTIME_CONTAINER: ${{ steps.runtime.outputs.container }}
+        run: |
+          set -euo pipefail
+          set +x
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          roundtrip_path="$RUNNER_TEMP/op78-gcs-roundtrip-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.dump"
+          diagnostics_path="$RUNNER_TEMP/op78-gcs-proof-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl"
+          gcs_started_ms="$(date +%s%3N)"
+          trap 'rm -f "$key_file" "$known_hosts_file" "$diagnostics_path"' EXIT
+          umask 077
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$key_file"
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$known_hosts_file"
+          chmod 600 "$key_file" "$known_hosts_file"
+          ssh_options=(
+            -i "$key_file"
+            -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$known_hosts_file"
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15
+            -o ConnectionAttempts=1
+          )
+          node_program=$(cat <<'NODE'
+          const { Storage } = require("@google-cloud/storage");
+          const { createHash } = require("node:crypto");
+          const bucketName = process.env.OP78_RECOVERY_BUCKET;
+          const kmsKey = process.env.OP78_RECOVERY_KMS_KEY;
+          const runId = process.env.OP78_RUN_ID + "-" + process.env.OP78_RUN_ATTEMPT;
+          const prefix = "op78-synthetic/recovery/" + runId + "/";
+          const key = prefix + "pg17.dump";
+          const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
+          let stage = "read-synthetic-dump";
+          (async () => {
+            const chunks = [];
+            for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+            const source = Buffer.concat(chunks);
+            if (!source.length || !bucketName || !kmsKey) throw new Error("Synthetic input or approved target is unavailable");
+            const expectedSha256 = sha256(source);
+            const storage = new Storage();
+            const bucket = storage.bucket(bucketName);
+            stage = "verify-recovery-bucket";
+            const [bucketMetadata] = await bucket.getMetadata();
+            const softDeleteRetentionSeconds = Number(bucketMetadata.softDeletePolicy?.retentionDurationSeconds ?? 0);
+            const bucketRetentionPeriodSeconds = Number(bucketMetadata.retentionPolicy?.retentionPeriod ?? 0);
+            if (bucketMetadata.iamConfiguration?.uniformBucketLevelAccess?.enabled !== true
+              || bucketMetadata.iamConfiguration?.publicAccessPrevention !== "enforced"
+              || bucketMetadata.encryption?.defaultKmsKeyName !== kmsKey) {
+              throw new Error("Recovery bucket protection or CMEK did not match the approved target");
+            }
+            if (bucketRetentionPeriodSeconds > 0 || bucketMetadata.defaultEventBasedHold === true) {
+              throw new Error("Recovery bucket retention prevents immediate cleanup of a synthetic test object");
+            }
+            const [policy] = await bucket.iam.getPolicy({ requestedPolicyVersion: 3 });
+            if (policy.bindings.some((binding) => binding.members.some((member) => member === "allUsers" || member === "allAuthenticatedUsers"))) {
+              throw new Error("Recovery bucket has a public IAM binding");
+            }
+            const [permissions] = await bucket.iam.testPermissions([
+              "storage.buckets.get", "storage.buckets.getIamPolicy",
+              "storage.objects.create", "storage.objects.get", "storage.objects.update", "storage.objects.delete",
+            ]);
+            if (!permissions["storage.buckets.get"] || !permissions["storage.buckets.getIamPolicy"]
+              || !permissions["storage.objects.create"] || !permissions["storage.objects.get"]
+              || !permissions["storage.objects.update"] || !permissions["storage.objects.delete"]) {
+              throw new Error("Recovery bucket runtime permissions are incomplete");
+            }
+            const file = bucket.file(key, { kmsKeyName: kmsKey });
+            const [alreadyExists] = await file.exists();
+            if (alreadyExists) throw new Error("Unique synthetic object key already exists");
+            let roundtrip;
+            let cleanupPassed = false;
+            try {
+              stage = "create-only-gcs-upload";
+              await file.save(source, {
+                resumable: false,
+                preconditionOpts: { ifGenerationMatch: 0 },
+                contentType: "application/octet-stream",
+                metadata: { cacheControl: "private, no-store", metadata: { purpose: "op78-synthetic-pg17", runId, sha256: expectedSha256 } },
+              });
+              stage = "verify-object-metadata-and-cmek";
+              const [metadata] = await file.getMetadata();
+              if (metadata.kmsKeyName !== kmsKey || metadata.metadata?.purpose !== "op78-synthetic-pg17"
+                || metadata.metadata?.runId !== runId || metadata.metadata?.sha256 !== expectedSha256
+                || Number(metadata.size) !== source.length || !/^[1-9][0-9]*$/.test(String(metadata.generation ?? ""))) {
+                throw new Error("Synthetic object metadata, CMEK, or source checksum did not match");
+              }
+              stage = "update-synthetic-object-metadata";
+              const generationFile = bucket.file(key, { generation: String(metadata.generation) });
+              await generationFile.setMetadata({
+                metadata: {
+                  purpose: "op78-synthetic-pg17",
+                  runId,
+                  sha256: expectedSha256,
+                  validatedBy: "op78-synthetic-recovery-proof",
+                },
+              });
+              const [updatedMetadata] = await file.getMetadata();
+              if (updatedMetadata.kmsKeyName !== kmsKey
+                || updatedMetadata.metadata?.validatedBy !== "op78-synthetic-recovery-proof"
+                || updatedMetadata.metadata?.sha256 !== expectedSha256
+                || String(updatedMetadata.generation) !== String(metadata.generation)) {
+                throw new Error("Synthetic object metadata update did not persist on the created generation");
+              }
+              stage = "download-and-verify-object";
+              const [downloaded] = await file.download();
+              if (downloaded.length !== source.length || sha256(downloaded) !== expectedSha256) {
+                throw new Error("Synthetic GCS read-back checksum did not match");
+              }
+              roundtrip = downloaded;
+            } finally {
+              stage = "delete-exact-synthetic-object";
+              const [exists] = await file.exists();
+              if (exists) {
+                const [metadata] = await file.getMetadata();
+                if (metadata.metadata?.purpose !== "op78-synthetic-pg17" || metadata.metadata?.runId !== runId
+                  || metadata.metadata?.sha256 !== expectedSha256
+                  || !/^[1-9][0-9]*$/.test(String(metadata.generation ?? ""))) {
+                  throw new Error("Refusing to clean up an object not owned by this synthetic run");
+                }
+                await bucket.file(key).delete({ ifGenerationMatch: String(metadata.generation) });
+              }
+              const [stillExists] = await file.exists();
+              cleanupPassed = !stillExists;
+              if (!cleanupPassed) throw new Error("Synthetic object cleanup did not complete");
+            }
+            process.stderr.write(JSON.stringify({
+              result: "PASS",
+              syntheticPrefixPattern: "op78-synthetic/recovery/<run-id-attempt>/",
+              bytes: roundtrip.length,
+              sha256: expectedSha256,
+              cmekVerified: true,
+              softDeleteRetentionSeconds,
+              bucketRetentionPeriodSeconds,
+              bucketRetentionLocked: bucketMetadata.retentionPolicy?.isLocked === true,
+              lifecycleRuleCount: Array.isArray(bucketMetadata.lifecycle?.rule) ? bucketMetadata.lifecycle.rule.length : 0,
+              objectMetadataUpdateVerified: true,
+              objectReadBackVerified: true,
+              activeGenerationDeleted: cleanupPassed,
+              generationPreconditionedCleanup: true,
+            }) + "\n");
+            stage = "return-verified-dump";
+            process.stdout.write(roundtrip);
+          })().catch(() => {
+            process.stderr.write("OP78 synthetic GCS proof failed at stage=" + stage + "; no production database or media bucket was used.\n");
+            process.exitCode = 1;
+          });
+          NODE
+          )
+          printf -v remote_command 'docker exec -i -e OP78_RECOVERY_BUCKET=%q -e OP78_RECOVERY_KMS_KEY=%q -e OP78_RUN_ID=%q -e OP78_RUN_ATTEMPT=%q %q node -e %q' \
+            "$OP78_RECOVERY_BUCKET" "$OP78_RECOVERY_KMS_KEY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RUNTIME_CONTAINER" "$node_program"
+          if ! ssh "${ssh_options[@]}" "$ORACLE_USER@$ORACLE_HOST" "$remote_command" < "$PG17_DUMP_PATH" > "$roundtrip_path" 2> "$diagnostics_path"; then
+            cat "$diagnostics_path" >&2
+            exit 1
+          fi
+          proof_json="$(tail -n 1 "$diagnostics_path")"
+          if ! jq -e '.result == "PASS" and .activeGenerationDeleted == true and .generationPreconditionedCleanup == true' <<< "$proof_json" >/dev/null; then
+            echo 'FAIL: remote GCS proof did not confirm exact generation cleanup.'
+            exit 1
+          fi
+          soft_delete_seconds="$(jq -r '.softDeleteRetentionSeconds' <<< "$proof_json")"
+          cat "$diagnostics_path"
+          cmp --silent "$PG17_DUMP_PATH" "$roundtrip_path"
+          echo "roundtrip_path=$roundtrip_path" >> "$GITHUB_OUTPUT"
+          echo "gcs_started_ms=$gcs_started_ms" >> "$GITHUB_OUTPUT"
+          echo "soft_delete_seconds=$soft_delete_seconds" >> "$GITHUB_OUTPUT"
+          echo 'Synthetic PG17 dump passed GCS checksum/CMEK round-trip and exact-object cleanup.'
+
+      - name: Restore GCS round-trip bytes into disposable PostgreSQL 17 and check A/B separation
+        shell: bash
+        env:
+          PG17_CONTAINER: ${{ steps.fixture.outputs.container }}
+          ROUNDTRIP_PATH: ${{ steps.gcs.outputs.roundtrip_path }}
+          CAPTURE_COMPLETED_MS: ${{ steps.fixture.outputs.capture_completed_ms }}
+          GCS_STARTED_MS: ${{ steps.gcs.outputs.gcs_started_ms }}
+          SOFT_DELETE_SECONDS: ${{ steps.gcs.outputs.soft_delete_seconds }}
+        run: |
+          set -euo pipefail
+          set +x
+          docker exec -i "$PG17_CONTAINER" psql --set ON_ERROR_STOP=1 --username=op78_fixture --dbname=op78_source \
+            --command="INSERT INTO tenant_fixture (tenant_id, row_id, payload) VALUES ('tenant-A', 3, 'synthetic-post-capture-write');"
+          simulated_loss_ms="$(date +%s%3N)"
+          docker exec "$PG17_CONTAINER" createdb --username=op78_fixture op78_restored
+          docker exec -i "$PG17_CONTAINER" pg_restore --exit-on-error --no-owner --no-acl \
+            --username=op78_fixture --dbname=op78_restored - < "$ROUNDTRIP_PATH"
+          docker exec -i "$PG17_CONTAINER" psql --set ON_ERROR_STOP=1 --username=op78_fixture --dbname=op78_restored <<'SQL'
+          CREATE TABLE tenant_fixture_recovery AS TABLE tenant_fixture;
+          UPDATE tenant_fixture SET payload = 'synthetic-live-a-1' WHERE tenant_id = 'tenant-A' AND row_id = 1;
+          UPDATE tenant_fixture SET payload = 'synthetic-live-a-2' WHERE tenant_id = 'tenant-A' AND row_id = 2;
+          INSERT INTO tenant_fixture (tenant_id, row_id, payload) VALUES ('tenant-A', 3, 'synthetic-post-capture-write');
+          UPDATE tenant_fixture SET payload = 'synthetic-live-b-preserved' WHERE tenant_id = 'tenant-B' AND row_id = 1;
+          SQL
+          b_before="$(docker exec "$PG17_CONTAINER" psql --quiet --tuples-only --no-align --username=op78_fixture --dbname=op78_restored \
+            --command="SELECT count(*) || ':' || string_agg(row_id::text || '=' || payload, ',' ORDER BY row_id) FROM tenant_fixture WHERE tenant_id='tenant-B';")"
+          docker exec -i "$PG17_CONTAINER" psql --set ON_ERROR_STOP=1 --username=op78_fixture --dbname=op78_restored \
+            --command="BEGIN; DELETE FROM tenant_fixture WHERE tenant_id='tenant-A'; INSERT INTO tenant_fixture SELECT * FROM tenant_fixture_recovery WHERE tenant_id='tenant-A'; COMMIT;"
+          b_after="$(docker exec "$PG17_CONTAINER" psql --quiet --tuples-only --no-align --username=op78_fixture --dbname=op78_restored \
+            --command="SELECT count(*) || ':' || string_agg(row_id::text || '=' || payload, ',' ORDER BY row_id) FROM tenant_fixture WHERE tenant_id='tenant-B';")"
+          if [[ "$b_before" != "$b_after" || "$b_after" != "1:1=synthetic-live-b-preserved" ]]; then
+            echo 'FAIL: restoring tenant A changed the synthetic tenant B live-state fingerprint.'
+            exit 1
+          fi
+          post_capture_rows="$(docker exec "$PG17_CONTAINER" psql --quiet --tuples-only --no-align --username=op78_fixture --dbname=op78_restored \
+            --command="SELECT count(*) FROM tenant_fixture WHERE tenant_id='tenant-A' AND row_id=3;")"
+          if [[ "$post_capture_rows" != "0" ]]; then
+            echo 'FAIL: post-capture tenant A marker was not excluded by recovery.'
+            exit 1
+          fi
+          docker exec -i "$PG17_CONTAINER" psql --set ON_ERROR_STOP=1 --username=op78_fixture --dbname=op78_restored <<'SQL'
+          CREATE ROLE op78_fixture_reader NOLOGIN;
+          GRANT SELECT ON tenant_fixture TO op78_fixture_reader;
+          SQL
+          tenant_a="$(docker exec "$PG17_CONTAINER" psql --quiet --tuples-only --no-align --username=op78_fixture --dbname=op78_restored \
+            --command="SET ROLE op78_fixture_reader; SET app.tenant_id='tenant-A'; SELECT count(*) || ':' || min(tenant_id) || ':' || max(tenant_id) || ':' || string_agg(payload, ',' ORDER BY row_id) FROM tenant_fixture;")"
+          tenant_b="$(docker exec "$PG17_CONTAINER" psql --quiet --tuples-only --no-align --username=op78_fixture --dbname=op78_restored \
+            --command="SET ROLE op78_fixture_reader; SET app.tenant_id='tenant-B'; SELECT count(*) || ':' || min(tenant_id) || ':' || max(tenant_id) || ':' || string_agg(payload, ',' ORDER BY row_id) FROM tenant_fixture;")"
+          if [[ "$tenant_a" != "2:tenant-A:tenant-A:synthetic-a-1,synthetic-a-2" || "$tenant_b" != "1:tenant-B:tenant-B:synthetic-live-b-preserved" ]]; then
+            echo 'FAIL: restored synthetic tenant A/B rows crossed or did not match the fixture.'
+            exit 1
+          fi
+          restore_completed_ms="$(date +%s%3N)"
+          synthetic_rpo_ms=$((simulated_loss_ms - CAPTURE_COMPLETED_MS))
+          synthetic_rto_ms=$((restore_completed_ms - GCS_STARTED_MS))
+          post_loss_restore_ms=$((restore_completed_ms - simulated_loss_ms))
+          if [[ "$synthetic_rpo_ms" -lt 0 || "$synthetic_rto_ms" -lt 0 || "$post_loss_restore_ms" -lt 0 ]]; then
+            echo 'FAIL: synthetic recovery measurements were not monotonic.'
+            exit 1
+          fi
+          {
+            echo '## OP78 synthetic private GCS recovery proof'
+            echo '- Source and restore database: disposable PostgreSQL 17 only.'
+            echo '- Synthetic prefix: `op78-synthetic/recovery/<run-id-attempt>/`.'
+            echo '- GCS object: create-only, checksum verified, exact CMEK metadata verified, exact active generation deleted with generation match.'
+            echo "- Bucket soft-delete retention observed: ${SOFT_DELETE_SECONDS} seconds; active bucket retention/default hold blocks upload before the test writes."
+            echo '- Selective synthetic restore: A returned to its recovery point; B live-state fingerprint was identical before and after.'
+            echo '- Tenant A/B RLS: A saw 2 own rows and B saw 1 own row; post-capture A marker was excluded.'
+            echo "- Synthetic RPO window (dump cut to simulated post-capture write): ${synthetic_rpo_ms} ms."
+            echo "- Synthetic RTO (GCS round-trip plus restore and A/B checks): ${synthetic_rto_ms} ms."
+            echo "- Restore after simulated loss marker: ${post_loss_restore_ms} ms."
+            echo '- These measurements cover this disposable fixture and do not establish production RPO/RTO.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo 'PASS: GCS round-trip dump restored only into disposable PostgreSQL 17; synthetic A/B RLS scopes stayed separate.'
+
+      - name: Remove the disposable PostgreSQL 17 fixture
+        if: always()
+        shell: bash
+        env:
+          PG17_CONTAINER: ${{ steps.fixture.outputs.container }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ -n "${PG17_CONTAINER:-}" && "$PG17_CONTAINER" == "op78-pg17-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]; then
+            docker rm --force "$PG17_CONTAINER" >/dev/null 2>&1 || true
+          fi
