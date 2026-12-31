@@ -41,6 +41,10 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('OP78 cleanup verification flags: live=');
     expect(workflow).toContain('customOwnershipPresent=');
     expect(workflow).toContain('stageLabel + "-soft-deleted-list"');
+    expect(workflow).toContain('get({ softDeleted: true })');
+    expect(workflow).toContain('typeof metadata?.softDeleteTime === "string"');
+    expect(workflow).toContain('error.code === 404');
+    expect(workflow).toContain('fetch-current-exact-soft-deleted-generation');
     expect(workflow).toContain('stageLabel + "-live-result-shape"');
     expect(workflow).toContain('stageLabel + "-soft-deleted-match"');
     expect(workflow).toContain('candidate?.name === objectKey');

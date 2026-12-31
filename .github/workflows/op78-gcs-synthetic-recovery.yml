@@ -171,17 +171,18 @@ jobs:
           let stage = "read-synthetic-dump";
           const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
           const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
-          const tombstoneMatches = (file, expectedRunId, expectedSha256, expectedGeneration) => {
-            if (!file) return false;
-            const metadata = file.metadata;
-            const generation = String(metadata?.generation ?? "");
-            if (!isGeneration(generation) || (expectedGeneration && generation !== expectedGeneration)) return false;
-            const custom = metadata?.metadata;
-            const hasCustomOwnership = custom?.purpose !== undefined || custom?.runId !== undefined || custom?.sha256 !== undefined;
-            if (!hasCustomOwnership) return Boolean(expectedGeneration);
-            return custom?.purpose === "op78-synthetic-pg17"
-              && custom?.runId === expectedRunId
-              && custom?.sha256 === expectedSha256;
+          const tombstoneMatches = async (bucket, objectKey, expectedGeneration) => {
+            if (!isGeneration(expectedGeneration)) return false;
+            try {
+              const [deletedFile] = await bucket.file(objectKey, { generation: expectedGeneration }).get({ softDeleted: true });
+              const metadata = deletedFile?.metadata;
+              return String(metadata?.generation ?? "") === expectedGeneration
+                && typeof metadata?.softDeleteTime === "string"
+                && metadata.softDeleteTime.length > 0;
+            } catch (error) {
+              if (error && typeof error === "object" && "code" in error && error.code === 404) return false;
+              throw error;
+            }
           };
           const exactObjectState = async (bucket, objectKey, stageLabel = "inspect-exact-object-state") => {
             stage = stageLabel + "-live-list";
@@ -270,13 +271,7 @@ jobs:
             stage = "verify-previous-exact-live-and-soft-delete-state";
             const previousStateAfter = await exactObjectState(bucket, previousFailedKey, "verify-previous-exact-live-and-soft-delete-state");
             const previousTombstone = previousStateAfter.softDeleted;
-            const previousSoftDeleteTombstonePresent = tombstoneMatches(
-              previousTombstone,
-              previousFailedRunId,
-              previousTombstone?.metadata?.metadata?.sha256,
-              previousExpectedGeneration,
-            ) && (previousExpectedGeneration !== null
-              || /^[a-f0-9]{64}$/.test(String(previousTombstone?.metadata?.metadata?.sha256 ?? "")));
+            const previousSoftDeleteTombstonePresent = await tombstoneMatches(bucket, previousFailedKey, previousExpectedGeneration);
             if (previousStateAfter.live || !previousSoftDeleteTombstonePresent) {
               throw new Error("Previous exact synthetic generation is not conclusively soft-deleted");
             }
@@ -346,13 +341,8 @@ jobs:
               }
               stage = "verify-current-exact-live-and-soft-delete-state";
               const currentStateAfterCleanup = await exactObjectState(bucket, key, "verify-current-exact-live-and-soft-delete-state");
-              stage = "evaluate-current-soft-delete-tombstone";
-              const expectedTombstonePresent = tombstoneMatches(
-                currentStateAfterCleanup.softDeleted,
-                runId,
-                expectedSha256,
-                cleanupGeneration,
-              );
+              stage = "fetch-current-exact-soft-deleted-generation";
+              const expectedTombstonePresent = await tombstoneMatches(bucket, key, cleanupGeneration);
               stage = "evaluate-current-cleanup-result";
               cleanupPassed = !currentStateAfterCleanup.live && expectedTombstonePresent;
               if (!cleanupPassed) {
