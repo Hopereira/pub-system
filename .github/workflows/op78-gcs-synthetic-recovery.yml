@@ -52,13 +52,30 @@ jobs:
           set +x
           container="op78-pg17-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           dump_path="$RUNNER_TEMP/op78-pg17-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.dump"
+          fixture_stage="prepare-postgres17-fixture"
+          fixture_exit() {
+            local exit_code=$?
+            if [[ "$exit_code" -ne 0 ]]; then
+              echo "OP78 PG17 fixture failed at stage=${fixture_stage}; exit=${exit_code}."
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                docker inspect --format 'containerState={{.State.Status}} containerExit={{.State.ExitCode}} containerErrorPresent={{if .State.Error}}true{{else}}false{{end}}' "$container"
+                docker logs --tail 25 "$container" 2>&1 | grep -E 'FATAL:|ERROR:|PANIC:|database system is ready|init process complete' || true
+              else
+                echo 'OP78 PG17 fixture containerPresent=false.'
+              fi
+            fi
+            return "$exit_code"
+          }
+          trap fixture_exit EXIT
           echo "container=$container" >> "$GITHUB_OUTPUT"
           echo "dump_path=$dump_path" >> "$GITHUB_OUTPUT"
-          docker run --detach --rm --name "$container" \
+          fixture_stage="launch-postgres17-container"
+          docker run --detach --name "$container" \
             --env POSTGRES_USER=op78_fixture \
             --env POSTGRES_PASSWORD=op78-local-disposable-only \
             --env POSTGRES_DB=postgres \
             postgres:17-alpine >/dev/null
+          fixture_stage="wait-for-postgres17-readiness"
           for _ in $(seq 1 60); do
             if docker exec "$container" pg_isready --username=op78_fixture --dbname=postgres >/dev/null 2>&1; then
               break
@@ -66,7 +83,9 @@ jobs:
             sleep 1
           done
           docker exec "$container" pg_isready --username=op78_fixture --dbname=postgres >/dev/null
+          fixture_stage="create-source-database"
           docker exec "$container" createdb --username=op78_fixture op78_source
+          fixture_stage="load-synthetic-ab-fixture"
           docker exec -i "$container" psql --set ON_ERROR_STOP=1 --username=op78_fixture --dbname=op78_source <<'SQL'
           CREATE TABLE tenant_fixture (
             tenant_id text NOT NULL,
@@ -83,9 +102,12 @@ jobs:
             ('tenant-A', 2, 'synthetic-a-2'),
             ('tenant-B', 1, 'synthetic-b-1');
           SQL
+          fixture_stage="create-custom-format-dump"
           docker exec "$container" pg_dump --format=custom --no-owner --no-acl \
             --username=op78_fixture --dbname=op78_source > "$dump_path"
+          fixture_stage="verify-custom-format-dump"
           test -s "$dump_path"
+          fixture_stage="publish-fixture-outputs"
           capture_completed_ms="$(date +%s%3N)"
           echo "capture_completed_ms=$capture_completed_ms" >> "$GITHUB_OUTPUT"
 
