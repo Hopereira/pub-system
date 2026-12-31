@@ -30,13 +30,11 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('"storage.objects.update"');
     expect(workflow).toContain('activeGenerationDeleted: cleanupPassed');
     expect(workflow).toContain('metadata.metadata?.runId !== runId');
-    expect(workflow).toContain('previousFailedRunId = "52873936892-1"');
-    expect(workflow).toContain('previousSoftDeleteTombstonePresent');
+    expect(workflow).not.toContain('previousFailedRunId');
+    expect(workflow).not.toContain('previousFailedKey');
     expect(workflow).toContain('matchGlob: objectKey');
     expect(workflow).toContain('softDeleted: true');
     expect(workflow).toContain('const tombstoneMatches =');
-    expect(workflow).toContain('if (!hasCustomOwnership) return Boolean(expectedGeneration)');
-    expect(workflow).toContain('previousExpectedGeneration !== null');
     expect(workflow).not.toContain('tombstoneMetadata.metadata?.validatedBy === "op78-synthetic-recovery-proof"');
     expect(workflow).toContain('OP78 cleanup verification flags: live=');
     expect(workflow).toContain('customOwnershipPresent=');
@@ -46,7 +44,6 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('error.code === 404');
     expect(workflow).toContain('Number.isSafeInteger(numericGeneration)');
     expect(workflow).toContain('String(numericGeneration) !== expectedGeneration');
-    expect(workflow).toContain('(previousLiveFile && !previousSoftDeleteTombstonePresent)');
     expect(workflow).toContain('fetch-current-exact-soft-deleted-generation');
     expect(workflow).toContain('stageLabel + "-live-result-shape"');
     expect(workflow).toContain('stageLabel + "-soft-deleted-match"');
@@ -55,9 +52,8 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('stage = "emit-current-cleanup-diagnostics"');
     expect(workflow).toContain('exactObjectState(bucket, key, "verify-current-exact-live-and-soft-delete-state")');
     expect(workflow).toContain('getFiles({');
-    expect(workflow).toContain('if (previousStateAfter.live || !previousSoftDeleteTombstonePresent)');
     expect(workflow).toContain('if (!Number.isSafeInteger(numericCleanupGeneration)');
-    expect(workflow).toContain('bucket.file(previousFailedKey, { generation: previousExpectedGeneration }).delete({ ifGenerationMatch: previousExpectedGeneration })');
+    expect(workflow).not.toContain('delete-previous-failed-synthetic-object');
     expect(workflow).not.toContain('.exists()');
     expect(workflow).toContain('delete-exact-synthetic-object');
     expect(workflow).toContain('verify-current-exact-live-and-soft-delete-state');

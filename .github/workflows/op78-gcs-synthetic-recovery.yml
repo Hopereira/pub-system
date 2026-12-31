@@ -166,8 +166,6 @@ jobs:
           const runId = process.env.OP78_RUN_ID + "-" + process.env.OP78_RUN_ATTEMPT;
           const prefix = "op78-synthetic/recovery/" + runId + "/";
           const key = prefix + "pg17.dump";
-          const previousFailedRunId = "52873936892-1";
-          const previousFailedKey = "op78-synthetic/recovery/" + previousFailedRunId + "/pg17.dump";
           let stage = "read-synthetic-dump";
           const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
           const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
@@ -249,38 +247,6 @@ jobs:
               || !permissions["storage.objects.update"] || !permissions["storage.objects.delete"]) {
               throw new Error("Recovery bucket runtime permissions are incomplete");
             }
-            stage = "inspect-previous-synthetic-object";
-            const previousStateBefore = await exactObjectState(bucket, previousFailedKey, "inspect-previous-synthetic-object");
-            const previousLiveFile = previousStateBefore.live;
-            let previousExpectedGeneration = previousLiveFile
-              ? null
-              : String(previousStateBefore.softDeleted?.metadata?.generation ?? "");
-            if (!isGeneration(previousExpectedGeneration)) previousExpectedGeneration = null;
-            let previousActiveGenerationDeleted = false;
-            if (previousLiveFile) {
-              const [previousMetadata] = await previousLiveFile.getMetadata();
-              if (previousMetadata.metadata?.purpose !== "op78-synthetic-pg17"
-                || previousMetadata.metadata?.runId !== previousFailedRunId
-                || !/^[a-f0-9]{64}$/.test(String(previousMetadata.metadata?.sha256 ?? ""))
-                || !isGeneration(previousMetadata.generation)) {
-                throw new Error("Previous synthetic object is not owned by the expected failed run");
-              }
-              previousExpectedGeneration = String(previousMetadata.generation);
-              stage = "delete-previous-failed-synthetic-object";
-              const previousNumericGeneration = Number(previousExpectedGeneration);
-              if (!Number.isSafeInteger(previousNumericGeneration) || String(previousNumericGeneration) !== previousExpectedGeneration) {
-                throw new Error("Previous exact generation exceeds SDK-safe precision; refusing an imprecise delete");
-              }
-              await bucket.file(previousFailedKey, { generation: previousExpectedGeneration }).delete({ ifGenerationMatch: previousExpectedGeneration });
-            }
-            stage = "verify-previous-exact-live-and-soft-delete-state";
-            const previousStateAfter = await exactObjectState(bucket, previousFailedKey, "verify-previous-exact-live-and-soft-delete-state");
-            const previousTombstone = previousStateAfter.softDeleted;
-            const previousSoftDeleteTombstonePresent = await tombstoneMatches(bucket, previousFailedKey, previousExpectedGeneration);
-            if (previousStateAfter.live || (previousLiveFile && !previousSoftDeleteTombstonePresent)) {
-              throw new Error("Previous exact synthetic generation is not conclusively soft-deleted");
-            }
-            previousActiveGenerationDeleted = Boolean(previousLiveFile);
             const file = bucket.file(key, { kmsKeyName: kmsKey });
             stage = "preflight-current-exact-key";
             const currentStateBefore = await exactObjectState(bucket, key, "preflight-current-exact-key");
@@ -383,9 +349,6 @@ jobs:
               generationPreconditionedCleanup: true,
               cleanupGeneration,
               softDeleteTombstoneVerified: true,
-              previousFailedRunId,
-              previousActiveGenerationDeleted,
-              previousSoftDeleteTombstonePresent,
             }) + "\n");
             stage = "return-verified-dump";
             process.stdout.write(roundtrip);
