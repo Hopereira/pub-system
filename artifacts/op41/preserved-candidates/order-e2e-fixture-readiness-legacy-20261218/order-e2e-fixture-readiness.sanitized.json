@@ -1,0 +1,97 @@
+{
+  "schema": "op41-order-e2e-fixture-readiness-v1",
+  "observed_at_local": "2026-12-09",
+  "observed_at_utc": "2026-12-10T00:27:42Z",
+  "candidate": {
+    "branch": "op41/integrated-candidate-20261209",
+    "sha": "a5ad203f1452a30743a765db90ce8bb35cc8509f"
+  },
+  "runtime": {
+    "lab": "op41-lab-v2-692e1713b5",
+    "postgres_image": "postgres:17",
+    "database": "pubsystem_op41_lab_v2",
+    "backend_image_tag": "pubsystem-backend:op41-auth-a5ad203f",
+    "external_email_disabled": true
+  },
+  "inspection_method": {
+    "role": "pubsys_app",
+    "role_is_superuser": false,
+    "role_has_bypassrls": false,
+    "fixture_query_scope": "BEGIN READ ONLY; set app.current_tenant_id per tenant with SET LOCAL; SELECT counts; ROLLBACK",
+    "credential_values_read_or_recorded": false,
+    "environment_variable_values_read_or_recorded": false,
+    "E2E_order_variable_names_present_in_current_process": 0,
+    "writes_or_http_or_post_performed": false
+  },
+  "tenants": [
+    {
+      "purpose_candidate": "A",
+      "id": "tenant_a",
+      "slug": "synthetic_tenant_redacted",
+      "plan": "PRO",
+      "employees_by_role_status": {
+        "ADMIN_ATIVO": 1,
+        "GARCOM_ATIVO": 1,
+        "COZINHEIRO_ATIVO": 1,
+        "CAIXA_ATIVO": 1,
+        "SUPER_ADMIN_ATIVO": 1
+      },
+      "clients": 0,
+      "tables": 0,
+      "preparation_environments": 0,
+      "active_products_in_preparation_environment": 0,
+      "orders": 0,
+      "open_or_ordered_comandas": 0,
+      "clients_eligible_for_one_time_order_fixture": 0,
+      "positive_control_order_available": false
+    },
+    {
+      "purpose_candidate": "existing BASIC baseline, not a suitable E2E tenant B",
+      "id": "tenant_b",
+      "slug": "synthetic_tenant_redacted",
+      "plan": "BASIC",
+      "employees_by_role_status": {
+        "SUPER_ADMIN_ATIVO": 1
+      },
+      "clients": 0,
+      "tables": 0,
+      "preparation_environments": 0,
+      "active_products_in_preparation_environment": 0,
+      "orders": 0,
+      "positive_control_order_available": false
+    }
+  ],
+  "rls_metadata": {
+    "tenant_operational_tables_rls_enabled": true,
+    "pedido_garcom_idempotency_rls_enabled": true,
+    "pedido_garcom_idempotency_force_rls": true,
+    "app_role_privileges_on_idempotency_table": ["SELECT", "INSERT", "UPDATE"],
+    "app_role_delete_privilege_on_idempotency_table": false
+  },
+  "readiness": {
+    "status": "NOT_READY",
+    "missing": [
+      "protected ADMIN and GARCOM login variables for tenant A",
+      "tenant A client with no orders/open comanda",
+      "tenant A table",
+      "tenant A PREPARO environment",
+      "tenant A active product linked to PREPARO",
+      "tenant A visible positive-control pedido",
+      "tenant B in an independent synthetic tenant context",
+      "tenant B ADMIN and GARCOM identities",
+      "tenant B visible positive-control pedido"
+    ],
+    "next_official_ui_actions_after_auth_certification_and_coordinator_release": [
+      "Use SUPER_ADMIN UI at /super-admin/tenants to provision a separate isolated synthetic BASIC tenant B; preserve the existing default BASIC tenant.",
+      "In tenant A, use ADMIN UI routes /dashboard/admin/ambientes, /dashboard/admin/mesas, /dashboard/admin/cardapio, and /dashboard/admin/funcionarios to create/confirm synthetic operational fixtures and a GARCOM identity.",
+      "Use GARCOM UI /garcom/novo-pedido and its official quick-client form to create unique synthetic clients, then place one separate visible positive-control order per tenant through the regular order UI.",
+      "Create the one-time tenant A order-test client separately; reconcile its empty baseline GET and absence of open comanda before the Playwright POST.",
+      "Keep E2E_ORDER_AUTH_CERTIFIED unset until the separate Auth RC-02 runtime suite is certified; only then load named E2E_ORDER_* variables into the process from protected local sources."
+    ]
+  },
+  "limitations": [
+    "This is a PostgreSQL metadata/count audit with the non-superuser application role, not a UI/provisioning or runtime order proof.",
+    "No fixture was created or changed; no credential was read; no HTTP request or POST was issued.",
+    "The listed SUPER_ADMIN rows do not prove login credentials, browser authentication, roles, entitlements, or session behavior."
+  ]
+}
