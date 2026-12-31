@@ -448,3 +448,17 @@ Se houver divergência entre documentação e código, registrar em "Conflitos d
 - Backup global C3 banco+objetos, backup individual conforme contrato, critérios restantes da #497, gate global de escrita e backup recuperável pré-atualização permanecem **NÃO COMPROVADOS** nesta janela. Nenhum deploy ou restore produtivo foi executado; SHA implantado atual não foi revalidado.
 - Decisão final de release: **NO-GO**. Bloqueio crítico comprovado: a prova GCS integrada `52969110773` não confirmou o resultado pós-exclusão e não alcançou A/B. C3, backup individual conforme contrato, critérios finais #497 e gate OP74 permanecem sem prova nesta janela; gate global continua `false`. O checkout raiz dirty em `73433a65186826448fc8031218da5a6c1022ae4e` foi preservado; detalhes em [`OP78_ROLLOUT_EXECUTION_PACKET.md`](../infra/OP78_ROLLOUT_EXECUTION_PACKET.md).
 
+## OP78-R — retomada e estado atualizado (2026-12-31)
+
+- **Main:** `c1a2d0119895a8fe9ed67e2100da42948f3fe9cd`. PRs #760, #761, #763, #764 e #765 integradas com CI/CD e PG17 verdes nos heads exatos. PR #762 foi fechada como duplicata da #763.
+- **GCS_STORAGE:** COMPROVADO na execução sintética `53010605615`: checksum/readback, metadata e CMEK passaram; fixture de 2.488 bytes; sem tocar banco de clientes ou bucket de imagens.
+- **GCS_CLEANUP:** COMPROVADO em `53010605615`: ausência ativa e tombstone da geração exata confirmadas separadamente; soft delete observado em 604.800 segundos (sete dias). A política do bucket não foi alterada.
+- **RESTORE_SELECTIVE:** COMPROVADO para fixture sintética PG17: tenant A retornou ao recovery point e o fingerprint do tenant B permaneceu igual; RLS A/B passou. Isso não certifica restore C3 completo nem uso de dados reais.
+- **GLOBAL_BACKUP_GCS_WRITE_ENABLED:** `true`, após a aprovação da prova sintética GCS/A/B/cleanup; valor verificado pelo endpoint de variável do GitHub. A habilitação não comprova que um C3 global foi gerado.
+- **BACKUP_GLOBAL / C3:** NÃO COMPROVADO nesta janela. O diagnóstico read-only `53015630106` ficou `AUDIT_UNAVAILABLE` em `DOCKER_DAEMON_TIMEOUT`; não entregou recibo atual, manifest de objetos ou backup recuperável.
+- **BACKUP_TENANT:** NÃO COMPROVADO em produção. Implementação de agenda/retention e interfaces SUPER_ADMIN existem, mas falta recibo runtime por contrato/plano, recovery point GCS e execução verificada.
+- **PREDEPLOY_BACKUP:** NÃO GERADO/VALIDADO. O caminho suportado é o gate C3 dentro do Blue-Green; não foi executado.
+- **Produção / SHA implantado:** runtime identity read-only `53015157039` passou em 2026-12-31T18:15:10Z. Cor azul ativa, release commit `00f2bd98636c2812000d9803f950838731ddd51d`, imagem `sha256:b1f75a95d6a0c75c8344054b9d85ced262d28ceef6ed55e1c982ece9f027ec34`, container healthy, health local e externo 200. Nenhum deploy foi executado nesta retomada.
+- **GO_RELEASE:** NO-GO. O checklist OP74 permanece pendente para responsável nominal de cutover, substituto de rollback, canal/janela/limite de decisão, correlacionamento C3 banco+objetos e cópia offsite, retenção aprovada e compatibilidade/procedimento de migrations. A autorização condicional Blue-Green anterior continua válida; esses campos operacionais não foram fornecidos.
+- O checkout raiz continua em `73433a65186826448fc8031218da5a6c1022ae4e`, dirty e sem reset/merge. Worktrees e arquivos locais existentes foram preservados. Não houve restore destrutivo, mudança no bucket de imagens ou infraestrutura paga nova.
+

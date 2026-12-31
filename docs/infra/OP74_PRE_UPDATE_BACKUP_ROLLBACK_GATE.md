@@ -40,3 +40,12 @@ Bloquear o cutover se qualquer evidência estiver ausente, não corresponder à 
 ## Limites
 
 O gate registra prontidão do backup para uma atualização específica, não certifica sozinho RPO/RTO contratual, cobertura de todos os tenants, replay operacional, frequência/retenção comercial por plano, nem recuperação individual por tenant. Valores de frequência, retenção e capacidade devem vir da política contratual/configuração aprovada; este checklist não define números. Gate 6 continua preservado e não deve ser repetido por este procedimento.
+
+## Evidência OP78-R — 2026-12-31
+
+- Prova GCS sintética `53010605615` passou upload, metadata/CMEK, checksum/readback, restore seletivo A/B em PostgreSQL 17 e cleanup independente por geração exata. Soft-delete observado: 604.800 segundos.
+- `GLOBAL_BACKUP_GCS_WRITE_ENABLED=true`, verificado após o resultado sintético. Não há ainda recibo de backup global C3 nem evidência de execução dos objetos/offsite na janela pré-atualização.
+- Runtime identity `53015157039` passou: commit ativo `00f2bd98636c2812000d9803f950838731ddd51d`, imagem identificada por digest, container saudável e health local/externo 200. Main candidata atual `c1a2d0119895a8fe9ed67e2100da42948f3fe9cd` ainda não foi implantada.
+- Diagnóstico read-only de backup `53015630106` foi `AUDIT_UNAVAILABLE` por `DOCKER_DAEMON_TIMEOUT`; não produziu evidência de recibo/arquivo/manifesto e não substitui C3.
+- Todos os controles da tabela acima permanecem `PENDENTE` até que as evidências privadas e campos operacionais exigidos sejam anexados. Faltam responsável nominal de cutover, responsável e substituto de rollback, canal/janela/limite decisório, artefatos C3 correlacionados de banco e objetos, cópia offsite verificada, retenção aprovada e compatibilidade/procedimento de migrations.
+- Decisão: **NO-GO para cutover**. A autorização condicional Blue-Green permanece válida, mas não satisfaz sozinha os controles ausentes. Não executar restore destrutivo em produção.
