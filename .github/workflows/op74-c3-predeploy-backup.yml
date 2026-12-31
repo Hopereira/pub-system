@@ -2,6 +2,15 @@ name: OP74 C3 Predeploy Backup Only
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Preflight only or run the official backup and isolated restore
+        required: true
+        default: preflight_only
+        type: choice
+        options:
+          - preflight_only
+          - backup_and_restore
 
 permissions:
   contents: read
@@ -24,6 +33,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
+
+      - name: Validate runner shell and focused verifier tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/op74-c3-backup-only.sh
+          python -m unittest scripts.tests.test_verify_c3_backup_result
 
       - name: Validate explicit GCS write gate and bucket configuration
         shell: bash
@@ -120,8 +136,16 @@ jobs:
         env:
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
           SSH_USER: ${{ secrets.ORACLE_USER }}
+          OP74_EXECUTION_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
+          [[ "$OP74_EXECUTION_MODE" == "preflight_only" || "$OP74_EXECUTION_MODE" == "backup_and_restore" ]]
+          preflight_only=false
+          expected_marker="OP74_C3_RESULT=VERIFIED"
+          if [[ "$OP74_EXECUTION_MODE" == "preflight_only" ]]; then
+            preflight_only=true
+            expected_marker="OP74_C3_PREFLIGHT=VERIFIED"
+          fi
           ssh_opts=(-i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=240)
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           (( GITHUB_RUN_ATTEMPT > 0 && GITHUB_RUN_ATTEMPT < 1000 ))
@@ -129,13 +153,24 @@ jobs:
           run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
           remote_dir="pub-system/deploy/.op74-c3-$attempt_id"
           set +e
-          output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/$remote_dir\"; set -a; source ./op74.env; set +a; sha256sum -c image.tar.gz.sha256 >/dev/null; was_present=false; if docker image inspect \"pub-backend:\$OP74_RELEASE_SHA\" >/dev/null 2>&1; then was_present=true; fi; if [[ \"\$was_present\" == false ]]; then docker load < image.tar.gz >/dev/null 2>&1; printf 'loaded\\n' > .image-loaded-by-run; chmod 600 .image-loaded-by-run; fi; actual=\$(docker image inspect --format '{{.Id}}' \"pub-backend:\$OP74_RELEASE_SHA\"); [[ \"\$actual\" == \"\$OP74_IMAGE_ID\" ]]; docker tag \"pub-backend:\$OP74_RELEASE_SHA\" \"pub-backend:\$OP74_IMAGE_TAG\"; OP74_PROJECT_DIR=\"\$HOME/pub-system\" bash ./run-c3.sh" 2>/dev/null)"
+          output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/$remote_dir\" || { echo OP74_REMOTE_FAILURE=STAGING_DIRECTORY; exit 1; }; set -a; source ./op74.env || { echo OP74_REMOTE_FAILURE=CONFIG_LOAD; exit 1; }; set +a; sha256sum -c image.tar.gz.sha256 >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_ARCHIVE_CHECKSUM; exit 1; }; was_present=false; if docker image inspect \"pub-backend:\$OP74_RELEASE_SHA\" >/dev/null 2>&1; then was_present=true; fi; if [[ \"\$was_present\" == false ]]; then docker load < image.tar.gz >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_LOAD; exit 1; }; printf 'loaded\\n' > .image-loaded-by-run; chmod 600 .image-loaded-by-run; fi; actual=\$(docker image inspect --format '{{.Id}}' \"pub-backend:\$OP74_RELEASE_SHA\" 2>/dev/null) || { echo OP74_REMOTE_FAILURE=IMAGE_ID_INSPECT; exit 1; }; [[ \"\$actual\" == \"\$OP74_IMAGE_ID\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_ID_MISMATCH; exit 1; }; docker tag \"pub-backend:\$OP74_RELEASE_SHA\" \"pub-backend:\$OP74_IMAGE_TAG\" || { echo OP74_REMOTE_FAILURE=IMAGE_TAG; exit 1; }; OP74_PROJECT_DIR=\"\$HOME/pub-system\" OP74_PREFLIGHT_ONLY=$preflight_only bash ./run-c3.sh" 2>/dev/null)"
           status=$?
           set -e
-          if [[ "$status" -eq 0 && "$output" == *"OP74_C3_RESULT=VERIFIED"* ]]; then
-            echo "C3_DATABASE_ARCHIVE_AND_OBJECT_READBACK=VERIFIED"
+          if [[ "$status" -eq 0 && "$output" == *"$expected_marker"* ]]; then
+            if [[ "$preflight_only" == true ]]; then
+              echo "C3_PREFLIGHT_ONLY=VERIFIED"
+            else
+              echo "C3_DATABASE_ARCHIVE_AND_OBJECT_READBACK=VERIFIED"
+            fi
           else
-            echo "C3_DATABASE_ARCHIVE_AND_OBJECT_READBACK=FAILED (see private host receipt)" >&2
+            remote_stage="$(printf '%s\n' "$output" | awk '/^OP74_REMOTE_FAILURE=[A-Z0-9_]+$/ {print; count++} END {if (count != 1) exit 1}' 2>/dev/null || true)"
+            if [[ -n "$remote_stage" ]]; then
+              printf '%s\n' "$remote_stage" >&2
+            elif [[ "$preflight_only" == true ]]; then
+              echo "C3_PREFLIGHT_ONLY=FAILED (see private host receipt)" >&2
+            else
+              echo "C3_DATABASE_ARCHIVE_AND_OBJECT_READBACK=FAILED (see private host receipt)" >&2
+            fi
             exit 1
           fi
 

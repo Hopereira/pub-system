@@ -91,6 +91,7 @@ jobs:
               "PREFLIGHT", "PRIVATE_BUCKET_INVALID", "PRODUCTION_NETWORK_UNAVAILABLE", "PYTHON_UNAVAILABLE",
               "RELEASE_SHA_INVALID", "RESTORE_ARCHIVE_ALREADY_EXISTS", "RUN_ID_INVALID",
               "RUNTIME_ENV_PROJECTION", "RUNTIME_PATHS_UNAVAILABLE", "TIMEOUT_UNAVAILABLE",
+              "PREFLIGHT_MODE_INVALID",
           }
           try:
               raw = Path(receipt_path).read_text(encoding="utf-8")
