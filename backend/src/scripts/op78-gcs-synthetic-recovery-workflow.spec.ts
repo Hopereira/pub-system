@@ -98,8 +98,10 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(gcsStep).not.toContain('assert-current-cleanup-result');
     expect(cleanupStep).toContain('if: always() && steps.runtime.outputs.container !=');
     expect(cleanupStep).toContain('ifGenerationMatch: deletedGeneration');
-    expect(cleanupStep).toContain('softDeleted: true');
-    expect(cleanupStep).toContain(".result == \"PASS\" and .active == false and .tombstone == true");
+    expect(cleanupStep).toContain('get({ softDeleted: true })');
+    expect(cleanupStep).toContain('Number.isSafeInteger(numericGeneration)');
+    expect(cleanupStep).toContain('typeof metadata?.softDeleteTime === "string"');
+    expect(cleanupStep).toContain(".result == \"PASS\" and .active == false and (.notCreated == true or .tombstone == true)");
   });
 
   it('restricts failed-run cleanup to its exact owned GCS key and generation', () => {

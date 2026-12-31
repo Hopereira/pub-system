@@ -476,15 +476,20 @@ jobs:
           const key = "op78-synthetic/recovery/" + runId + "/pg17.dump";
           const expectedSha256 = process.env.EXPECTED_SHA256;
           const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
-          const tombstoneMatches = (file, expectedRunId, expectedHash, expectedGeneration) => {
-            if (!file) return false;
-            const metadata = file.metadata;
-            const generation = String(metadata?.generation ?? "");
-            if (!isGeneration(generation) || (expectedGeneration && generation !== expectedGeneration)) return false;
-            const custom = metadata?.metadata;
-            const hasCustomOwnership = custom?.purpose !== undefined || custom?.runId !== undefined || custom?.sha256 !== undefined;
-            if (!hasCustomOwnership) return Boolean(expectedGeneration);
-            return custom?.purpose === "op78-synthetic-pg17" && custom?.runId === expectedRunId && custom?.sha256 === expectedHash;
+          const tombstoneMatches = async (expectedGeneration) => {
+            if (!isGeneration(expectedGeneration)) return false;
+            const numericGeneration = Number(expectedGeneration);
+            if (!Number.isSafeInteger(numericGeneration) || String(numericGeneration) !== expectedGeneration) return false;
+            try {
+              const [deletedFile] = await bucket.file(key, { generation: numericGeneration }).get({ softDeleted: true });
+              const metadata = deletedFile?.metadata;
+              return String(metadata?.generation ?? "") === expectedGeneration
+                && typeof metadata?.softDeleteTime === "string"
+                && metadata.softDeleteTime.length > 0;
+            } catch (error) {
+              if (error && typeof error === "object" && "code" in error && error.code === 404) return false;
+              throw error;
+            }
           };
           (async () => {
             const [liveFiles] = await bucket.getFiles({ prefix: key, matchGlob: key, autoPaginate: false, maxResults: 10 });
@@ -504,12 +509,11 @@ jobs:
               await bucket.file(key, { generation: deletedGeneration }).delete({ ifGenerationMatch: deletedGeneration });
             }
             const [activeAfter] = await bucket.getFiles({ prefix: key, matchGlob: key, autoPaginate: false, maxResults: 10 });
-            const [softDeleted] = await bucket.getFiles({ prefix: key, matchGlob: key, softDeleted: true, autoPaginate: false, maxResults: 10 });
-            const tombstone = softDeleted.find((candidate) => candidate?.name === key);
-            const observedGeneration = String(tombstone?.metadata?.generation ?? "");
+            const tombstone = deletedGeneration ? await tombstoneMatches(deletedGeneration) : false;
+            const observedGeneration = deletedGeneration && tombstone ? deletedGeneration : "";
             const cleanupPassed = !activeAfter.some((candidate) => candidate?.name === key)
-              && (!deletedGeneration || tombstoneMatches(tombstone, runId, expectedSha256, deletedGeneration));
-            process.stderr.write(JSON.stringify({ result: cleanupPassed ? "PASS" : "FAIL", active: activeAfter.some((candidate) => candidate?.name === key), tombstone: Boolean(tombstone), expectedGeneration: deletedGeneration, observedGeneration }) + "\n");
+              && (!deletedGeneration || tombstone);
+            process.stderr.write(JSON.stringify({ result: cleanupPassed ? "PASS" : "FAIL", notCreated: !deletedGeneration, active: activeAfter.some((candidate) => candidate?.name === key), tombstone, expectedGeneration: deletedGeneration, observedGeneration }) + "\n");
             if (!cleanupPassed) process.exitCode = 1;
           })().catch(() => { process.stderr.write("OP78 independent GCS cleanup failed; details suppressed.\n"); process.exitCode = 1; });
           NODE
@@ -521,7 +525,7 @@ jobs:
             exit 1
           fi
           cleanup_json="$(tail -n 1 "$diagnostics_path")"
-          if ! jq -e '.result == "PASS" and .active == false and .tombstone == true' <<< "$cleanup_json" >/dev/null; then
+          if ! jq -e '.result == "PASS" and .active == false and (.notCreated == true or .tombstone == true)' <<< "$cleanup_json" >/dev/null; then
             cat "$diagnostics_path" >&2
             echo 'FAIL: independent GCS cleanup did not confirm soft-delete.'
             exit 1
