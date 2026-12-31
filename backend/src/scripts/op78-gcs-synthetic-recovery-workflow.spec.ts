@@ -60,6 +60,9 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
 
   it('creates, round-trips, and restores only a disposable PG17 A/B fixture', () => {
     expect(workflow).toContain('postgres:17-alpine');
+    expect(workflow).toContain('fixture_stage="launch-postgres17-container"');
+    expect(workflow).toContain('containerErrorPresent={{if .State.Error}}true{{else}}false{{end}}');
+    expect(workflow).toContain('docker logs --tail 25 "$container"');
     expect(workflow).toContain('pg_dump --format=custom');
     expect(workflow).toContain('pg_restore --exit-on-error');
     expect(workflow).toContain('docker cp "$ROUNDTRIP_PATH" "$PG17_CONTAINER:$container_roundtrip_path"');
