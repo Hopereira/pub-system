@@ -21,7 +21,7 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
   it('uses one private synthetic object and never references the media bucket or production DB', () => {
     expect(workflow).toContain('op78-synthetic/recovery/');
     expect(workflow).toContain('preconditionOpts: { ifGenerationMatch: 0 }');
-    expect(workflow).toContain('metadata.kmsKeyName !== kmsKey');
+    expect(workflow).toContain('cmekMatched: metadata.kmsKeyName === kmsKey');
     expect(workflow).toContain('bucket.file(key, { generation: deletedGeneration }).delete({ ifGenerationMatch: deletedGeneration })');
     expect(workflow).toContain('generation: String(metadata.generation)');
     expect(workflow).toContain('^[1-9][0-9]*$');
@@ -35,7 +35,6 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('softDeleted: true');
     expect(workflow).toContain('const tombstoneMatches =');
     expect(workflow).toContain('get({ softDeleted: true })');
-    expect(workflow).toContain('cmekMatched: metadata.kmsKeyName === kmsKey');
     expect(workflow).toContain('purposeMatched: metadata.metadata?.purpose === "op78-synthetic-pg17"');
     expect(workflow).toContain('runIdMatched: metadata.metadata?.runId === runId');
     expect(workflow).toContain('checksumMatched: metadata.metadata?.sha256 === expectedSha256');
