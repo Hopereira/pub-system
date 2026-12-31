@@ -168,7 +168,7 @@ jobs:
               echo "C3_DATABASE_ARCHIVE_AND_OBJECT_READBACK=VERIFIED"
             fi
           else
-            image_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_IMAGE_DIAGNOSTIC=[A-Za-z0-9,:._-]+$/ {print; count++} END {if (count > 1) exit 1}' 2>/dev/null || true)"
+            image_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_IMAGE_DIAGNOSTIC=[A-Za-z0-9,:._\/-]+$/ {print; count++} END {if (count > 1) exit 1}' 2>/dev/null || true)"
             if [[ -n "$image_diagnostic" ]]; then
               printf '%s\n' "$image_diagnostic"
             fi
