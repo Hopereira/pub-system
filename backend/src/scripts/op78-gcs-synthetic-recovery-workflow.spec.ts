@@ -48,7 +48,10 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('stageLabel + "-live-result-shape"');
     expect(workflow).toContain('stageLabel + "-soft-deleted-match"');
     expect(workflow).toContain('candidate?.name === objectKey');
-    expect(workflow).toContain('stage = "evaluate-current-soft-delete-tombstone"');
+    expect(workflow).toContain('stage = "fetch-current-exact-soft-deleted-generation"');
+    expect(workflow).toContain('String(metadata?.generation ?? "") === expectedGeneration');
+    expect(workflow).toContain('metadata.softDeleteTime.length > 0');
+    expect(workflow).toContain('cleanupPassed = !currentStateAfterCleanup.live && expectedTombstonePresent');
     expect(workflow).toContain('stage = "emit-current-cleanup-diagnostics"');
     expect(workflow).toContain('exactObjectState(bucket, key, "verify-current-exact-live-and-soft-delete-state")');
     expect(workflow).toContain('getFiles({');
