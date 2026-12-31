@@ -168,6 +168,7 @@ jobs:
           const key = prefix + "pg17.dump";
           const previousFailedRunId = "52873936892-1";
           const previousFailedKey = "op78-synthetic/recovery/" + previousFailedRunId + "/pg17.dump";
+          let stage = "read-synthetic-dump";
           const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
           const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
           const tombstoneMatches = (file, expectedRunId, expectedSha256, expectedGeneration) => {
@@ -182,13 +183,15 @@ jobs:
               && custom?.runId === expectedRunId
               && custom?.sha256 === expectedSha256;
           };
-          const exactObjectState = async (bucket, objectKey) => {
+          const exactObjectState = async (bucket, objectKey, stageLabel = "inspect-exact-object-state") => {
+            stage = stageLabel + "-live-list";
             const [liveFiles] = await bucket.getFiles({
               prefix: objectKey,
               matchGlob: objectKey,
               maxResults: 10,
               autoPaginate: false,
             });
+            stage = stageLabel + "-soft-deleted-list";
             const [softDeletedFiles] = await bucket.getFiles({
               prefix: objectKey,
               matchGlob: objectKey,
@@ -196,12 +199,12 @@ jobs:
               maxResults: 10,
               autoPaginate: false,
             });
+            stage = stageLabel;
             return {
               live: liveFiles.find((candidate) => candidate.name === objectKey),
               softDeleted: softDeletedFiles.find((candidate) => candidate.name === objectKey),
             };
           };
-          let stage = "read-synthetic-dump";
           (async () => {
             const chunks = [];
             for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
@@ -236,7 +239,7 @@ jobs:
               throw new Error("Recovery bucket runtime permissions are incomplete");
             }
             stage = "inspect-previous-synthetic-object";
-            const previousStateBefore = await exactObjectState(bucket, previousFailedKey);
+            const previousStateBefore = await exactObjectState(bucket, previousFailedKey, "inspect-previous-synthetic-object");
             const previousLiveFile = previousStateBefore.live;
             let previousExpectedGeneration = null;
             let previousActiveGenerationDeleted = false;
@@ -257,7 +260,7 @@ jobs:
               await bucket.file(previousFailedKey, { generation: previousExpectedGeneration }).delete({ ifGenerationMatch: previousExpectedGeneration });
             }
             stage = "verify-previous-exact-live-and-soft-delete-state";
-            const previousStateAfter = await exactObjectState(bucket, previousFailedKey);
+            const previousStateAfter = await exactObjectState(bucket, previousFailedKey, "verify-previous-exact-live-and-soft-delete-state");
             const previousTombstone = previousStateAfter.softDeleted;
             const previousSoftDeleteTombstonePresent = tombstoneMatches(
               previousTombstone,
@@ -272,7 +275,7 @@ jobs:
             previousActiveGenerationDeleted = Boolean(previousLiveFile);
             const file = bucket.file(key, { kmsKeyName: kmsKey });
             stage = "preflight-current-exact-key";
-            const currentStateBefore = await exactObjectState(bucket, key);
+            const currentStateBefore = await exactObjectState(bucket, key, "preflight-current-exact-key");
             if (currentStateBefore.live || currentStateBefore.softDeleted) throw new Error("Unique synthetic object key already exists");
             let roundtrip;
             let cleanupPassed = false;
@@ -317,7 +320,7 @@ jobs:
               roundtrip = downloaded;
             } finally {
               stage = "inspect-current-synthetic-object-for-cleanup";
-              const currentStateBeforeCleanup = await exactObjectState(bucket, key);
+              const currentStateBeforeCleanup = await exactObjectState(bucket, key, "inspect-current-synthetic-object-for-cleanup");
               if (currentStateBeforeCleanup.live) {
                 const [metadata] = await currentStateBeforeCleanup.live.getMetadata();
                 if (metadata.metadata?.purpose !== "op78-synthetic-pg17" || metadata.metadata?.runId !== runId
@@ -334,7 +337,7 @@ jobs:
                 await bucket.file(key, { generation: cleanupGeneration }).delete({ ifGenerationMatch: cleanupGeneration });
               }
               stage = "verify-current-exact-live-and-soft-delete-state";
-              const currentStateAfterCleanup = await exactObjectState(bucket, key);
+              const currentStateAfterCleanup = await exactObjectState(bucket, key, "verify-current-exact-live-and-soft-delete-state");
               const expectedTombstonePresent = tombstoneMatches(
                 currentStateAfterCleanup.softDeleted,
                 runId,
