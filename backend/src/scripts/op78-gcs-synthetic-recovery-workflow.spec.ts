@@ -29,7 +29,8 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('updatedMetadata.metadata?.validatedBy !== "op78-synthetic-recovery-proof"');
     expect(workflow).toContain('"storage.objects.update"');
     expect(workflow).toContain('metadata.metadata?.runId !== runId');
-    expect(workflow).toContain('previousSoftDeleteTombstonePresent');
+    expect(workflow).not.toContain('previousFailedKey');
+    expect(workflow).not.toContain('delete-previous-failed-synthetic-object');
     expect(workflow).toContain('matchGlob: objectKey');
     expect(workflow).toContain('softDeleted: true');
     expect(workflow).toContain('const tombstoneMatches =');
