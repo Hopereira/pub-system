@@ -349,12 +349,15 @@ jobs:
         run: |
           set -euo pipefail
           set +x
+          container_roundtrip_path="/tmp/op78-gcs-roundtrip-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.dump"
           docker exec -i "$PG17_CONTAINER" psql --set ON_ERROR_STOP=1 --username=op78_fixture --dbname=op78_source \
             --command="INSERT INTO tenant_fixture (tenant_id, row_id, payload) VALUES ('tenant-A', 3, 'synthetic-post-capture-write');"
           simulated_loss_ms="$(date +%s%3N)"
           docker exec "$PG17_CONTAINER" createdb --username=op78_fixture op78_restored
-          docker exec -i "$PG17_CONTAINER" pg_restore --exit-on-error --no-owner --no-acl \
-            --username=op78_fixture --dbname=op78_restored - < "$ROUNDTRIP_PATH"
+          docker cp "$ROUNDTRIP_PATH" "$PG17_CONTAINER:$container_roundtrip_path"
+          docker exec "$PG17_CONTAINER" pg_restore --exit-on-error --no-owner --no-acl \
+            --username=op78_fixture --dbname=op78_restored "$container_roundtrip_path"
+          docker exec "$PG17_CONTAINER" rm -f "$container_roundtrip_path"
           docker exec -i "$PG17_CONTAINER" psql --set ON_ERROR_STOP=1 --username=op78_fixture --dbname=op78_restored <<'SQL'
           CREATE TABLE tenant_fixture_recovery AS TABLE tenant_fixture;
           UPDATE tenant_fixture SET payload = 'synthetic-live-a-1' WHERE tenant_id = 'tenant-A' AND row_id = 1;
