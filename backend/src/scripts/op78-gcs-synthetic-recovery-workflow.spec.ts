@@ -40,6 +40,8 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).not.toContain('tombstoneMetadata.metadata?.validatedBy === "op78-synthetic-recovery-proof"');
     expect(workflow).toContain('OP78 cleanup verification flags: live=');
     expect(workflow).toContain('customOwnershipPresent=');
+    expect(workflow).toContain('stageLabel + "-soft-deleted-list"');
+    expect(workflow).toContain('exactObjectState(bucket, key, "verify-current-exact-live-and-soft-delete-state")');
     expect(workflow).toContain('getFiles({');
     expect(workflow).toContain('if (previousStateAfter.live || !previousSoftDeleteTombstonePresent)');
     expect(workflow).toContain('if (!Number.isSafeInteger(numericCleanupGeneration)');
