@@ -1,0 +1,168 @@
+name: OP74 C3 Predeploy Backup Only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pub-system-op74-c3-backup
+  cancel-in-progress: false
+
+jobs:
+  c3-backup-only:
+    name: Candidate C3 backup without migrations or cutover
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout exact main candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Validate explicit GCS write gate and bucket configuration
+        shell: bash
+        env:
+          GLOBAL_BACKUP_GCS_WRITE_ENABLED: ${{ vars.GLOBAL_BACKUP_GCS_WRITE_ENABLED }}
+          TENANT_RECOVERY_GCS_BUCKET_NAME: ${{ vars.TENANT_RECOVERY_GCS_BUCKET_NAME }}
+          TENANT_RECOVERY_GCS_KMS_KEY: ${{ vars.TENANT_RECOVERY_GCS_KMS_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$GLOBAL_BACKUP_GCS_WRITE_ENABLED" == "true" ]] || { echo "C3 global write gate is closed" >&2; exit 1; }
+          [[ "$TENANT_RECOVERY_GCS_BUCKET_NAME" =~ ^[A-Za-z0-9._-]{3,222}$ ]] || { echo "Private archive bucket variable is missing or invalid" >&2; exit 1; }
+          [[ "$TENANT_RECOVERY_GCS_KMS_KEY" =~ ^projects/[A-Za-z0-9._-]+/locations/[A-Za-z0-9._-]+/keyRings/[A-Za-z0-9._-]+/cryptoKeys/[A-Za-z0-9._-]+$ ]] || { echo "CMEK variable is missing or invalid" >&2; exit 1; }
+
+      - name: Build exact candidate backend image on GitHub runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          docker build --platform linux/amd64 -f backend/Dockerfile.micro \
+            --build-arg OCI_SOURCE="https://github.com/$GITHUB_REPOSITORY" \
+            --build-arg OCI_REVISION="$GITHUB_SHA" \
+            --build-arg OCI_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t "pub-backend:$GITHUB_SHA" ./backend
+          image_id="$(docker image inspect --format '{{.Id}}' "pub-backend:$GITHUB_SHA")"
+          image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:$GITHUB_SHA")"
+          image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pub-backend:$GITHUB_SHA")"
+          [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$image_platform" == "linux/amd64" && "$image_revision" == "$GITHUB_SHA" ]]
+          bundle_dir="/tmp/op74-c3-image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -m 700 "$bundle_dir"
+          docker save "pub-backend:$GITHUB_SHA" | gzip -1 > "$bundle_dir/image.tar.gz"
+          archive_sha="$(sha256sum "$bundle_dir/image.tar.gz" | cut -d ' ' -f1)"
+          [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$archive_sha" "image.tar.gz" > "$bundle_dir/image.tar.gz.sha256"
+          printf 'IMAGE_ID=%s\nIMAGE_ARCHIVE_SHA256=%s\n' "$image_id" "$archive_sha" >> "$GITHUB_ENV"
+          printf 'IMAGE_ARCHIVE=%s/image.tar.gz\nIMAGE_ARCHIVE_CHECKSUM=%s/image.tar.gz.sha256\n' "$bundle_dir" "$bundle_dir" >> "$GITHUB_ENV"
+
+      - name: Prepare pinned SSH boundary
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          bash scripts/prepare-pinned-ssh.sh
+
+      - name: Transfer candidate image and temporary runner
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+          GLOBAL_BACKUP_GCS_WRITE_ENABLED: ${{ vars.GLOBAL_BACKUP_GCS_WRITE_ENABLED }}
+          TENANT_RECOVERY_GCS_BUCKET_NAME: ${{ vars.TENANT_RECOVERY_GCS_BUCKET_NAME }}
+          TENANT_RECOVERY_GCS_KMS_KEY: ${{ vars.TENANT_RECOVERY_GCS_KMS_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          (( GITHUB_RUN_ATTEMPT > 0 && GITHUB_RUN_ATTEMPT < 1000 ))
+          attempt_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
+          image_tag="op74-c3-$run_id"
+          remote_dir="pub-system/deploy/.op74-c3-$attempt_id"
+          config_file="$(mktemp)"
+          trap 'rm -f "$config_file"' EXIT
+          python3 - "$config_file" "$GITHUB_SHA" "$IMAGE_ID" "$IMAGE_ARCHIVE_SHA256" "$run_id" "$image_tag" "$GLOBAL_BACKUP_GCS_WRITE_ENABLED" "$TENANT_RECOVERY_GCS_BUCKET_NAME" "$TENANT_RECOVERY_GCS_KMS_KEY" <<'PY'
+          import os, re, sys
+          path, sha, image_id, archive_sha, run_id, tag, gate, bucket, kms = sys.argv[1:]
+          if not re.fullmatch(r"[0-9a-f]{40}", sha) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id): raise SystemExit("invalid image identity")
+          if not re.fullmatch(r"[0-9a-f]{64}", archive_sha) or not re.fullmatch(r"[0-9]+", run_id): raise SystemExit("invalid image archive identity")
+          if not re.fullmatch(r"op74-c3-[0-9]+", tag) or gate != "true": raise SystemExit("invalid C3 dispatch identity")
+          if not re.fullmatch(r"[A-Za-z0-9._-]{3,222}", bucket): raise SystemExit("invalid private archive bucket")
+          if not re.fullmatch(r"projects/[A-Za-z0-9._-]+/locations/[A-Za-z0-9._-]+/keyRings/[A-Za-z0-9._-]+/cryptoKeys/[A-Za-z0-9._-]+", kms): raise SystemExit("invalid CMEK resource")
+          values = {"OP74_RELEASE_SHA": sha, "OP74_IMAGE_ID": image_id, "OP74_ARCHIVE_SHA256": archive_sha, "OP74_RUN_ID": run_id, "OP74_IMAGE_TAG": tag, "OP74_WRITE_ENABLED": gate, "OP74_PRIVATE_BUCKET": bucket, "OP74_KMS_KEY": kms}
+          with open(path, "w", encoding="utf-8") as stream:
+              for key, value in values.items(): stream.write(f"{key}={value}\n")
+          os.chmod(path, 0o600)
+          PY
+          ssh_opts=(-i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=240)
+          ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "mkdir -m 700 -p \"\$HOME/$remote_dir\""
+          scp "${ssh_opts[@]}" "$IMAGE_ARCHIVE" "$SSH_USER@$SSH_HOST:~/$remote_dir/image.tar.gz"
+          scp "${ssh_opts[@]}" "$IMAGE_ARCHIVE_CHECKSUM" "$SSH_USER@$SSH_HOST:~/$remote_dir/image.tar.gz.sha256"
+          scp "${ssh_opts[@]}" "$config_file" "$SSH_USER@$SSH_HOST:~/$remote_dir/op74.env"
+          scp "${ssh_opts[@]}" scripts/op74-c3-backup-only.sh "$SSH_USER@$SSH_HOST:~/$remote_dir/run-c3.sh"
+          scp "${ssh_opts[@]}" scripts/verify_c3_backup_result.py "$SSH_USER@$SSH_HOST:~/$remote_dir/verify-c3.py"
+          scp "${ssh_opts[@]}" scripts/update-env-safe.py "$SSH_USER@$SSH_HOST:~/$remote_dir/update-env-safe.py"
+          ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "chmod 600 \"\$HOME/$remote_dir/\"*"
+
+      - name: Execute C3 backup only and validate private receipt
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=240)
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          (( GITHUB_RUN_ATTEMPT > 0 && GITHUB_RUN_ATTEMPT < 1000 ))
+          attempt_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
+          remote_dir="pub-system/deploy/.op74-c3-$attempt_id"
+          set +e
+          output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/$remote_dir\"; set -a; source ./op74.env; set +a; sha256sum -c image.tar.gz.sha256 >/dev/null; was_present=false; if docker image inspect \"pub-backend:\$OP74_RELEASE_SHA\" >/dev/null 2>&1; then was_present=true; fi; if [[ \"\$was_present\" == false ]]; then docker load < image.tar.gz >/dev/null 2>&1; printf 'loaded\\n' > .image-loaded-by-run; chmod 600 .image-loaded-by-run; fi; actual=\$(docker image inspect --format '{{.Id}}' \"pub-backend:\$OP74_RELEASE_SHA\"); [[ \"\$actual\" == \"\$OP74_IMAGE_ID\" ]]; docker tag \"pub-backend:\$OP74_RELEASE_SHA\" \"pub-backend:\$OP74_IMAGE_TAG\"; OP74_PROJECT_DIR=\"\$HOME/pub-system\" bash ./run-c3.sh" 2>/dev/null)"
+          status=$?
+          set -e
+          if [[ "$status" -eq 0 && "$output" == *"OP74_C3_RESULT=VERIFIED"* ]]; then
+            echo "C3_DATABASE_ARCHIVE_AND_OBJECT_READBACK=VERIFIED"
+          else
+            echo "C3_DATABASE_ARCHIVE_AND_OBJECT_READBACK=FAILED (see private host receipt)" >&2
+            exit 1
+          fi
+
+      - name: Remove only temporary runner files and candidate image
+        if: always()
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          [[ -f "$HOME/.ssh/deploy_key" ]] || exit 0
+          ssh_opts=(-i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          (( GITHUB_RUN_ATTEMPT > 0 && GITHUB_RUN_ATTEMPT < 1000 ))
+          attempt_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
+          remote_dir="pub-system/deploy/.op74-c3-$attempt_id"
+          ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/pub-system\"; docker rm -f 'pub-op74-c3-$run_id' >/dev/null 2>&1 || true; docker image rm 'pub-backend:op74-c3-$run_id' >/dev/null 2>&1 || true; if [[ -f \"\$HOME/$remote_dir/.image-loaded-by-run\" ]]; then docker image rm 'pub-backend:$GITHUB_SHA' >/dev/null 2>&1 || true; fi; rm -f \"\$HOME/$remote_dir/image.tar.gz\" \"\$HOME/$remote_dir/image.tar.gz.sha256\" \"\$HOME/$remote_dir/op74.env\" \"\$HOME/$remote_dir/run-c3.sh\" \"\$HOME/$remote_dir/verify-c3.py\" \"\$HOME/$remote_dir/update-env-safe.py\" \"\$HOME/$remote_dir/.image-loaded-by-run\"; rmdir \"\$HOME/$remote_dir\" 2>/dev/null || true"
+          rm -f "$HOME/.ssh/deploy_key"
+
+      - name: Remove only the local transfer archive
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          attempt_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          rm -f "/tmp/op74-c3-image-$attempt_id/image.tar.gz" "/tmp/op74-c3-image-$attempt_id/image.tar.gz.sha256"
+          rmdir "/tmp/op74-c3-image-$attempt_id" 2>/dev/null || true
