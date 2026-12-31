@@ -81,6 +81,10 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(gcsStep).not.toContain('activeGenerationDeleted: cleanupPassed');
     expect(gcsStep).not.toContain('assert-current-cleanup-result');
     expect(cleanupStep).toContain('if: always() && steps.runtime.outputs.container !=');
+    expect(cleanupStep).toContain('UPLOADED_GENERATION: ${{ steps.gcs.outputs.uploaded_generation }}');
+    expect(cleanupStep).toContain('const ownershipMatches = !hasCustomOwnership ||');
+    expect(cleanupStep).toContain('custom?.runId === runId && custom?.sha256 === expectedSha256');
+    expect(cleanupStep).toContain('deletedGeneration ? await tombstoneMatches(deletedGeneration) : false');
     expect(cleanupStep).toContain('ifGenerationMatch: deletedGeneration');
     expect(cleanupStep).toContain('get({ softDeleted: true })');
     expect(cleanupStep).toContain('const tombstoneMatches = async (expectedGeneration) =>');

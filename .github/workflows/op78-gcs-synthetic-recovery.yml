@@ -328,6 +328,7 @@ jobs:
               syntheticPrefixPattern: "op78-synthetic/recovery/<run-id-attempt>/",
               bytes: roundtrip.length,
               sha256: expectedSha256,
+              uploadedGeneration: String(updatedMetadata.generation),
               cmekVerified: true,
               softDeleteRetentionSeconds,
               bucketRetentionPeriodSeconds,
@@ -365,12 +366,14 @@ jobs:
           fi
           soft_delete_seconds="$(jq -r '.softDeleteRetentionSeconds' <<< "$proof_json")"
           expected_sha256="$(jq -r '.sha256' <<< "$proof_json")"
+          uploaded_generation="$(jq -r '.uploadedGeneration' <<< "$proof_json")"
           cat "$diagnostics_path"
           cmp --silent "$PG17_DUMP_PATH" "$roundtrip_path"
           echo "roundtrip_path=$roundtrip_path" >> "$GITHUB_OUTPUT"
           echo "gcs_started_ms=$gcs_started_ms" >> "$GITHUB_OUTPUT"
           echo "soft_delete_seconds=$soft_delete_seconds" >> "$GITHUB_OUTPUT"
           echo "expected_sha256=$expected_sha256" >> "$GITHUB_OUTPUT"
+          echo "uploaded_generation=$uploaded_generation" >> "$GITHUB_OUTPUT"
           echo 'Synthetic PG17 dump passed GCS checksum/CMEK round-trip; cleanup is a separate required step.'
 
       - name: Restore GCS round-trip bytes into disposable PostgreSQL 17 and check A/B separation
@@ -456,6 +459,7 @@ jobs:
           OP78_RUN_ID: ${{ github.run_id }}
           OP78_RUN_ATTEMPT: ${{ github.run_attempt }}
           PG17_DUMP_PATH: ${{ steps.fixture.outputs.dump_path }}
+          UPLOADED_GENERATION: ${{ steps.gcs.outputs.uploaded_generation }}
         run: |
           set -euo pipefail
           set +x
@@ -483,9 +487,14 @@ jobs:
             try {
               const [deletedFile] = await bucket.file(key, { generation: numericGeneration }).get({ softDeleted: true });
               const metadata = deletedFile?.metadata;
+              const custom = metadata?.metadata;
+              const hasCustomOwnership = custom?.purpose !== undefined || custom?.runId !== undefined || custom?.sha256 !== undefined;
+              const ownershipMatches = !hasCustomOwnership || (custom?.purpose === "op78-synthetic-pg17"
+                && custom?.runId === runId && custom?.sha256 === expectedSha256);
               return String(metadata?.generation ?? "") === expectedGeneration
                 && typeof metadata?.softDeleteTime === "string"
-                && metadata.softDeleteTime.length > 0;
+                && metadata.softDeleteTime.length > 0
+                && ownershipMatches;
             } catch (error) {
               if (error && typeof error === "object" && "code" in error && error.code === 404) return false;
               throw error;
@@ -494,14 +503,16 @@ jobs:
           (async () => {
             const [liveFiles] = await bucket.getFiles({ prefix: key, matchGlob: key, autoPaginate: false, maxResults: 10 });
             const live = liveFiles.find((candidate) => candidate?.name === key);
-            let deletedGeneration = null;
+            let deletedGeneration = isGeneration(process.env.UPLOADED_GENERATION) ? String(process.env.UPLOADED_GENERATION) : null;
             if (live) {
               const [metadata] = await live.getMetadata();
               if (metadata.metadata?.purpose !== "op78-synthetic-pg17" || metadata.metadata?.runId !== runId
                 || metadata.metadata?.sha256 !== expectedSha256 || !isGeneration(metadata.generation)) {
                 throw new Error("Refusing cleanup of an object not owned by this run");
               }
-              deletedGeneration = String(metadata.generation);
+              const liveGeneration = String(metadata.generation);
+              if (deletedGeneration && deletedGeneration !== liveGeneration) throw new Error("Live generation differs from uploaded generation");
+              deletedGeneration = liveGeneration;
               const numericGeneration = Number(deletedGeneration);
               if (!Number.isSafeInteger(numericGeneration) || String(numericGeneration) !== deletedGeneration) {
                 throw new Error("Refusing an imprecise generation delete");
@@ -511,15 +522,16 @@ jobs:
             const [activeAfter] = await bucket.getFiles({ prefix: key, matchGlob: key, autoPaginate: false, maxResults: 10 });
             const tombstone = deletedGeneration ? await tombstoneMatches(deletedGeneration) : false;
             const observedGeneration = deletedGeneration && tombstone ? deletedGeneration : "";
+            const objectWasUploaded = Boolean(deletedGeneration);
             const cleanupPassed = !activeAfter.some((candidate) => candidate?.name === key)
-              && (!deletedGeneration || tombstone);
-            process.stderr.write(JSON.stringify({ result: cleanupPassed ? "PASS" : "FAIL", notCreated: !deletedGeneration, active: activeAfter.some((candidate) => candidate?.name === key), tombstone, expectedGeneration: deletedGeneration, observedGeneration }) + "\n");
+              && (objectWasUploaded ? tombstone : !live);
+            process.stderr.write(JSON.stringify({ result: cleanupPassed ? "PASS" : "FAIL", notCreated: !objectWasUploaded, active: activeAfter.some((candidate) => candidate?.name === key), tombstone, expectedGeneration: deletedGeneration, observedGeneration }) + "\n");
             if (!cleanupPassed) process.exitCode = 1;
           })().catch(() => { process.stderr.write("OP78 independent GCS cleanup failed; details suppressed.\n"); process.exitCode = 1; });
           NODE
           )
-          printf -v remote_command 'docker exec -i -e OP78_RECOVERY_BUCKET=%q -e OP78_RUN_ID=%q -e OP78_RUN_ATTEMPT=%q -e EXPECTED_SHA256=%q %q node -e %q' \
-            "$OP78_RECOVERY_BUCKET" "$OP78_RUN_ID" "$OP78_RUN_ATTEMPT" "$EXPECTED_SHA256" "$RUNTIME_CONTAINER" "$node_program"
+          printf -v remote_command 'docker exec -i -e OP78_RECOVERY_BUCKET=%q -e OP78_RUN_ID=%q -e OP78_RUN_ATTEMPT=%q -e EXPECTED_SHA256=%q -e UPLOADED_GENERATION=%q %q node -e %q' \
+            "$OP78_RECOVERY_BUCKET" "$OP78_RUN_ID" "$OP78_RUN_ATTEMPT" "$EXPECTED_SHA256" "$UPLOADED_GENERATION" "$RUNTIME_CONTAINER" "$node_program"
           if ! ssh "${ssh_options[@]}" "$ORACLE_USER@$ORACLE_HOST" "$remote_command" 2> "$diagnostics_path"; then
             cat "$diagnostics_path" >&2
             exit 1
