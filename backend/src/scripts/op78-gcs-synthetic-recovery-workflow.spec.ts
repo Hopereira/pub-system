@@ -61,12 +61,13 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
   it('restricts failed-run cleanup to its exact owned GCS key and generation', () => {
     expect(cleanupWorkflow).toContain('environment: production');
     expect(cleanupWorkflow).toContain('contents: none');
-    expect(cleanupWorkflow).toContain('op78-synthetic/recovery/52872186634-1/pg17.dump');
+    expect(cleanupWorkflow).toContain('op78-synthetic/recovery/52873936892-1/pg17.dump');
     expect(cleanupWorkflow).toContain('metadata.metadata?.runId !== runId');
     expect(cleanupWorkflow).toContain('file.delete({ ifGenerationMatch: generation })');
     expect(cleanupWorkflow).toContain('matchGlob: key');
     expect(cleanupWorkflow).toContain('softDeleted: true');
     expect(cleanupWorkflow).toContain('softDeleteTombstonePresent');
+    expect(cleanupWorkflow).toContain('versioningEnabled');
     expect(cleanupWorkflow).toContain('waitForInactive(bucket)');
     expect(cleanupWorkflow).not.toContain('vars.GCS_BUCKET_NAME');
     expect(cleanupWorkflow).not.toContain('DATABASE_URL');

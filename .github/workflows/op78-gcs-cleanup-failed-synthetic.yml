@@ -37,7 +37,7 @@ jobs:
             echo 'BLOCKED: canonical SSH inputs are unavailable.'
             exit 1
           fi
-          echo 'Cleanup is restricted to op78-synthetic/recovery/52872186634-1/pg17.dump.'
+          echo 'Cleanup is restricted to op78-synthetic/recovery/52873936892-1/pg17.dump.'
 
       - name: Resolve the active backend container over pinned SSH
         id: runtime
@@ -108,7 +108,7 @@ jobs:
           const { Storage } = require("@google-cloud/storage");
           const bucketName = process.env.OP78_RECOVERY_BUCKET;
           const kmsKey = process.env.OP78_RECOVERY_KMS_KEY;
-          const runId = "52872186634-1";
+          const runId = "52873936892-1";
           const key = "op78-synthetic/recovery/" + runId + "/pg17.dump";
           const generationPattern = /^[1-9][0-9]*$/;
           const waitForInactive = async (bucket) => {
@@ -123,6 +123,8 @@ jobs:
           let stage = "inspect-exact-key";
           (async () => {
             const bucket = new Storage().bucket(bucketName);
+            const [bucketMetadata] = await bucket.getMetadata();
+            const versioningEnabled = bucketMetadata.versioning?.enabled === true;
             const file = bucket.file(key);
             const [activeBefore] = await file.exists();
             let generation = null;
@@ -160,6 +162,7 @@ jobs:
               activeBefore,
               generation,
               activeGenerationDeleted,
+              versioningEnabled,
               softDeleteTombstonePresent: Boolean(tombstone),
               softDeletedGeneration: tombstone ? String(tombstone.metadata?.generation ?? "unknown") : null,
             }) + "\n");
