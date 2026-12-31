@@ -68,9 +68,14 @@ jobs:
           image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pub-backend:$GITHUB_SHA")"
           [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
           [[ "$image_platform" == "linux/amd64" && "$image_revision" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          (( GITHUB_RUN_ATTEMPT > 0 && GITHUB_RUN_ATTEMPT < 1000 ))
+          run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
+          image_tag="op74-c3-$run_id"
+          docker tag "pub-backend:$GITHUB_SHA" "pub-backend:$image_tag"
           bundle_dir="/tmp/op74-c3-image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -m 700 "$bundle_dir"
-          docker save "pub-backend:$GITHUB_SHA" | gzip -1 > "$bundle_dir/image.tar.gz"
+          docker save "pub-backend:$image_tag" | gzip -1 > "$bundle_dir/image.tar.gz"
           archive_sha="$(sha256sum "$bundle_dir/image.tar.gz" | cut -d ' ' -f1)"
           [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]]
           printf '%s  %s\n' "$archive_sha" "image.tar.gz" > "$bundle_dir/image.tar.gz.sha256"
@@ -153,7 +158,7 @@ jobs:
           run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
           remote_dir="pub-system/deploy/.op74-c3-$attempt_id"
           set +e
-          output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/$remote_dir\" || { echo OP74_REMOTE_FAILURE=STAGING_DIRECTORY; exit 1; }; set -a; source ./op74.env || { echo OP74_REMOTE_FAILURE=CONFIG_LOAD; exit 1; }; set +a; sha256sum -c image.tar.gz.sha256 >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_ARCHIVE_CHECKSUM; exit 1; }; was_present=false; if docker image inspect \"pub-backend:\$OP74_RELEASE_SHA\" >/dev/null 2>&1; then was_present=true; fi; if [[ \"\$was_present\" == false ]]; then docker load < image.tar.gz >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_LOAD; exit 1; }; printf 'loaded\\n' > .image-loaded-by-run; chmod 600 .image-loaded-by-run; fi; actual=\$(docker image inspect --format '{{.Id}}' \"pub-backend:\$OP74_RELEASE_SHA\" 2>/dev/null) || { echo OP74_REMOTE_FAILURE=IMAGE_ID_INSPECT; exit 1; }; [[ \"\$actual\" == \"\$OP74_IMAGE_ID\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_ID_MISMATCH; exit 1; }; docker tag \"pub-backend:\$OP74_RELEASE_SHA\" \"pub-backend:\$OP74_IMAGE_TAG\" || { echo OP74_REMOTE_FAILURE=IMAGE_TAG; exit 1; }; OP74_PROJECT_DIR=\"\$HOME/pub-system\" OP74_PREFLIGHT_ONLY=$preflight_only bash ./run-c3.sh" 2>/dev/null)"
+          output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/$remote_dir\" || { echo OP74_REMOTE_FAILURE=STAGING_DIRECTORY; exit 1; }; set -a; source ./op74.env || { echo OP74_REMOTE_FAILURE=CONFIG_LOAD; exit 1; }; set +a; sha256sum -c image.tar.gz.sha256 >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_ARCHIVE_CHECKSUM; exit 1; }; candidate=\"pub-backend:\$OP74_IMAGE_TAG\"; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null || true); if [[ -n \"\$actual\" ]]; then [[ \"\$actual\" == \"\$OP74_IMAGE_ID\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_TAG_EXISTS_MISMATCH; exit 1; }; else docker load < image.tar.gz >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_LOAD; exit 1; }; fi; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null) || { echo OP74_REMOTE_FAILURE=IMAGE_ID_INSPECT; exit 1; }; [[ \"\$actual\" == \"\$OP74_IMAGE_ID\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_ID_MISMATCH; exit 1; }; OP74_PROJECT_DIR=\"\$HOME/pub-system\" OP74_PREFLIGHT_ONLY=$preflight_only bash ./run-c3.sh" 2>/dev/null)"
           status=$?
           set -e
           if [[ "$status" -eq 0 && "$output" == *"$expected_marker"* ]]; then
@@ -189,7 +194,7 @@ jobs:
           attempt_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
           remote_dir="pub-system/deploy/.op74-c3-$attempt_id"
-          ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/pub-system\"; docker rm -f 'pub-op74-c3-$run_id' >/dev/null 2>&1 || true; docker image rm 'pub-backend:op74-c3-$run_id' >/dev/null 2>&1 || true; if [[ -f \"\$HOME/$remote_dir/.image-loaded-by-run\" ]]; then docker image rm 'pub-backend:$GITHUB_SHA' >/dev/null 2>&1 || true; fi; rm -f \"\$HOME/$remote_dir/image.tar.gz\" \"\$HOME/$remote_dir/image.tar.gz.sha256\" \"\$HOME/$remote_dir/op74.env\" \"\$HOME/$remote_dir/run-c3.sh\" \"\$HOME/$remote_dir/verify-c3.py\" \"\$HOME/$remote_dir/update-env-safe.py\" \"\$HOME/$remote_dir/.image-loaded-by-run\"; rmdir \"\$HOME/$remote_dir\" 2>/dev/null || true"
+          ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/pub-system\"; docker rm -f 'pub-op74-c3-$run_id' >/dev/null 2>&1 || true; docker image rm 'pub-backend:op74-c3-$run_id' >/dev/null 2>&1 || true; rm -f \"\$HOME/$remote_dir/image.tar.gz\" \"\$HOME/$remote_dir/image.tar.gz.sha256\" \"\$HOME/$remote_dir/op74.env\" \"\$HOME/$remote_dir/run-c3.sh\" \"\$HOME/$remote_dir/verify-c3.py\" \"\$HOME/$remote_dir/update-env-safe.py\" \"\$HOME/$remote_dir/.image-loaded-by-run\"; rmdir \"\$HOME/$remote_dir\" 2>/dev/null || true"
           rm -f "$HOME/.ssh/deploy_key"
 
       - name: Remove only the local transfer archive
