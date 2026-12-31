@@ -115,7 +115,7 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
       throw new Error('C3_PREDEPLOY_VERIFICATION_REQUIRED');
     }
     diagnosticMarker('BACKUP_DONE');
-    process.stdout.write(`C3_BACKUP_RESULT=${JSON.stringify({
+    const resultJson = JSON.stringify({
       c3Verified: Boolean(result.backupRunId && result.coverageBatchId),
       fileName: result.fileName,
       fileSizeBytes: result.fileSizeBytes,
@@ -124,7 +124,10 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
       backupRunId: result.backupRunId,
       coverageBatchId: result.coverageBatchId,
       globalArchiveVerification: result.globalArchiveVerification ?? null,
-    })}\n`);
+    });
+    process.stdout.write(requireGlobalArchiveVerification
+      ? `C3_BACKUP_RESULT=${resultJson}\n`
+      : `${resultJson}\n`);
   } finally {
     diagnosticMarker('APP_CLOSE_START');
     await app.close();
