@@ -22,13 +22,12 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('op78-synthetic/recovery/');
     expect(workflow).toContain('preconditionOpts: { ifGenerationMatch: 0 }');
     expect(workflow).toContain('metadata.kmsKeyName !== kmsKey');
-    expect(workflow).toContain('bucket.file(key, { generation: cleanupGeneration }).delete({ ifGenerationMatch: cleanupGeneration })');
+    expect(workflow).toContain('bucket.file(key, { generation: deletedGeneration }).delete({ ifGenerationMatch: deletedGeneration })');
     expect(workflow).toContain('generation: String(metadata.generation)');
     expect(workflow).toContain('^[1-9][0-9]*$');
     expect(workflow).toContain('generationFile.setMetadata');
     expect(workflow).toContain('updatedMetadata.metadata?.validatedBy !== "op78-synthetic-recovery-proof"');
     expect(workflow).toContain('"storage.objects.update"');
-    expect(workflow).toContain('activeGenerationDeleted: cleanupPassed');
     expect(workflow).toContain('metadata.metadata?.runId !== runId');
     expect(workflow).not.toContain('previousFailedRunId');
     expect(workflow).not.toContain('previousFailedKey');
@@ -57,13 +56,11 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('!hasCustomOwnership || (custom?.purpose === "op78-synthetic-pg17"');
     expect(workflow).toContain('cleanupPassed = !currentStateAfterCleanup.live && expectedTombstonePresent');
     expect(workflow).toContain('stage = "emit-current-cleanup-diagnostics"');
-    expect(workflow).toContain('exactObjectState(bucket, key, "verify-current-exact-live-and-soft-delete-state")');
     expect(workflow).toContain('getFiles({');
     expect(workflow).toContain('if (!Number.isSafeInteger(numericCleanupGeneration)');
     expect(workflow).not.toContain('delete-previous-failed-synthetic-object');
     expect(workflow).not.toContain('.exists()');
-    expect(workflow).toContain('delete-exact-synthetic-object');
-    expect(workflow).toContain('verify-current-exact-live-and-soft-delete-state');
+    expect(workflow).toContain('Clean up only this run-owned GCS object and verify soft-delete separately');
     expect(workflow).toContain('code=" + errorCode');
     expect(workflow).not.toContain('error.message');
     expect(workflow).not.toMatch(/(?:vars|process\.env)\.GCS_BUCKET_NAME\b/);
@@ -85,6 +82,24 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('synthetic_rto_ms');
     expect(workflow).toContain('GITHUB_STEP_SUMMARY');
     expect(workflow).toContain('softDeleteRetentionSeconds');
+  });
+
+  it('restores verified GCS bytes before an independent always-run cleanup gate', () => {
+    const gcsIndex = workflow.indexOf('- name: Round-trip the synthetic dump through the private recovery bucket');
+    const restoreIndex = workflow.indexOf('- name: Restore GCS round-trip bytes into disposable PostgreSQL 17 and check A/B separation');
+    const cleanupIndex = workflow.indexOf('- name: Clean up only this run-owned GCS object and verify soft-delete separately');
+    const gcsStep = workflow.slice(gcsIndex, restoreIndex);
+    const cleanupStep = workflow.slice(cleanupIndex, workflow.indexOf('- name: Remove the disposable PostgreSQL 17 fixture'));
+    expect(gcsIndex).toBeGreaterThanOrEqual(0);
+    expect(gcsIndex).toBeLessThan(restoreIndex);
+    expect(restoreIndex).toBeLessThan(cleanupIndex);
+    expect(gcsStep).toContain('cmp --silent "$PG17_DUMP_PATH" "$roundtrip_path"');
+    expect(gcsStep).not.toContain('activeGenerationDeleted: cleanupPassed');
+    expect(gcsStep).not.toContain('assert-current-cleanup-result');
+    expect(cleanupStep).toContain('if: always() && steps.runtime.outputs.container !=');
+    expect(cleanupStep).toContain('ifGenerationMatch: deletedGeneration');
+    expect(cleanupStep).toContain('softDeleted: true');
+    expect(cleanupStep).toContain(".result == \"PASS\" and .active == false and .tombstone == true");
   });
 
   it('restricts failed-run cleanup to its exact owned GCS key and generation', () => {
