@@ -166,18 +166,28 @@ jobs:
           const runId = process.env.OP78_RUN_ID + "-" + process.env.OP78_RUN_ATTEMPT;
           const prefix = "op78-synthetic/recovery/" + runId + "/";
           const key = prefix + "pg17.dump";
-          const previousFailedRunId = "52872186634-1";
+          const previousFailedRunId = "52873936892-1";
           const previousFailedKey = "op78-synthetic/recovery/" + previousFailedRunId + "/pg17.dump";
           const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
           const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
-          const waitForInactive = async (bucket, objectKey) => {
-            const startedAt = Date.now();
-            for (let attempt = 1; attempt <= 16; attempt += 1) {
-              const [isActive] = await bucket.file(objectKey).exists();
-              if (!isActive) return { inactive: true, attempts: attempt, elapsedMs: Date.now() - startedAt };
-              if (attempt < 16) await new Promise((resolve) => setTimeout(resolve, 1000));
-            }
-            return { inactive: false, attempts: 16, elapsedMs: Date.now() - startedAt };
+          const exactObjectState = async (bucket, objectKey) => {
+            const [liveFiles] = await bucket.getFiles({
+              prefix: objectKey,
+              matchGlob: objectKey,
+              maxResults: 10,
+              autoPaginate: false,
+            });
+            const [softDeletedFiles] = await bucket.getFiles({
+              prefix: objectKey,
+              matchGlob: objectKey,
+              softDeleted: true,
+              maxResults: 10,
+              autoPaginate: false,
+            });
+            return {
+              live: liveFiles.find((candidate) => candidate.name === objectKey),
+              softDeleted: softDeletedFiles.find((candidate) => candidate.name === objectKey),
+            };
           };
           let stage = "read-synthetic-dump";
           (async () => {
@@ -214,39 +224,46 @@ jobs:
               throw new Error("Recovery bucket runtime permissions are incomplete");
             }
             stage = "inspect-previous-synthetic-object";
-            const previousFile = bucket.file(previousFailedKey);
-            const [previousActive] = await previousFile.exists();
+            const previousStateBefore = await exactObjectState(bucket, previousFailedKey);
+            const previousLiveFile = previousStateBefore.live;
+            let previousExpectedGeneration = null;
             let previousActiveGenerationDeleted = false;
-            if (previousActive) {
-              const [previousMetadata] = await previousFile.getMetadata();
+            if (previousLiveFile) {
+              const [previousMetadata] = await previousLiveFile.getMetadata();
               if (previousMetadata.metadata?.purpose !== "op78-synthetic-pg17"
                 || previousMetadata.metadata?.runId !== previousFailedRunId
                 || !/^[a-f0-9]{64}$/.test(String(previousMetadata.metadata?.sha256 ?? ""))
                 || !isGeneration(previousMetadata.generation)) {
                 throw new Error("Previous synthetic object is not owned by the expected failed run");
               }
+              previousExpectedGeneration = String(previousMetadata.generation);
               stage = "delete-previous-failed-synthetic-object";
-              await previousFile.delete({ ifGenerationMatch: String(previousMetadata.generation) });
-              stage = "verify-previous-failed-synthetic-object-absence";
-              const previousVisibility = await waitForInactive(bucket, previousFailedKey);
-              if (!previousVisibility.inactive) throw new Error("Previous synthetic object remains active after bounded verification");
-              previousActiveGenerationDeleted = true;
+              const previousNumericGeneration = Number(previousExpectedGeneration);
+              if (!Number.isSafeInteger(previousNumericGeneration) || String(previousNumericGeneration) !== previousExpectedGeneration) {
+                throw new Error("Previous exact generation exceeds SDK-safe precision; refusing an imprecise delete");
+              }
+              await bucket.file(previousFailedKey, { generation: previousExpectedGeneration }).delete({ ifGenerationMatch: previousExpectedGeneration });
             }
-            stage = "inspect-previous-synthetic-soft-delete";
-            const [previousSoftDeletedFiles] = await bucket.getFiles({
-              prefix: previousFailedKey,
-              matchGlob: previousFailedKey,
-              softDeleted: true,
-              maxResults: 10,
-              autoPaginate: false,
-            });
-            const previousSoftDeleteTombstonePresent = previousSoftDeletedFiles.some((candidate) => candidate.name === previousFailedKey);
+            stage = "verify-previous-exact-live-and-soft-delete-state";
+            const previousStateAfter = await exactObjectState(bucket, previousFailedKey);
+            const previousTombstone = previousStateAfter.softDeleted;
+            const previousTombstoneMetadata = previousTombstone?.metadata;
+            const previousSoftDeleteTombstonePresent = previousTombstoneMetadata?.metadata?.purpose === "op78-synthetic-pg17"
+              && previousTombstoneMetadata.metadata?.runId === previousFailedRunId
+              && /^[a-f0-9]{64}$/.test(String(previousTombstoneMetadata.metadata?.sha256 ?? ""))
+              && isGeneration(previousTombstoneMetadata.generation)
+              && (!previousExpectedGeneration || String(previousTombstoneMetadata.generation) === previousExpectedGeneration);
+            if (previousStateAfter.live || !previousSoftDeleteTombstonePresent) {
+              throw new Error("Previous exact synthetic generation is not conclusively soft-deleted");
+            }
+            previousActiveGenerationDeleted = Boolean(previousLiveFile);
             const file = bucket.file(key, { kmsKeyName: kmsKey });
-            const [alreadyExists] = await file.exists();
-            if (alreadyExists) throw new Error("Unique synthetic object key already exists");
+            stage = "preflight-current-exact-key";
+            const currentStateBefore = await exactObjectState(bucket, key);
+            if (currentStateBefore.live || currentStateBefore.softDeleted) throw new Error("Unique synthetic object key already exists");
             let roundtrip;
             let cleanupPassed = false;
-            let cleanupVisibility = { attempts: 0, elapsedMs: 0 };
+            let cleanupGeneration = null;
             try {
               stage = "create-only-gcs-upload";
               await file.save(source, {
@@ -287,21 +304,33 @@ jobs:
               roundtrip = downloaded;
             } finally {
               stage = "inspect-current-synthetic-object-for-cleanup";
-              const [exists] = await file.exists();
-              if (exists) {
-                const [metadata] = await file.getMetadata();
+              const currentStateBeforeCleanup = await exactObjectState(bucket, key);
+              if (currentStateBeforeCleanup.live) {
+                const [metadata] = await currentStateBeforeCleanup.live.getMetadata();
                 if (metadata.metadata?.purpose !== "op78-synthetic-pg17" || metadata.metadata?.runId !== runId
                   || metadata.metadata?.sha256 !== expectedSha256
                   || !isGeneration(metadata.generation)) {
                   throw new Error("Refusing to clean up an object not owned by this synthetic run");
                 }
+                cleanupGeneration = String(metadata.generation);
                 stage = "delete-exact-synthetic-object";
-                await bucket.file(key).delete({ ifGenerationMatch: String(metadata.generation) });
+                const numericCleanupGeneration = Number(cleanupGeneration);
+                if (!Number.isSafeInteger(numericCleanupGeneration) || String(numericCleanupGeneration) !== cleanupGeneration) {
+                  throw new Error("Exact generation exceeds SDK-safe precision; refusing an imprecise delete");
+                }
+                await bucket.file(key, { generation: cleanupGeneration }).delete({ ifGenerationMatch: cleanupGeneration });
               }
-              stage = "verify-current-synthetic-object-absence";
-              cleanupVisibility = await waitForInactive(bucket, key);
-              cleanupPassed = cleanupVisibility.inactive;
-              if (!cleanupPassed) throw new Error("Synthetic object cleanup did not complete");
+              stage = "verify-current-exact-live-and-soft-delete-state";
+              const currentStateAfterCleanup = await exactObjectState(bucket, key);
+              const tombstoneMetadata = currentStateAfterCleanup.softDeleted?.metadata;
+              const expectedTombstonePresent = tombstoneMetadata?.metadata?.purpose === "op78-synthetic-pg17"
+                && tombstoneMetadata.metadata?.runId === runId
+                && tombstoneMetadata.metadata?.sha256 === expectedSha256
+                && tombstoneMetadata.metadata?.validatedBy === "op78-synthetic-recovery-proof"
+                && isGeneration(tombstoneMetadata.generation)
+                && (!cleanupGeneration || String(tombstoneMetadata.generation) === cleanupGeneration);
+              cleanupPassed = !currentStateAfterCleanup.live && expectedTombstonePresent;
+              if (!cleanupPassed) throw new Error("Exact live listing or expected run-owned soft-delete tombstone did not confirm cleanup");
             }
             process.stderr.write(JSON.stringify({
               result: "PASS",
@@ -317,8 +346,8 @@ jobs:
               objectReadBackVerified: true,
               activeGenerationDeleted: cleanupPassed,
               generationPreconditionedCleanup: true,
-              cleanupVisibilityAttempts: cleanupVisibility.attempts,
-              cleanupVisibilityMs: cleanupVisibility.elapsedMs,
+              cleanupGeneration,
+              softDeleteTombstoneVerified: true,
               previousFailedRunId,
               previousActiveGenerationDeleted,
               previousSoftDeleteTombstonePresent,
