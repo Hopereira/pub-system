@@ -51,6 +51,10 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
     expect(workflow).toContain('stage = "fetch-current-exact-soft-deleted-generation"');
     expect(workflow).toContain('String(metadata?.generation ?? "") === expectedGeneration');
     expect(workflow).toContain('metadata.softDeleteTime.length > 0');
+    expect(workflow).toContain('customOwnershipMatches');
+    expect(workflow).toContain('custom?.purpose === "op78-synthetic-pg17"');
+    expect(workflow).toContain('custom?.runId === expectedRunId && custom?.sha256 === expectedSha256');
+    expect(workflow).toContain('!hasCustomOwnership || (custom?.purpose === "op78-synthetic-pg17"');
     expect(workflow).toContain('cleanupPassed = !currentStateAfterCleanup.live && expectedTombstonePresent');
     expect(workflow).toContain('stage = "emit-current-cleanup-diagnostics"');
     expect(workflow).toContain('exactObjectState(bucket, key, "verify-current-exact-live-and-soft-delete-state")');
