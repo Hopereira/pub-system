@@ -17,7 +17,8 @@ function createFakeArchiveStore(enabled = true) {
   const uploaded = new Map<string, Buffer>();
   const customMetadata = new Map<string, Record<string, string>>();
   const publishOrder: string[] = [];
-  const fileOptions: Array<{ name: string; options: Record<string, unknown> | undefined }> = [];
+  const fileOptions: Array<{ bucketName: string; name: string; options: Record<string, unknown> | undefined }> = [];
+  const writeStreamOptions: Array<{ name: string; options: Record<string, unknown> | undefined }> = [];
   const storage = {
     bucket: jest.fn((bucketName: string) => ({
       getMetadata: async () => [{
@@ -41,17 +42,18 @@ function createFakeArchiveStore(enabled = true) {
         return [[all[0]], { autoPaginate: false, maxResults: 500, pageToken: 'next' }, {}];
       },
       file: (name: string, options?: Record<string, unknown>) => {
-        fileOptions.push({ name, options });
+        fileOptions.push({ bucketName, name, options });
         if (bucketName === 'media') {
           const contents = MEDIA.get(name);
           if (!contents) throw new Error(`Missing fixture media ${name}`);
           return {
-            getMetadata: async () => [{ size: String(contents.length), crc32c: 'source-crc' }],
+            getMetadata: async () => [{ size: String(contents.length), generation: '73', crc32c: 'source-crc' }],
             createReadStream: () => Readable.from([contents]),
           };
         }
         return {
-          createWriteStream: () => {
+          createWriteStream: (options?: Record<string, unknown>) => {
+            writeStreamOptions.push({ name, options });
             const chunks: Buffer[] = [];
             return new Writable({
               write(chunk, _encoding, callback) { chunks.push(Buffer.from(chunk)); callback(); },
@@ -78,6 +80,7 @@ function createFakeArchiveStore(enabled = true) {
     uploaded,
     publishOrder,
     fileOptions,
+    writeStreamOptions,
     storage,
   };
 }
@@ -133,9 +136,16 @@ describe('GlobalBackupArchiveStore', () => {
         `global-recovery/backups/${RUN_ID}/media/global/geral/logo.svg`,
         `global-recovery/backups/${RUN_ID}/media/tenants/11111111-1111-4111-8111-111111111111/produtos/a.png`,
       ].sort());
-      expect(fake.fileOptions.filter((entry) => entry.options).every((entry) =>
-        (entry.options?.preconditionOpts as { ifGenerationMatch: number }).ifGenerationMatch === 0
-        && entry.options?.kmsKeyName === 'projects/demo/locations/us/keyRings/backup/cryptoKeys/recovery')).toBe(true);
+      expect(fake.fileOptions.filter((entry) => entry.bucketName === 'private-archive' && entry.options).every((entry) =>
+        entry.options?.kmsKeyName === 'projects/demo/locations/us/keyRings/backup/cryptoKeys/recovery'
+        && entry.options?.preconditionOpts === undefined)).toBe(true);
+      expect(fake.writeStreamOptions.every((entry) =>
+        (entry.options?.preconditionOpts as { ifGenerationMatch: number }).ifGenerationMatch === 0)).toBe(true);
+      const pinnedMediaReads = fake.fileOptions.filter((entry) => entry.options?.generation === 73);
+      expect(pinnedMediaReads.map((entry) => entry.name).sort()).toEqual([
+        'global/geral/logo.svg',
+        'tenants/11111111-1111-4111-8111-111111111111/produtos/a.png',
+      ]);
 
       const restored = await fake.store.materializeDatabaseBackup(RUN_ID, FILE_NAME, createDatabaseChecksum());
       expect(await readFile(restored.filePath)).toEqual(DATABASE);

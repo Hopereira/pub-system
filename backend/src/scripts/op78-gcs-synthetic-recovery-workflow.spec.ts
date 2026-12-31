@@ -1,0 +1,49 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const workflowPath = resolve(__dirname, '../../../.github/workflows/op78-gcs-synthetic-recovery.yml');
+const workflow = readFileSync(workflowPath, 'utf8');
+
+describe('OP78 synthetic GCS recovery workflow contract', () => {
+  it('is manual-only and keeps the global application gate disabled', () => {
+    expect(workflow).toContain('workflow_dispatch:');
+    expect(workflow).not.toMatch(/^\s{2}(push|pull_request|schedule):/m);
+    expect(workflow).toContain('contents: none');
+    expect(workflow).toContain('environment: production');
+    expect(workflow).toContain('vars.TENANT_RECOVERY_GCS_BUCKET_NAME');
+    expect(workflow).toContain('vars.TENANT_RECOVERY_GCS_KMS_KEY');
+    expect(workflow).toContain('GLOBAL_BACKUP_GCS_WRITE_ENABLED');
+    expect(workflow).toContain('"$GLOBAL_BACKUP_GCS_WRITE_ENABLED" != "false"');
+  });
+
+  it('uses one private synthetic object and never references the media bucket or production DB', () => {
+    expect(workflow).toContain('op78-synthetic/recovery/');
+    expect(workflow).toContain('preconditionOpts: { ifGenerationMatch: 0 }');
+    expect(workflow).toContain('metadata.kmsKeyName !== kmsKey');
+    expect(workflow).toContain('bucket.file(key).delete({ ifGenerationMatch: Number(metadata.generation) })');
+    expect(workflow).toContain('generationFile.setMetadata');
+    expect(workflow).toContain('updatedMetadata.metadata?.validatedBy !== "op78-synthetic-recovery-proof"');
+    expect(workflow).toContain('"storage.objects.update"');
+    expect(workflow).toContain('activeGenerationDeleted: cleanupPassed');
+    expect(workflow).toContain('metadata.metadata?.runId !== runId');
+    expect(workflow).not.toMatch(/(?:vars|process\.env)\.GCS_BUCKET_NAME\b/);
+    expect(workflow).not.toContain('DATABASE_URL');
+    expect(workflow).not.toContain('BACKUP_DIR');
+  });
+
+  it('creates, round-trips, and restores only a disposable PG17 A/B fixture', () => {
+    expect(workflow).toContain('postgres:17-alpine');
+    expect(workflow).toContain('pg_dump --format=custom');
+    expect(workflow).toContain('pg_restore --exit-on-error');
+    expect(workflow).toContain("SET app.tenant_id='tenant-A'");
+    expect(workflow).toContain("SET app.tenant_id='tenant-B'");
+    expect(workflow).toContain('b_before');
+    expect(workflow).toContain('b_after');
+    expect(workflow).toContain('synthetic tenant B live-state fingerprint');
+    expect(workflow).toContain('Bucket soft-delete retention observed');
+    expect(workflow).toContain('synthetic_rpo_ms');
+    expect(workflow).toContain('synthetic_rto_ms');
+    expect(workflow).toContain('GITHUB_STEP_SUMMARY');
+    expect(workflow).toContain('softDeleteRetentionSeconds');
+  });
+});

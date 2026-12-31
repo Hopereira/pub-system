@@ -115,10 +115,9 @@ export class GlobalBackupArchiveStore {
     source: NodeJS.ReadableStream,
     expected: { sizeBytes?: number; sha256?: string } = {},
   ): Promise<ArchiveObject> {
-    const target = this.storage.bucket(bucketName).file(key, {
-      kmsKeyName: kmsKey,
-      preconditionOpts: { ifGenerationMatch: 0 },
-    });
+    // Keep create-only preconditions on the upload operation. A File-level
+    // precondition is reused by later metadata and read requests on that handle.
+    const target = this.storage.bucket(bucketName).file(key, { kmsKeyName: kmsKey });
     const hash = createHash('sha256');
     let sizeBytes = 0;
     const digestStream = new Transform({
@@ -131,6 +130,7 @@ export class GlobalBackupArchiveStore {
     await pipeline(source, digestStream, target.createWriteStream({
       resumable: true,
       contentType: 'application/octet-stream',
+      preconditionOpts: { ifGenerationMatch: 0 },
       metadata: { cacheControl: 'private, no-store', metadata: { purpose: 'global-backup-archive' } },
     }));
     const sha256 = hash.digest('hex');
@@ -241,9 +241,16 @@ export class GlobalBackupArchiveStore {
         const source = this.storage.bucket(mediaBucket).file(sourceObject.name);
         const [sourceMetadata] = await source.getMetadata();
         const expectedSize = Number(sourceMetadata.size);
-        if (!Number.isSafeInteger(expectedSize) || expectedSize < 0) throw new Error('Media object size is invalid');
+        const sourceGeneration = Number(sourceMetadata.generation);
+        if (!Number.isSafeInteger(expectedSize) || expectedSize < 0
+          || !Number.isSafeInteger(sourceGeneration) || sourceGeneration <= 0) {
+          throw new Error('Media object generation or size is invalid');
+        }
+        // Read the exact generation that was inventoried. A replacement during
+        // the capture must not silently change the archived bytes.
+        const pinnedSource = this.storage.bucket(mediaBucket).file(sourceObject.name, { generation: sourceGeneration });
         uploadedKeys.add(mediaKey);
-        mediaObjects.push(await this.uploadStream(archiveBucket, kmsKey, prefix, mediaKey, source.createReadStream(), { sizeBytes: expectedSize }));
+        mediaObjects.push(await this.uploadStream(archiveBucket, kmsKey, prefix, mediaKey, pinnedSource.createReadStream(), { sizeBytes: expectedSize }));
       }
       const databaseKey = `${prefix}database/${input.fileName}`;
       uploadedKeys.add(databaseKey);
