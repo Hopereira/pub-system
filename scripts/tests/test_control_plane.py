@@ -77,7 +77,7 @@ class ControlPlaneContractsTests(unittest.TestCase):
             "      - name: Rollback on failure (rollback-global.sh --force)",
             "      - name: Deploy report",
         )
-        self.assertIn("steps.bg.outputs.previous_code_schema_compatible == 'true'", blue_green_rollback)
+        self.assertIn("steps.bg.outputs.previous_code_health_readiness_after_migrations == 'true'", blue_green_rollback)
         self.assertIn("does not claim complete RLS-path compatibility", blue_green_rollback)
 
     def test_release_jobs_pin_ssh_and_protect_private_key_creation(self) -> None:
@@ -150,7 +150,7 @@ class ControlPlaneContractsTests(unittest.TestCase):
         self.assertIn("printf 'active_before=%s\\n' \"$BEFORE\" >> \"$GITHUB_OUTPUT\"", execute)
         self.assertIn('case "$AFTER" in blue|green|UNKNOWN)', execute)
         self.assertIn("printf 'active_after=%s\\n' \"$AFTER\" >> \"$GITHUB_OUTPUT\"", execute)
-        self.assertIn("previous_code_schema_compatible=%s", execute)
+        self.assertIn("previous_code_health_readiness_after_migrations=%s", execute)
 
         rollback = section(
             self.workflow,
@@ -453,13 +453,13 @@ esac
         self.assertIn("C3_PREDEPLOY_SCHEMA_MISSING", cli)
         self.assertIn('health_check "${active_port}" 3', self.deploy)
         self.assertIn('readiness_check "${active_port}" 3', self.deploy)
-        self.assertIn("printf 'true\\n' > \"${PREVIOUS_CODE_SCHEMA_COMPATIBILITY_FILE}\"", self.deploy)
+        self.assertIn("printf 'true\\n' > \"${PREVIOUS_CODE_HEALTH_READINESS_FILE}\"", self.deploy)
         rollback = section(
             self.workflow,
             "      - name: Rollback on failure (rollback-global.sh --force)",
             "      - name: Deploy report",
         )
-        self.assertIn("steps.bg.outputs.previous_code_schema_compatible == 'true'", rollback)
+        self.assertIn("steps.bg.outputs.previous_code_health_readiness_after_migrations == 'true'", rollback)
 
 
 if __name__ == "__main__":

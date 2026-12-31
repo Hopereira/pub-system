@@ -1242,9 +1242,9 @@ jobs:
           case "$AFTER" in blue|green|UNKNOWN) ;; *) echo "❌ Cor ativa retornou valor inválido" >&2; exit 1 ;; esac
           printf 'active_after=%s\n' "$AFTER" >> "$GITHUB_OUTPUT"
           echo "✅ Cor depois: $AFTER"
-          PREVIOUS_CODE_SCHEMA_COMPATIBLE=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/previous-code-schema-compatibility 2>/dev/null || echo false" || echo false)
-          case "$PREVIOUS_CODE_SCHEMA_COMPATIBLE" in true|false) ;; *) PREVIOUS_CODE_SCHEMA_COMPATIBLE=false ;; esac
-          printf 'previous_code_schema_compatible=%s\n' "$PREVIOUS_CODE_SCHEMA_COMPATIBLE" >> "$GITHUB_OUTPUT"
+          PREVIOUS_CODE_HEALTH_READINESS_AFTER_MIGRATIONS=$(ssh $SSH_OPTS $SSH_USER@$SSH_HOST "cat ~/pub-system/deploy/previous-code-health-readiness-after-migrations 2>/dev/null || echo false" || echo false)
+          case "$PREVIOUS_CODE_HEALTH_READINESS_AFTER_MIGRATIONS" in true|false) ;; *) PREVIOUS_CODE_HEALTH_READINESS_AFTER_MIGRATIONS=false ;; esac
+          printf 'previous_code_health_readiness_after_migrations=%s\n' "$PREVIOUS_CODE_HEALTH_READINESS_AFTER_MIGRATIONS" >> "$GITHUB_OUTPUT"
           exit "$DEPLOY_STATUS"
         continue-on-error: false
 
@@ -1274,7 +1274,7 @@ jobs:
       - name: Rollback on failure (rollback-global.sh --force)
         # Switch back only when the old active container passed health/readiness after migrations.
         # This runtime proof is bounded and does not claim complete RLS-path compatibility.
-        if: ${{ failure() && steps.bg.outputs.previous_code_schema_compatible == 'true' && steps.bg.outputs.active_before != '' && steps.bg.outputs.active_after != '' && steps.bg.outputs.active_after != steps.bg.outputs.active_before && (steps.bg.outcome == 'failure' || steps.external_health.outcome == 'failure') }}
+        if: ${{ failure() && steps.bg.outputs.previous_code_health_readiness_after_migrations == 'true' && steps.bg.outputs.active_before != '' && steps.bg.outputs.active_after != '' && steps.bg.outputs.active_after != steps.bg.outputs.active_before && (steps.bg.outcome == 'failure' || steps.external_health.outcome == 'failure') }}
         env:
           SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           SSH_HOST: ${{ secrets.ORACLE_HOST }}
