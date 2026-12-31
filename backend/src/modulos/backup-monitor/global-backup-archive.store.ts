@@ -90,9 +90,29 @@ export class GlobalBackupArchiveStore {
     }
   }
 
-  private archiveFile(bucketName: string, prefix: string, key: string) {
+  private archiveFile(bucketName: string, prefix: string, key: string, generation?: string) {
     this.assertArchiveKey(prefix, key);
-    return this.storage.bucket(bucketName).file(key);
+    return generation
+      ? this.storage.bucket(bucketName).file(key, { generation })
+      : this.storage.bucket(bucketName).file(key);
+  }
+
+  private async pinArchiveFile(bucketName: string, prefix: string, key: string): Promise<{
+    file: ReturnType<ReturnType<Storage['bucket']>['file']>;
+    generation: string;
+    metadata: Record<string, unknown>;
+  }> {
+    const current = this.archiveFile(bucketName, prefix, key);
+    const [metadata] = await current.getMetadata();
+    const generation = String(metadata.generation ?? '');
+    if (!/^[1-9][0-9]*$/.test(generation)) {
+      throw new Error('Global backup archive object generation is invalid');
+    }
+    return {
+      file: this.archiveFile(bucketName, prefix, key, generation),
+      generation,
+      metadata: metadata as unknown as Record<string, unknown>,
+    };
   }
 
   private async assertProtectedBucket(bucketName: string, kmsKey: string): Promise<void> {
@@ -167,24 +187,34 @@ export class GlobalBackupArchiveStore {
     }
   }
 
-  private async verifyAndReadManifest(bucketName: string, backupRunId: string): Promise<{ prefix: string; manifest: ArchiveManifest; manifestSha256: string; checksums: ArchiveObject[] }> {
+  private async verifyAndReadManifest(bucketName: string, backupRunId: string): Promise<{
+    prefix: string;
+    manifest: ArchiveManifest;
+    manifestSha256: string;
+    manifestGeneration: string;
+    checksumsGeneration: string;
+    checksums: ArchiveObject[];
+  }> {
     const prefix = this.prefix(backupRunId);
     const manifestKey = `${prefix}manifest.json`;
-    const manifestFile = this.archiveFile(bucketName, prefix, manifestKey);
+    const manifestPinned = await this.pinArchiveFile(bucketName, prefix, manifestKey);
+    const manifestFile = manifestPinned.file;
     const [manifestBytes] = await manifestFile.download();
-    const [manifestMetadata] = await manifestFile.getMetadata();
     const manifestSha256 = createHash('sha256').update(manifestBytes).digest('hex');
-    if (manifestMetadata.metadata?.sha256 !== manifestSha256) throw new Error('Global backup manifest integrity verification failed');
+    if ((manifestPinned.metadata.metadata as Record<string, unknown> | undefined)?.sha256 !== manifestSha256) {
+      throw new Error('Global backup manifest integrity verification failed');
+    }
     const manifest = JSON.parse(manifestBytes.toString('utf8')) as ArchiveManifest;
     if (manifest.version !== 1 || manifest.backupRunId !== backupRunId || manifest.checksumsKey !== `${prefix}checksums.json`
       || !SHA256.test(manifest.tenantManifestSha256) || !SHA256.test(manifest.checksumsSha256)) {
       throw new Error('Global backup manifest is incompatible');
     }
-    const checksumsFile = this.archiveFile(bucketName, prefix, manifest.checksumsKey);
+    const checksumsPinned = await this.pinArchiveFile(bucketName, prefix, manifest.checksumsKey);
+    const checksumsFile = checksumsPinned.file;
     const [checksumsBytes] = await checksumsFile.download();
     const checksumsSha256 = createHash('sha256').update(checksumsBytes).digest('hex');
-    const [checksumsMetadata] = await checksumsFile.getMetadata();
-    if (checksumsSha256 !== manifest.checksumsSha256 || checksumsMetadata.metadata?.sha256 !== checksumsSha256) {
+    if (checksumsSha256 !== manifest.checksumsSha256
+      || (checksumsPinned.metadata.metadata as Record<string, unknown> | undefined)?.sha256 !== checksumsSha256) {
       throw new Error('Global backup checksums manifest integrity verification failed');
     }
     const checksums = JSON.parse(checksumsBytes.toString('utf8')) as ArchiveObject[];
@@ -197,7 +227,14 @@ export class GlobalBackupArchiveStore {
       throw new Error('Global backup database metadata differs from its manifest');
     }
     for (const entry of checksums) this.assertArchiveKey(prefix, entry.key);
-    return { prefix, manifest, manifestSha256, checksums };
+    return {
+      prefix,
+      manifest,
+      manifestSha256,
+      manifestGeneration: manifestPinned.generation,
+      checksumsGeneration: checksumsPinned.generation,
+      checksums,
+    };
   }
 
   async verifyPublishedArchive(backupRunId: string, expectedManifestSha256: string): Promise<GlobalBackupArchiveVerification> {
@@ -208,18 +245,21 @@ export class GlobalBackupArchiveStore {
       throw new Error('Global backup archive manifest changed after publication');
     }
 
-    for (const key of [
-      `${verified.prefix}manifest.json`,
-      `${verified.prefix}checksums.json`,
-      ...verified.checksums.map((entry) => entry.key),
+    for (const [key, generation] of [
+      [`${verified.prefix}manifest.json`, verified.manifestGeneration],
+      [`${verified.prefix}checksums.json`, verified.checksumsGeneration],
     ]) {
-      const [metadata] = await this.archiveFile(archiveBucket, verified.prefix, key).getMetadata();
+      const [metadata] = await this.archiveFile(archiveBucket, verified.prefix, key, generation).getMetadata();
       if (metadata.kmsKeyName !== kmsKey) {
         throw new Error('Global backup archive object CMEK verification failed');
       }
     }
     for (const entry of verified.checksums) {
-      await this.verifyStream(archiveBucket, verified.prefix, entry);
+      const pinned = await this.pinArchiveFile(archiveBucket, verified.prefix, entry.key);
+      if (pinned.metadata.kmsKeyName !== kmsKey) {
+        throw new Error('Global backup archive object CMEK verification failed');
+      }
+      await this.verifyStream(archiveBucket, verified.prefix, entry, undefined, pinned.generation);
     }
 
     return {
@@ -248,7 +288,13 @@ export class GlobalBackupArchiveStore {
     }
   }
 
-  private async verifyStream(bucketName: string, prefix: string, entry: ArchiveObject, destination?: string): Promise<void> {
+  private async verifyStream(
+    bucketName: string,
+    prefix: string,
+    entry: ArchiveObject,
+    destination?: string,
+    generation?: string,
+  ): Promise<void> {
     const hash = createHash('sha256');
     let sizeBytes = 0;
     const digestStream = new Transform({
@@ -258,7 +304,7 @@ export class GlobalBackupArchiveStore {
         callback(null, chunk);
       },
     });
-    const source = this.archiveFile(bucketName, prefix, entry.key).createReadStream();
+    const source = this.archiveFile(bucketName, prefix, entry.key, generation).createReadStream();
     const sink = destination ? createWriteStream(destination, { flags: 'wx' }) : new Writable({ write(_chunk, _encoding, callback) { callback(); } });
     await pipeline(source, digestStream, sink);
     if (sizeBytes !== entry.sizeBytes || hash.digest('hex') !== entry.sha256) {
@@ -354,8 +400,12 @@ export class GlobalBackupArchiveStore {
     const temporaryFilePath = `${filePath}.tmp`;
     try {
       for (const entry of verified.checksums) {
-        if (entry.key === verified.manifest.database.key) await this.verifyStream(archiveBucket, verified.prefix, entry, temporaryFilePath);
-        else await this.verifyStream(archiveBucket, verified.prefix, entry);
+        const pinned = await this.pinArchiveFile(archiveBucket, verified.prefix, entry.key);
+        if (entry.key === verified.manifest.database.key) {
+          await this.verifyStream(archiveBucket, verified.prefix, entry, temporaryFilePath, pinned.generation);
+        } else {
+          await this.verifyStream(archiveBucket, verified.prefix, entry, undefined, pinned.generation);
+        }
       }
       await rename(temporaryFilePath, filePath);
       return { filePath, temporaryDirectory };

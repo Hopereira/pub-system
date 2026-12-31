@@ -62,7 +62,7 @@ function createFakeArchiveStore(enabled = true) {
             });
           },
           setMetadata: async (value: { metadata: Record<string, string> }) => { customMetadata.set(name, value.metadata); },
-          getMetadata: async () => [{ size: String(uploaded.get(name)?.length ?? 0), crc32c: 'destination-crc', kmsKeyName: KMS_KEY, metadata: customMetadata.get(name) ?? {} }],
+          getMetadata: async () => [{ size: String(uploaded.get(name)?.length ?? 0), generation: '9007199254740994', crc32c: 'destination-crc', kmsKeyName: KMS_KEY, metadata: customMetadata.get(name) ?? {} }],
           download: async () => [Buffer.from(uploaded.get(name) ?? Buffer.alloc(0))],
           createReadStream: () => Readable.from([Buffer.from(uploaded.get(name) ?? Buffer.alloc(0))]),
           delete: async () => { uploaded.delete(name); },
@@ -156,6 +156,16 @@ describe('GlobalBackupArchiveStore', () => {
         mediaObjectCount: 2,
         kmsProtected: true,
       });
+      const pinnedArchiveReadNames = new Set(fake.fileOptions
+        .filter((entry) => entry.bucketName === 'private-archive' && entry.options?.generation === '9007199254740994')
+        .map((entry) => entry.name));
+      expect([...pinnedArchiveReadNames].sort()).toEqual([
+        `global-recovery/backups/${RUN_ID}/checksums.json`,
+        `global-recovery/backups/${RUN_ID}/database/${FILE_NAME}`,
+        `global-recovery/backups/${RUN_ID}/manifest.json`,
+        `global-recovery/backups/${RUN_ID}/media/global/geral/logo.svg`,
+        `global-recovery/backups/${RUN_ID}/media/tenants/11111111-1111-4111-8111-111111111111/produtos/a.png`,
+      ].sort());
 
       const restored = await fake.store.materializeDatabaseBackup(RUN_ID, FILE_NAME, createDatabaseChecksum());
       expect(await readFile(restored.filePath)).toEqual(DATABASE);
