@@ -21,7 +21,10 @@ describe('OP78 synthetic GCS recovery workflow contract', () => {
   it('uses one private synthetic object and never references the media bucket or production DB', () => {
     expect(workflow).toContain('op78-synthetic/recovery/');
     expect(workflow).toContain('preconditionOpts: { ifGenerationMatch: 0 }');
-    expect(workflow).toContain('cmekMatched: metadata.kmsKeyName === kmsKey');
+    expect(workflow).toContain('const kmsKeyMatches = (observed, configured) =>');
+    expect(workflow).toContain('const versionPrefix = configured + "/cryptoKeyVersions/"');
+    expect(workflow).toContain('cmekMatched: kmsKeyMatches(metadata.kmsKeyName, kmsKey)');
+    expect(workflow).toContain('!kmsKeyMatches(updatedMetadata.kmsKeyName, kmsKey)');
     expect(workflow).toContain('bucket.file(key, { generation: deletedGeneration }).delete({ ifGenerationMatch: deletedGeneration })');
     expect(workflow).toContain('generation: String(metadata.generation)');
     expect(workflow).toContain('^[1-9][0-9]*$');

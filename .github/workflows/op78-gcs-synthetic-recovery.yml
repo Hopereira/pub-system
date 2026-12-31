@@ -169,6 +169,13 @@ jobs:
           let stage = "read-synthetic-dump";
           const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
           const isGeneration = (value) => /^[1-9][0-9]*$/.test(String(value ?? ""));
+          const kmsKeyMatches = (observed, configured) => {
+            if (typeof observed !== "string" || typeof configured !== "string" || !configured) return false;
+            if (observed === configured) return true;
+            const versionPrefix = configured + "/cryptoKeyVersions/";
+            return observed.startsWith(versionPrefix)
+              && /^[1-9][0-9]*$/.test(observed.slice(versionPrefix.length));
+          };
           const exactObjectState = async (bucket, objectKey, stageLabel = "inspect-exact-object-state") => {
             stage = stageLabel + "-live-list";
             const [liveFiles] = await bucket.getFiles({
@@ -247,7 +254,7 @@ jobs:
               stage = "verify-object-metadata-and-cmek";
               const [metadata] = await file.getMetadata();
               const metadataChecks = {
-                cmekMatched: metadata.kmsKeyName === kmsKey,
+                cmekMatched: kmsKeyMatches(metadata.kmsKeyName, kmsKey),
                 purposeMatched: metadata.metadata?.purpose === "op78-synthetic-pg17",
                 runIdMatched: metadata.metadata?.runId === runId,
                 checksumMatched: metadata.metadata?.sha256 === expectedSha256,
@@ -269,7 +276,7 @@ jobs:
                 },
               });
               const [updatedMetadata] = await file.getMetadata();
-              if (updatedMetadata.kmsKeyName !== kmsKey
+              if (!kmsKeyMatches(updatedMetadata.kmsKeyName, kmsKey)
                 || updatedMetadata.metadata?.validatedBy !== "op78-synthetic-recovery-proof"
                 || updatedMetadata.metadata?.sha256 !== expectedSha256
                 || String(updatedMetadata.generation) !== String(metadata.generation)) {
