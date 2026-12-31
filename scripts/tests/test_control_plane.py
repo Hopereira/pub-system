@@ -423,5 +423,30 @@ esac
             self.assertIn("rollback candidate unavailable", result.stdout + result.stderr)
 
 
+    def test_blue_green_requires_candidate_c3_archive_before_migrations(self) -> None:
+        preflight = self.deploy.index("Arquivo runtime não habilita um archive privado")
+        c3_gate = self.deploy.index("Executando o C3 da imagem candidata")
+        migration = self.deploy.index('"pub-backend:${IMAGE_TAG}" migrate')
+        switch = self.deploy.index('if ! update_nginx "${INACTIVE_COLOR}"', migration)
+        self.assertLess(preflight, c3_gate)
+        self.assertLess(c3_gate, migration)
+        self.assertLess(migration, switch)
+        gate_block = self.deploy[c3_gate:migration]
+        for contract in (
+            '"pub-backend:${IMAGE_TAG}" backup-c3',
+            '--env-file "${DOCKER_ENV_FILE}"',
+            '-v "${GCS_CREDENTIALS_HOST_PATH}:/app/gcs-credentials.json:ro"',
+            '-v "${HOME}/pub-system/backups:/backups"',
+            '--network pub-network',
+            'C3_BACKUP_RESULT=',
+            "archive.get('status') != 'VERIFIED'",
+            "archive.get('kmsProtected') is not True",
+            'digest.hexdigest() != checksum',
+        ):
+            self.assertIn(contract, gate_block)
+        cli = (ROOT / "backend" / "src" / "scripts" / "backup-coverage-c3.ts").read_text(encoding="utf-8")
+        self.assertIn("C3_PREDEPLOY_SCHEMA_MISSING", cli)
+
+
 if __name__ == "__main__":
     unittest.main()

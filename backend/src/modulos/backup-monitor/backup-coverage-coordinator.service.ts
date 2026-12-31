@@ -12,7 +12,7 @@ import { BackupCoverageBatch, BackupCoverageBatchStatus, BackupCoverageSafeError
 import { BackupCoverageMembership } from './entities/backup-coverage-membership.entity';
 import { BackupOrigin, BackupRecord } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
-import { GlobalBackupArchiveResult, GlobalBackupArchiveStore } from './global-backup-archive.store';
+import { GlobalBackupArchiveResult, GlobalBackupArchiveStore, GlobalBackupArchiveVerification } from './global-backup-archive.store';
 
 export const BACKUP_COVERAGE_MANIFEST_HASH_VERSION = 1;
 const BACKUP_COVERAGE_MANIFEST_PREFIX = 'pubsystem.backupCoverageManifest.v1';
@@ -48,12 +48,14 @@ export interface BackupCoverageCreateResult {
   backupRunId: string;
   coverageBatchId: string;
   globalArchive?: GlobalBackupArchiveResult;
+  globalArchiveVerification?: GlobalBackupArchiveVerification;
 }
 
 export interface BackupCoverageCreateOptions {
   backupDir: string;
   minSizeBytes: number;
   origin?: BackupOrigin;
+  requireGlobalArchiveVerification?: boolean;
 }
 
 export function normalizeTenantIdSnapshot(tenantId: string): string {
@@ -251,6 +253,13 @@ export class BackupCoverageCoordinatorService {
           }));
         }
       }
+      let globalArchiveVerification: GlobalBackupArchiveVerification | undefined;
+      if (options.requireGlobalArchiveVerification) {
+        if (!publishedArchive || publishedArchive.status !== 'PUBLISHED' || !publishedArchive.manifestSha256) {
+          throw new CoverageCoordinatorError('DUMP_FAILED', 'Required global backup archive was not published');
+        }
+        globalArchiveVerification = await this.globalArchiveStore!.verifyPublishedArchive(backupRunId, publishedArchive.manifestSha256);
+      }
 
       const durationMs = Date.now() - startMs;
       await this.recordValidationEvent({
@@ -291,6 +300,7 @@ export class BackupCoverageCoordinatorService {
         backupRunId,
         coverageBatchId: batch.id,
           ...(publishedArchive ? { globalArchive: publishedArchive } : {}),
+          ...(globalArchiveVerification ? { globalArchiveVerification } : {}),
       };
     } catch (error) {
       this.safeUnlink(tempPath);

@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { BackupMonitorService } from '../modulos/backup-monitor/backup-monitor.service';
 import { BackupOrigin } from '../modulos/backup-monitor/entities/backup-record.entity';
+import { DataSource } from 'typeorm';
 
 type CliApp = {
   get<T>(token: unknown): T;
@@ -72,16 +73,57 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
 
   try {
     const backupService = app.get<BackupMonitorService>(BackupMonitorService);
+    const requireGlobalArchiveVerification = process.env.BACKUP_REQUIRE_GLOBAL_ARCHIVE === 'true';
+    if (requireGlobalArchiveVerification) {
+      if (process.env.GLOBAL_BACKUP_GCS_WRITE_ENABLED !== 'true'
+        || !process.env.TENANT_RECOVERY_GCS_BUCKET_NAME
+        || !process.env.TENANT_RECOVERY_GCS_KMS_KEY) {
+        throw new Error('C3_PREDEPLOY_ARCHIVE_CONFIGURATION_REQUIRED');
+      }
+      const dataSource = app.get<DataSource>(DataSource);
+      const requiredTables = [
+        'backup_records',
+        'backup_validation_events',
+        'backup_coverage_batches',
+        'backup_coverage_memberships',
+      ];
+      let tableRows: Array<{ name: string; present: boolean }>;
+      try {
+        tableRows = await dataSource.query(
+          "SELECT name, to_regclass(format('%I.%I', 'public', name)) IS NOT NULL AS present FROM unnest($1::text[]) AS name",
+          [requiredTables],
+        ) as Array<{ name: string; present: boolean }>;
+      } catch {
+        throw new Error('C3_PREDEPLOY_SCHEMA_PREFLIGHT_FAILED');
+      }
+      if (tableRows.length !== requiredTables.length || tableRows.some((row) => row.present !== true)) {
+        throw new Error('C3_PREDEPLOY_SCHEMA_MISSING');
+      }
+    }
     diagnosticMarker('BACKUP_START');
-    const result = await backupService.createBackup(resolveOrigin(process.argv.slice(2)));
+    const result = await backupService.createBackup(resolveOrigin(process.argv.slice(2)), {
+      requireGlobalArchiveVerification,
+    });
+    if (requireGlobalArchiveVerification
+      && (!result.backupRunId
+        || !result.coverageBatchId
+        || !result.globalArchiveVerification
+        || result.globalArchiveVerification.status !== 'VERIFIED'
+        || result.globalArchiveVerification.manifestSha256 === ''
+        || !/^[a-f0-9]{64}$/.test(result.globalArchiveVerification.manifestSha256)
+        || !/^[a-f0-9]{64}$/.test(result.globalArchiveVerification.checksumsSha256))) {
+      throw new Error('C3_PREDEPLOY_VERIFICATION_REQUIRED');
+    }
     diagnosticMarker('BACKUP_DONE');
-    process.stdout.write(`${JSON.stringify({
+    process.stdout.write(`C3_BACKUP_RESULT=${JSON.stringify({
+      c3Verified: Boolean(result.backupRunId && result.coverageBatchId),
       fileName: result.fileName,
       fileSizeBytes: result.fileSizeBytes,
       durationMs: result.durationMs,
       checksumSha256: result.checksumSha256,
       backupRunId: result.backupRunId,
       coverageBatchId: result.coverageBatchId,
+      globalArchiveVerification: result.globalArchiveVerification ?? null,
     })}\n`);
   } finally {
     diagnosticMarker('APP_CLOSE_START');

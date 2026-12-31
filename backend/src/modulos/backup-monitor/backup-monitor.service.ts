@@ -9,6 +9,7 @@ import { execFile } from 'child_process';
 import { BackupOrigin, BackupRecord, BackupStatus, IntegrityStatus } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
 import { BackupCoverageCoordinatorService } from './backup-coverage-coordinator.service';
+import { GlobalBackupArchiveVerification } from './global-backup-archive.store';
 import { BackupRestoreTestService } from './backup-restore-test.service';
 import { ListBackupsQueryDto, ListBackupEventsQueryDto } from './dto/list-backups-query.dto';
 import { CleanupPolicyDto } from './dto/backup-actions.dto';
@@ -479,13 +480,29 @@ export class BackupMonitorService {
 
   // ─── createBackup ─────────────────────────────────────────────────────────
 
-  async createBackup(origin: BackupOrigin = 'manual'): Promise<{ fileName: string; fileSizeBytes: number; durationMs: number; checksumSha256: string; backupRunId?: string; coverageBatchId?: string }> {
+  async createBackup(
+    origin: BackupOrigin = 'manual',
+    options: { requireGlobalArchiveVerification?: boolean } = {},
+  ): Promise<{
+    fileName: string;
+    fileSizeBytes: number;
+    durationMs: number;
+    checksumSha256: string;
+    backupRunId?: string;
+    coverageBatchId?: string;
+    globalArchiveVerification?: GlobalBackupArchiveVerification;
+  }> {
     if (this.coverageCoordinator) {
       return this.coverageCoordinator.createBackupWithCoverage({
         backupDir: this.backupDir,
         minSizeBytes: this.minSizeBytes,
         origin,
+        requireGlobalArchiveVerification: options.requireGlobalArchiveVerification,
       });
+    }
+
+    if (options.requireGlobalArchiveVerification) {
+      throw new BadRequestException({ message: 'C3 global archive coordinator is required for this backup', code: 'C3_GLOBAL_ARCHIVE_REQUIRED' });
     }
 
     if (!this.backupDir) {

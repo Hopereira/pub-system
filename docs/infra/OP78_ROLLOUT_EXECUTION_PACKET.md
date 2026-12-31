@@ -35,12 +35,30 @@ Não inferir a origem/digest do frontend hospedado deste resultado. Capturar o d
 1. Usar a autorização executiva já concedida pelo owner para o rollout condicionado. Registrar janela, operador do cutover e substituto de rollback no runbook da janela; não pedir nova autorização para o mesmo rollout.
 2. Coordenador executa o workflow read-only `Production Runtime Identity — Read Only`; guardar run URL/JSON privado. Exigir health 200, identidade imutável e consistência entre cor ativa, container, image ID e metadados do release.
 3. Capturar registro pré-atualização: UTC, commit e deployment IDs atuais, active color/container/image ID, digest dos artefatos candidatos, versão/configuração sem valores secretos, banco/schema alvo, lista ordenada de migrations e run IDs de checks.
-4. Depois que GCS estiver autorizado pelo probe e o exercício sintético passar, acionar o backup C3 pré-atualização para banco e inventário de mídia/objetos. Registrar backup ID, origem, destino privado, hora UTC, tamanho, checksum/manifest e verificação de integridade de destino. Correlacionar banco e objetos ao mesmo instante. Se qualquer cobertura, checksum, identidade de origem ou cópia offsite estiver ausente, **NO-GO**.
+4. Depois que GCS estiver autorizado pelo probe e o exercício sintético passar, acionar o workflow Blue-Green aprovado. Antes de migrations ou troca de cor, `scripts/deploy-blue-green.sh` exige as variáveis de archive na projeção runtime e executa `pub-backend:<sha> backup-c3` como container one-shot na rede `pub-network`, com a projeção runtime, o volume `/backups` e a credencial GCS read-only já usados pelo backend. O CLI verifica primeiro, com `to_regclass`, a presença de `backup_records`, `backup_validation_events`, `backup_coverage_batches` e `backup_coverage_memberships`; ele não executa migrations. O gate exige C3 verificado, artefato local e sidecar `.sha256` com hash recalculado, archive publicado no prefixo correlacionado ao `backupRunId`, manifesto e `checksums.json` relidos e validados, todos os objetos baixados em stream e conferidos por tamanho/SHA-256, bucket protegido, CMEK do bucket e CMEK de cada objeto. Falha em qualquer etapa encerra o deploy antes de migration/cutover e preserva o último backup válido. Guardar privadamente o JSON `C3_BACKUP_RESULT`, caminho do `.sql.gz` e `.sha256`, prefixo/manifest hash, contagem de objetos e run do workflow; não copiar dados/segredos para logs públicos. O archive é uma cópia de banco e dos objetos de mídia visíveis ao runtime no momento do inventário; divergência, ausência de cobertura ou falha de leitura offsite é **NO-GO**.
 5. Confirmar retenção protegida durante a janela e fazer revisão final do diff de migrations/compatibilidade. Não executar restore em produção como validação.
 6. Com os gates técnicos aprovados, disparar `.github/workflows/ci.yml` via `workflow_dispatch` com `deploy_strategy=blue-green`, na ref `main`, conferindo antes que a ref resolva para a candidata de aplicação aprovada (documentação pode acrescentar commits sem alterar o artefato). A autorização do owner já cobre este rollout. O workflow prepara a imagem e chama `scripts/deploy-blue-green.sh`; não executar build/instalação na VM.
 7. O workflow valida health/readiness no candidato, alterna Nginx e executa health externo. Um sucesso exige commit/digest esperado, cor nova ativa, `/health` e `/health/ready` locais e externos em 200 e nenhum erro operacional observado.
 8. Executar smoke pontual pós-deploy: health/readiness externo, autenticação do operador de suporte, leitura do painel SUPER_ADMIN de backup/status, listagem do tenant sintético/fixture aprovada sem restore, e uma operação comum curta da DEMO apenas se fizer parte da janela. Não repetir homologação integral da DEMO.
 9. Anexar ao pacote o run de deploy, release metadata pós-cutover, checks de health e resultado do smoke. Manter a cor anterior e os artefatos do backup protegidos até encerramento formal da janela.
+
+### Gate automatizado antes de migrations
+
+O comando efetivo ocorre dentro do script Blue-Green após carregar a imagem candidata e renderizar/validar a projeção runtime, antes de remover candidate parado ou executar `migrate`:
+
+```sh
+docker run --rm \
+  --env-file "$DOCKER_ENV_FILE" \
+  -e DB_HOST=postgres -e DB_PORT=5432 -e NODE_ENV=production \
+  -v "$GCS_CREDENTIALS_HOST_PATH:/app/gcs-credentials.json:ro" \
+  -v "$HOME/pub-system/backups:/backups" -e BACKUP_DIR=/backups \
+  --network pub-network \
+  "pub-backend:$IMAGE_TAG" backup-c3
+```
+
+O entrypoint não aceita credenciais de migration nesse modo. A verificação estrita só é ativada nesse one-shot; backups C3 existentes sem essa opção conservam o comportamento atual. O status `VERIFIED` só é retornado depois de comparar o manifesto e `checksums.json`, reler e conferir todos os objetos do archive e verificar a CMEK efetiva. O script também recalcula o SHA-256 local e confere o sidecar. A saída de sucesso deve conter `c3Verified: true`, IDs de run/batch, `globalArchiveVerification.status: VERIFIED`, hashes de manifesto/checksums e `kmsProtected: true`; nenhum desses valores isolados substitui os arquivos privados de evidência.
+
+Se o gate falhar, o script encerra antes de `migrate`; o operador não deve executar migration manualmente. Depois de migration e cutover, rollback permitido é a troca de código/cor via `rollback-global.sh --force`; nenhuma migration `down()` é executada. Se schema incompatível impedir o código anterior, interromper o rollback de código isolado e usar somente forward-fix/plano de recuperação aprovado. Smoke pós-deploy fica limitado aos checks locais/externos `/health` e `/health/ready`, leitura do painel SUPER_ADMIN de backup/status e uma operação curta da DEMO, sem restore produtivo.
 
 ## Abortagem e rollback
 

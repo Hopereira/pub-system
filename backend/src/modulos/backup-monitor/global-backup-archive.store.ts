@@ -34,6 +34,16 @@ export type GlobalBackupArchiveResult = Readonly<{
   mediaObjectCount: number;
 }>;
 
+export type GlobalBackupArchiveVerification = Readonly<{
+  status: 'VERIFIED';
+  objectPrefix: string;
+  manifestSha256: string;
+  checksumsSha256: string;
+  verifiedObjectCount: number;
+  mediaObjectCount: number;
+  kmsProtected: true;
+}>;
+
 export type GlobalBackupArchivePublishInput = Readonly<{
   backupRunId: string;
   fileName: string;
@@ -157,7 +167,7 @@ export class GlobalBackupArchiveStore {
     }
   }
 
-  private async verifyAndReadManifest(bucketName: string, backupRunId: string): Promise<{ prefix: string; manifest: ArchiveManifest; checksums: ArchiveObject[] }> {
+  private async verifyAndReadManifest(bucketName: string, backupRunId: string): Promise<{ prefix: string; manifest: ArchiveManifest; manifestSha256: string; checksums: ArchiveObject[] }> {
     const prefix = this.prefix(backupRunId);
     const manifestKey = `${prefix}manifest.json`;
     const manifestFile = this.archiveFile(bucketName, prefix, manifestKey);
@@ -187,7 +197,40 @@ export class GlobalBackupArchiveStore {
       throw new Error('Global backup database metadata differs from its manifest');
     }
     for (const entry of checksums) this.assertArchiveKey(prefix, entry.key);
-    return { prefix, manifest, checksums };
+    return { prefix, manifest, manifestSha256, checksums };
+  }
+
+  async verifyPublishedArchive(backupRunId: string, expectedManifestSha256: string): Promise<GlobalBackupArchiveVerification> {
+    const { archiveBucket, kmsKey } = this.getConfiguration();
+    await this.assertProtectedBucket(archiveBucket, kmsKey);
+    const verified = await this.verifyAndReadManifest(archiveBucket, backupRunId);
+    if (verified.manifestSha256 !== expectedManifestSha256) {
+      throw new Error('Global backup archive manifest changed after publication');
+    }
+
+    for (const key of [
+      `${verified.prefix}manifest.json`,
+      `${verified.prefix}checksums.json`,
+      ...verified.checksums.map((entry) => entry.key),
+    ]) {
+      const [metadata] = await this.archiveFile(archiveBucket, verified.prefix, key).getMetadata();
+      if (metadata.kmsKeyName !== kmsKey) {
+        throw new Error('Global backup archive object CMEK verification failed');
+      }
+    }
+    for (const entry of verified.checksums) {
+      await this.verifyStream(archiveBucket, verified.prefix, entry);
+    }
+
+    return {
+      status: 'VERIFIED',
+      objectPrefix: verified.prefix,
+      manifestSha256: verified.manifestSha256,
+      checksumsSha256: verified.manifest.checksumsSha256,
+      verifiedObjectCount: verified.checksums.length,
+      mediaObjectCount: verified.manifest.mediaObjectCount,
+      kmsProtected: true,
+    };
   }
 
   async discardUnverifiedBackup(backupRunId: string): Promise<void> {
