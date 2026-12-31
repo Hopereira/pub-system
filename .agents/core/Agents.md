@@ -396,3 +396,10 @@ Antes de qualquer tarefa responder:
 Se qualquer resposta for **NÃO**:
 
 Parar. Responder o motivo. Só continuar após resolver o bloqueio ou receber autorização explícita.
+
+## Evidência de exclusão em GCS com soft delete
+
+- `File.exists()` não confirma exclusão quando o bucket mantém soft delete.
+- Para prova sintética, listar o nome exato em objetos ativos e soft-deleted; capturar e validar metadados de ownership e geração antes da exclusão; excluir com precondição dessa geração; depois exigir ausência em ativos e tombstone soft-deleted correlacionada à geração observada.
+- Se o serviço não expuser metadata custom na tombstone, a correlação pela geração exata previamente validada pode comprovar a tombstone. Rejeitar qualquer metadata de ownership presente que contradiga a execução.
+- Essa prova não substitui restore A/B, backup global C3 de banco e objetos, critérios aplicáveis da #497 ou gate de backup pré-atualização. Manter a flag global de escrita fechada até os gates correspondentes passarem.

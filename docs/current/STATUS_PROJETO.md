@@ -435,3 +435,11 @@ Ao finalizar qualquer tarefa, a IA deverá:
 
 Se houver divergência entre documentação e código, registrar em "Conflitos de Documentação" e não resolver automaticamente sem análise específica.
 
+## OP78-FINAL — 2026-12-31
+
+- #752 integrada em `ac3904f689091a66ce6af71b075df021066aeb12`; PG17 pós-merge `52958313257` PASS. CI/CD pós-merge `52958313145` estava em execução na última consulta.
+- Prova GCS `52958435316` chegou ao roundtrip e à exclusão da geração sintética, mas falhou ao verificar a tombstone soft-delete. O restore PostgreSQL A/B foi pulado; cleanup do container descartável passou. A gravação global permaneceu `false`.
+- PR #753 (`51e427110c1de92a71b214d4eeb3a38c130ec2cd`) contém correção candidata para verificar a tombstone pela geração exata previamente validada. PR aberta; CI/CD `52958952422` e PG17 `52958952425` estavam em execução.
+- Backup global C3 banco+objetos, backup individual conforme contrato, critérios restantes da #497, gate global de escrita e backup recuperável pré-atualização permanecem **NÃO COMPROVADOS** nesta janela. Nenhum deploy ou restore produtivo foi executado; SHA implantado atual não foi revalidado.
+- Decisão de release: **NO-GO** até integrar #753 após seus gates e repetir a prova GCS completa com cleanup confirmado; depois concluir C3, recuperação e OP74 antes do rollout. O checkout raiz dirty em `73433a65186826448fc8031218da5a6c1022ae4e` foi preservado; estado detalhado em [`OP78_ROLLOUT_EXECUTION_PACKET.md`](../infra/OP78_ROLLOUT_EXECUTION_PACKET.md).
+
