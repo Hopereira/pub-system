@@ -111,27 +111,27 @@ jobs:
           const runId = "52873936892-1";
           const key = "op78-synthetic/recovery/" + runId + "/pg17.dump";
           const generationPattern = /^[1-9][0-9]*$/;
-          const waitForInactive = async (bucket) => {
-            const startedAt = Date.now();
-            for (let attempt = 1; attempt <= 16; attempt += 1) {
-              const [isActive] = await bucket.file(key).exists();
-              if (!isActive) return { inactive: true, attempts: attempt, elapsedMs: Date.now() - startedAt };
-              if (attempt < 16) await new Promise((resolve) => setTimeout(resolve, 1000));
-            }
-            return { inactive: false, attempts: 16, elapsedMs: Date.now() - startedAt };
+          const exactObjectState = async (bucket) => {
+            const [liveFiles] = await bucket.getFiles({ prefix: key, matchGlob: key, maxResults: 10, autoPaginate: false });
+            const [softDeletedFiles] = await bucket.getFiles({ prefix: key, matchGlob: key, softDeleted: true, maxResults: 10, autoPaginate: false });
+            return {
+              live: liveFiles.find((candidate) => candidate.name === key),
+              softDeleted: softDeletedFiles.find((candidate) => candidate.name === key),
+            };
           };
           let stage = "inspect-exact-key";
           (async () => {
             const bucket = new Storage().bucket(bucketName);
             const [bucketMetadata] = await bucket.getMetadata();
             const versioningEnabled = bucketMetadata.versioning?.enabled === true;
-            const file = bucket.file(key);
-            const [activeBefore] = await file.exists();
+            const stateBefore = await exactObjectState(bucket);
+            const liveFile = stateBefore.live;
+            const activeBefore = Boolean(liveFile);
             let generation = null;
             let activeGenerationDeleted = false;
-            if (activeBefore) {
+            if (liveFile) {
               stage = "verify-exact-key-ownership";
-              const [metadata] = await file.getMetadata();
+              const [metadata] = await liveFile.getMetadata();
               if (metadata.name !== key || metadata.kmsKeyName !== kmsKey
                 || metadata.metadata?.purpose !== "op78-synthetic-pg17"
                 || metadata.metadata?.runId !== runId
@@ -141,21 +141,23 @@ jobs:
               }
               generation = String(metadata.generation);
               stage = "delete-exact-owned-generation";
-              await file.delete({ ifGenerationMatch: generation });
-              stage = "verify-exact-key-inactive";
-              const visibility = await waitForInactive(bucket);
-              if (!visibility.inactive) throw new Error("Exact synthetic generation remains active after bounded verification");
-              activeGenerationDeleted = true;
+              const numericGeneration = Number(generation);
+              if (!Number.isSafeInteger(numericGeneration) || String(numericGeneration) !== generation) {
+                throw new Error("Exact generation exceeds SDK-safe precision; refusing an imprecise delete");
+              }
+              await bucket.file(key, { generation }).delete({ ifGenerationMatch: generation });
             }
-            stage = "inspect-exact-key-soft-delete-state";
-            const [softDeletedFiles] = await bucket.getFiles({
-              prefix: key,
-              matchGlob: key,
-              softDeleted: true,
-              maxResults: 10,
-              autoPaginate: false,
-            });
-            const tombstone = softDeletedFiles.find((candidate) => candidate.name === key);
+            stage = "verify-exact-key-live-and-soft-delete-state";
+            const stateAfter = await exactObjectState(bucket);
+            const tombstone = stateAfter.softDeleted;
+            const tombstoneMetadata = tombstone?.metadata;
+            const tombstoneVerified = tombstoneMetadata?.metadata?.purpose === "op78-synthetic-pg17"
+              && tombstoneMetadata.metadata?.runId === runId
+              && /^[a-f0-9]{64}$/.test(String(tombstoneMetadata.metadata?.sha256 ?? ""))
+              && generationPattern.test(String(tombstoneMetadata.generation ?? ""))
+              && (!generation || String(tombstoneMetadata.generation) === generation);
+            if (stateAfter.live || !tombstoneVerified) throw new Error("Exact live listing or run-owned soft-delete generation did not confirm cleanup");
+            activeGenerationDeleted = activeBefore;
             process.stdout.write(JSON.stringify({
               result: "PASS",
               exactKey: key,
@@ -163,7 +165,7 @@ jobs:
               generation,
               activeGenerationDeleted,
               versioningEnabled,
-              softDeleteTombstonePresent: Boolean(tombstone),
+              softDeleteTombstonePresent: tombstoneVerified,
               softDeletedGeneration: tombstone ? String(tombstone.metadata?.generation ?? "unknown") : null,
             }) + "\n");
           })().catch((error) => {
