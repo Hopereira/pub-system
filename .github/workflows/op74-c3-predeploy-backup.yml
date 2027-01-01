@@ -238,6 +238,10 @@ jobs:
           if [[ -n "$remote_c3_failure_stage" ]]; then
             printf 'OP74_C3_FAILURE_STAGE=%s\n' "$remote_c3_failure_stage"
           fi
+          remote_c3_coordinator_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_C3_COORDINATOR_DIAGNOSTIC=(CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE)$/ {print; count++} END {if (count > 1) exit 1}' 2>/dev/null || true)"
+          if [[ -n "$remote_c3_coordinator_diagnostic" ]]; then
+            printf '%s\n' "$remote_c3_coordinator_diagnostic"
+          fi
           if [[ "$status" -eq 0 && "$output" == *"$expected_marker"* ]]; then
             if [[ "$preflight_only" == true ]]; then
               echo "C3_PREFLIGHT_ONLY=VERIFIED"

@@ -140,6 +140,7 @@ minimal = {
     "TENANT_RECOVERY_GCS_BUCKET_NAME": private_bucket,
     "TENANT_RECOVERY_GCS_KMS_KEY": kms_key,
     "GLOBAL_BACKUP_GCS_WRITE_ENABLED": write_enabled,
+    "BACKUP_CLI_DIAGNOSTICS": "true",
     "GOOGLE_APPLICATION_CREDENTIALS": "/app/gcs-credentials.json",
     "BACKUP_DIR": "/backups",
     "NODE_ENV": "production",
@@ -184,6 +185,10 @@ if ! timeout --signal=TERM 120m docker run --rm --pull=never --name "$CONTAINER"
   -v "${BACKUP_DIR}:/backups" \
   --network pub-network \
   "$IMAGE" backup-c3 >"$TEMP_RESULT" 2>"$TEMP_STDERR"; then
+  coordinator_diagnostic="$(awk '/^C3_DIAG (CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE) \+[0-9]+(\.[0-9]+)?ms/ {last=$2} END {print last}' "$TEMP_STDERR" 2>/dev/null || true)"
+  if [[ "$coordinator_diagnostic" =~ ^(CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE)$ ]]; then
+    printf 'OP74_C3_COORDINATOR_DIAGNOSTIC=%s\n' "$coordinator_diagnostic"
+  fi
   fail "$STAGE"
 fi
 
