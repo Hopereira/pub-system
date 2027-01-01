@@ -50,8 +50,12 @@ def main() -> int:
     try:
         print(image_config_identity(args.metadata))
         return 0
+    except ValueError as error:
+        # Validation messages are fixed field labels; do not echo metadata values.
+        print(f"OP74_BUILDKIT_METADATA_INVALID:{error}", file=sys.stderr)
+        return 1
     except Exception:
-        print("OP74_BUILDKIT_METADATA_INVALID", file=sys.stderr)
+        print("OP74_BUILDKIT_METADATA_INVALID:unreadable_metadata", file=sys.stderr)
         return 1
 
 
