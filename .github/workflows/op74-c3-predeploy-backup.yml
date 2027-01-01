@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n scripts/op74-c3-backup-only.sh
-          python -m unittest scripts.tests.test_verify_c3_backup_result scripts.tests.test_op74_c3_failure_diagnostics
+          python -m unittest scripts.tests.test_verify_c3_backup_result backend.scripts.tests.test_op74_c3_failure_diagnostics
 
       - name: Validate explicit GCS write gate and bucket configuration
         shell: bash
