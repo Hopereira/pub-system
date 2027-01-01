@@ -57,6 +57,7 @@ function activeHandleTypes(): string {
 
 function registerDiagnosticLifecycle(): void {
   if (!diagnosticsEnabled) return;
+  process.once('uncaughtExceptionMonitor', diagnosticFailure);
   process.once('beforeExit', () => diagnosticMarker('BEFORE_EXIT', activeHandleTypes()));
   process.once('exit', (code) => diagnosticMarker('EXIT', `code=${code}`));
 }

@@ -7,7 +7,7 @@ type ChildResult = {
   stdout: string;
 };
 
-function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false): Promise<ChildResult> {
+function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false, throwUncaught = false): Promise<ChildResult> {
   const scriptPath = path.resolve(__dirname, 'backup-coverage-c3.ts');
   const childScript = `
     const { runCli } = require(${JSON.stringify(scriptPath)});
@@ -24,11 +24,12 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = f
       },
     };
     runCli(async () => {
-      ${failBootstrap ? "throw new Error('isolated bootstrap failure');" : "return app;"}
+      ${throwUncaught ? "await new Promise(() => {});" : failBootstrap ? "throw new Error('isolated bootstrap failure');" : "return app;"}
     }).catch((error) => {
       process.stderr.write('harness: ' + error.message + '\\n');
       process.exitCode = 1;
     });
+    ${throwUncaught ? "setTimeout(() => { const error = new Error('sensitive bootstrap message'); error.name = 'BootstrapFault'; error.code = 'ECONNREFUSED'; throw error; }, 0);" : ''}
   `;
 
   return new Promise((resolve, reject) => {
@@ -103,6 +104,18 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_START');
     expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE');
     expect(result.stderr).toContain('harness: isolated bootstrap failure');
+  });
+
+  it('captures uncaught bootstrap errors without changing the process exit', async () => {
+    const result = await runIsolatedCli(false, false, false, true);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('C3_DIAG CLI_START');
+    expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
+    expect(result.stderr).toContain('C3_FAILURE name=BootstrapFault code=ECONNREFUSED');
+    const failureMarker = result.stderr.split('\n').find((line) => line.startsWith('C3_FAILURE '));
+    expect(failureMarker).toBe('C3_FAILURE name=BootstrapFault code=ECONNREFUSED');
+    expect(result.stderr).toMatch(/C3_DIAG EXIT .+ code=1/);
   });
 
   it('reports a close failure after the close stage without exposing its message', async () => {
