@@ -184,6 +184,27 @@ jobs:
           scp "${ssh_opts[@]}" scripts/update-env-safe.py "$SSH_USER@$SSH_HOST:~/$remote_dir/update-env-safe.py"
           ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "chmod 600 \"\$HOME/$remote_dir/\"*"
 
+      - name: Ensure PostgreSQL 17 image for isolated recovery validation
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=240)
+          set +e
+          output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; staged=pull_not_needed; if ! docker image inspect postgres:17 >/dev/null 2>&1; then timeout --signal=TERM 15m docker pull --platform linux/amd64 postgres:17 >/dev/null 2>&1 || { echo OP74_POSTGRES17_STAGE_FAILURE=PULL; exit 1; }; staged=pulled_official_major_tag; fi; image_id=\$(docker image inspect --format '{{.Id}}' postgres:17 2>/dev/null || true); platform=\$(docker image inspect --format '{{.Os}}/{{.Architecture}}' postgres:17 2>/dev/null || true); repo_digest=\$(docker image inspect --format '{{index .RepoDigests 0}}' postgres:17 2>/dev/null || true); [[ \"\$image_id\" =~ ^sha256:[0-9a-f]{64}$ && \"\$platform\" == linux/amd64 && \"\$repo_digest\" =~ ^(docker.io/library/postgres|library/postgres|postgres)@sha256:[0-9a-f]{64}$ ]] || { echo OP74_POSTGRES17_STAGE_FAILURE=IDENTITY; exit 1; }; echo OP74_POSTGRES17_IMAGE=\$staged,id:\$image_id,manifest:\${repo_digest##*@},platform:\$platform" 2>/dev/null)"
+          status=$?
+          set -e
+          if [[ "$status" -eq 0 && "$output" =~ ^OP74_POSTGRES17_IMAGE=(pull_not_needed|pulled_official_major_tag),id:sha256:[0-9a-f]{64},manifest:sha256:[0-9a-f]{64},platform:linux/amd64$ ]]; then
+            printf '%s\n' "$output"
+          else
+            stage="$(printf '%s\n' "$output" | awk '/^OP74_POSTGRES17_STAGE_FAILURE=[A-Z_]+$/ {print; count++} END {if (count != 1) exit 1}' 2>/dev/null || true)"
+            [[ -z "$stage" ]] || printf '%s\n' "$stage" >&2
+            echo "POSTGRES17_IMAGE_PREPARE=FAILED" >&2
+            exit 1
+          fi
+
       - name: Execute C3 backup only and validate private receipt
         shell: bash
         env:
