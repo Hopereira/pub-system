@@ -1,6 +1,8 @@
 import shutil
 import subprocess
 import unittest
+from pathlib import Path
+import re
 
 
 AWK = shutil.which("awk")
@@ -8,13 +10,18 @@ AWK = shutil.which("awk")
 
 @unittest.skipUnless(AWK, "awk is required by the C3 VM wrapper and GitHub Actions")
 class Op74C3FailureDiagnosticsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.wrapper = Path(__file__).resolve().parents[3] / "scripts" / "op74-c3-backup-only.sh"
+
+    def awk_program(self, marker):
+        line = next(line for line in self.wrapper.read_text(encoding="utf-8").splitlines() if marker in line)
+        match = re.search(r"\bawk '([^']*)' \"\$TEMP_STDERR\"", line)
+        self.assertIsNotNone(match, f"could not extract production awk program for {marker}")
+        return match.group(1)
+
     def test_forwards_only_safe_failure_descriptor_without_interval_regex(self):
-        program = r'''
-/^C3_FAILURE name=[A-Za-z][A-Za-z0-9_]* code=(UNAVAILABLE|[A-Z0-9_-]+|[0-9][0-9][0-9])$/ {
-  sub(/^C3_FAILURE /, "")
-  print "OP74_C3_COORDINATOR_FAILURE " $0
-}
-'''
+        program = self.awk_program("^C3_FAILURE name=")
         source = "\n".join(
             [
                 "C3_FAILURE name=QueryFailedError code=42P01",
@@ -33,11 +40,7 @@ class Op74C3FailureDiagnosticsTests(unittest.TestCase):
         )
 
     def test_classifies_bootstrap_only_when_context_creation_marker_is_absent(self):
-        program = r'''
-/^C3_DIAG CLI_START / {started=1}
-/^C3_DIAG APP_CREATED / {created=1}
-END {if (started && !created) print "OP74_C3_COORDINATOR_FAILURE_STAGE=BOOTSTRAP"}
-'''
+        program = self.awk_program("^C3_DIAG CLI_START / {started=1}")
         bootstrap = subprocess.run(
             [AWK, program],
             input="C3_DIAG CLI_START +0.1ms\nC3_DIAG EXIT +2.0ms code=1\n",
