@@ -30,9 +30,18 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false): Promise<Chil
   `;
 
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['-r', 'ts-node/register/transpile-only', '-r', 'tsconfig-paths/register', '-e', childScript], {
+    const child = spawn(process.execPath, [
+      '-r', require.resolve('ts-node/register/transpile-only'),
+      '-r', require.resolve('tsconfig-paths/register'),
+      '-e', childScript,
+      'backup-coverage-c3.lifecycle-test',
+    ], {
       cwd: path.resolve(__dirname, '../..'),
-      env: { ...process.env, BACKUP_CLI_DIAGNOSTICS: 'true' },
+      env: {
+        ...process.env,
+        NODE_PATH: path.resolve(require.resolve('@nestjs/core'), '../../..'),
+        BACKUP_CLI_DIAGNOSTICS: 'true',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

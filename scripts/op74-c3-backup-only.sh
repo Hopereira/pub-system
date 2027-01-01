@@ -179,12 +179,20 @@ if [[ "${OP74_PREFLIGHT_ONLY:-false}" == "true" ]]; then
 fi
 
 STAGE="C3_COORDINATOR"
-if ! timeout --signal=TERM 120m docker run --rm --pull=never --name "$CONTAINER" \
+set +e
+timeout --signal=TERM 120m docker run --rm --pull=never --name "$CONTAINER" \
   --env-file "$TEMP_FILTERED" \
   -v "${GCS_CREDENTIALS}:/app/gcs-credentials.json:ro" \
   -v "${BACKUP_DIR}:/backups" \
   --network pub-network \
-  "$IMAGE" backup-c3 >"$TEMP_RESULT" 2>"$TEMP_STDERR"; then
+  "$IMAGE" backup-c3 >"$TEMP_RESULT" 2>"$TEMP_STDERR"
+coordinator_status=$?
+set -e
+if (( coordinator_status != 0 )); then
+  coordinator_category="PROCESS_EXIT"
+  [[ "$coordinator_status" -ne 124 ]] || coordinator_category="TIMEOUT"
+  printf 'OP74_C3_COORDINATOR_EXIT_CODE=%s\n' "$coordinator_status"
+  printf 'OP74_C3_COORDINATOR_EXIT_CATEGORY=%s\n' "$coordinator_category"
   awk '/^C3_DIAG (CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE|POST_CLOSE_T250|BEFORE_EXIT|EXIT) \+[0-9]+(\.[0-9]+)?ms([[:space:]]|$)/ {print "OP74_C3_COORDINATOR_DIAGNOSTIC=" $2}' "$TEMP_STDERR" 2>/dev/null || true
   fail "$STAGE"
 fi
