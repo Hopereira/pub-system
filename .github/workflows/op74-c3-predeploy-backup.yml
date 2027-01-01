@@ -66,6 +66,12 @@ jobs:
             --build-arg OCI_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --load \
             -t "pub-backend:$GITHUB_SHA" ./backend
+          printf 'OP74_RUNNER_DOCKER_VERSION='
+          docker version --format 'client={{.Client.Version}},server={{.Server.Version}}'
+          printf 'OP74_RUNNER_IMAGE_STORE='
+          docker info --format 'driver={{.Driver}},driver_status={{json .DriverStatus}}'
+          printf 'OP74_RUNNER_BUILDX_VERSION='
+          docker buildx version | sed -E 's/[^[:alnum:].+_-]/_/g' | head -n 1
           # Docker image .Id is the config digest; manifest and index digests are separate.
           image_config_id="$(docker image inspect --format '{{.Id}}' "pub-backend:$GITHUB_SHA")"
           image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:$GITHUB_SHA")"
@@ -78,6 +84,36 @@ jobs:
           image_tag="op74-c3-$run_id"
           docker tag "pub-backend:$GITHUB_SHA" "pub-backend:$image_tag"
           docker image save --platform linux/amd64 "pub-backend:$image_tag" | gzip -1 > "$bundle_dir/image.tar.gz"
+          python3 - "$bundle_dir/image.tar.gz" "$image_tag" "$image_config_id" <<'PY'
+          import gzip, hashlib, json, re, sys, tarfile
+          archive_path, expected_tag, expected_id = sys.argv[1:]
+          with gzip.open(archive_path, "rb") as compressed:
+              with tarfile.open(fileobj=compressed, mode="r:") as archive:
+                  manifest_member = archive.extractfile("manifest.json")
+                  if manifest_member is None:
+                      raise SystemExit("image archive manifest missing")
+                  manifest = json.load(manifest_member)
+                  matches = [item for item in manifest if f"pub-backend:{expected_tag}" in (item.get("RepoTags") or [])]
+                  if len(matches) != 1:
+                      raise SystemExit("image archive candidate tag is not unique")
+                  config_path = matches[0].get("Config", "")
+                  if not re.fullmatch(r"[0-9a-f]{64}\.json", config_path):
+                      raise SystemExit("image archive config path is invalid")
+                  config_member = archive.extractfile(config_path)
+                  if config_member is None:
+                      raise SystemExit("image archive config missing")
+                  config_bytes = config_member.read()
+                  config_id = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+                  if config_id != expected_id:
+                      raise SystemExit("image archive config digest differs from runner image ID")
+                  config = json.loads(config_bytes)
+                  rootfs = config.get("rootfs", {})
+                  layers = rootfs.get("diff_ids", [])
+                  if config.get("os") != "linux" or config.get("architecture") != "amd64" or not layers:
+                      raise SystemExit("image archive platform or layer metadata is invalid")
+                  print(f"OP74_ARCHIVE_CONFIG_ID={config_id}")
+                  print(f"OP74_ARCHIVE_LAYER_COUNT={len(layers)}")
+          PY
           archive_sha="$(sha256sum "$bundle_dir/image.tar.gz" | cut -d ' ' -f1)"
           [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]]
           printf '%s  %s\n' "$archive_sha" "image.tar.gz" > "$bundle_dir/image.tar.gz.sha256"
@@ -160,9 +196,13 @@ jobs:
           run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
           remote_dir="pub-system/deploy/.op74-c3-$attempt_id"
           set +e
-          output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/$remote_dir\" || { echo OP74_REMOTE_FAILURE=STAGING_DIRECTORY; exit 1; }; set -a; source ./op74.env || { echo OP74_REMOTE_FAILURE=CONFIG_LOAD; exit 1; }; set +a; sha256sum -c image.tar.gz.sha256 >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_ARCHIVE_CHECKSUM; exit 1; }; candidate=\"pub-backend:\$OP74_IMAGE_TAG\"; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null || true); if [[ -n \"\$actual\" ]]; then [[ \"\$actual\" == \"\$OP74_IMAGE_CONFIG_ID\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_TAG_EXISTS_MISMATCH; exit 1; }; else docker load < image.tar.gz >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_LOAD; exit 1; }; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null || true); [[ -n \"\$actual\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_ID_NOT_LOADED; exit 1; }; fi; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null) || { echo OP74_REMOTE_FAILURE=IMAGE_ID_INSPECT; exit 1; }; if [[ \"\$actual\" != \"\$OP74_IMAGE_CONFIG_ID\" ]]; then revision=\$(docker image inspect --format '{{ index .Config.Labels \"org.opencontainers.image.revision\" }}' \"\$candidate\" 2>/dev/null || true); platform=\$(docker image inspect --format '{{.Os}}/{{.Architecture}}' \"\$candidate\" 2>/dev/null || true); [[ \"\$actual\" =~ ^sha256:[0-9a-f]{64}$ ]] || actual=invalid; [[ \"\$revision\" =~ ^[0-9a-f]{40}$ ]] || revision=invalid; [[ \"\$platform\" =~ ^[a-z0-9]+/[a-z0-9_]+$ ]] || platform=invalid; echo OP74_IMAGE_DIAGNOSTIC=expected:\${OP74_IMAGE_CONFIG_ID:7:12},actual:\${actual:7:12},revision:\${revision:0:12},platform:\$platform; echo OP74_REMOTE_FAILURE=IMAGE_ID_MISMATCH; exit 1; fi; OP74_PROJECT_DIR=\"\$HOME/pub-system\" OP74_PREFLIGHT_ONLY=$preflight_only bash ./run-c3.sh" 2>/dev/null)"
+          output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/$remote_dir\" || { echo OP74_REMOTE_FAILURE=STAGING_DIRECTORY; exit 1; }; set -a; source ./op74.env || { echo OP74_REMOTE_FAILURE=CONFIG_LOAD; exit 1; }; set +a; sha256sum -c image.tar.gz.sha256 >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_ARCHIVE_CHECKSUM; exit 1; }; candidate=\"pub-backend:\$OP74_IMAGE_TAG\"; printf 'OP74_REMOTE_DOCKER_VERSION='; docker version --format 'client={{.Client.Version}},server={{.Server.Version}}' 2>/dev/null || { echo OP74_REMOTE_FAILURE=DOCKER_VERSION; exit 1; }; printf 'OP74_REMOTE_IMAGE_STORE='; docker info --format 'driver={{.Driver}},driver_status={{json .DriverStatus}}' 2>/dev/null || { echo OP74_REMOTE_FAILURE=DOCKER_STORE; exit 1; }; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null || true); if [[ -n \"\$actual\" ]]; then [[ \"\$actual\" == \"\$OP74_IMAGE_CONFIG_ID\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_TAG_EXISTS_MISMATCH; exit 1; }; else load_result=\$(docker load < image.tar.gz 2>&1) || { echo OP74_REMOTE_FAILURE=IMAGE_LOAD; exit 1; }; if [[ \"\$load_result\" == \"Loaded image: \$candidate\" ]]; then echo OP74_DOCKER_LOAD_RESULT=loaded_expected_tag; elif [[ \"\$load_result\" =~ ^Loaded\\ image\\ ID:\ sha256:[0-9a-f]{64}$ ]]; then echo OP74_DOCKER_LOAD_RESULT=loaded_untagged_id; else echo OP74_DOCKER_LOAD_RESULT=unexpected_output; fi; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null || true); [[ -n \"\$actual\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_ID_NOT_LOADED; exit 1; }; fi; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null) || { echo OP74_REMOTE_FAILURE=IMAGE_ID_INSPECT; exit 1; }; revision=\$(docker image inspect --format '{{ index .Config.Labels \"org.opencontainers.image.revision\" }}' \"\$candidate\" 2>/dev/null || true); platform=\$(docker image inspect --format '{{.Os}}/{{.Architecture}}' \"\$candidate\" 2>/dev/null || true); layer_count=\$(docker image inspect --format '{{len .RootFS.Layers}}' \"\$candidate\" 2>/dev/null || true); [[ \"\$actual\" =~ ^sha256:[0-9a-f]{64}$ ]] || actual=invalid; [[ \"\$revision\" =~ ^[0-9a-f]{40}$ ]] || revision=invalid; [[ \"\$platform\" =~ ^[a-z0-9]+/[a-z0-9_]+$ ]] || platform=invalid; [[ \"\$layer_count\" =~ ^[0-9]+$ ]] || layer_count=invalid; if [[ \"\$actual\" != \"\$OP74_IMAGE_CONFIG_ID\" ]]; then echo OP74_IMAGE_DIAGNOSTIC=expected:\${OP74_IMAGE_CONFIG_ID:7:12},actual:\${actual:7:12},revision:\${revision:0:12},platform:\$platform,layers:\$layer_count; echo OP74_REMOTE_FAILURE=IMAGE_ID_MISMATCH; exit 1; fi; [[ \"\$revision\" == \"\$OP74_RELEASE_SHA\" && \"\$platform\" == linux/amd64 ]] || { echo OP74_REMOTE_FAILURE=IMAGE_METADATA_MISMATCH; exit 1; }; echo OP74_IMAGE_DIAGNOSTIC=expected:\${OP74_IMAGE_CONFIG_ID:7:12},actual:\${actual:7:12},revision:\${revision:0:12},platform:\$platform,layers:\$layer_count; OP74_PROJECT_DIR=\"\$HOME/pub-system\" OP74_PREFLIGHT_ONLY=$preflight_only bash ./run-c3.sh" 2>/dev/null)"
           status=$?
           set -e
+          remote_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_(REMOTE_DOCKER_VERSION|REMOTE_IMAGE_STORE|DOCKER_LOAD_RESULT|IMAGE_DIAGNOSTIC)=.{0,512}$/ {print; count++} END {if (count > 4) exit 1}' 2>/dev/null || true)"
+          if [[ -n "$remote_diagnostic" ]]; then
+            printf '%s\n' "$remote_diagnostic"
+          fi
           if [[ "$status" -eq 0 && "$output" == *"$expected_marker"* ]]; then
             if [[ "$preflight_only" == true ]]; then
               echo "C3_PREFLIGHT_ONLY=VERIFIED"
