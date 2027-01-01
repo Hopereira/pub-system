@@ -42,14 +42,23 @@ class VerifyOp74BuildMetadataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "config digest"):
                 image_config_identity(metadata)
 
-    def test_rejects_mismatched_descriptor(self) -> None:
+    def test_accepts_descriptor_digest_distinct_from_manifest_digest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             metadata = Path(directory) / "build-metadata.json"
             write_metadata(metadata)
             value = json.loads(metadata.read_text(encoding="utf-8"))
             value["containerimage.descriptor"]["digest"] = "sha256:" + "3" * 64
             metadata.write_text(json.dumps(value), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "manifest descriptor"):
+            self.assertEqual(image_config_identity(metadata), CONFIG_DIGEST)
+
+    def test_rejects_invalid_descriptor_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            metadata = Path(directory) / "build-metadata.json"
+            write_metadata(metadata)
+            value = json.loads(metadata.read_text(encoding="utf-8"))
+            value["containerimage.descriptor"]["digest"] = "sha256:invalid"
+            metadata.write_text(json.dumps(value), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "descriptor digest"):
                 image_config_identity(metadata)
 
     def test_rejects_config_annotation_mismatch(self) -> None:

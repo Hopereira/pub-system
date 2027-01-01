@@ -28,8 +28,11 @@ def image_config_identity(metadata_path: Path) -> str:
 
     descriptor = metadata.get("containerimage.descriptor")
     if descriptor is not None:
-        if not isinstance(descriptor, dict) or descriptor.get("digest") != manifest_digest:
-            raise ValueError("image manifest descriptor mismatch")
+        if not isinstance(descriptor, dict):
+            raise ValueError("invalid image descriptor")
+        descriptor_digest = descriptor.get("digest")
+        if not isinstance(descriptor_digest, str) or not DIGEST.fullmatch(descriptor_digest):
+            raise ValueError("invalid image descriptor digest")
         annotations = descriptor.get("annotations", {})
         if not isinstance(annotations, dict):
             raise ValueError("invalid image descriptor annotations")
