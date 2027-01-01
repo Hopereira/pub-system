@@ -230,13 +230,17 @@ jobs:
           output="$(ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" "set -euo pipefail; cd \"\$HOME/$remote_dir\" || { echo OP74_REMOTE_FAILURE=STAGING_DIRECTORY; exit 1; }; set -a; source ./op74.env || { echo OP74_REMOTE_FAILURE=CONFIG_LOAD; exit 1; }; set +a; sha256sum -c image.tar.gz.sha256 >/dev/null 2>&1 || { echo OP74_REMOTE_FAILURE=IMAGE_ARCHIVE_CHECKSUM; exit 1; }; candidate=\"pub-backend:\$OP74_IMAGE_TAG\"; printf 'OP74_REMOTE_DOCKER_VERSION='; docker version --format 'client={{.Client.Version}},server={{.Server.Version}}' 2>/dev/null || { echo OP74_REMOTE_FAILURE=DOCKER_VERSION; exit 1; }; printf 'OP74_REMOTE_IMAGE_STORE='; docker info --format 'driver={{.Driver}},driver_status={{json .DriverStatus}}' 2>/dev/null || { echo OP74_REMOTE_FAILURE=DOCKER_STORE; exit 1; }; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null || true); if [[ -n \"\$actual\" ]]; then [[ \"\$actual\" == \"\$OP74_IMAGE_CONFIG_ID\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_TAG_EXISTS_MISMATCH; exit 1; }; else load_result=\$(docker load < image.tar.gz 2>&1) || { echo OP74_REMOTE_FAILURE=IMAGE_LOAD; exit 1; }; if [[ \"\$load_result\" == \"Loaded image: \$candidate\" ]]; then echo OP74_DOCKER_LOAD_RESULT=loaded_expected_tag; elif [[ \"\$load_result\" =~ ^Loaded\\ image\\ ID:\ sha256:[0-9a-f]{64}$ ]]; then echo OP74_DOCKER_LOAD_RESULT=loaded_untagged_id; else echo OP74_DOCKER_LOAD_RESULT=unexpected_output; fi; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null || true); [[ -n \"\$actual\" ]] || { echo OP74_REMOTE_FAILURE=IMAGE_ID_NOT_LOADED; exit 1; }; fi; actual=\$(docker image inspect --format '{{.Id}}' \"\$candidate\" 2>/dev/null) || { echo OP74_REMOTE_FAILURE=IMAGE_ID_INSPECT; exit 1; }; revision=\$(docker image inspect --format '{{ index .Config.Labels \"org.opencontainers.image.revision\" }}' \"\$candidate\" 2>/dev/null || true); platform=\$(docker image inspect --format '{{.Os}}/{{.Architecture}}' \"\$candidate\" 2>/dev/null || true); layer_count=\$(docker image inspect --format '{{len .RootFS.Layers}}' \"\$candidate\" 2>/dev/null || true); [[ \"\$actual\" =~ ^sha256:[0-9a-f]{64}$ ]] || actual=invalid; [[ \"\$revision\" =~ ^[0-9a-f]{40}$ ]] || revision=invalid; [[ \"\$platform\" =~ ^[a-z0-9]+/[a-z0-9_]+$ ]] || platform=invalid; [[ \"\$layer_count\" =~ ^[0-9]+$ ]] || layer_count=invalid; if [[ \"\$actual\" != \"\$OP74_IMAGE_CONFIG_ID\" ]]; then echo OP74_IMAGE_DIAGNOSTIC=expected:\${OP74_IMAGE_CONFIG_ID:7:12},actual:\${actual:7:12},revision:\${revision:0:12},platform:\$platform,layers:\$layer_count; echo OP74_REMOTE_FAILURE=IMAGE_ID_MISMATCH; exit 1; fi; [[ \"\$revision\" == \"\$OP74_RELEASE_SHA\" && \"\$platform\" == linux/amd64 ]] || { echo OP74_REMOTE_FAILURE=IMAGE_METADATA_MISMATCH; exit 1; }; echo OP74_IMAGE_DIAGNOSTIC=expected:\${OP74_IMAGE_CONFIG_ID:7:12},actual:\${actual:7:12},revision:\${revision:0:12},platform:\$platform,layers:\$layer_count; OP74_PROJECT_DIR=\"\$HOME/pub-system\" OP74_PREFLIGHT_ONLY=$preflight_only bash ./run-c3.sh 2>&1" 2>/dev/null)"
           status=$?
           set -e
-          remote_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_(REMOTE_DOCKER_VERSION|REMOTE_IMAGE_STORE|DOCKER_LOAD_RESULT|IMAGE_DIAGNOSTIC)=.{0,512}$/ {print; count++} END {if (count > 4) exit 1}' 2>/dev/null || true)"
+          remote_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_(REMOTE_DOCKER_VERSION|REMOTE_IMAGE_STORE|DOCKER_LOAD_RESULT|IMAGE_DIAGNOSTIC)=.{0,512}$/ {print}' 2>/dev/null || true)"
           if [[ -n "$remote_diagnostic" ]]; then
             printf '%s\n' "$remote_diagnostic"
           fi
-          remote_c3_failure_stage="$(printf '%s\n' "$output" | awk '/^OP74_C3_FAILED stage=[A-Z0-9_]+$/ {sub(/^OP74_C3_FAILED stage=/, ""); print; count++} END {if (count != 1) exit 1}' 2>/dev/null || true)"
-          if [[ -n "$remote_c3_failure_stage" ]]; then
-            printf 'OP74_C3_FAILURE_STAGE=%s\n' "$remote_c3_failure_stage"
+          remote_c3_failure_stages="$(printf '%s\n' "$output" | awk '/^OP74_C3_FAILED stage=[A-Z0-9_]+$/ {sub(/^OP74_C3_FAILED stage=/, ""); print "OP74_C3_FAILURE_STAGE=" $0}' 2>/dev/null || true)"
+          if [[ -n "$remote_c3_failure_stages" ]]; then
+            printf '%s\n' "$remote_c3_failure_stages"
+          fi
+          remote_c3_coordinator_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_C3_COORDINATOR_(DIAGNOSTIC=(CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE|POST_CLOSE_T250|BEFORE_EXIT|EXIT)|EXIT_CODE=(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])|EXIT_CATEGORY=(TIMEOUT|PROCESS_EXIT)|FAILURE name=[A-Za-z][A-Za-z0-9_]* code=(UNAVAILABLE|[A-Z0-9_-]+))$/ {print}' 2>/dev/null || true)"
+          if [[ -n "$remote_c3_coordinator_diagnostic" ]]; then
+            printf '%s\n' "$remote_c3_coordinator_diagnostic"
           fi
           if [[ "$status" -eq 0 && "$output" == *"$expected_marker"* ]]; then
             if [[ "$preflight_only" == true ]]; then
@@ -245,11 +249,11 @@ jobs:
               echo "C3_DATABASE_ARCHIVE_AND_OBJECT_READBACK=VERIFIED"
             fi
           else
-            image_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_IMAGE_DIAGNOSTIC=[A-Za-z0-9,:._\/-]+$/ {print; count++} END {if (count > 1) exit 1}' 2>/dev/null || true)"
+            image_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_IMAGE_DIAGNOSTIC=[A-Za-z0-9,:._\/-]+$/ {print}' 2>/dev/null || true)"
             if [[ -n "$image_diagnostic" ]]; then
               printf '%s\n' "$image_diagnostic"
             fi
-            remote_stage="$(printf '%s\n' "$output" | awk '/^OP74_REMOTE_FAILURE=[A-Z0-9_]+$/ {print; count++} END {if (count != 1) exit 1}' 2>/dev/null || true)"
+            remote_stage="$(printf '%s\n' "$output" | awk '/^OP74_REMOTE_FAILURE=[A-Z0-9_]+$/ {print}' 2>/dev/null || true)"
             if [[ -n "$remote_stage" ]]; then
               printf '%s\n' "$remote_stage" >&2
             elif [[ "$preflight_only" == true ]]; then
