@@ -8,21 +8,69 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 fail() {
   local stage="$1"
-  local run_id="${OP74_RUN_ID:-unknown}"
-  local release_sha="${OP74_RELEASE_SHA:-unknown}"
-  local evidence_dir="${PROJECT_DIR}/deploy/op74-evidence"
-  mkdir -p "$evidence_dir"
-  chmod 700 "$evidence_dir"
-  local receipt_tmp="${evidence_dir}/.c3-${run_id}.failure.tmp"
-  local receipt="${evidence_dir}/c3-${run_id}.failure.json"
-  if [[ "$run_id" =~ ^[0-9]+$ ]] && [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]; then
-    printf '{"schemaVersion":1,"workflowRunId":"%s","candidateSha":"%s","state":"FAILED","stage":"%s"}\n' \
-      "$run_id" "$release_sha" "$stage" > "$receipt_tmp"
-    chmod 600 "$receipt_tmp"
-    mv -n "$receipt_tmp" "$receipt" 2>/dev/null || rm -f "$receipt_tmp"
-  fi
-  printf 'OP74_C3_FAILED stage=%s\n' "$stage" >&2
+  FAILURE_STAGE="$stage"
   exit 1
+}
+
+CONTAINER="pub-op74-c3-${OP74_RUN_ID:-unknown}"
+CONTAINER_READY="false"
+TEMP_RAW=""
+TEMP_FILTERED=""
+TEMP_RESULT=""
+TEMP_STDERR=""
+TEMP_GCS=""
+TEMP_ARCHIVE=""
+STAGE="INPUT_VALIDATION"
+
+cleanup() {
+  local status=$?
+  local failure_stage="${FAILURE_STAGE:-$STAGE}"
+  trap - EXIT
+  if [[ "$CONTAINER_READY" == "true" ]] && docker ps -aq --filter "name=^/${CONTAINER}$" 2>/dev/null | grep -q .; then
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  fi
+  [[ -z "$TEMP_RAW" ]] || rm -f -- "$TEMP_RAW"
+  [[ -z "$TEMP_FILTERED" ]] || rm -f -- "$TEMP_FILTERED"
+  [[ -z "$TEMP_RESULT" ]] || rm -f -- "$TEMP_RESULT"
+  [[ -z "$TEMP_STDERR" ]] || rm -f -- "$TEMP_STDERR"
+  [[ -z "$TEMP_GCS" ]] || rm -f -- "$TEMP_GCS"
+  [[ -z "$TEMP_ARCHIVE" ]] || rm -f -- "$TEMP_ARCHIVE"
+  if [[ "$status" -ne 0 ]]; then
+    local run_id="${OP74_RUN_ID:-unknown}"
+    local release_sha="${OP74_RELEASE_SHA:-unknown}"
+    local evidence_dir="${PROJECT_DIR}/deploy/op74-evidence"
+    mkdir -p "$evidence_dir"
+    chmod 700 "$evidence_dir"
+    local receipt_tmp="${evidence_dir}/.c3-${run_id}.failure.tmp"
+    local receipt="${evidence_dir}/c3-${run_id}.failure.json"
+    if [[ "$run_id" =~ ^[0-9]+$ ]] && [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]; then
+      printf '{"schemaVersion":1,"workflowRunId":"%s","candidateSha":"%s","state":"FAILED","stage":"%s"}\n' \
+        "$run_id" "$release_sha" "$failure_stage" > "$receipt_tmp"
+      chmod 600 "$receipt_tmp"
+      mv -n "$receipt_tmp" "$receipt" 2>/dev/null || rm -f "$receipt_tmp"
+    fi
+    printf 'OP74_C3_FAILED stage=%s\n' "$failure_stage" >&2
+  fi
+}
+trap cleanup EXIT
+
+require_docker_storage_path() {
+  local docker_root="$1"
+  [[ -n "$docker_root" ]] || fail "DOCKER_STORAGE_PATH_EMPTY"
+  [[ -d "$docker_root" ]] || fail "DOCKER_STORAGE_PATH_NOT_DIRECTORY"
+}
+
+read_docker_storage_path() {
+  local docker_info_status
+  set +e
+  docker_root="$(timeout 30 docker info --format '{{.DockerRootDir}}' 2>/dev/null)"
+  docker_info_status=$?
+  set -e
+  if (( docker_info_status != 0 )); then
+    [[ "$docker_info_status" -ne 124 ]] || fail "DOCKER_STORAGE_INFO_TIMEOUT"
+    fail "DOCKER_STORAGE_INFO_FAILED"
+  fi
+  require_docker_storage_path "$docker_root"
 }
 
 for key in OP74_RUN_ID OP74_RELEASE_SHA OP74_IMAGE_TAG OP74_IMAGE_CONFIG_ID OP74_ARCHIVE_SHA256 OP74_WRITE_ENABLED OP74_PRIVATE_BUCKET OP74_KMS_KEY; do
@@ -44,31 +92,8 @@ BACKUP_DIR="${PROJECT_DIR}/backups"
 EVIDENCE_DIR="${PROJECT_DIR}/deploy/op74-evidence"
 IMAGE="pub-backend:${OP74_IMAGE_TAG}"
 CONTAINER="pub-op74-c3-${OP74_RUN_ID}"
-TEMP_RAW=""
-TEMP_FILTERED=""
-TEMP_RESULT=""
-TEMP_STDERR=""
-TEMP_GCS=""
-TEMP_ARCHIVE=""
+CONTAINER_READY="true"
 STAGE="PREFLIGHT"
-
-cleanup() {
-  local status=$?
-  trap - EXIT
-  if docker ps -aq --filter "name=^/${CONTAINER}$" 2>/dev/null | grep -q .; then
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  fi
-  [[ -z "$TEMP_RAW" ]] || rm -f -- "$TEMP_RAW"
-  [[ -z "$TEMP_FILTERED" ]] || rm -f -- "$TEMP_FILTERED"
-  [[ -z "$TEMP_RESULT" ]] || rm -f -- "$TEMP_RESULT"
-  [[ -z "$TEMP_STDERR" ]] || rm -f -- "$TEMP_STDERR"
-  [[ -z "$TEMP_GCS" ]] || rm -f -- "$TEMP_GCS"
-  [[ -z "$TEMP_ARCHIVE" ]] || rm -f -- "$TEMP_ARCHIVE"
-  if [[ "$status" -ne 0 ]]; then
-    fail "$STAGE"
-  fi
-}
-trap cleanup EXIT
 
 mkdir -p "$EVIDENCE_DIR"
 chmod 700 "$EVIDENCE_DIR"
@@ -94,8 +119,8 @@ db_size_bytes="$(timeout 30 docker exec pub-postgres sh -lc 'psql -X -q -t -A -v
 available_kb="$(df -Pk "$BACKUP_DIR" | awk 'NR == 2 {print $4}')"
 [[ "$db_size_bytes" =~ ^[0-9]+$ && "$available_kb" =~ ^[0-9]+$ ]] || fail "$STAGE"
 (( available_kb * 1024 >= db_size_bytes )) || fail "BACKUP_DISK_BELOW_DATABASE_SIZE"
-docker_root="$(timeout 30 docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
-[[ -n "$docker_root" && -d "$docker_root" ]] || fail "DOCKER_STORAGE_PATH_UNAVAILABLE"
+STAGE="DOCKER_STORAGE_PATH_CHECK"
+read_docker_storage_path
 docker_available_kb="$(df -Pk "$docker_root" | awk 'NR == 2 {print $4}')"
 [[ "$docker_available_kb" =~ ^[0-9]+$ ]] || fail "DOCKER_STORAGE_CAPACITY_UNAVAILABLE"
 (( docker_available_kb * 1024 >= db_size_bytes * 2 )) || fail "DOCKER_STORAGE_HEADROOM_LOW"
