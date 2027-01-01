@@ -79,7 +79,7 @@ jobs:
           gzip -1 < "$bundle_dir/image.tar" > "$bundle_dir/image.tar.gz"
           rm -f "$bundle_dir/image.tar"
           image_identity="$(python3 - "$bundle_dir/image.tar.gz" "$image_tag" "$GITHUB_SHA" <<'PY'
-          import gzip, hashlib, json, sys, tarfile
+          import gzip, hashlib, json, re, sys, tarfile
           archive_path, expected_tag, expected_revision = sys.argv[1:]
           with gzip.open(archive_path, "rb") as compressed:
               with tarfile.open(fileobj=compressed, mode="r:") as archive:
@@ -91,14 +91,21 @@ jobs:
                   if len(matches) != 1:
                       raise SystemExit("image archive candidate tag is not unique")
                   config_path = matches[0].get("Config", "")
-                  if not isinstance(config_path, str) or not config_path.endswith(".json") or "/" in config_path or "\\" in config_path:
+                  if not isinstance(config_path, str) or not re.fullmatch(r"(?:[0-9a-f]{64}\.json|sha256:[0-9a-f]{64}\.json|blobs/sha256/[0-9a-f]{64}(?:\.json)?)", config_path):
                       raise SystemExit("image archive config path is invalid")
                   config_member = archive.extractfile(config_path)
                   if config_member is None:
                       raise SystemExit("image archive config missing")
                   config_bytes = config_member.read()
                   config_id = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
-                  if config_path not in {config_id[7:] + ".json", config_id + ".json"}:
+                  digest_hex = config_id[7:]
+                  valid_config_paths = {
+                      digest_hex + ".json",
+                      config_id + ".json",
+                      "blobs/sha256/" + digest_hex,
+                      "blobs/sha256/" + digest_hex + ".json",
+                  }
+                  if config_path not in valid_config_paths:
                       raise SystemExit("image archive config path does not match its digest")
                   config = json.loads(config_bytes)
                   rootfs = config.get("rootfs", {})
