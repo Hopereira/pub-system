@@ -880,7 +880,7 @@
       "file": "src/scripts/backup-coverage-c3.ts",
       "exactFile": true,
       "pattern": "dataSource.query",
-      "line": 111,
+      "line": 112,
       "source": "tableRows = await dataSource.query(",
       "reason": "TENANT_INFRASTRUCTURE",
       "justification": "Preflight somente leitura antes do C3 pre-deploy: to_regclass confirma a presença de quatro tabelas globais de controle de backup sem ler nem alterar linhas de tenants; qualquer tabela ausente aborta antes da execução.",
