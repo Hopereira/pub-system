@@ -71,6 +71,7 @@ async function emitPostCloseDiagnostics(): Promise<void> {
 function defaultBootstrap(): Promise<CliApp> {
   const { AppModule } = require('../app.module') as typeof import('../app.module');
   return NestFactory.createApplicationContext(AppModule, {
+    abortOnError: false,
     logger: ['error', 'warn', 'log'],
   });
 }

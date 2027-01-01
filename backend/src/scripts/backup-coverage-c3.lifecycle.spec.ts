@@ -7,7 +7,7 @@ type ChildResult = {
   stdout: string;
 };
 
-function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false, throwUncaught = false): Promise<ChildResult> {
+function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false, throwUncaught = false, failNestProvider = false): Promise<ChildResult> {
   const scriptPath = path.resolve(__dirname, 'backup-coverage-c3.ts');
   const childScript = `
     const { runCli } = require(${JSON.stringify(scriptPath)});
@@ -24,7 +24,7 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = f
       },
     };
     runCli(async () => {
-      ${throwUncaught ? "await new Promise(() => {});" : failBootstrap ? "throw new Error('isolated bootstrap failure');" : "return app;"}
+      ${failNestProvider ? "const { Module } = require('@nestjs/common'); const { NestFactory } = require('@nestjs/core'); class FailingProvider { constructor() { const error = new Error('isolated Nest provider failure'); error.code = '42P01'; throw error; } } class FailingModule {} Module({ providers: [FailingProvider] })(FailingModule); return NestFactory.createApplicationContext(FailingModule, { abortOnError: false, logger: ['error', 'warn', 'log', 'debug'] });" : throwUncaught ? "await new Promise(() => {});" : failBootstrap ? "throw new Error('isolated bootstrap failure');" : "return app;"}
     }).catch((error) => {
       process.stderr.write('harness: ' + error.message + '\\n');
       process.exitCode = 1;
@@ -44,6 +44,7 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = f
         ...process.env,
         NODE_PATH: path.resolve(require.resolve('@nestjs/core'), '../../..'),
         BACKUP_CLI_DIAGNOSTICS: 'true',
+        NEST_DEBUG: failNestProvider ? 'true' : 'false',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -104,6 +105,16 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_START');
     expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE');
     expect(result.stderr).toContain('harness: isolated bootstrap failure');
+  });
+
+  it('surfaces a real Nest provider initialization error to the C3 bootstrap diagnostic', async () => {
+    const result = await runIsolatedCli(false, false, false, false, true);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('C3_DIAG CLI_START');
+    expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
+    expect(result.stderr).not.toContain('C3_DIAG BACKUP_START');
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=42P01');
   });
 
   it('captures uncaught bootstrap errors without changing the process exit', async () => {
