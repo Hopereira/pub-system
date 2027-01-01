@@ -58,35 +58,29 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          (( GITHUB_RUN_ATTEMPT > 0 && GITHUB_RUN_ATTEMPT < 1000 ))
+          run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
+          image_tag="op74-c3-$run_id"
           bundle_dir="/tmp/op74-c3-image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -m 700 "$bundle_dir"
           docker buildx build --platform linux/amd64 -f backend/Dockerfile.micro \
             --build-arg OCI_SOURCE="https://github.com/$GITHUB_REPOSITORY" \
             --build-arg OCI_REVISION="$GITHUB_SHA" \
             --build-arg OCI_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --load \
-            -t "pub-backend:$GITHUB_SHA" ./backend
+            --output "type=docker,dest=$bundle_dir/image.tar" \
+            -t "pub-backend:$image_tag" ./backend
           printf 'OP74_RUNNER_DOCKER_VERSION='
           docker version --format 'client={{.Client.Version}},server={{.Server.Version}}'
           printf 'OP74_RUNNER_IMAGE_STORE='
           docker info --format 'driver={{.Driver}},driver_status={{json .DriverStatus}}'
           printf 'OP74_RUNNER_BUILDX_VERSION='
           docker buildx version | sed -E 's/[^[:alnum:].+_-]/_/g' | head -n 1
-          # Docker image .Id is the config digest; manifest and index digests are separate.
-          image_config_id="$(docker image inspect --format '{{.Id}}' "pub-backend:$GITHUB_SHA")"
-          image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:$GITHUB_SHA")"
-          image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pub-backend:$GITHUB_SHA")"
-          [[ "$image_config_id" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$image_platform" == "linux/amd64" && "$image_revision" == "$GITHUB_SHA" ]]
-          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
-          (( GITHUB_RUN_ATTEMPT > 0 && GITHUB_RUN_ATTEMPT < 1000 ))
-          run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
-          image_tag="op74-c3-$run_id"
-          docker tag "pub-backend:$GITHUB_SHA" "pub-backend:$image_tag"
-          docker image save --platform linux/amd64 "pub-backend:$image_tag" | gzip -1 > "$bundle_dir/image.tar.gz"
-          python3 - "$bundle_dir/image.tar.gz" "$image_tag" "$image_config_id" <<'PY'
-          import gzip, hashlib, json, re, sys, tarfile
-          archive_path, expected_tag, expected_id = sys.argv[1:]
+          gzip -1 < "$bundle_dir/image.tar" > "$bundle_dir/image.tar.gz"
+          rm -f "$bundle_dir/image.tar"
+          image_identity="$(python3 - "$bundle_dir/image.tar.gz" "$image_tag" "$GITHUB_SHA" <<'PY'
+          import gzip, hashlib, json, sys, tarfile
+          archive_path, expected_tag, expected_revision = sys.argv[1:]
           with gzip.open(archive_path, "rb") as compressed:
               with tarfile.open(fileobj=compressed, mode="r:") as archive:
                   manifest_member = archive.extractfile("manifest.json")
@@ -97,23 +91,32 @@ jobs:
                   if len(matches) != 1:
                       raise SystemExit("image archive candidate tag is not unique")
                   config_path = matches[0].get("Config", "")
-                  if not re.fullmatch(r"[0-9a-f]{64}\.json", config_path):
+                  if not isinstance(config_path, str) or not config_path.endswith(".json") or "/" in config_path or "\\" in config_path:
                       raise SystemExit("image archive config path is invalid")
                   config_member = archive.extractfile(config_path)
                   if config_member is None:
                       raise SystemExit("image archive config missing")
                   config_bytes = config_member.read()
                   config_id = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
-                  if config_id != expected_id:
-                      raise SystemExit("image archive config digest differs from runner image ID")
+                  if config_path not in {config_id[7:] + ".json", config_id + ".json"}:
+                      raise SystemExit("image archive config path does not match its digest")
                   config = json.loads(config_bytes)
                   rootfs = config.get("rootfs", {})
                   layers = rootfs.get("diff_ids", [])
                   if config.get("os") != "linux" or config.get("architecture") != "amd64" or not layers:
                       raise SystemExit("image archive platform or layer metadata is invalid")
-                  print(f"OP74_ARCHIVE_CONFIG_ID={config_id}")
-                  print(f"OP74_ARCHIVE_LAYER_COUNT={len(layers)}")
+                  labels = config.get("config", {}).get("Labels") or {}
+                  if labels.get("org.opencontainers.image.revision") != expected_revision:
+                      raise SystemExit("image archive revision label does not match candidate")
+                  layers_in_archive = matches[0].get("Layers", [])
+                  if len(layers_in_archive) != len(layers):
+                      raise SystemExit("image archive layer count differs from config rootfs")
+                  print(config_id, len(layers))
           PY
+          )"
+          read -r image_config_id image_layer_count <<< "$image_identity"
+          [[ "$image_config_id" =~ ^sha256:[0-9a-f]{64}$ && "$image_layer_count" =~ ^[1-9][0-9]*$ ]]
+          printf 'OP74_ARCHIVE_CONFIG_ID=%s\nOP74_ARCHIVE_LAYER_COUNT=%s\n' "$image_config_id" "$image_layer_count"
           archive_sha="$(sha256sum "$bundle_dir/image.tar.gz" | cut -d ' ' -f1)"
           [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]]
           printf '%s  %s\n' "$archive_sha" "image.tar.gz" > "$bundle_dir/image.tar.gz.sha256"
@@ -250,5 +253,5 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           attempt_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          rm -f "/tmp/op74-c3-image-$attempt_id/image.tar.gz" "/tmp/op74-c3-image-$attempt_id/image.tar.gz.sha256"
+          rm -f "/tmp/op74-c3-image-$attempt_id/image.tar" "/tmp/op74-c3-image-$attempt_id/image.tar.gz" "/tmp/op74-c3-image-$attempt_id/image.tar.gz.sha256"
           rmdir "/tmp/op74-c3-image-$attempt_id" 2>/dev/null || true
