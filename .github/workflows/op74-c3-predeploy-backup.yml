@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n scripts/op74-c3-backup-only.sh
-          python -m unittest scripts.tests.test_verify_c3_backup_result scripts.tests.test_verify_op74_image_archive
+          python -m unittest scripts.tests.test_verify_c3_backup_result scripts.tests.test_verify_op74_build_metadata
 
       - name: Validate explicit GCS write gate and bucket configuration
         shell: bash
@@ -58,10 +58,14 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          docker build --platform linux/amd64 -f backend/Dockerfile.micro \
+          bundle_dir="/tmp/op74-c3-image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -m 700 "$bundle_dir"
+          metadata_file="$bundle_dir/build-metadata.json"
+          docker buildx build --platform linux/amd64 -f backend/Dockerfile.micro \
             --build-arg OCI_SOURCE="https://github.com/$GITHUB_REPOSITORY" \
             --build-arg OCI_REVISION="$GITHUB_SHA" \
             --build-arg OCI_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --metadata-file "$metadata_file" --load \
             -t "pub-backend:$GITHUB_SHA" ./backend
           image_store_id="$(docker image inspect --format '{{.Id}}' "pub-backend:$GITHUB_SHA")"
           image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "pub-backend:$GITHUB_SHA")"
@@ -73,11 +77,9 @@ jobs:
           run_id=$(( GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT ))
           image_tag="op74-c3-$run_id"
           docker tag "pub-backend:$GITHUB_SHA" "pub-backend:$image_tag"
-          bundle_dir="/tmp/op74-c3-image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          mkdir -m 700 "$bundle_dir"
-          docker save "pub-backend:$image_tag" | gzip -1 > "$bundle_dir/image.tar.gz"
-          image_config_id="$(python3 scripts/verify_op74_image_archive.py --archive "$bundle_dir/image.tar.gz" --tag "pub-backend:$image_tag" --revision "$GITHUB_SHA")"
+          image_config_id="$(python3 scripts/verify_op74_build_metadata.py --metadata "$metadata_file")"
           [[ "$image_config_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker image save --platform linux/amd64 "pub-backend:$image_tag" | gzip -1 > "$bundle_dir/image.tar.gz"
           archive_sha="$(sha256sum "$bundle_dir/image.tar.gz" | cut -d ' ' -f1)"
           [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]]
           printf '%s  %s\n' "$archive_sha" "image.tar.gz" > "$bundle_dir/image.tar.gz.sha256"
