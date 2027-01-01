@@ -19,6 +19,19 @@ function diagnosticMarker(marker: string, details?: string): void {
   process.stderr.write(`C3_DIAG ${marker} +${elapsedMs.toFixed(1)}ms${details ? ` ${details}` : ''}\n`);
 }
 
+function diagnosticFailure(error: unknown): void {
+  if (!diagnosticsEnabled) return;
+  const candidate = error as { name?: unknown; code?: unknown } | null;
+  const name = typeof candidate?.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(candidate.name)
+    ? candidate.name
+    : 'Error';
+  const rawCode = candidate?.code;
+  const code = typeof rawCode === 'string' && /^(?:[A-Z0-9_-]{1,32}|[0-9]{3})$/.test(rawCode)
+    ? rawCode
+    : 'UNAVAILABLE';
+  process.stderr.write(`C3_FAILURE name=${name} code=${code}\n`);
+}
+
 function activeHandleTypes(): string {
   if (!diagnosticsEnabled) return '';
   const diagnosticProcess = process as NodeJS.Process & {
@@ -68,7 +81,13 @@ function resolveOrigin(args: string[]): BackupOrigin {
 export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<void> {
   diagnosticMarker('CLI_START');
   registerDiagnosticLifecycle();
-  const app = await bootstrap();
+  let app: CliApp;
+  try {
+    app = await bootstrap();
+  } catch (error) {
+    diagnosticFailure(error);
+    throw error;
+  }
   diagnosticMarker('APP_CREATED');
 
   try {
@@ -128,9 +147,17 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
     process.stdout.write(requireGlobalArchiveVerification
       ? `C3_BACKUP_RESULT=${resultJson}\n`
       : `${resultJson}\n`);
+  } catch (error) {
+    diagnosticFailure(error);
+    throw error;
   } finally {
     diagnosticMarker('APP_CLOSE_START');
-    await app.close();
+    try {
+      await app.close();
+    } catch (error) {
+      diagnosticFailure(error);
+      throw error;
+    }
     diagnosticMarker('APP_CLOSE_DONE', activeHandleTypes());
     await emitPostCloseDiagnostics();
   }

@@ -7,7 +7,7 @@ type ChildResult = {
   stdout: string;
 };
 
-function runIsolatedCli(shouldFail = false, failBootstrap = false): Promise<ChildResult> {
+function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false): Promise<ChildResult> {
   const scriptPath = path.resolve(__dirname, 'backup-coverage-c3.ts');
   const childScript = `
     const { runCli } = require(${JSON.stringify(scriptPath)});
@@ -15,11 +15,13 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false): Promise<Chil
       get() {
         return {
           createBackup: async () => {
-            ${shouldFail ? "throw new Error('isolated backup failure');" : "return { fileName: 'isolated.sql.gz', fileSizeBytes: 1, durationMs: 1, checksumSha256: 'a'.repeat(64), backupRunId: 'run', coverageBatchId: 'batch' };"}
+            ${shouldFail ? "const error = new Error('isolated backup failure'); error.code = '42P01'; throw error;" : "return { fileName: 'isolated.sql.gz', fileSizeBytes: 1, durationMs: 1, checksumSha256: 'a'.repeat(64), backupRunId: 'run', coverageBatchId: 'batch' };"}
           },
         };
       },
-      close: async () => {},
+      close: async () => {
+        ${failClose ? "const error = new Error('isolated close failure'); error.code = 'ECONNRESET'; throw error;" : ''}
+      },
     };
     runCli(async () => {
       ${failBootstrap ? "throw new Error('isolated bootstrap failure');" : "return app;"}
@@ -84,6 +86,7 @@ describe('backup C3 CLI lifecycle', () => {
     const result = await runIsolatedCli(true);
 
     expect(result.code).toBe(1);
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=42P01');
     expectOrderedMarkers(result.stderr, [
       'CLI_START', 'APP_CREATED', 'BACKUP_START',
       'APP_CLOSE_START', 'APP_CLOSE_DONE', 'POST_CLOSE_T250', 'BEFORE_EXIT', 'EXIT',
@@ -98,6 +101,18 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stderr).toContain('C3_DIAG CLI_START');
     expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
     expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_START');
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE');
     expect(result.stderr).toContain('harness: isolated bootstrap failure');
+  });
+
+  it('reports a close failure after the close stage without exposing its message', async () => {
+    const result = await runIsolatedCli(false, false, true);
+
+    expect(result.code).toBe(1);
+    expectOrderedMarkers(result.stderr, [
+      'CLI_START', 'APP_CREATED', 'BACKUP_START', 'BACKUP_DONE', 'APP_CLOSE_START',
+    ]);
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=ECONNRESET');
+    expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_DONE');
   });
 });

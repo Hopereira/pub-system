@@ -238,7 +238,7 @@ jobs:
           if [[ -n "$remote_c3_failure_stages" ]]; then
             printf '%s\n' "$remote_c3_failure_stages"
           fi
-          remote_c3_coordinator_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_C3_COORDINATOR_(DIAGNOSTIC=(CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE|POST_CLOSE_T250|BEFORE_EXIT|EXIT)|EXIT_CODE=(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])|EXIT_CATEGORY=(TIMEOUT|PROCESS_EXIT))$/ {print}' 2>/dev/null || true)"
+          remote_c3_coordinator_diagnostic="$(printf '%s\n' "$output" | awk '/^OP74_C3_COORDINATOR_(DIAGNOSTIC=(CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE|POST_CLOSE_T250|BEFORE_EXIT|EXIT)|EXIT_CODE=(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])|EXIT_CATEGORY=(TIMEOUT|PROCESS_EXIT)|FAILURE name=[A-Za-z][A-Za-z0-9_]* code=(UNAVAILABLE|[A-Z0-9_-]+))$/ {print}' 2>/dev/null || true)"
           if [[ -n "$remote_c3_coordinator_diagnostic" ]]; then
             printf '%s\n' "$remote_c3_coordinator_diagnostic"
           fi

@@ -136,6 +136,7 @@ minimal = {
     "DB_DATABASE": values["DB_DATABASE"],
     "DB_HOST": "postgres",
     "DB_PORT": "5432",
+  "BACKUP_CLI_DIAGNOSTICS": "true",
     "GCS_BUCKET_NAME": values["GCS_BUCKET_NAME"],
     "TENANT_RECOVERY_GCS_BUCKET_NAME": private_bucket,
     "TENANT_RECOVERY_GCS_KMS_KEY": kms_key,
@@ -194,6 +195,7 @@ if (( coordinator_status != 0 )); then
   printf 'OP74_C3_COORDINATOR_EXIT_CODE=%s\n' "$coordinator_status"
   printf 'OP74_C3_COORDINATOR_EXIT_CATEGORY=%s\n' "$coordinator_category"
   awk '/^C3_DIAG (CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE|POST_CLOSE_T250|BEFORE_EXIT|EXIT) \+[0-9]+(\.[0-9]+)?ms([[:space:]]|$)/ {print "OP74_C3_COORDINATOR_DIAGNOSTIC=" $2}' "$TEMP_STDERR" 2>/dev/null || true
+  awk '/^C3_FAILURE name=[A-Za-z][A-Za-z0-9_]{0,39} code=(UNAVAILABLE|[A-Z0-9_-]{1,32}|[0-9]{3})$/ {sub(/^C3_FAILURE /, ""); print "OP74_C3_COORDINATOR_FAILURE=" $0}' "$TEMP_STDERR" 2>/dev/null || true
   fail "$STAGE"
 fi
 
