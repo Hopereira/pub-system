@@ -185,10 +185,7 @@ if ! timeout --signal=TERM 120m docker run --rm --pull=never --name "$CONTAINER"
   -v "${BACKUP_DIR}:/backups" \
   --network pub-network \
   "$IMAGE" backup-c3 >"$TEMP_RESULT" 2>"$TEMP_STDERR"; then
-  coordinator_diagnostic="$(awk '/^C3_DIAG (CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE) \+[0-9]+(\.[0-9]+)?ms/ {last=$2} END {print last}' "$TEMP_STDERR" 2>/dev/null || true)"
-  if [[ "$coordinator_diagnostic" =~ ^(CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE)$ ]]; then
-    printf 'OP74_C3_COORDINATOR_DIAGNOSTIC=%s\n' "$coordinator_diagnostic"
-  fi
+  awk '/^C3_DIAG (CLI_START|APP_CREATED|BACKUP_START|BACKUP_DONE|APP_CLOSE_START|APP_CLOSE_DONE|POST_CLOSE_T250|BEFORE_EXIT|EXIT) \+[0-9]+(\.[0-9]+)?ms([[:space:]]|$)/ {print "OP74_C3_COORDINATOR_DIAGNOSTIC=" $2}' "$TEMP_STDERR" 2>/dev/null || true
   fail "$STAGE"
 fi
 

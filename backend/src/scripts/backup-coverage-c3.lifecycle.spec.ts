@@ -7,7 +7,7 @@ type ChildResult = {
   stdout: string;
 };
 
-function runIsolatedCli(shouldFail = false): Promise<ChildResult> {
+function runIsolatedCli(shouldFail = false, failBootstrap = false): Promise<ChildResult> {
   const scriptPath = path.resolve(__dirname, 'backup-coverage-c3.ts');
   const childScript = `
     const { runCli } = require(${JSON.stringify(scriptPath)});
@@ -21,7 +21,9 @@ function runIsolatedCli(shouldFail = false): Promise<ChildResult> {
       },
       close: async () => {},
     };
-    runCli(async () => app).catch((error) => {
+    runCli(async () => {
+      ${failBootstrap ? "throw new Error('isolated bootstrap failure');" : "return app;"}
+    }).catch((error) => {
       process.stderr.write('harness: ' + error.message + '\\n');
       process.exitCode = 1;
     });
@@ -49,6 +51,12 @@ function runIsolatedCli(shouldFail = false): Promise<ChildResult> {
 describe('backup C3 CLI lifecycle', () => {
   jest.setTimeout(15_000);
 
+  function expectOrderedMarkers(stderr: string, markers: string[]): void {
+    const positions = markers.map((marker) => stderr.indexOf(`C3_DIAG ${marker} `));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  }
+
   it('exits naturally after app.close on success', async () => {
     const result = await runIsolatedCli();
 
@@ -56,15 +64,10 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stdout.trimStart()).toMatch(/^\{/);
     expect(JSON.parse(result.stdout.trim()).c3Verified).toBe(true);
     expect(result.stdout).not.toContain('C3_BACKUP_RESULT=');
-    expect(result.stderr).toContain('C3_DIAG CLI_START');
-    expect(result.stderr).toContain('C3_DIAG APP_CREATED');
-    expect(result.stderr).toContain('C3_DIAG BACKUP_START');
-    expect(result.stderr).toContain('C3_DIAG BACKUP_DONE');
-    expect(result.stderr).toContain('C3_DIAG APP_CLOSE_START');
-    expect(result.stderr).toContain('C3_DIAG APP_CLOSE_DONE');
-    expect(result.stderr).toContain('C3_DIAG POST_CLOSE_T250');
-    expect(result.stderr).toContain('C3_DIAG BEFORE_EXIT');
-    expect(result.stderr).toContain('C3_DIAG EXIT');
+    expectOrderedMarkers(result.stderr, [
+      'CLI_START', 'APP_CREATED', 'BACKUP_START', 'BACKUP_DONE',
+      'APP_CLOSE_START', 'APP_CLOSE_DONE', 'POST_CLOSE_T250', 'BEFORE_EXIT', 'EXIT',
+    ]);
     expect(result.stderr).toContain('code=0');
   });
 
@@ -72,12 +75,20 @@ describe('backup C3 CLI lifecycle', () => {
     const result = await runIsolatedCli(true);
 
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain('C3_DIAG BACKUP_START');
-    expect(result.stderr).toContain('C3_DIAG APP_CLOSE_START');
-    expect(result.stderr).toContain('C3_DIAG APP_CLOSE_DONE');
-    expect(result.stderr).toContain('C3_DIAG POST_CLOSE_T250');
-    expect(result.stderr).toContain('C3_DIAG BEFORE_EXIT');
-    expect(result.stderr).toContain('C3_DIAG EXIT');
+    expectOrderedMarkers(result.stderr, [
+      'CLI_START', 'APP_CREATED', 'BACKUP_START',
+      'APP_CLOSE_START', 'APP_CLOSE_DONE', 'POST_CLOSE_T250', 'BEFORE_EXIT', 'EXIT',
+    ]);
     expect(result.stderr).toContain('code=1');
+  });
+
+  it('reports a bootstrap failure before app creation and preserves the process failure', async () => {
+    const result = await runIsolatedCli(false, true);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('C3_DIAG CLI_START');
+    expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
+    expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_START');
+    expect(result.stderr).toContain('harness: isolated bootstrap failure');
   });
 });
