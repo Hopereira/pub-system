@@ -133,32 +133,38 @@ jobs:
                   print("receipt=DIAGNOSTIC_INVALID")
                   raise SystemExit(0)
               category = diagnostic.get("category")
+              phase = diagnostic.get("phase")
               exception_name = diagnostic.get("exceptionName")
               code = diagnostic.get("code")
               env_keys = diagnostic.get("environmentKeys")
               frames = diagnostic.get("frames")
               provider = diagnostic.get("provider")
               module = diagnostic.get("module")
-              if (category not in {"ENV_VALIDATION", "DEPENDENCY_INJECTION", "DATABASE", "CONNECTION", "BOOTSTRAP", "UNAVAILABLE"}
-                      or not isinstance(exception_name, str) or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_.$-]{0,127}", exception_name)
-                      or (code is not None and (not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", code)))
-                      or not isinstance(env_keys, list) or any(key not in {"NODE_ENV", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_DATABASE", "DB_SSL", "BACKUP_DIR", "BACKUP_REQUIRE_GLOBAL_ARCHIVE", "BACKUP_CLI_DIAGNOSTICS", "GCS_BUCKET_NAME", "TENANT_RECOVERY_GCS_BUCKET_NAME", "TENANT_RECOVERY_GCS_KMS_KEY", "GLOBAL_BACKUP_GCS_WRITE_ENABLED", "GOOGLE_APPLICATION_CREDENTIALS"} for key in env_keys)
+              safe_codes = {"BACKUP_DIR_NOT_WRITABLE", "BACKUP_DIR_NOT_FOUND", "PG_DUMP_NOT_FOUND", "DUMP_FAILED", "SNAPSHOT_EXPORT_FAILED", "MEMBERSHIP_CAPTURE_FAILED", "MEMBERSHIP_PERSIST_FAILED", "BACKUP_RECORD_BIND_FAILED", "C3_GLOBAL_ARCHIVE_REQUIRED", "UNAVAILABLE"}
+              safe_ident = r"[A-Za-z_$][A-Za-z0-9_$]{0,63}"
+              safe_frame_function = r"[A-Za-z_$][A-Za-z0-9_.$<>-]{0,127}"
+              safe_frame_file = r"(?:dist/src|node_modules/@nestjs/(?:core|common|config|typeorm))/[A-Za-z0-9_./-]+\.js"
+              if (not isinstance(category, str) or category not in {"ENV_VALIDATION", "DEPENDENCY_INJECTION", "DATABASE", "CONNECTION", "BOOTSTRAP", "C3_OPERATION", "UNAVAILABLE"}
+                      or not isinstance(phase, str) or phase not in {"BOOTSTRAP", "PRE_BACKUP", "POST_BACKUP"}
+                      or not isinstance(exception_name, str) or not re.fullmatch(safe_ident, exception_name)
+                      or (code is not None and (not isinstance(code, str) or code not in safe_codes))
+                      or not isinstance(env_keys, list) or len(env_keys) > 15 or any(key not in {"NODE_ENV", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_DATABASE", "DB_SSL", "BACKUP_DIR", "BACKUP_REQUIRE_GLOBAL_ARCHIVE", "BACKUP_CLI_DIAGNOSTICS", "GCS_BUCKET_NAME", "TENANT_RECOVERY_GCS_BUCKET_NAME", "TENANT_RECOVERY_GCS_KMS_KEY", "GLOBAL_BACKUP_GCS_WRITE_ENABLED", "GOOGLE_APPLICATION_CREDENTIALS"} for key in env_keys)
                       or not isinstance(frames, list) or len(frames) > 6):
                   print("receipt=DIAGNOSTIC_INVALID")
                   raise SystemExit(0)
               for value in (provider, module):
-                  if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_.$-]{0,127}", value)):
+                  if value is not None and (not isinstance(value, str) or not re.fullmatch(safe_ident, value)):
                       print("receipt=DIAGNOSTIC_INVALID")
                       raise SystemExit(0)
               for frame in frames:
                   if (not isinstance(frame, dict) or set(frame) != {"function", "file", "line"}
-                          or not isinstance(frame.get("function"), str) or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_.$-]{0,127}", frame["function"])
-                          or not isinstance(frame.get("file"), str) or not re.fullmatch(r"[A-Za-z0-9_./-]{1,160}", frame["file"])
+                          or not isinstance(frame.get("function"), str) or not re.fullmatch(safe_frame_function, frame["function"])
+                          or not isinstance(frame.get("file"), str) or not re.fullmatch(safe_frame_file, frame["file"])
                           or ".." in frame["file"].split("/")
                           or not isinstance(frame.get("line"), int) or not 1 <= frame["line"] <= 999999):
                       print("receipt=DIAGNOSTIC_INVALID")
                       raise SystemExit(0)
-              print(f"state={state} stage={stage} exitCode={exit_code if exit_code is not None else 'unknown'} category={category} exception={exception_name} code={code or 'unknown'} envKeys={','.join(sorted(set(env_keys))) or 'none'} provider={provider or 'unknown'} module={module or 'unknown'} frames={len(frames)}")
+              print(f"state={state} stage={stage} exitCode={exit_code if exit_code is not None else 'unknown'} phase={phase} category={category} exception={exception_name} code={code or 'unknown'} envKeys={','.join(sorted(set(env_keys))) or 'none'} provider={provider or 'unknown'} module={module or 'unknown'} frames={len(frames)}")
           else:
               print(f"state={state} stage={stage} exitCode={exit_code} diagnostic=unavailable")
           PY
@@ -177,7 +183,7 @@ jobs:
             printf '%s\n' "$result"
             exit 1
           fi
-          [[ "$result" =~ ^state=FAILED\ stage=[A-Z0-9_]+\ exitCode=([0-9]{1,3}|unknown)\ (diagnostic=unavailable|category=(ENV_VALIDATION|DEPENDENCY_INJECTION|DATABASE|CONNECTION|BOOTSTRAP|UNAVAILABLE)\ exception=[A-Za-z_$][A-Za-z0-9_.$-]{0,127}\ code=([A-Za-z0-9_-]{1,64}|unknown)\ envKeys=([A-Z0-9_,]+|none)\ provider=([A-Za-z_$][A-Za-z0-9_.$-]{0,127}|unknown)\ module=([A-Za-z_$][A-Za-z0-9_.$-]{0,127}|unknown)\ frames=[0-6])$ ]] || { echo "Private failure receipt response was invalid" >&2; exit 1; }
+          [[ "$result" =~ ^state=FAILED\ stage=[A-Z0-9_]+\ exitCode=([0-9]{1,3}|unknown)\ (diagnostic=unavailable|phase=(BOOTSTRAP|PRE_BACKUP|POST_BACKUP)\ category=(ENV_VALIDATION|DEPENDENCY_INJECTION|DATABASE|CONNECTION|BOOTSTRAP|C3_OPERATION|UNAVAILABLE)\ exception=[A-Za-z_$][A-Za-z0-9_.$-]{0,127}\ code=(BACKUP_DIR_NOT_WRITABLE|BACKUP_DIR_NOT_FOUND|PG_DUMP_NOT_FOUND|DUMP_FAILED|SNAPSHOT_EXPORT_FAILED|MEMBERSHIP_CAPTURE_FAILED|MEMBERSHIP_PERSIST_FAILED|BACKUP_RECORD_BIND_FAILED|C3_GLOBAL_ARCHIVE_REQUIRED|UNAVAILABLE|unknown)\ envKeys=([A-Z0-9_,]+|none)\ provider=([A-Za-z_$][A-Za-z0-9_.$-]{0,127}|unknown)\ module=([A-Za-z_$][A-Za-z0-9_.$-]{0,127}|unknown)\ frames=[0-6])$ ]] || { echo "Private failure receipt response was invalid" >&2; exit 1; }
           printf '%s\n' "$result"
 
       - name: Remove ephemeral SSH key
