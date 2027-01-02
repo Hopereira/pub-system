@@ -45,7 +45,12 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = f
     ], {
       cwd: path.resolve(__dirname, '../..'),
       env: validateDefaultEnvironment
-        ? { PATH: process.env.PATH, NODE_ENV: 'production', BACKUP_CLI_DIAGNOSTICS: 'true' }
+        ? {
+          PATH: process.env.PATH,
+          NODE_ENV: 'production',
+          BACKUP_CLI_DIAGNOSTICS: 'true',
+          BACKUP_REQUIRE_GLOBAL_ARCHIVE: 'true',
+        }
         : {
           ...process.env,
           NODE_PATH: path.resolve(require.resolve('@nestjs/core'), '../../..'),
@@ -153,7 +158,7 @@ describe('backup C3 CLI lifecycle', () => {
   it('validates missing synthetic bootstrap settings and exposes only allowlisted names', () => {
     const error = (() => {
       try {
-        validateC3BackupEnvironment({ NODE_ENV: 'production' });
+        validateC3BackupEnvironment({ NODE_ENV: 'production', BACKUP_REQUIRE_GLOBAL_ARCHIVE: 'true' });
       } catch (caught) {
         return caught;
       }
@@ -166,6 +171,47 @@ describe('backup C3 CLI lifecycle', () => {
     expect(diagnostic).toContain('"DB_PASSWORD"');
     expect(diagnostic).toContain('"GLOBAL_BACKUP_GCS_WRITE_ENABLED"');
     expect(diagnostic).not.toContain('JWT_SECRET');
+  });
+
+  it('allows isolated local lifecycle mode while keeping global archive configuration strict', () => {
+    expect(() => validateC3BackupEnvironment({
+      NODE_ENV: 'production',
+      DB_HOST: 'localhost',
+      DB_PORT: '5432',
+      DB_USER: 'synthetic-user',
+      DB_PASSWORD: 'synthetic-password',
+      DB_DATABASE: 'synthetic-database',
+      DB_SSL: 'false',
+      BACKUP_DIR: '/tmp/c3-lifecycle-synthetic',
+      BACKUP_REQUIRE_GLOBAL_ARCHIVE: 'false',
+      BACKUP_CLI_DIAGNOSTICS: 'true',
+    })).not.toThrow();
+
+    let error: unknown;
+    try {
+      validateC3BackupEnvironment({
+        NODE_ENV: 'production',
+        DB_HOST: 'localhost',
+        DB_PORT: '5432',
+        DB_USER: 'synthetic-user',
+        DB_PASSWORD: 'synthetic-password',
+        DB_DATABASE: 'synthetic-database',
+        DB_SSL: 'false',
+        BACKUP_DIR: '/backups',
+        BACKUP_REQUIRE_GLOBAL_ARCHIVE: 'true',
+        BACKUP_CLI_DIAGNOSTICS: 'true',
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(C3BackupEnvironmentError);
+    expect((error as C3BackupEnvironmentError).invalidKeys).toEqual(expect.arrayContaining([
+      'GCS_BUCKET_NAME',
+      'TENANT_RECOVERY_GCS_BUCKET_NAME',
+      'TENANT_RECOVERY_GCS_KMS_KEY',
+      'GLOBAL_BACKUP_GCS_WRITE_ENABLED',
+      'GOOGLE_APPLICATION_CREDENTIALS',
+    ]));
   });
 
   it('omits secret, URI, password, and customer sentinels from bootstrap diagnostics', () => {

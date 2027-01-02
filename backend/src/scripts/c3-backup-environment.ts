@@ -19,6 +19,21 @@ export const C3_BACKUP_ENV_KEYS = [
 ] as const;
 
 const bucketName = Joi.string().min(3).max(222).pattern(/^[A-Za-z0-9._-]+$/).required();
+const absoluteBackupDirectory = Joi.string()
+  .min(2)
+  .max(1024)
+  .pattern(/^(?:\/|[A-Za-z]:[\\/])(?:[A-Za-z0-9._ -]+[\\/])*[A-Za-z0-9._ -]*$/)
+  .custom((value, helpers) => {
+    if (value.split(/[\\/]+/).includes('..')) return helpers.error('any.invalid');
+    return value;
+  })
+  .required();
+const globalArchiveRequired = Joi.string().valid('true', 'false').required();
+const requireWhenGlobalArchive = (schema: Joi.Schema) => schema.when('BACKUP_REQUIRE_GLOBAL_ARCHIVE', {
+  is: 'true',
+  then: schema.required(),
+  otherwise: schema.optional(),
+});
 
 export const C3_BACKUP_ENV_SCHEMA = Joi.object({
   NODE_ENV: Joi.string().valid('production').required(),
@@ -28,18 +43,18 @@ export const C3_BACKUP_ENV_SCHEMA = Joi.object({
   DB_PASSWORD: Joi.string().min(1).required(),
   DB_DATABASE: Joi.string().min(1).required(),
   DB_SSL: Joi.string().valid('true', 'false').default('false'),
-  BACKUP_DIR: Joi.string().valid('/backups').required(),
-  BACKUP_REQUIRE_GLOBAL_ARCHIVE: Joi.string().valid('true').required(),
+  BACKUP_DIR: absoluteBackupDirectory,
+  BACKUP_REQUIRE_GLOBAL_ARCHIVE: globalArchiveRequired,
   BACKUP_CLI_DIAGNOSTICS: Joi.string().valid('true').required(),
-  GCS_BUCKET_NAME: bucketName,
-  TENANT_RECOVERY_GCS_BUCKET_NAME: bucketName,
-  TENANT_RECOVERY_GCS_KMS_KEY: Joi.string()
+  GCS_BUCKET_NAME: requireWhenGlobalArchive(bucketName),
+  TENANT_RECOVERY_GCS_BUCKET_NAME: requireWhenGlobalArchive(bucketName),
+  TENANT_RECOVERY_GCS_KMS_KEY: requireWhenGlobalArchive(Joi.string()
     .pattern(/^projects\/[A-Za-z0-9._-]+\/locations\/[A-Za-z0-9._-]+\/keyRings\/[A-Za-z0-9._-]+\/cryptoKeys\/[A-Za-z0-9._-]+$/)
-    .required(),
-  GLOBAL_BACKUP_GCS_WRITE_ENABLED: Joi.string().valid('true').required(),
-  GOOGLE_APPLICATION_CREDENTIALS: Joi.string().valid('/app/gcs-credentials.json').required(),
+  ),
+  GLOBAL_BACKUP_GCS_WRITE_ENABLED: requireWhenGlobalArchive(Joi.string().valid('true')),
+  GOOGLE_APPLICATION_CREDENTIALS: requireWhenGlobalArchive(Joi.string().valid('/app/gcs-credentials.json')),
 }).custom((value, helpers) => {
-  if (value.GCS_BUCKET_NAME === value.TENANT_RECOVERY_GCS_BUCKET_NAME) {
+  if (value.GCS_BUCKET_NAME && value.GCS_BUCKET_NAME === value.TENANT_RECOVERY_GCS_BUCKET_NAME) {
     return helpers.error('any.invalid', { key: 'TENANT_RECOVERY_GCS_BUCKET_NAME' });
   }
   return value;
@@ -53,14 +68,14 @@ export type C3BackupEnvironment = {
   DB_PASSWORD: string;
   DB_DATABASE: string;
   DB_SSL: 'true' | 'false';
-  BACKUP_DIR: '/backups';
-  BACKUP_REQUIRE_GLOBAL_ARCHIVE: 'true';
+  BACKUP_DIR: string;
+  BACKUP_REQUIRE_GLOBAL_ARCHIVE: 'true' | 'false';
   BACKUP_CLI_DIAGNOSTICS: 'true';
-  GCS_BUCKET_NAME: string;
-  TENANT_RECOVERY_GCS_BUCKET_NAME: string;
-  TENANT_RECOVERY_GCS_KMS_KEY: string;
-  GLOBAL_BACKUP_GCS_WRITE_ENABLED: 'true';
-  GOOGLE_APPLICATION_CREDENTIALS: '/app/gcs-credentials.json';
+  GCS_BUCKET_NAME?: string;
+  TENANT_RECOVERY_GCS_BUCKET_NAME?: string;
+  TENANT_RECOVERY_GCS_KMS_KEY?: string;
+  GLOBAL_BACKUP_GCS_WRITE_ENABLED?: 'true';
+  GOOGLE_APPLICATION_CREDENTIALS?: '/app/gcs-credentials.json';
 };
 
 export class C3BackupEnvironmentError extends Error {
@@ -88,7 +103,7 @@ export function validateC3BackupEnvironment(input: NodeJS.ProcessEnv): C3BackupE
     });
     throw new C3BackupEnvironmentError(invalidKeys);
   }
-  if (value.GCS_BUCKET_NAME === value.TENANT_RECOVERY_GCS_BUCKET_NAME) {
+  if (value.GCS_BUCKET_NAME && value.GCS_BUCKET_NAME === value.TENANT_RECOVERY_GCS_BUCKET_NAME) {
     throw new C3BackupEnvironmentError(['GCS_BUCKET_NAME', 'TENANT_RECOVERY_GCS_BUCKET_NAME']);
   }
   return value as C3BackupEnvironment;

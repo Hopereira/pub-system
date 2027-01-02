@@ -20,7 +20,9 @@ function runRealCli(backupDir: string): Promise<CliResult> {
     cwd: backendDir,
     env: {
       ...process.env,
+      NODE_ENV: 'production',
       BACKUP_CLI_DIAGNOSTICS: 'true',
+      BACKUP_REQUIRE_GLOBAL_ARCHIVE: 'false',
       BACKUP_DIR: backupDir,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
