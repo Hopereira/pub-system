@@ -41,6 +41,64 @@ jobs:
       - name: Run frozen R6 policy selftest (offline)
         run: node .github/op41-auth-r6/r6-container-selftest.mjs
 
+  c3-image-runtime-preflight:
+    name: C3 image runtime (isolated UID and backup mount)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build candidate C3 backend image
+        env:
+          C3_IMAGE_TAG: op74-c3-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          docker build --platform linux/amd64 \
+            -f backend/Dockerfile.micro \
+            --build-arg OCI_SOURCE="https://github.com/$GITHUB_REPOSITORY" \
+            --build-arg OCI_REVISION="$GITHUB_SHA" \
+            -t "$C3_IMAGE_TAG" backend
+          image_user="$(docker image inspect --format '{{.Config.User}}' "$C3_IMAGE_TAG")"
+          [[ "$image_user" == "nestjs" ]] || { echo "Unexpected C3 image USER" >&2; exit 1; }
+
+      - name: Verify configured image identity, disposable /backups mount, and pg_dump
+        env:
+          C3_IMAGE_TAG: op74-c3-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          probe_dir="$(mktemp -d "$RUNNER_TEMP/op74-c3-backups.XXXXXX")"
+          trap 'rm -f -- "$probe_dir/.op74-c3-ci-probe"; rmdir "$probe_dir" 2>/dev/null || true' EXIT
+
+          # Prepare only this fresh disposable mount for the image's declared UID/GID.
+          # The actual probe below omits --user and therefore runs as the image USER.
+          docker run --rm --network none --user 0:0 \
+            --mount "type=bind,source=$probe_dir,target=/backups" \
+            --entrypoint sh "$C3_IMAGE_TAG" -ec \
+            'chown 1001:1001 /backups && chmod 700 /backups'
+
+          docker run --rm --network none \
+            --mount "type=bind,source=$probe_dir,target=/backups" \
+            --entrypoint sh "$C3_IMAGE_TAG" -ec '
+              test "$(id -u)" = 1001
+              test "$(id -g)" = 1001
+              test -w /backups
+              sentinel=/backups/.op74-c3-ci-probe
+              test ! -e "$sentinel"
+              (set -C; : > "$sentinel")
+              test -f "$sentinel"
+              rm -f -- "$sentinel"
+              test ! -e "$sentinel"
+              version="$(pg_dump --version)"
+              case "$version" in "pg_dump (PostgreSQL) "*) ;; *) echo "Unrecognized pg_dump version output" >&2; exit 1 ;; esac
+              major="$(printf "%s\n" "$version" | awk "{split(\$3, part, \".\"); print part[1]}")"
+              test "$major" -ge 17
+              printf "OP74_C3_IMAGE_UID_GID=%s:%s\n" "$(id -u)" "$(id -g)"
+              printf "OP74_C3_IMAGE_PG_DUMP_VERSION=%s\n" "$version"
+              echo "OP74_C3_DISPOSABLE_BACKUPS_MOUNT=WRITE_REMOVE_VERIFIED"
+            '
+
   # ============================================
   # JOB 1: Backend - Lint, Build, Test, Migrations
   # ============================================
