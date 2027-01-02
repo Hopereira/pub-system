@@ -30,18 +30,19 @@ class Op74C3FailureDiagnosticsTests(unittest.TestCase):
         program = self.awk_program("^C3_FAILURE name=")
         source = "\n".join(
             [
-                "C3_FAILURE name=QueryFailedError code=42P01",
-                "C3_FAILURE name=Bad Name code=42P01",
-                "C3_FAILURE name=Error code=database-secret",
-                "C3_FAILURE name=Error code=ECONNRESET",
+                "C3_FAILURE name=BadRequestException code=DUMP_FAILED phase=POST_BACKUP",
+                "C3_FAILURE name=BadRequestException code=NOT_ALLOWED phase=POST_BACKUP",
+                "C3_FAILURE name=Bad Name code=DUMP_FAILED phase=POST_BACKUP",
+                "C3_FAILURE name=Error code=UNAVAILABLE phase=BOOTSTRAP",
+                "C3_FAILURE name=Error code=ECONNRESET phase=POST_BACKUP",
             ]
         )
         result = subprocess.run([AWK, program], input=source, text=True, capture_output=True, check=True)
         self.assertEqual(
             result.stdout.splitlines(),
             [
-                "OP74_C3_COORDINATOR_FAILURE name=QueryFailedError code=42P01",
-                "OP74_C3_COORDINATOR_FAILURE name=Error code=ECONNRESET",
+                "OP74_C3_COORDINATOR_FAILURE name=BadRequestException code=DUMP_FAILED phase=POST_BACKUP",
+                "OP74_C3_COORDINATOR_FAILURE name=Error code=UNAVAILABLE phase=BOOTSTRAP",
             ],
         )
 

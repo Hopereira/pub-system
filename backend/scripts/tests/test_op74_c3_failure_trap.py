@@ -18,6 +18,14 @@ _BASH_CANDIDATES = [
 BASH = next((candidate for candidate in _BASH_CANDIDATES if candidate and Path(candidate).is_file()), None)
 
 
+def bash_path(value: str | Path) -> str:
+    if BASH and os.name == "nt":
+        cygpath = Path(BASH).parent.parent / "usr" / "bin" / "cygpath.exe"
+        if cygpath.is_file():
+            return subprocess.check_output([str(cygpath), "-u", str(value)], text=True).strip()
+    return str(value)
+
+
 def source_function(wrapper: Path, name: str) -> str:
     source = wrapper.read_text(encoding="utf-8")
     match = re.search(rf"(?ms)^{re.escape(name)}\(\) \{{\n.*?^\}}", source)
@@ -54,11 +62,13 @@ read_docker_storage_path
     def test_explicit_fail_writes_original_stage_once_through_exit_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory) / "project"
+            home = f"/tmp/op74-c3-test-{os.getpid()}-{id(self)}"
             harness = f"""
 set -euo pipefail
-PROJECT_DIR={shlex.quote(str(project))}
-SCRIPT_DIR={shlex.quote(str(self.wrapper.parent))}
-PYTHON_EXE={shlex.quote(sys.executable)}
+HOME={shlex.quote(str(home))}
+PROJECT_DIR={shlex.quote(bash_path(project))}
+SCRIPT_DIR={shlex.quote(bash_path(self.wrapper.parent))}
+PYTHON_EXE={shlex.quote(bash_path(sys.executable))}
 python3() {{ "$PYTHON_EXE" "$@"; }}
 STAGE=WRAPPER_STAGE
 FAILURE_STAGE=
@@ -88,26 +98,29 @@ fail ORIGINAL_FAILURE
     def test_cleanup_persists_only_allowlisted_diagnostic_before_removing_stderr(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory) / "project"
+            home = f"/tmp/op74-c3-test-{os.getpid()}-{id(self)}"
             stderr_path = Path(directory) / "stderr.log"
             marker = {
                 "version": 1,
+                "phase": "POST_BACKUP",
                 "category": "ENV_VALIDATION",
                 "exceptionName": "C3BackupEnvironmentError",
-                "code": "C3_BACKUP_ENV_INVALID",
+                "code": "UNAVAILABLE",
                 "environmentKeys": ["DB_HOST", "DB_PASSWORD"],
                 "provider": None,
                 "module": "C3BackupModule",
                 "frames": [{"function": "defaultBootstrap", "file": "dist/src/scripts/backup-coverage-c3.js", "line": 142}],
             }
             stderr_path.write_text(
-                "C3_BOOTSTRAP_DIAGNOSTIC=" + json.dumps(marker) + "\nRAW_SECRET_SENTINEL\n",
+                "C3_DIAGNOSTIC=" + json.dumps(marker) + "\nRAW_SECRET_SENTINEL\n",
                 encoding="utf-8",
             )
             harness = f"""
 set -euo pipefail
-PROJECT_DIR={shlex.quote(str(project))}
-SCRIPT_DIR={shlex.quote(str(self.wrapper.parent))}
-PYTHON_EXE={shlex.quote(sys.executable)}
+HOME={shlex.quote(str(home))}
+PROJECT_DIR={shlex.quote(bash_path(project))}
+SCRIPT_DIR={shlex.quote(bash_path(self.wrapper.parent))}
+PYTHON_EXE={shlex.quote(bash_path(sys.executable))}
 python3() {{ "$PYTHON_EXE" "$@"; }}
 STAGE=C3_COORDINATOR
 FAILURE_STAGE=
@@ -117,7 +130,7 @@ CONTAINER=pub-op74-test
 CONTAINER_READY=false
 C3_EXIT_CODE=7
 TEMP_RAW= TEMP_FILTERED= TEMP_RESULT= TEMP_GCS= TEMP_ARCHIVE=
-TEMP_STDERR={shlex.quote(str(stderr_path))}
+TEMP_STDERR={shlex.quote(bash_path(stderr_path))}
 {self.fail_function}
 {self.cleanup}
 trap cleanup EXIT

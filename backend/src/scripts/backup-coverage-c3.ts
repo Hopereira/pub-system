@@ -3,6 +3,7 @@ import { C3_BACKUP_ENV_KEYS, C3BackupEnvironmentError, validateC3BackupEnvironme
 import { BackupMonitorService } from '../modulos/backup-monitor/backup-monitor.service';
 import { BackupOrigin } from '../modulos/backup-monitor/entities/backup-record.entity';
 import { DataSource } from 'typeorm';
+import { HttpException } from '@nestjs/common';
 
 type CliApp = {
   get<T>(token: unknown): T;
@@ -20,18 +21,43 @@ function diagnosticMarker(marker: string, details?: string): void {
   process.stderr.write(`C3_DIAG ${marker} +${elapsedMs.toFixed(1)}ms${details ? ` ${details}` : ''}\n`);
 }
 
-const SAFE_CODES = /^(?:[A-Z0-9_-]{1,32}|[0-9]{3})$/;
+type C3DiagnosticPhase = 'BOOTSTRAP' | 'PRE_BACKUP' | 'POST_BACKUP';
+const OPERATIONAL_CODES = new Set([
+  'BACKUP_DIR_NOT_WRITABLE', 'BACKUP_DIR_NOT_FOUND', 'PG_DUMP_NOT_FOUND', 'DUMP_FAILED',
+  'SNAPSHOT_EXPORT_FAILED', 'MEMBERSHIP_CAPTURE_FAILED', 'MEMBERSHIP_PERSIST_FAILED',
+  'BACKUP_RECORD_BIND_FAILED', 'C3_GLOBAL_ARCHIVE_REQUIRED',
+]);
 const SAFE_IDENTIFIERS = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
 const ENV_KEY_SET = new Set<string>(C3_BACKUP_ENV_KEYS);
 const SAFE_CATEGORIES = new Set([
-  'ENV_VALIDATION', 'DEPENDENCY_INJECTION', 'DATABASE', 'CONNECTION', 'BOOTSTRAP', 'UNAVAILABLE',
+  'ENV_VALIDATION', 'DEPENDENCY_INJECTION', 'DATABASE', 'CONNECTION', 'BOOTSTRAP', 'C3_OPERATION', 'UNAVAILABLE',
 ]);
 
 function safeIdentifier(value: unknown): string | null {
   return typeof value === 'string' && SAFE_IDENTIFIERS.test(value) ? value : null;
 }
 
-function diagnosticCategory(error: unknown): string {
+function safeErrorCode(error: unknown): string {
+  if (error instanceof HttpException) {
+    try {
+      const response = error.getResponse();
+      const responseCode = typeof response === 'object' && response !== null && 'code' in response
+        ? (response as { code?: unknown }).code
+        : undefined;
+      return typeof responseCode === 'string' && OPERATIONAL_CODES.has(responseCode)
+        ? responseCode
+        : 'UNAVAILABLE';
+    } catch {
+      return 'UNAVAILABLE';
+    }
+  }
+  const candidate = error as { code?: unknown } | null;
+  const code = candidate?.code;
+  return typeof code === 'string' && OPERATIONAL_CODES.has(code) ? code : 'UNAVAILABLE';
+}
+
+function diagnosticCategory(error: unknown, phase: C3DiagnosticPhase): string {
+  if (phase === 'POST_BACKUP') return 'C3_OPERATION';
   if (error instanceof C3BackupEnvironmentError) return 'ENV_VALIDATION';
   const candidate = error as { name?: unknown; code?: unknown } | null;
   const name = typeof candidate?.name === 'string' ? candidate.name : '';
@@ -47,17 +73,19 @@ function safeFrames(error: unknown): Array<{ function: string; file: string; lin
   if (typeof candidate?.stack !== 'string') return [];
   const frames: Array<{ function: string; file: string; line: number }> = [];
   for (const line of candidate.stack.split('\n').slice(1)) {
-    const match = /^\s*at ([A-Za-z_$][A-Za-z0-9_$.<>]{0,95}) \((\/app\/(?:dist\/src|node_modules\/@nestjs\/(?:core|common|config|typeorm))\/[A-Za-z0-9_./-]+\.js):(\d+):\d+\)$/.exec(line);
+    const match = /^\s*at ([A-Za-z_$][A-Za-z0-9_.$<>-]{0,127}) \((\/app\/(?:dist\/src|node_modules\/@nestjs\/(?:core|common|config|typeorm))\/[A-Za-z0-9_./-]+\.js):(\d+):\d+\)$/.exec(line);
     if (!match) continue;
     const file = match[2].replace(/^\/app\//, '');
     if (file.split('/').some((part) => part === '..')) continue;
-    frames.push({ function: match[1], file, line: Number(match[3]) });
+    const frameLine = Number(match[3]);
+    if (!Number.isSafeInteger(frameLine) || frameLine < 1 || frameLine > 999999) continue;
+    frames.push({ function: match[1], file, line: frameLine });
     if (frames.length === 6) break;
   }
   return frames;
 }
 
-export function formatC3BootstrapDiagnostic(error: unknown): string {
+export function formatC3BootstrapDiagnostic(error: unknown, phase: C3DiagnosticPhase = 'BOOTSTRAP'): string {
   const candidate = error as {
     name?: unknown;
     code?: unknown;
@@ -66,16 +94,16 @@ export function formatC3BootstrapDiagnostic(error: unknown): string {
   } | null;
   const rawName = typeof candidate?.name === 'string' ? candidate.name : 'Error';
   const exceptionName = SAFE_IDENTIFIERS.test(rawName) ? rawName : 'Error';
-  const rawCode = candidate?.code;
-  const code = typeof rawCode === 'string' && SAFE_CODES.test(rawCode) ? rawCode : 'UNAVAILABLE';
+  const code = safeErrorCode(error);
   const environmentKeys = error instanceof C3BackupEnvironmentError
-    ? error.invalidKeys.filter((key) => ENV_KEY_SET.has(key)).slice(0, C3_BACKUP_ENV_KEYS.length)
+    ? [...new Set(error.invalidKeys.filter((key) => ENV_KEY_SET.has(key)))].sort().slice(0, C3_BACKUP_ENV_KEYS.length)
     : [];
   const provider = safeIdentifier(candidate?.providerName);
   const module = safeIdentifier(candidate?.moduleName);
   const diagnostic = {
     version: 1,
-    category: SAFE_CATEGORIES.has(diagnosticCategory(error)) ? diagnosticCategory(error) : 'UNAVAILABLE',
+    phase,
+    category: SAFE_CATEGORIES.has(diagnosticCategory(error, phase)) ? diagnosticCategory(error, phase) : 'UNAVAILABLE',
     exceptionName,
     code,
     environmentKeys,
@@ -84,21 +112,20 @@ export function formatC3BootstrapDiagnostic(error: unknown): string {
     frames: safeFrames(error),
   };
   const serialized = JSON.stringify(diagnostic);
-  return `C3_BOOTSTRAP_DIAGNOSTIC=${serialized.length <= 3072 ? serialized : JSON.stringify({
-    version: 1, category: diagnostic.category, exceptionName, code, environmentKeys, provider, module, frames: [],
+  return `C3_DIAGNOSTIC=${serialized.length <= 3072 ? serialized : JSON.stringify({
+    version: 1, phase, category: diagnostic.category, exceptionName, code, environmentKeys, provider, module, frames: [],
   })}`;
 }
 
-function diagnosticFailure(error: unknown): void {
+function diagnosticFailure(error: unknown, phase: C3DiagnosticPhase = 'BOOTSTRAP'): void {
   if (!diagnosticsEnabled) return;
-  process.stderr.write(`${formatC3BootstrapDiagnostic(error)}\n`);
+  process.stderr.write(`${formatC3BootstrapDiagnostic(error, phase)}\n`);
   const candidate = error as { name?: unknown; code?: unknown } | null;
   const name = typeof candidate?.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(candidate.name)
     ? candidate.name
     : 'Error';
-  const rawCode = candidate?.code;
-  const code = typeof rawCode === 'string' && SAFE_CODES.test(rawCode) ? rawCode : 'UNAVAILABLE';
-  process.stderr.write(`C3_FAILURE name=${name} code=${code}\n`);
+  const code = safeErrorCode(error);
+  process.stderr.write(`C3_FAILURE name=${name} code=${code} phase=${phase}\n`);
 }
 
 function activeHandleTypes(): string {
@@ -126,7 +153,7 @@ function activeHandleTypes(): string {
 
 function registerDiagnosticLifecycle(): void {
   if (!diagnosticsEnabled) return;
-  process.once('uncaughtExceptionMonitor', diagnosticFailure);
+  process.once('uncaughtExceptionMonitor', (error) => diagnosticFailure(error, 'BOOTSTRAP'));
   process.once('beforeExit', () => diagnosticMarker('BEFORE_EXIT', activeHandleTypes()));
   process.once('exit', (code) => diagnosticMarker('EXIT', `code=${code}`));
 }
@@ -162,6 +189,8 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
   }
   diagnosticMarker('APP_CREATED');
 
+  let operationFailed = false;
+  let failurePhase: C3DiagnosticPhase = 'PRE_BACKUP';
   try {
     const backupService = app.get<BackupMonitorService>(BackupMonitorService);
     const requireGlobalArchiveVerification = process.env.BACKUP_REQUIRE_GLOBAL_ARCHIVE === 'true';
@@ -192,6 +221,7 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
       }
     }
     diagnosticMarker('BACKUP_START');
+    failurePhase = 'POST_BACKUP';
     const result = await backupService.createBackup(resolveOrigin(process.argv.slice(2)), {
       requireGlobalArchiveVerification,
     });
@@ -220,15 +250,19 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
       ? `C3_BACKUP_RESULT=${resultJson}\n`
       : `${resultJson}\n`);
   } catch (error) {
-    diagnosticFailure(error);
+    operationFailed = true;
+    diagnosticFailure(error, failurePhase);
     throw error;
   } finally {
     diagnosticMarker('APP_CLOSE_START');
     try {
       await app.close();
     } catch (error) {
-      diagnosticFailure(error);
-      throw error;
+      if (!operationFailed) {
+        diagnosticFailure(error, 'POST_BACKUP');
+        throw error;
+      }
+      diagnosticMarker('APP_CLOSE_FAILED', 'preserving=original_failure');
     }
     diagnosticMarker('APP_CLOSE_DONE', activeHandleTypes());
     await emitPostCloseDiagnostics();

@@ -1,4 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { C3_BACKUP_ENV_KEYS, C3_BACKUP_ENV_SCHEMA, C3BackupEnvironmentError, validateC3BackupEnvironment } from './c3-backup-environment';
 import { formatC3BootstrapDiagnostic } from './backup-coverage-c3';
@@ -9,7 +11,7 @@ type ChildResult = {
   stdout: string;
 };
 
-function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false, throwUncaught = false, failNestProvider = false, validateDefaultEnvironment = false): Promise<ChildResult> {
+function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false, throwUncaught = false, failNestProvider = false, validateDefaultEnvironment = false, throwBusinessException = false): Promise<ChildResult> {
   const scriptPath = path.resolve(__dirname, 'backup-coverage-c3.ts');
   const childScript = `
     const { runCli } = require(${JSON.stringify(scriptPath)});
@@ -17,7 +19,7 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = f
       get() {
         return {
           createBackup: async () => {
-            ${shouldFail ? "const error = new Error('isolated backup failure'); error.code = '42P01'; throw error;" : "return { fileName: 'isolated.sql.gz', fileSizeBytes: 1, durationMs: 1, checksumSha256: 'a'.repeat(64), backupRunId: 'run', coverageBatchId: 'batch' };"}
+            ${throwBusinessException ? "throw new (require('@nestjs/common').BadRequestException)({ message: 'PRIVATE_SENTINEL', code: 'DUMP_FAILED' });" : shouldFail ? "const error = new Error('isolated backup failure'); error.code = '42P01'; throw error;" : "return { fileName: 'isolated.sql.gz', fileSizeBytes: 1, durationMs: 1, checksumSha256: 'a'.repeat(64), backupRunId: 'run', coverageBatchId: 'batch' };"}
           },
         };
       },
@@ -99,7 +101,8 @@ describe('backup C3 CLI lifecycle', () => {
     const result = await runIsolatedCli(true);
 
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain('C3_FAILURE name=Error code=42P01');
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE phase=POST_BACKUP');
+    expect(result.stderr).toContain('"phase":"POST_BACKUP"');
     expectOrderedMarkers(result.stderr, [
       'CLI_START', 'APP_CREATED', 'BACKUP_START',
       'APP_CLOSE_START', 'APP_CLOSE_DONE', 'POST_CLOSE_T250', 'BEFORE_EXIT', 'EXIT',
@@ -114,7 +117,8 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stderr).toContain('C3_DIAG CLI_START');
     expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
     expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_START');
-    expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE');
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE phase=BOOTSTRAP');
+    expect(result.stderr).toContain('"phase":"BOOTSTRAP"');
     expect(result.stderr).toContain('harness: C3 operation failed');
   });
 
@@ -125,7 +129,7 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stderr).toContain('C3_DIAG CLI_START');
     expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
     expect(result.stderr).not.toContain('C3_DIAG BACKUP_START');
-    expect(result.stderr).toContain('C3_FAILURE name=Error code=42P01');
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE phase=BOOTSTRAP');
   });
 
   it('captures uncaught bootstrap errors without changing the process exit', async () => {
@@ -134,9 +138,9 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('C3_DIAG CLI_START');
     expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
-    expect(result.stderr).toContain('C3_FAILURE name=BootstrapFault code=ECONNREFUSED');
+    expect(result.stderr).toContain('C3_FAILURE name=BootstrapFault code=UNAVAILABLE phase=BOOTSTRAP');
     const failureMarker = result.stderr.split('\n').find((line) => line.startsWith('C3_FAILURE '));
-    expect(failureMarker).toBe('C3_FAILURE name=BootstrapFault code=ECONNREFUSED');
+    expect(failureMarker).toBe('C3_FAILURE name=BootstrapFault code=UNAVAILABLE phase=BOOTSTRAP');
     expect(result.stderr).toMatch(/C3_DIAG EXIT .+ code=1/);
   });
 
@@ -147,8 +151,78 @@ describe('backup C3 CLI lifecycle', () => {
     expectOrderedMarkers(result.stderr, [
       'CLI_START', 'APP_CREATED', 'BACKUP_START', 'BACKUP_DONE', 'APP_CLOSE_START',
     ]);
-    expect(result.stderr).toContain('C3_FAILURE name=Error code=ECONNRESET');
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE phase=POST_BACKUP');
     expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_DONE');
+  });
+
+  it('extracts an approved business code from a real HttpException response in actual CLI stderr', async () => {
+    const result = await runIsolatedCli(false, false, false, false, false, false, true);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('C3_FAILURE name=BadRequestException code=DUMP_FAILED phase=POST_BACKUP');
+    const marker = result.stderr.split('\n').find((line) => line.startsWith('C3_DIAGNOSTIC='));
+    expect(marker).toBeDefined();
+    const diagnostic = JSON.parse(marker!.slice('C3_DIAGNOSTIC='.length));
+    expect(diagnostic).toMatchObject({ phase: 'POST_BACKUP', code: 'DUMP_FAILED' });
+    expect(JSON.stringify(diagnostic)).not.toContain('PRIVATE_SENTINEL');
+  });
+
+  it('carries real CLI stderr through sanitizer, receipt v2, and workflow inspector', async () => {
+    const result = await runIsolatedCli(false, false, false, false, false, false, true);
+    expect(result.code).toBe(1);
+    const repositoryRoot = path.resolve(__dirname, '../../..');
+    const helperPath = path.join(repositoryRoot, 'scripts', 'op74-c3-sanitize-diagnostic.py');
+    const workflowPath = path.join(repositoryRoot, '.github', 'workflows', 'op74-c3-inspect-receipt.yml');
+    const receiptPath = path.join(tmpdir(), `op74-c3-receipt-${process.pid}-${Date.now()}.json`);
+    const stderrPath = path.join(tmpdir(), `op74-c3-stderr-${process.pid}-${Date.now()}.log`);
+    const python = process.platform === 'win32' ? 'python' : 'python3';
+
+    try {
+      writeFileSync(stderrPath, result.stderr, 'utf8');
+      const sanitized = spawnSync(python, [helperPath, 'parse-marker', stderrPath], { encoding: 'utf8' });
+      expect(sanitized.status).toBe(0);
+      const diagnostic = JSON.parse(sanitized.stdout.trim());
+      expect(diagnostic).toMatchObject({ phase: 'POST_BACKUP', code: 'DUMP_FAILED' });
+      const receipt = {
+        schemaVersion: 2,
+        workflowRunId: '53227087074001',
+        state: 'FAILED',
+        stage: 'C3_COORDINATOR',
+        exitCode: 1,
+        diagnostic,
+      };
+      writeFileSync(receiptPath, JSON.stringify(receipt), 'utf8');
+
+      const workflow = readFileSync(workflowPath, 'utf8');
+      const workflowLines = workflow.split(/\r?\n/);
+      const start = workflowLines.findIndex((line, index) => line.trim() === 'import json' && workflowLines[index + 1]?.trim() === 'import re');
+      const end = workflowLines.findIndex((line, index) => index > start && line.trim() === 'PY');
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      const inspectorScript = workflowLines.slice(start, end).map((line) => line.replace(/^\s{10}/, '')).join('\n');
+      const inspected = spawnSync(python, ['-', receiptPath, receipt.workflowRunId], {
+        input: inspectorScript,
+        encoding: 'utf8',
+      });
+      expect(inspected.status).toBe(0);
+      expect(inspected.stdout.trim()).toContain('state=FAILED stage=C3_COORDINATOR exitCode=1 phase=POST_BACKUP category=C3_OPERATION');
+      expect(inspected.stdout.trim()).toContain('code=DUMP_FAILED');
+      expect(inspected.stdout).not.toContain('PRIVATE_SENTINEL');
+    } finally {
+      for (const filePath of [receiptPath, stderrPath]) {
+        try { unlinkSync(filePath); } catch { /* temp file may not exist if setup failed */ }
+      }
+    }
+  });
+
+  it('preserves the original backup failure when app.close also fails', async () => {
+    const result = await runIsolatedCli(true, false, true);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE phase=POST_BACKUP');
+    expect(result.stderr).toContain('C3_DIAG APP_CLOSE_FAILED');
+    expect(result.stderr).toContain('preserving=original_failure');
+    expect(result.stderr).not.toContain('ECONNRESET');
   });
 
   it('keeps the exported C3 key list exactly aligned with the Joi schema', () => {
