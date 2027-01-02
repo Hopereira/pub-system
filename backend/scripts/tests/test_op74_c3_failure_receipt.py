@@ -90,16 +90,20 @@ class Op74C3FailureReceiptTests(unittest.TestCase):
 
     def test_typescript_and_python_allowlists_and_limits_match(self):
         source = TYPESCRIPT.read_text(encoding="utf-8")
+        coordinator = (ROOT / "backend" / "src" / "modulos" / "backup-monitor" / "entities" / "backup-coverage-batch.entity.ts").read_text(encoding="utf-8")
         shell = (ROOT / "scripts" / "op74-c3-backup-only.sh").read_text(encoding="utf-8")
         workflow = WORKFLOW.read_text(encoding="utf-8")
         inspector = (ROOT / ".github" / "workflows" / "op74-c3-inspect-receipt.yml").read_text(encoding="utf-8")
         code_block = re.search(r"const OPERATIONAL_CODES = new Set\(\[(.*?)\]\);", source, re.S)
+        coordinator_codes_block = re.search(r"export const BACKUP_COVERAGE_SAFE_ERROR_CODES = \[(.*?)\] as const;", coordinator, re.S)
         category_block = re.search(r"const SAFE_CATEGORIES = new Set\(\[(.*?)\]\);", source, re.S)
         phase_block = re.search(r"type C3DiagnosticPhase = ([^;]+);", source)
         self.assertIsNotNone(code_block)
+        self.assertIsNotNone(coordinator_codes_block)
         self.assertIsNotNone(category_block)
         self.assertIsNotNone(phase_block)
         ts_codes = set(re.findall(r"'([A-Z0-9_]+)'", code_block.group(1))) | {"UNAVAILABLE"}
+        coordinator_codes = set(re.findall(r"'([A-Z0-9_]+)'", coordinator_codes_block.group(1)))
         shell_codes_match = re.search(r"C3_FAILURE name=\[A-Za-z\]\[A-Za-z0-9_\]\* code=\(([^)]+)\)", shell)
         workflow_codes_match = re.search(r"FAILURE name=\[A-Za-z\]\[A-Za-z0-9_\]\* code=\(([^)]+)\)", workflow)
         receipt_codes_match = re.search(r"safe_codes = \{([^}]+)\}", inspector)
@@ -112,6 +116,7 @@ class Op74C3FailureReceiptTests(unittest.TestCase):
         ts_categories = set(re.findall(r"'([A-Z0-9_]+)'", category_block.group(1)))
         ts_phases = set(re.findall(r"'([A-Z_]+)'", phase_block.group(1)))
         self.assertEqual(ts_codes, SANITIZER.OPERATIONAL_CODES)
+        self.assertTrue(coordinator_codes <= ts_codes)
         self.assertTrue(ts_codes <= shell_codes)
         self.assertTrue(ts_codes <= workflow_codes)
         self.assertTrue(ts_codes <= receipt_codes)

@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { C3_BACKUP_ENV_KEYS, C3_BACKUP_ENV_SCHEMA, C3BackupEnvironmentError, validateC3BackupEnvironment } from './c3-backup-environment';
 import { formatC3BootstrapDiagnostic } from './backup-coverage-c3';
+import { BadRequestException } from '@nestjs/common';
+import { BACKUP_COVERAGE_SAFE_ERROR_CODES } from '../modulos/backup-monitor/entities/backup-coverage-batch.entity';
 
 type ChildResult = {
   code: number | null;
@@ -82,6 +84,16 @@ describe('backup C3 CLI lifecycle', () => {
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
   }
+
+  it('preserves every coordinator safe error code in the sanitized CLI diagnostic', () => {
+    for (const code of BACKUP_COVERAGE_SAFE_ERROR_CODES) {
+      const error = new BadRequestException({ message: 'PRIVATE_SENTINEL', code });
+      const marker = formatC3BootstrapDiagnostic(error, 'POST_BACKUP');
+      const diagnostic = JSON.parse(marker.slice('C3_DIAGNOSTIC='.length));
+      expect(diagnostic).toMatchObject({ phase: 'POST_BACKUP', code });
+      expect(marker).not.toContain('PRIVATE_SENTINEL');
+    }
+  });
 
   it('exits naturally after app.close on success', async () => {
     const result = await runIsolatedCli();
