@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { C3_BACKUP_ENV_KEYS, C3BackupEnvironmentError, validateC3BackupEnvironment } from './c3-backup-environment';
 import { BackupMonitorService } from '../modulos/backup-monitor/backup-monitor.service';
 import { BackupOrigin } from '../modulos/backup-monitor/entities/backup-record.entity';
 import { DataSource } from 'typeorm';
@@ -19,16 +20,84 @@ function diagnosticMarker(marker: string, details?: string): void {
   process.stderr.write(`C3_DIAG ${marker} +${elapsedMs.toFixed(1)}ms${details ? ` ${details}` : ''}\n`);
 }
 
+const SAFE_CODES = /^(?:[A-Z0-9_-]{1,32}|[0-9]{3})$/;
+const SAFE_IDENTIFIERS = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
+const ENV_KEY_SET = new Set<string>(C3_BACKUP_ENV_KEYS);
+const SAFE_CATEGORIES = new Set([
+  'ENV_VALIDATION', 'DEPENDENCY_INJECTION', 'DATABASE', 'CONNECTION', 'BOOTSTRAP', 'UNAVAILABLE',
+]);
+
+function safeIdentifier(value: unknown): string | null {
+  return typeof value === 'string' && SAFE_IDENTIFIERS.test(value) ? value : null;
+}
+
+function diagnosticCategory(error: unknown): string {
+  if (error instanceof C3BackupEnvironmentError) return 'ENV_VALIDATION';
+  const candidate = error as { name?: unknown; code?: unknown } | null;
+  const name = typeof candidate?.name === 'string' ? candidate.name : '';
+  const code = typeof candidate?.code === 'string' ? candidate.code : '';
+  if (/UnknownDependencies|UndefinedDependency|CircularDependency/.test(name)) return 'DEPENDENCY_INJECTION';
+  if (/ECONN|ETIMEDOUT|EHOST|ENOTFOUND/.test(code)) return 'CONNECTION';
+  if (/QueryFailed|EntityMetadata|DataSource/.test(name) || /^42[A-Z0-9]{3}$/.test(code)) return 'DATABASE';
+  return 'BOOTSTRAP';
+}
+
+function safeFrames(error: unknown): Array<{ function: string; file: string; line: number }> {
+  const candidate = error as { stack?: unknown } | null;
+  if (typeof candidate?.stack !== 'string') return [];
+  const frames: Array<{ function: string; file: string; line: number }> = [];
+  for (const line of candidate.stack.split('\n').slice(1)) {
+    const match = /^\s*at ([A-Za-z_$][A-Za-z0-9_$.<>]{0,95}) \((\/app\/(?:dist\/src|node_modules\/@nestjs\/(?:core|common|config|typeorm))\/[A-Za-z0-9_./-]+\.js):(\d+):\d+\)$/.exec(line);
+    if (!match) continue;
+    const file = match[2].replace(/^\/app\//, '');
+    if (file.split('/').some((part) => part === '..')) continue;
+    frames.push({ function: match[1], file, line: Number(match[3]) });
+    if (frames.length === 6) break;
+  }
+  return frames;
+}
+
+export function formatC3BootstrapDiagnostic(error: unknown): string {
+  const candidate = error as {
+    name?: unknown;
+    code?: unknown;
+    providerName?: unknown;
+    moduleName?: unknown;
+  } | null;
+  const rawName = typeof candidate?.name === 'string' ? candidate.name : 'Error';
+  const exceptionName = SAFE_IDENTIFIERS.test(rawName) ? rawName : 'Error';
+  const rawCode = candidate?.code;
+  const code = typeof rawCode === 'string' && SAFE_CODES.test(rawCode) ? rawCode : 'UNAVAILABLE';
+  const environmentKeys = error instanceof C3BackupEnvironmentError
+    ? error.invalidKeys.filter((key) => ENV_KEY_SET.has(key)).slice(0, C3_BACKUP_ENV_KEYS.length)
+    : [];
+  const provider = safeIdentifier(candidate?.providerName);
+  const module = safeIdentifier(candidate?.moduleName);
+  const diagnostic = {
+    version: 1,
+    category: SAFE_CATEGORIES.has(diagnosticCategory(error)) ? diagnosticCategory(error) : 'UNAVAILABLE',
+    exceptionName,
+    code,
+    environmentKeys,
+    provider,
+    module,
+    frames: safeFrames(error),
+  };
+  const serialized = JSON.stringify(diagnostic);
+  return `C3_BOOTSTRAP_DIAGNOSTIC=${serialized.length <= 3072 ? serialized : JSON.stringify({
+    version: 1, category: diagnostic.category, exceptionName, code, environmentKeys, provider, module, frames: [],
+  })}`;
+}
+
 function diagnosticFailure(error: unknown): void {
   if (!diagnosticsEnabled) return;
+  process.stderr.write(`${formatC3BootstrapDiagnostic(error)}\n`);
   const candidate = error as { name?: unknown; code?: unknown } | null;
   const name = typeof candidate?.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(candidate.name)
     ? candidate.name
     : 'Error';
   const rawCode = candidate?.code;
-  const code = typeof rawCode === 'string' && /^(?:[A-Z0-9_-]{1,32}|[0-9]{3})$/.test(rawCode)
-    ? rawCode
-    : 'UNAVAILABLE';
+  const code = typeof rawCode === 'string' && SAFE_CODES.test(rawCode) ? rawCode : 'UNAVAILABLE';
   process.stderr.write(`C3_FAILURE name=${name} code=${code}\n`);
 }
 
@@ -68,11 +137,12 @@ async function emitPostCloseDiagnostics(): Promise<void> {
   diagnosticMarker('POST_CLOSE_T250', activeHandleTypes());
 }
 
-function defaultBootstrap(): Promise<CliApp> {
-  const { AppModule } = require('../app.module') as typeof import('../app.module');
-  return NestFactory.createApplicationContext(AppModule, {
+async function defaultBootstrap(): Promise<CliApp> {
+  validateC3BackupEnvironment(process.env);
+  const { C3BackupModule } = await import('./c3-backup.module');
+  return NestFactory.createApplicationContext(C3BackupModule, {
     abortOnError: false,
-    logger: ['error', 'warn', 'log'],
+    logger: false,
   });
 }
 
@@ -166,9 +236,8 @@ export async function runCli(bootstrap: Bootstrap = defaultBootstrap): Promise<v
 }
 
 if (require.main === module) {
-  void runCli().catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`backup-coverage-c3 failed: ${message}\n`);
+  void runCli().catch(() => {
+    if (!diagnosticsEnabled) process.stderr.write('backup-coverage-c3 failed: C3 operation did not complete\n');
     process.exitCode = 1;
   });
 }

@@ -109,11 +109,13 @@ jobs:
           if not isinstance(receipt, dict):
               print("receipt=INVALID_JSON")
               raise SystemExit(0)
-          if receipt.get("schemaVersion") != 1 or receipt.get("workflowRunId") != expected_run_id:
+          if receipt.get("schemaVersion") != 2 or receipt.get("workflowRunId") != expected_run_id:
               print("receipt=IDENTITY_MISMATCH")
               raise SystemExit(0)
           state = receipt.get("state")
           stage = receipt.get("stage")
+          exit_code = receipt.get("exitCode")
+          diagnostic = receipt.get("diagnostic")
           if state != "FAILED":
               print("receipt=STATE_MISMATCH")
               raise SystemExit(0)
@@ -123,7 +125,42 @@ jobs:
           if stage not in allowed_stages:
               print(f"receipt=STAGE_UNKNOWN stage={stage}")
               raise SystemExit(0)
-          print(f"state={state} stage={stage}")
+          if exit_code is not None and (not isinstance(exit_code, int) or not 0 <= exit_code <= 255):
+              print("receipt=EXIT_CODE_INVALID")
+              raise SystemExit(0)
+          if diagnostic is not None:
+              if not isinstance(diagnostic, dict) or diagnostic.get("version") != 1:
+                  print("receipt=DIAGNOSTIC_INVALID")
+                  raise SystemExit(0)
+              category = diagnostic.get("category")
+              exception_name = diagnostic.get("exceptionName")
+              code = diagnostic.get("code")
+              env_keys = diagnostic.get("environmentKeys")
+              frames = diagnostic.get("frames")
+              provider = diagnostic.get("provider")
+              module = diagnostic.get("module")
+              if (category not in {"ENV_VALIDATION", "DEPENDENCY_INJECTION", "DATABASE", "CONNECTION", "BOOTSTRAP", "UNAVAILABLE"}
+                      or not isinstance(exception_name, str) or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_.$-]{0,127}", exception_name)
+                      or (code is not None and (not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", code)))
+                      or not isinstance(env_keys, list) or any(key not in {"NODE_ENV", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_DATABASE", "DB_SSL", "BACKUP_DIR", "BACKUP_REQUIRE_GLOBAL_ARCHIVE", "BACKUP_CLI_DIAGNOSTICS", "GCS_BUCKET_NAME", "TENANT_RECOVERY_GCS_BUCKET_NAME", "TENANT_RECOVERY_GCS_KMS_KEY", "GLOBAL_BACKUP_GCS_WRITE_ENABLED", "GOOGLE_APPLICATION_CREDENTIALS"} for key in env_keys)
+                      or not isinstance(frames, list) or len(frames) > 6):
+                  print("receipt=DIAGNOSTIC_INVALID")
+                  raise SystemExit(0)
+              for value in (provider, module):
+                  if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_.$-]{0,127}", value)):
+                      print("receipt=DIAGNOSTIC_INVALID")
+                      raise SystemExit(0)
+              for frame in frames:
+                  if (not isinstance(frame, dict) or set(frame) != {"function", "file", "line"}
+                          or not isinstance(frame.get("function"), str) or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_.$-]{0,127}", frame["function"])
+                          or not isinstance(frame.get("file"), str) or not re.fullmatch(r"[A-Za-z0-9_./-]{1,160}", frame["file"])
+                          or ".." in frame["file"].split("/")
+                          or not isinstance(frame.get("line"), int) or not 1 <= frame["line"] <= 999999):
+                      print("receipt=DIAGNOSTIC_INVALID")
+                      raise SystemExit(0)
+              print(f"state={state} stage={stage} exitCode={exit_code if exit_code is not None else 'unknown'} category={category} exception={exception_name} code={code or 'unknown'} envKeys={','.join(sorted(set(env_keys))) or 'none'} provider={provider or 'unknown'} module={module or 'unknown'} frames={len(frames)}")
+          else:
+              print(f"state={state} stage={stage} exitCode={exit_code} diagnostic=unavailable")
           PY
           )"
           status=$?
@@ -140,7 +177,7 @@ jobs:
             printf '%s\n' "$result"
             exit 1
           fi
-          [[ "$result" =~ ^state=FAILED\ stage=[A-Z0-9_]+$ ]] || { echo "Private failure receipt response was invalid" >&2; exit 1; }
+          [[ "$result" =~ ^state=FAILED\ stage=[A-Z0-9_]+\ exitCode=([0-9]{1,3}|unknown)\ (diagnostic=unavailable|category=(ENV_VALIDATION|DEPENDENCY_INJECTION|DATABASE|CONNECTION|BOOTSTRAP|UNAVAILABLE)\ exception=[A-Za-z_$][A-Za-z0-9_.$-]{0,127}\ code=([A-Za-z0-9_-]{1,64}|unknown)\ envKeys=([A-Z0-9_,]+|none)\ provider=([A-Za-z_$][A-Za-z0-9_.$-]{0,127}|unknown)\ module=([A-Za-z_$][A-Za-z0-9_.$-]{0,127}|unknown)\ frames=[0-6])$ ]] || { echo "Private failure receipt response was invalid" >&2; exit 1; }
           printf '%s\n' "$result"
 
       - name: Remove ephemeral SSH key
