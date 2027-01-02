@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import * as path from 'node:path';
+import { C3_BACKUP_ENV_KEYS, C3_BACKUP_ENV_SCHEMA, C3BackupEnvironmentError, validateC3BackupEnvironment } from './c3-backup-environment';
+import { formatC3BootstrapDiagnostic } from './backup-coverage-c3';
 
 type ChildResult = {
   code: number | null;
@@ -7,7 +9,7 @@ type ChildResult = {
   stdout: string;
 };
 
-function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false, throwUncaught = false, failNestProvider = false): Promise<ChildResult> {
+function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = false, throwUncaught = false, failNestProvider = false, validateDefaultEnvironment = false): Promise<ChildResult> {
   const scriptPath = path.resolve(__dirname, 'backup-coverage-c3.ts');
   const childScript = `
     const { runCli } = require(${JSON.stringify(scriptPath)});
@@ -23,10 +25,12 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = f
         ${failClose ? "const error = new Error('isolated close failure'); error.code = 'ECONNRESET'; throw error;" : ''}
       },
     };
-    runCli(async () => {
+    const invoke = ${validateDefaultEnvironment ? "runCli()" : "runCli(async () => {"}
+    ${validateDefaultEnvironment ? '' : `
       ${failNestProvider ? "const { Module } = require('@nestjs/common'); const { NestFactory } = require('@nestjs/core'); class FailingProvider { constructor() { const error = new Error('isolated Nest provider failure'); error.code = '42P01'; throw error; } } class FailingModule {} Module({ providers: [FailingProvider] })(FailingModule); return NestFactory.createApplicationContext(FailingModule, { abortOnError: false, logger: ['error', 'warn', 'log', 'debug'] });" : throwUncaught ? "await new Promise(() => {});" : failBootstrap ? "throw new Error('isolated bootstrap failure');" : "return app;"}
-    }).catch((error) => {
-      process.stderr.write('harness: ' + error.message + '\\n');
+    })`}
+    invoke.catch(() => {
+      process.stderr.write('harness: C3 operation failed\\n');
       process.exitCode = 1;
     });
     ${throwUncaught ? "setTimeout(() => { const error = new Error('sensitive bootstrap message'); error.name = 'BootstrapFault'; error.code = 'ECONNREFUSED'; throw error; }, 0);" : ''}
@@ -40,12 +44,14 @@ function runIsolatedCli(shouldFail = false, failBootstrap = false, failClose = f
       'backup-coverage-c3.lifecycle-test',
     ], {
       cwd: path.resolve(__dirname, '../..'),
-      env: {
-        ...process.env,
-        NODE_PATH: path.resolve(require.resolve('@nestjs/core'), '../../..'),
-        BACKUP_CLI_DIAGNOSTICS: 'true',
-        NEST_DEBUG: failNestProvider ? 'true' : 'false',
-      },
+      env: validateDefaultEnvironment
+        ? { PATH: process.env.PATH, NODE_ENV: 'production', BACKUP_CLI_DIAGNOSTICS: 'true' }
+        : {
+          ...process.env,
+          NODE_PATH: path.resolve(require.resolve('@nestjs/core'), '../../..'),
+          BACKUP_CLI_DIAGNOSTICS: 'true',
+          NEST_DEBUG: failNestProvider ? 'true' : 'false',
+        },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -104,7 +110,7 @@ describe('backup C3 CLI lifecycle', () => {
     expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
     expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_START');
     expect(result.stderr).toContain('C3_FAILURE name=Error code=UNAVAILABLE');
-    expect(result.stderr).toContain('harness: isolated bootstrap failure');
+    expect(result.stderr).toContain('harness: C3 operation failed');
   });
 
   it('surfaces a real Nest provider initialization error to the C3 bootstrap diagnostic', async () => {
@@ -138,5 +144,80 @@ describe('backup C3 CLI lifecycle', () => {
     ]);
     expect(result.stderr).toContain('C3_FAILURE name=Error code=ECONNRESET');
     expect(result.stderr).not.toContain('C3_DIAG APP_CLOSE_DONE');
+  });
+
+  it('keeps the exported C3 key list exactly aligned with the Joi schema', () => {
+    expect(C3_BACKUP_ENV_KEYS).toEqual(Object.keys(C3_BACKUP_ENV_SCHEMA.describe().keys ?? {}));
+  });
+
+  it('validates missing synthetic bootstrap settings and exposes only allowlisted names', () => {
+    const error = (() => {
+      try {
+        validateC3BackupEnvironment({ NODE_ENV: 'production' });
+      } catch (caught) {
+        return caught;
+      }
+      throw new Error('Expected synthetic C3 env validation to fail');
+    })();
+    expect(error).toBeInstanceOf(C3BackupEnvironmentError);
+    const diagnostic = formatC3BootstrapDiagnostic(error);
+    expect(diagnostic).toContain('"category":"ENV_VALIDATION"');
+    expect(diagnostic).toContain('"DB_HOST"');
+    expect(diagnostic).toContain('"DB_PASSWORD"');
+    expect(diagnostic).toContain('"GLOBAL_BACKUP_GCS_WRITE_ENABLED"');
+    expect(diagnostic).not.toContain('JWT_SECRET');
+  });
+
+  it('omits secret, URI, password, and customer sentinels from bootstrap diagnostics', () => {
+    const error = new Error('JWT_SENTINEL postgres://db:PASSWORD_SENTINEL@host/customer=CUSTOMER_SENTINEL');
+    Object.assign(error, { code: 'ECONNREFUSED', providerName: 'DataSource', moduleName: 'C3BackupModule' });
+    const diagnostic = formatC3BootstrapDiagnostic(error);
+    expect(diagnostic).toContain('"category":"CONNECTION"');
+    expect(diagnostic).toContain('"provider":"DataSource"');
+    expect(diagnostic).toContain('"module":"C3BackupModule"');
+    for (const sentinel of ['JWT_SENTINEL', 'PASSWORD_SENTINEL', 'CUSTOMER_SENTINEL', 'postgres://']) {
+      expect(diagnostic).not.toContain(sentinel);
+    }
+  });
+
+  it('rejects synthetic missing env before importing a Nest module or starting backup', async () => {
+    const result = await runIsolatedCli(false, false, false, false, false, true);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('C3_DIAG CLI_START');
+    expect(result.stderr).toContain('"category":"ENV_VALIDATION"');
+    expect(result.stderr).toContain('"DB_HOST"');
+    expect(result.stderr).toContain('"DB_PASSWORD"');
+    expect(result.stderr).toContain('"GLOBAL_BACKUP_GCS_WRITE_ENABLED"');
+    expect(result.stderr).not.toContain('JWT_SECRET');
+    expect(result.stderr).not.toContain('C3_DIAG APP_CREATED');
+    expect(result.stderr).not.toContain('C3_DIAG BACKUP_START');
+    expect(result.stderr).not.toContain('JWT_SENTINEL');
+    expect(result.stderr).toContain('harness: C3 operation failed');
+  });
+
+  it('imports the C3 CLI without loading application or C3 modules', async () => {
+    const scriptPath = path.resolve(__dirname, 'backup-coverage-c3.ts');
+    const childScript = `
+      const modulePath = ${JSON.stringify(scriptPath)};
+      require(modulePath);
+      const loaded = Object.keys(require.cache || {}).map((key) => key.replace(/\\\\/g, '/'));
+      process.stdout.write(JSON.stringify({ app: loaded.some((key) => key.endsWith('/app.module.ts')), c3: loaded.some((key) => key.endsWith('/c3-backup.module.ts')) }));
+    `;
+    const result = await new Promise<ChildResult>((resolve, reject) => {
+      const child = spawn(process.execPath, [
+        '-r', require.resolve('ts-node/register/transpile-only'),
+        '-r', require.resolve('tsconfig-paths/register'),
+        '-e', childScript,
+      ], { cwd: path.resolve(__dirname, '../..'), env: { PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
+      child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.once('error', reject);
+      child.once('exit', (code) => resolve({ code, stdout, stderr }));
+    });
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ app: false, c3: false });
   });
 });

@@ -21,11 +21,21 @@ TEMP_STDERR=""
 TEMP_GCS=""
 TEMP_ARCHIVE=""
 STAGE="INPUT_VALIDATION"
+C3_EXIT_CODE="unknown"
 
 cleanup() {
   local status=$?
   local failure_stage="${FAILURE_STAGE:-$STAGE}"
+  local diagnostic_json="null"
   trap - EXIT
+  if [[ -n "$TEMP_STDERR" && -f "$TEMP_STDERR" ]]; then
+    diagnostic_json="$(python3 "$SCRIPT_DIR/op74-c3-sanitize-diagnostic.py" parse-marker "$TEMP_STDERR" 2>/dev/null || printf 'null')"
+  fi
+  if [[ "$status" -ne 0 && "$C3_EXIT_CODE" =~ ^[0-9]{1,3}$ ]]; then
+    :
+  else
+    C3_EXIT_CODE="null"
+  fi
   if [[ "$CONTAINER_READY" == "true" ]] && docker ps -aq --filter "name=^/${CONTAINER}$" 2>/dev/null | grep -q .; then
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   fi
@@ -44,8 +54,25 @@ cleanup() {
     local receipt_tmp="${evidence_dir}/.c3-${run_id}.failure.tmp"
     local receipt="${evidence_dir}/c3-${run_id}.failure.json"
     if [[ "$run_id" =~ ^[0-9]+$ ]] && [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]; then
-      printf '{"schemaVersion":1,"workflowRunId":"%s","candidateSha":"%s","state":"FAILED","stage":"%s"}\n' \
-        "$run_id" "$release_sha" "$failure_stage" > "$receipt_tmp"
+      python3 - "$receipt_tmp" "$run_id" "$release_sha" "$failure_stage" "$C3_EXIT_CODE" "$diagnostic_json" <<'PY'
+import json, os, re, stat, sys
+path, run_id, release, stage, exit_code, diagnostic_raw = sys.argv[1:]
+if not re.fullmatch(r"[0-9]{1,20}", run_id) or not re.fullmatch(r"[0-9a-f]{40}", release):
+    raise SystemExit(2)
+if not re.fullmatch(r"[A-Z0-9_]{1,64}", stage):
+    raise SystemExit(2)
+if exit_code != "null" and not re.fullmatch(r"[0-9]{1,3}", exit_code):
+    raise SystemExit(2)
+diagnostic = json.loads(diagnostic_raw)
+receipt = {"schemaVersion": 2, "workflowRunId": run_id, "candidateSha": release,
+           "state": "FAILED", "stage": stage,
+           "exitCode": None if exit_code == "null" else int(exit_code),
+           "diagnostic": diagnostic}
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
+with os.fdopen(fd, "w", encoding="utf-8") as stream:
+    json.dump(receipt, stream, sort_keys=True, separators=(",", ":"))
+    stream.write("\n")
+PY
       chmod 600 "$receipt_tmp"
       mv -n "$receipt_tmp" "$receipt" 2>/dev/null || rm -f "$receipt_tmp"
     fi
@@ -154,24 +181,29 @@ if any(not values.get(key) for key in required):
     raise SystemExit(2)
 if values["GCS_BUCKET_NAME"] == private_bucket:
     raise SystemExit(3)
+if values.get("DB_SSL", "false") not in ("true", "false"):
+    raise SystemExit(6)
+if write_enabled != "true" or not private_bucket or not kms_key:
+    raise SystemExit(7)
 
 minimal = {
+    "NODE_ENV": "production",
+    "DB_HOST": "postgres",
+    "DB_PORT": "5432",
     "DB_USER": values["DB_USER"],
     "DB_PASSWORD": values["DB_PASSWORD"],
     "DB_DATABASE": values["DB_DATABASE"],
-    "DB_HOST": "postgres",
-    "DB_PORT": "5432",
-  "BACKUP_CLI_DIAGNOSTICS": "true",
+    "DB_SSL": values.get("DB_SSL", "false"),
+    "BACKUP_DIR": "/backups",
+    "BACKUP_REQUIRE_GLOBAL_ARCHIVE": "true",
+    "BACKUP_CLI_DIAGNOSTICS": "true",
     "GCS_BUCKET_NAME": values["GCS_BUCKET_NAME"],
     "TENANT_RECOVERY_GCS_BUCKET_NAME": private_bucket,
     "TENANT_RECOVERY_GCS_KMS_KEY": kms_key,
     "GLOBAL_BACKUP_GCS_WRITE_ENABLED": write_enabled,
-    "BACKUP_CLI_DIAGNOSTICS": "true",
     "GOOGLE_APPLICATION_CREDENTIALS": "/app/gcs-credentials.json",
-    "BACKUP_DIR": "/backups",
-    "NODE_ENV": "production",
 }
-if minimal["GLOBAL_BACKUP_GCS_WRITE_ENABLED"] != "true":
+if any(not value for value in minimal.values()):
     raise SystemExit(4)
 with open(destination, "w", encoding="utf-8") as stream:
     for key, value in sorted(minimal.items()):
@@ -213,6 +245,7 @@ timeout --signal=TERM 120m docker run --rm --pull=never --name "$CONTAINER" \
   --network pub-network \
   "$IMAGE" backup-c3 >"$TEMP_RESULT" 2>"$TEMP_STDERR"
 coordinator_status=$?
+C3_EXIT_CODE="$coordinator_status"
 set -e
 if (( coordinator_status != 0 )); then
   coordinator_category="PROCESS_EXIT"

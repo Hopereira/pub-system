@@ -1,14 +1,21 @@
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 
-BASH = shutil.which("bash")
+_BASH_CANDIDATES = [
+    os.environ.get("OP74_BASH"),
+    r"C:\Program Files\Git\bin\bash.exe",
+    shutil.which("bash"),
+]
+BASH = next((candidate for candidate in _BASH_CANDIDATES if candidate and Path(candidate).is_file()), None)
 
 
 def source_function(wrapper: Path, name: str) -> str:
@@ -24,7 +31,7 @@ class Op74C3FailureTrapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.wrapper = Path(__file__).resolve().parents[3] / "scripts" / "op74-c3-backup-only.sh"
-        cls.fail = source_function(cls.wrapper, "fail")
+        cls.fail_function = source_function(cls.wrapper, "fail")
         cls.cleanup = source_function(cls.wrapper, "cleanup")
         cls.read_docker_storage_path = source_function(cls.wrapper, "read_docker_storage_path")
         cls.require_docker_storage_path = source_function(cls.wrapper, "require_docker_storage_path")
@@ -50,15 +57,19 @@ read_docker_storage_path
             harness = f"""
 set -euo pipefail
 PROJECT_DIR={shlex.quote(str(project))}
+SCRIPT_DIR={shlex.quote(str(self.wrapper.parent))}
+PYTHON_EXE={shlex.quote(sys.executable)}
+python3() {{ "$PYTHON_EXE" "$@"; }}
 STAGE=WRAPPER_STAGE
 FAILURE_STAGE=
 OP74_RUN_ID=53195106968
 OP74_RELEASE_SHA={'a' * 40}
 CONTAINER=pub-op74-test
 CONTAINER_READY=true
+C3_EXIT_CODE=unknown
 TEMP_RAW= TEMP_FILTERED= TEMP_RESULT= TEMP_STDERR= TEMP_GCS= TEMP_ARCHIVE=
 docker() {{ return 1; }}
-{self.fail}
+{self.fail_function}
 {self.cleanup}
 trap cleanup EXIT
 fail ORIGINAL_FAILURE
@@ -66,9 +77,63 @@ fail ORIGINAL_FAILURE
             result = subprocess.run([BASH, "-c", harness], text=True, capture_output=True, check=False)
             receipt = project / "deploy" / "op74-evidence" / "c3-53195106968.failure.json"
             self.assertEqual(result.returncode, 1)
-            self.assertEqual(result.stderr.count("OP74_C3_FAILED stage=ORIGINAL_FAILURE"), 1)
+            self.assertEqual(result.stderr.count("OP74_C3_FAILED stage=ORIGINAL_FAILURE"), 1, result.stderr)
             self.assertTrue(receipt.is_file())
-            self.assertEqual(json.loads(receipt.read_text(encoding="utf-8"))["stage"], "ORIGINAL_FAILURE")
+            receipt_data = json.loads(receipt.read_text(encoding="utf-8"))
+            self.assertEqual(receipt_data["stage"], "ORIGINAL_FAILURE")
+            self.assertEqual(receipt_data["schemaVersion"], 2)
+            self.assertIsNone(receipt_data["exitCode"])
+            self.assertIsNone(receipt_data["diagnostic"])
+
+    def test_cleanup_persists_only_allowlisted_diagnostic_before_removing_stderr(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "project"
+            stderr_path = Path(directory) / "stderr.log"
+            marker = {
+                "version": 1,
+                "category": "ENV_VALIDATION",
+                "exceptionName": "C3BackupEnvironmentError",
+                "code": "C3_BACKUP_ENV_INVALID",
+                "environmentKeys": ["DB_HOST", "DB_PASSWORD"],
+                "provider": None,
+                "module": "C3BackupModule",
+                "frames": [{"function": "defaultBootstrap", "file": "dist/src/scripts/backup-coverage-c3.js", "line": 142}],
+            }
+            stderr_path.write_text(
+                "C3_BOOTSTRAP_DIAGNOSTIC=" + json.dumps(marker) + "\nRAW_SECRET_SENTINEL\n",
+                encoding="utf-8",
+            )
+            harness = f"""
+set -euo pipefail
+PROJECT_DIR={shlex.quote(str(project))}
+SCRIPT_DIR={shlex.quote(str(self.wrapper.parent))}
+PYTHON_EXE={shlex.quote(sys.executable)}
+python3() {{ "$PYTHON_EXE" "$@"; }}
+STAGE=C3_COORDINATOR
+FAILURE_STAGE=
+OP74_RUN_ID=53195106969
+OP74_RELEASE_SHA={'b' * 40}
+CONTAINER=pub-op74-test
+CONTAINER_READY=false
+C3_EXIT_CODE=7
+TEMP_RAW= TEMP_FILTERED= TEMP_RESULT= TEMP_GCS= TEMP_ARCHIVE=
+TEMP_STDERR={shlex.quote(str(stderr_path))}
+{self.fail_function}
+{self.cleanup}
+trap cleanup EXIT
+fail ORIGINAL_FAILURE
+"""
+            result = subprocess.run([BASH, "-c", harness], text=True, capture_output=True, check=False)
+            receipt = project / "deploy" / "op74-evidence" / "c3-53195106969.failure.json"
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertTrue(receipt.is_file(), result.stderr)
+            receipt_data = json.loads(receipt.read_text(encoding="utf-8"))
+            self.assertEqual(receipt_data["exitCode"], 7)
+            self.assertEqual(receipt_data["diagnostic"], marker)
+            self.assertFalse(stderr_path.exists())
+            self.assertNotIn("RAW_SECRET_SENTINEL", receipt.read_text(encoding="utf-8"))
+            if os.name != "nt":
+                self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
 
     def test_cleanup_trap_is_installed_before_input_validation(self):
         source = self.wrapper.read_text(encoding="utf-8")

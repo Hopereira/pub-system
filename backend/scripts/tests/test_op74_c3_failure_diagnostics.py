@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import unittest
@@ -5,7 +6,12 @@ from pathlib import Path
 import re
 
 
-AWK = shutil.which("awk")
+_AWK_CANDIDATES = [
+    os.environ.get("OP74_AWK"),
+    r"C:\Program Files\Git\usr\bin\awk.exe",
+    shutil.which("awk"),
+]
+AWK = next((candidate for candidate in _AWK_CANDIDATES if candidate and Path(candidate).is_file()), None)
 
 
 @unittest.skipUnless(AWK, "awk is required by the C3 VM wrapper and GitHub Actions")
