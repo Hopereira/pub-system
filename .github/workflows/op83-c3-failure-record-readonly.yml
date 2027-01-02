@@ -1,0 +1,150 @@
+name: OP83 C3 Failure Record — Read Only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: none
+
+jobs:
+  inspect-c3-failure-record:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Validate pinned SSH inputs
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$ORACLE_HOST" && test -n "$ORACLE_USER" && test -n "$ORACLE_SSH_KEY" && test -n "$ORACLE_KNOWN_HOSTS"
+          install -d -m 700 "$HOME/.ssh"
+          umask 077
+          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > "$HOME/.ssh/oracle_known_hosts"
+          chmod 600 "$HOME/.ssh/oracle_known_hosts"
+          ssh-keygen -F "$ORACLE_HOST" -f "$HOME/.ssh/oracle_known_hosts" >/dev/null
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/oracle.key"
+          chmod 600 "$HOME/.ssh/oracle.key"
+
+      - name: Query only the prior C3 failure window
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          output="$(mktemp)"
+          trap 'rm -f "$output"' EXIT
+          if ! ssh -i "$HOME/.ssh/oracle.key" \
+            -o UserKnownHostsFile="$HOME/.ssh/oracle_known_hosts" \
+            -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            -o ConnectTimeout=15 -o ConnectionAttempts=1 \
+            -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+            "$ORACLE_USER@$ORACLE_HOST" 'bash -s' >"$output" 2>/dev/null <<'REMOTE_READ_ONLY'
+          set -euo pipefail
+          set +x
+          remote_tmp="$(mktemp)"
+          trap 'rm -f "$remote_tmp"' EXIT
+          if ! timeout 20 docker exec -i pub-postgres sh -lc \
+            'psql -X -q -A -t -F "|" -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+            >"$remote_tmp" 2>/dev/null <<'SQL_READ_ONLY'
+          BEGIN TRANSACTION READ ONLY;
+          SET LOCAL statement_timeout = '5s';
+          DO $$
+          DECLARE role_is_safe boolean;
+          BEGIN
+            SELECT NOT EXISTS (
+                SELECT 1 FROM pg_roles elevated
+                WHERE (elevated.rolsuper OR elevated.rolbypassrls)
+                  AND pg_has_role(current_user, elevated.oid, 'USAGE')
+              )
+              AND has_table_privilege(current_user, 'public.backup_coverage_batches', 'SELECT')
+              AND has_table_privilege(current_user, 'public.backup_validation_events', 'SELECT')
+              AND NOT has_table_privilege(current_user, 'public.backup_coverage_batches', 'INSERT')
+              AND NOT has_table_privilege(current_user, 'public.backup_coverage_batches', 'UPDATE')
+              AND NOT has_table_privilege(current_user, 'public.backup_coverage_batches', 'DELETE')
+              AND NOT has_table_privilege(current_user, 'public.backup_coverage_batches', 'TRUNCATE')
+              AND NOT has_table_privilege(current_user, 'public.backup_coverage_batches', 'REFERENCES')
+              AND NOT has_table_privilege(current_user, 'public.backup_coverage_batches', 'TRIGGER')
+              AND NOT has_table_privilege(current_user, 'public.backup_validation_events', 'INSERT')
+              AND NOT has_table_privilege(current_user, 'public.backup_validation_events', 'UPDATE')
+              AND NOT has_table_privilege(current_user, 'public.backup_validation_events', 'DELETE')
+              AND NOT has_table_privilege(current_user, 'public.backup_validation_events', 'TRUNCATE')
+              AND NOT has_table_privilege(current_user, 'public.backup_validation_events', 'REFERENCES')
+              AND NOT has_table_privilege(current_user, 'public.backup_validation_events', 'TRIGGER')
+              INTO role_is_safe
+              FROM pg_roles r WHERE r.rolname = current_user;
+            IF role_is_safe IS DISTINCT FROM true THEN
+              RAISE EXCEPTION 'READ_ONLY_ROLE_GATE_FAILED';
+            END IF;
+          END $$;
+          SELECT 'READ_ONLY|' || current_setting('transaction_read_only') || '|' || current_setting('statement_timeout');
+          SELECT 'BATCH|' || md5(id::text) || '|' ||
+            CASE WHEN status::text IN ('capturing', 'captured', 'artifact_ready', 'awaiting_backup_record', 'verified', 'failed', 'inconsistent')
+              THEN status::text ELSE 'UNAVAILABLE' END || '|' ||
+            CASE WHEN safe_error_code IS NULL THEN 'NONE'
+              WHEN safe_error_code IN (
+                'SNAPSHOT_EXPORT_FAILED', 'MEMBERSHIP_CAPTURE_FAILED', 'DUMP_FAILED',
+                'EXPORTER_DISCONNECTED', 'ARTIFACT_HASH_FAILED', 'MEMBERSHIP_PERSIST_FAILED',
+                'MANIFEST_COUNT_MISMATCH', 'MANIFEST_HASH_MISMATCH', 'BACKUP_RECORD_BIND_FAILED',
+                'ARTIFACT_CHECKSUM_MISMATCH', 'MEMBERSHIP_LIMIT_EXCEEDED', 'BATCH_IMMUTABLE',
+                'BACKUP_DIR_NOT_WRITABLE', 'BACKUP_DIR_NOT_FOUND', 'PG_DUMP_NOT_FOUND',
+                'BACKUP_DIR_NOT_CONFIGURED', 'BACKUP_FAILED', 'BACKUP_EMPTY_FILE',
+                'BACKUP_INVALID_GZIP', 'BACKUP_CHECKSUM_FAILED', 'C3_GLOBAL_ARCHIVE_REQUIRED'
+              ) THEN safe_error_code ELSE 'UNAVAILABLE' END || '|' ||
+            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') || '|' ||
+            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') || '|' ||
+            coalesce(to_char(snapshot_exported_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') || '|' ||
+            coalesce(to_char(membership_captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') || '|' ||
+            coalesce(to_char(dump_started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') || '|' ||
+            coalesce(to_char(dump_finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') || '|' ||
+            coalesce(to_char(artifact_completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') || '|' ||
+            coalesce(to_char(bound_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') || '|' ||
+            coalesce(to_char(verified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')
+          FROM public.backup_coverage_batches
+          WHERE created_at >= TIMESTAMPTZ '2027-01-02 01:05:39+00'
+            AND created_at <= TIMESTAMPTZ '2027-01-02 01:16:26+00'
+          ORDER BY created_at;
+          SELECT 'EVENT|' || md5(e.details->>'coverageBatchId') || '|' || event_type::text || '|' ||
+            CASE WHEN status IN ('ok', 'warning', 'critical', 'invalid') THEN status ELSE 'UNAVAILABLE' END || '|' ||
+            CASE WHEN details->>'safeErrorCode' IN (
+              'SNAPSHOT_EXPORT_FAILED', 'MEMBERSHIP_CAPTURE_FAILED', 'DUMP_FAILED',
+              'EXPORTER_DISCONNECTED', 'ARTIFACT_HASH_FAILED', 'MEMBERSHIP_PERSIST_FAILED',
+              'MANIFEST_COUNT_MISMATCH', 'MANIFEST_HASH_MISMATCH', 'BACKUP_RECORD_BIND_FAILED',
+              'ARTIFACT_CHECKSUM_MISMATCH', 'MEMBERSHIP_LIMIT_EXCEEDED', 'BATCH_IMMUTABLE',
+              'BACKUP_DIR_NOT_WRITABLE', 'BACKUP_DIR_NOT_FOUND', 'PG_DUMP_NOT_FOUND',
+              'BACKUP_DIR_NOT_CONFIGURED', 'BACKUP_FAILED', 'BACKUP_EMPTY_FILE',
+              'BACKUP_INVALID_GZIP', 'BACKUP_CHECKSUM_FAILED', 'C3_GLOBAL_ARCHIVE_REQUIRED'
+            ) THEN details->>'safeErrorCode' ELSE 'UNAVAILABLE' END || '|' ||
+            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+          FROM public.backup_validation_events e
+          WHERE event_type = 'backup_failed'
+            AND created_at >= TIMESTAMPTZ '2027-01-02 01:05:39+00'
+            AND created_at <= TIMESTAMPTZ '2027-01-02 01:16:26+00'
+            AND EXISTS (
+              SELECT 1 FROM public.backup_coverage_batches b
+              WHERE b.created_at >= TIMESTAMPTZ '2027-01-02 01:05:39+00'
+                AND b.created_at <= TIMESTAMPTZ '2027-01-02 01:16:26+00'
+                AND e.details->>'coverageBatchId' = b.id::text
+            )
+          ORDER BY created_at;
+          ROLLBACK;
+          SQL_READ_ONLY
+          then
+            printf '%s\n' 'C3_FAILURE_RECORD_QUERY=BLOCKED'
+            exit 1
+          fi
+          grep -Fxq 'READ_ONLY|on|5s' "$remote_tmp" || {
+            printf '%s\n' 'C3_FAILURE_RECORD_QUERY=BLOCKED'
+            exit 1
+          }
+          cat "$remote_tmp"
+          REMOTE_READ_ONLY
+          then
+            echo 'C3_FAILURE_RECORD_QUERY=BLOCKED (SSH, role, schema, or timeout gate)'
+            exit 1
+          fi
+          cat "$output"
