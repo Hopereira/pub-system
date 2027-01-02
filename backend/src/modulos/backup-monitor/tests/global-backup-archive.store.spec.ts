@@ -14,7 +14,7 @@ const MEDIA = new Map([
   ['global/geral/logo.svg', Buffer.from('global-image')],
 ]);
 
-function createFakeArchiveStore(enabled = true) {
+function createFakeArchiveStore(enabled = true, failures: { failMediaRead?: boolean; failCleanup?: boolean } = {}) {
   const uploaded = new Map<string, Buffer>();
   const customMetadata = new Map<string, Record<string, string>>();
   const publishOrder: string[] = [];
@@ -37,7 +37,10 @@ function createFakeArchiveStore(enabled = true) {
         }],
       },
       getFiles: async (query: Record<string, unknown>) => {
-        if (bucketName !== 'media') return [[...uploaded.keys()].map((name) => ({ name, delete: async () => uploaded.delete(name) })), null, {}];
+        if (bucketName !== 'media') return [[...uploaded.keys()].map((name) => ({ name, delete: async () => {
+          if (failures.failCleanup) throw new Error('secondary cleanup sentinel');
+          uploaded.delete(name);
+        } })), null, {}];
         const all = [...MEDIA.keys()].map((name) => ({ name }));
         if (query.pageToken === 'next') return [[all[1]], null, {}];
         return [[all[0]], { autoPaginate: false, maxResults: 500, pageToken: 'next' }, {}];
@@ -49,7 +52,10 @@ function createFakeArchiveStore(enabled = true) {
           if (!contents) throw new Error(`Missing fixture media ${name}`);
           return {
             getMetadata: async () => [{ size: String(contents.length), generation: '9007199254740993', crc32c: 'source-crc' }],
-            createReadStream: () => Readable.from([contents]),
+            createReadStream: () => {
+              if (failures.failMediaRead) throw new Error('original media read failure');
+              return Readable.from([contents]);
+            },
           };
         }
         return {
@@ -65,7 +71,10 @@ function createFakeArchiveStore(enabled = true) {
           getMetadata: async () => [{ size: String(uploaded.get(name)?.length ?? 0), generation: '9007199254740994', crc32c: 'destination-crc', kmsKeyName: KMS_KEY, metadata: customMetadata.get(name) ?? {} }],
           download: async () => [Buffer.from(uploaded.get(name) ?? Buffer.alloc(0))],
           createReadStream: () => Readable.from([Buffer.from(uploaded.get(name) ?? Buffer.alloc(0))]),
-          delete: async () => { uploaded.delete(name); },
+          delete: async () => {
+            if (failures.failCleanup) throw new Error('secondary cleanup sentinel');
+            uploaded.delete(name);
+          },
         };
       },
     })),
@@ -100,6 +109,20 @@ describe('GlobalBackupArchiveStore', () => {
       tenantManifestSha256: 'b'.repeat(64),
     })).resolves.toEqual({ status: 'DISABLED', objectPrefix: null, manifestSha256: null, mediaObjectCount: 0 });
     expect(fake.storage.bucket).not.toHaveBeenCalled();
+  });
+
+  it('preserves the primary archive publication failure when partial cleanup also fails', async () => {
+    const fake = createFakeArchiveStore(true, { failMediaRead: true, failCleanup: true });
+
+    await expect(fake.store.publish({
+      backupRunId: RUN_ID,
+      fileName: FILE_NAME,
+      databasePath: 'unused-in-media-read-failure-case',
+      databaseSizeBytes: DATABASE.length,
+      databaseSha256: createHash('sha256').update(DATABASE).digest('hex'),
+      tenantCount: 2,
+      tenantManifestSha256: createHash('sha256').update('synthetic tenants').digest('hex'),
+    })).rejects.toThrow('original media read failure');
   });
 
   it('archives database and inventoried media with checksums, then publishes manifest last and materializes a verified DB restore', async () => {

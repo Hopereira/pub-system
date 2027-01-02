@@ -76,7 +76,7 @@ function makeCreateBackupService(overrides: Partial<{
     dataSource as any,
     overrides.globalArchiveStore,
   );
-  (service as any).assertPgDumpAvailable = jest.fn(async () => undefined);
+  (service as any).assertPgDumpVersionCompatible = jest.fn(async () => undefined);
   (service as any).getDbConfig = jest.fn(() => ({
     host: 'localhost',
     port: '5432',
@@ -229,12 +229,15 @@ describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
   async function expectFailureWithoutEligibleArtifact(
     service: BackupCoverageCoordinatorService,
     recordRepo?: { update: jest.Mock },
+    expectedCode?: string,
   ): Promise<void> {
-    await expect(service.createBackupWithCoverage({
+    const failure = await service.createBackupWithCoverage({
       backupDir,
       minSizeBytes: 1,
       origin: 'automatic',
-    })).rejects.toThrow('Backup falhou');
+    }).catch((error) => error);
+    expect(failure.message).toContain('Backup falhou');
+    if (expectedCode) expect(failure.getResponse()).toMatchObject({ code: expectedCode });
 
     const publishedArtifacts = fs.readdirSync(backupDir).filter((name) => !name.endsWith('.tmp'));
     expect(publishedArtifacts).toEqual([]);
@@ -253,10 +256,12 @@ describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
   it('cleans temporary artifact when pg_dump fails', async () => {
     const service = makeCreateBackupService();
     (service as any).runPgDumpWithSnapshot = jest.fn(async () => {
-      throw new Error('dump failed');
+      throw new Error('private dump failure sentinel');
     });
 
-    await expectFailureWithoutEligibleArtifact(service);
+    await expect(service.createBackupWithCoverage({ backupDir, minSizeBytes: 1, origin: 'automatic' }))
+      .rejects.toMatchObject({ response: expect.objectContaining({ code: 'PG_DUMP_EXECUTION_FAILED' }) });
+    expect(fs.readdirSync(backupDir)).toEqual([]);
   });
 
   it('cleans temporary artifact when checksum fails before publication', async () => {
@@ -265,7 +270,95 @@ describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
       throw new Error('checksum failed');
     });
 
-    await expectFailureWithoutEligibleArtifact(service);
+    await expectFailureWithoutEligibleArtifact(service, undefined, 'ARTIFACT_CHECKSUM_FAILED');
+  });
+
+  it('classifies an invalid gzip artifact as artifact validation', async () => {
+    const service = makeCreateBackupService();
+    (service as any).validateArtifact = (Object.getPrototypeOf(service) as any).validateArtifact.bind(service);
+
+    await expectFailureWithoutEligibleArtifact(service, undefined, 'ARTIFACT_VALIDATION_FAILED');
+  });
+
+  it('keeps a stage-specific primary failure when terminal persistence and cleanup both fail', async () => {
+    const batchRepo = {
+      create: jest.fn((value) => value),
+      save: jest.fn(async () => ({ id: '66666666-6666-4666-8666-666666666666' })),
+      findOne: jest.fn(async () => null),
+      update: jest.fn()
+        .mockResolvedValueOnce({ affected: 1 })
+        .mockResolvedValueOnce({ affected: 1 })
+        .mockResolvedValueOnce({ affected: 1 })
+        .mockRejectedValueOnce(new Error('terminal persistence sentinel')),
+    };
+    const eventRepo = {
+      create: jest.fn((value) => value),
+      save: jest.fn(async () => { throw new Error('event persistence sentinel'); }),
+    };
+    const service = makeCreateBackupService({ batchRepo, eventRepo });
+    (service as any).runPgDumpWithSnapshot = jest.fn(async () => { throw new Error('private pg_dump sentinel'); });
+
+    const failure = await service.createBackupWithCoverage({ backupDir, minSizeBytes: 1, origin: 'automatic' }).catch((error) => error);
+
+    expect(failure.getResponse()).toMatchObject({ code: 'PG_DUMP_EXECUTION_FAILED' });
+    expect(failure.message).not.toContain('sentinel');
+    expect(eventRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.objectContaining({ safeErrorCode: 'PG_DUMP_EXECUTION_FAILED', failureStage: 'PG_DUMP_EXECUTION' }),
+    }));
+    expect(JSON.stringify(eventRepo.create.mock.calls[0][0].details)).not.toContain('private pg_dump sentinel');
+    expect(fs.readdirSync(backupDir)).toEqual([]);
+  });
+
+  it('classifies a failed GCS publication at the GCS boundary', async () => {
+    const globalArchiveStore = {
+      publish: jest.fn(async () => { throw new Error('private GCS sentinel'); }),
+      discardUnverifiedBackup: jest.fn(),
+    };
+    const service = makeCreateBackupService({ globalArchiveStore });
+
+    const failure = await service.createBackupWithCoverage({ backupDir, minSizeBytes: 1, origin: 'automatic' }).catch((error) => error);
+
+    expect(failure.getResponse()).toMatchObject({ code: 'GCS_PUBLICATION_FAILED' });
+    expect(failure.message).not.toContain('sentinel');
+    expect(fs.readdirSync(backupDir)).toEqual([]);
+  });
+
+  it('classifies a failed GCS readback separately from publication', async () => {
+    const globalArchiveStore = {
+      publish: jest.fn(async () => ({
+        status: 'PUBLISHED' as const,
+        objectPrefix: 'global-recovery/backups/44444444-4444-4444-8444-444444444444/',
+        manifestSha256: 'c'.repeat(64),
+        mediaObjectCount: 0,
+      })),
+      verifyPublishedArchive: jest.fn(async () => { throw new Error('private GCS readback sentinel'); }),
+      discardUnverifiedBackup: jest.fn(),
+    };
+    const service = makeCreateBackupService({ globalArchiveStore });
+
+    const failure = await service.createBackupWithCoverage({
+      backupDir,
+      minSizeBytes: 1,
+      origin: 'automatic',
+      requireGlobalArchiveVerification: true,
+    }).catch((error) => error);
+
+    expect(failure.getResponse()).toMatchObject({ code: 'GCS_READBACK_FAILED' });
+    expect(failure.message).not.toContain('sentinel');
+  });
+
+  it('keeps final verification failures distinct after all archive stages succeed', async () => {
+    const eventRepo = {
+      create: jest.fn((value) => value),
+      save: jest.fn(async () => { throw new Error('private final verification sentinel'); }),
+    };
+    const service = makeCreateBackupService({ eventRepo });
+
+    const failure = await service.createBackupWithCoverage({ backupDir, minSizeBytes: 1, origin: 'automatic' }).catch((error) => error);
+
+    expect(failure.getResponse()).toMatchObject({ code: 'FINAL_VERIFICATION_FAILED' });
+    expect(failure.message).not.toContain('sentinel');
+    expect(fs.readdirSync(backupDir)).toEqual([]);
   });
 
   it('does not leave an eligible artifact when publication rename fails', async () => {
@@ -275,7 +368,7 @@ describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
     });
 
     try {
-      await expectFailureWithoutEligibleArtifact(service);
+      await expectFailureWithoutEligibleArtifact(service, undefined, 'ARTIFACT_PUBLICATION_FAILED');
     } finally {
       rename.mockRestore();
     }
@@ -292,7 +385,7 @@ describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
     };
     const service = makeCreateBackupService({ recordRepo });
 
-    await expectFailureWithoutEligibleArtifact(service);
+    await expectFailureWithoutEligibleArtifact(service, undefined, 'BACKUP_RECORD_PERSISTENCE_FAILED');
   });
 
   it('removes published artifact, sidecar, and marks record missing when membership persistence fails', async () => {
@@ -315,7 +408,7 @@ describe('BackupCoverageCoordinatorService artifact lifecycle', () => {
     };
     const service = makeCreateBackupService({ membershipRepo, recordRepo });
 
-    await expectFailureWithoutEligibleArtifact(service, recordRepo);
+    await expectFailureWithoutEligibleArtifact(service, recordRepo, 'MEMBERSHIP_PERSISTENCE_FAILED');
   });
 
   it('removes published artifact, sidecar, and marks record missing when completeness verification fails', async () => {

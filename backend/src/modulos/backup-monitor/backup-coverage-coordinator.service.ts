@@ -8,7 +8,7 @@ import * as zlib from 'zlib';
 import { Writable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { DataSource, Repository } from 'typeorm';
-import { BackupCoverageBatch, BackupCoverageBatchStatus, BackupCoverageSafeErrorCode } from './entities/backup-coverage-batch.entity';
+import { BACKUP_COVERAGE_SAFE_ERROR_CODES, BackupCoverageBatch, BackupCoverageBatchStatus, BackupCoverageSafeErrorCode } from './entities/backup-coverage-batch.entity';
 import { BackupCoverageMembership } from './entities/backup-coverage-membership.entity';
 import { BackupOrigin, BackupRecord } from './entities/backup-record.entity';
 import { BackupValidationEvent } from './entities/backup-validation-event.entity';
@@ -57,6 +57,19 @@ export interface BackupCoverageCreateOptions {
   origin?: BackupOrigin;
   requireGlobalArchiveVerification?: boolean;
 }
+
+type BackupCoverageFailureStage =
+  | 'SNAPSHOT_EXPORT'
+  | 'TENANT_MEMBERSHIP_CAPTURE'
+  | 'PG_DUMP_EXECUTION'
+  | 'ARTIFACT_VALIDATION'
+  | 'ARTIFACT_CHECKSUM'
+  | 'ARTIFACT_PUBLICATION'
+  | 'BACKUP_RECORD_PERSISTENCE'
+  | 'MEMBERSHIP_PERSISTENCE'
+  | 'GCS_PUBLICATION'
+  | 'GCS_READBACK'
+  | 'FINAL_VERIFICATION';
 
 export function normalizeTenantIdSnapshot(tenantId: string): string {
   const normalized = tenantId.trim().toLowerCase();
@@ -124,16 +137,21 @@ export class BackupCoverageCoordinatorService {
 
   async createBackupWithCoverage(options: BackupCoverageCreateOptions): Promise<BackupCoverageCreateResult> {
     this.assertBackupDirectory(options.backupDir);
-    await this.assertPgDumpAvailable();
-
     const db = this.getDbConfig();
+    await this.assertPgDumpVersionCompatible();
+
     const backupRunId = randomUUID();
-    const batch = await this.batchRepo.save(this.batchRepo.create({
-      backupRunId,
-      status: 'capturing',
-      source: 'backup_snapshot',
-      manifestHashVersion: BACKUP_COVERAGE_MANIFEST_HASH_VERSION,
-    }));
+    let batch: BackupCoverageBatch;
+    try {
+      batch = await this.batchRepo.save(this.batchRepo.create({
+        backupRunId,
+        status: 'capturing',
+        source: 'backup_snapshot',
+        manifestHashVersion: BACKUP_COVERAGE_MANIFEST_HASH_VERSION,
+      }));
+    } catch {
+      throw new BadRequestException({ message: 'Coverage batch creation failed', code: 'COVERAGE_BATCH_CREATE_FAILED' });
+    }
     const startMs = Date.now();
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
     const origin = options.origin ?? 'manual';
@@ -145,6 +163,7 @@ export class BackupCoverageCoordinatorService {
     let verificationCompleted = false;
     let publishedRecordId: string | null = null;
     let publishedArchive: GlobalBackupArchiveResult | null = null;
+    let failureStage: BackupCoverageFailureStage = 'SNAPSHOT_EXPORT';
 
     const runner = this.dataSource.createQueryRunner();
     try {
@@ -163,6 +182,7 @@ export class BackupCoverageCoordinatorService {
         snapshotExportedAt: new Date(),
       });
 
+      failureStage = 'TENANT_MEMBERSHIP_CAPTURE';
       const capturedAt = new Date();
       const tenantIds = await this.captureTenantMembership(runner);
       if (tenantIds.length > this.membershipLimit) {
@@ -176,6 +196,7 @@ export class BackupCoverageCoordinatorService {
         membershipCapturedAt: capturedAt,
       });
 
+      failureStage = 'PG_DUMP_EXECUTION';
       await this.updateMutableBatch(batch.id, { dumpStartedAt: new Date() });
       await this.runPgDumpWithSnapshot(db, postgresSnapshotId, tempPath);
       const dumpFinishedAt = new Date();
@@ -183,14 +204,18 @@ export class BackupCoverageCoordinatorService {
       await runner.release();
       exporterReleased = true;
 
+      failureStage = 'ARTIFACT_VALIDATION';
       const fileSizeBytes = await this.validateArtifact(tempPath, options.minSizeBytes);
+      failureStage = 'ARTIFACT_CHECKSUM';
       const checksumSha256 = await this.computeSha256(tempPath);
       if (!SHA256_HEX.test(checksumSha256)) {
-        throw new CoverageCoordinatorError('ARTIFACT_HASH_FAILED', 'Artifact SHA-256 is malformed');
+        throw new CoverageCoordinatorError('ARTIFACT_CHECKSUM_FAILED', 'Artifact SHA-256 is malformed');
       }
 
+      failureStage = 'ARTIFACT_PUBLICATION';
       fs.renameSync(tempPath, filePath);
-      fs.writeFileSync(checksumPath, `${checksumSha256}  ${fileName}\n`);
+      fs.writeFileSync(`${checksumPath}.tmp`, `${checksumSha256}  ${fileName}\n`, { flag: 'wx' });
+      fs.renameSync(`${checksumPath}.tmp`, checksumPath);
       const artifactCompletedAt = new Date();
       await this.updateMutableBatch(batch.id, {
         status: 'artifact_ready',
@@ -201,6 +226,7 @@ export class BackupCoverageCoordinatorService {
         artifactCompletedAt,
       });
 
+      failureStage = 'BACKUP_RECORD_PERSISTENCE';
       const record = await this.upsertBackupRecord({
         backupRunId,
         fileName,
@@ -216,6 +242,7 @@ export class BackupCoverageCoordinatorService {
         boundAt: new Date(),
       });
 
+      failureStage = 'MEMBERSHIP_PERSISTENCE';
       await this.persistMemberships(batch.id, tenantIds, capturedAt);
       const persistedTenantIds = await this.loadPersistedTenantIds(batch.id);
       const persistedManifestHash = computeTenantManifestSha256(persistedTenantIds);
@@ -234,6 +261,7 @@ export class BackupCoverageCoordinatorService {
       }
 
       if (this.globalArchiveStore) {
+        failureStage = 'GCS_PUBLICATION';
         publishedArchive = await this.globalArchiveStore.publish({
           backupRunId,
           fileName,
@@ -244,6 +272,7 @@ export class BackupCoverageCoordinatorService {
           tenantManifestSha256: persistedManifestHash,
         });
         if (publishedArchive.status === 'PUBLISHED') {
+          failureStage = 'BACKUP_RECORD_PERSISTENCE';
           await this.recordRepo.save(this.recordRepo.create({
             ...record,
             metadata: {
@@ -255,12 +284,14 @@ export class BackupCoverageCoordinatorService {
       }
       let globalArchiveVerification: GlobalBackupArchiveVerification | undefined;
       if (options.requireGlobalArchiveVerification) {
+        failureStage = 'GCS_READBACK';
         if (!publishedArchive || publishedArchive.status !== 'PUBLISHED' || !publishedArchive.manifestSha256) {
-          throw new CoverageCoordinatorError('DUMP_FAILED', 'Required global backup archive was not published');
+          throw new CoverageCoordinatorError('GCS_PUBLICATION_FAILED', 'Required global backup archive was not published');
         }
         globalArchiveVerification = await this.globalArchiveStore!.verifyPublishedArchive(backupRunId, publishedArchive.manifestSha256);
       }
 
+      failureStage = 'FINAL_VERIFICATION';
       const durationMs = Date.now() - startMs;
       await this.recordValidationEvent({
         backupRecordId: record.id,
@@ -304,13 +335,14 @@ export class BackupCoverageCoordinatorService {
       };
     } catch (error) {
       this.safeUnlink(tempPath);
+      this.safeUnlink(`${checksumPath}.tmp`);
       if (!verificationCompleted) {
         await this.cleanupUnverifiedPublication(filePath, checksumPath, publishedRecordId);
           if (publishedArchive?.status === 'PUBLISHED') {
             try {
               await this.globalArchiveStore?.discardUnverifiedBackup(backupRunId);
-            } catch (cleanupError) {
-              this.logger.error(`Unverified global backup archive cleanup failed for ${backupRunId}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+            } catch {
+              this.logger.error('Unverified global backup archive cleanup failed; primary C3 diagnostic retained');
             }
           }
       }
@@ -319,21 +351,31 @@ export class BackupCoverageCoordinatorService {
       }
       const safeErrorCode = error instanceof CoverageCoordinatorError
         ? error.code
-        : this.classifyError(error);
-      await this.markBatchTerminal(batch.id, safeErrorCode === 'ARTIFACT_CHECKSUM_MISMATCH' || safeErrorCode === 'MANIFEST_HASH_MISMATCH'
-        ? 'inconsistent'
-        : 'failed', safeErrorCode);
-      const message = error instanceof Error ? error.message : String(error);
-      await this.recordValidationEvent({
-        eventType: 'backup_failed',
-        status: 'critical',
-        message: `Backup C3 falhou: ${safeErrorCode}`,
-        details: { backupRunId, coverageBatchId: batch.id, safeErrorCode, error: message },
-      });
-      throw new BadRequestException({
+        : this.classifyError(error, failureStage);
+      try {
+        await this.markBatchTerminal(batch.id, safeErrorCode === 'ARTIFACT_CHECKSUM_MISMATCH' || safeErrorCode === 'MANIFEST_HASH_MISMATCH'
+          ? 'inconsistent'
+          : 'failed', safeErrorCode);
+      } catch {
+        this.logger.error(`Backup C3 primary failure retained after terminal batch update failed; code=${safeErrorCode}`);
+      }
+      try {
+        await this.recordValidationEvent({
+          eventType: 'backup_failed',
+          status: 'critical',
+          message: `Backup C3 falhou: ${safeErrorCode}`,
+          details: { backupRunId, coverageBatchId: batch.id, safeErrorCode, failureStage },
+        });
+      } catch {
+        this.logger.error(`Backup C3 primary failure retained after validation event persistence failed; code=${safeErrorCode}`);
+      }
+      const failure = new BadRequestException({
         message: `Backup falhou: ${safeErrorCode}`,
         code: safeErrorCode,
+        failureStage,
       });
+      Object.defineProperty(failure, 'cause', { value: error, enumerable: false, configurable: true });
+      throw failure;
     }
   }
 
@@ -376,8 +418,8 @@ export class BackupCoverageCoordinatorService {
     try {
       const rows = await runner.query('SELECT id::text AS id FROM tenants ORDER BY id::text ASC');
       return rows.map((row) => normalizeTenantIdSnapshot(row.id));
-    } catch (error) {
-      throw new CoverageCoordinatorError('MEMBERSHIP_CAPTURE_FAILED', error instanceof Error ? error.message : 'Membership capture failed');
+    } catch {
+      throw new CoverageCoordinatorError('TENANT_MEMBERSHIP_CAPTURE_FAILED', 'Tenant membership capture failed');
     }
   }
 
@@ -397,8 +439,8 @@ export class BackupCoverageCoordinatorService {
           })))
           .execute();
       }
-    } catch (error) {
-      throw new CoverageCoordinatorError('MEMBERSHIP_PERSIST_FAILED', error instanceof Error ? error.message : 'Membership persistence failed');
+    } catch {
+      throw new CoverageCoordinatorError('MEMBERSHIP_PERSISTENCE_FAILED', 'Tenant membership persistence failed');
     }
   }
 
@@ -497,15 +539,22 @@ export class BackupCoverageCoordinatorService {
     const output = fs.createWriteStream(tempPath);
     const childExit = this.waitForChild(pgDump, 'pg_dump', stderrChunks);
 
-    try {
-      await Promise.all([
-        pipeline(pgDump.stdout, gzip, output),
-        childExit,
-      ]);
-    } catch (error) {
-      pgDump.kill('SIGTERM');
-      throw new CoverageCoordinatorError('DUMP_FAILED', error instanceof Error ? error.message : 'pg_dump failed');
-    }
+    const pipelineResult = pipeline(pgDump.stdout, gzip, output).then(
+      () => ({ ok: true as const }),
+      () => ({ ok: false as const }),
+    );
+    const childResult = childExit.then(
+      () => ({ ok: true as const }),
+      () => ({ ok: false as const }),
+    );
+    const firstFailure = await Promise.race([
+      pipelineResult.then((result) => ({ source: 'pipeline' as const, ...result })),
+      childResult.then((result) => ({ source: 'child' as const, ...result })),
+    ]);
+    if (firstFailure.source === 'pipeline' && !firstFailure.ok) pgDump.kill('SIGTERM');
+    const [stream, child] = await Promise.all([pipelineResult, childResult]);
+    if (!child.ok) throw new CoverageCoordinatorError('PG_DUMP_EXECUTION_FAILED', 'pg_dump process failed');
+    if (!stream.ok) throw new CoverageCoordinatorError('GZIP_PIPELINE_FAILED', 'Backup gzip pipeline failed');
   }
 
   private waitForChild(child: ChildProcessWithoutNullStreams, name: string, stderrChunks: Buffer[]): Promise<void> {
@@ -550,7 +599,7 @@ export class BackupCoverageCoordinatorService {
   private async validateArtifact(tempPath: string, minSizeBytes: number): Promise<number> {
     const size = fs.statSync(tempPath).size;
     if (size < minSizeBytes) {
-      throw new CoverageCoordinatorError('DUMP_FAILED', 'Backup artifact is smaller than the configured minimum size');
+      throw new CoverageCoordinatorError('ARTIFACT_VALIDATION_FAILED', 'Backup artifact is smaller than the configured minimum size');
     }
     try {
       await pipeline(
@@ -563,7 +612,7 @@ export class BackupCoverageCoordinatorService {
         }),
       );
     } catch {
-      throw new CoverageCoordinatorError('DUMP_FAILED', 'Backup artifact is not a valid gzip stream');
+      throw new CoverageCoordinatorError('ARTIFACT_VALIDATION_FAILED', 'Backup artifact is not a valid gzip stream');
     }
     return size;
   }
@@ -578,24 +627,39 @@ export class BackupCoverageCoordinatorService {
     });
   }
 
-  private async assertPgDumpAvailable(): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      execFile('pg_dump', ['--version'], (error) => {
-        if (error) {
-          reject(new BadRequestException({
-            message: 'pg_dump não encontrado no container backend. Instale postgresql-client na imagem Docker e faça novo deploy.',
-            code: 'PG_DUMP_NOT_FOUND',
-          }));
-          return;
-        }
-        resolve();
+  private async assertPgDumpVersionCompatible(): Promise<void> {
+    let clientMajor = 0;
+    try {
+      const versionOutput = await new Promise<string>((resolve, reject) => {
+        execFile('pg_dump', ['--version'], (error, stdout) => error ? reject(error) : resolve(stdout));
       });
-    });
+      const match = /pg_dump \(PostgreSQL\) (\d+)(?:\.\d+)?/.exec(versionOutput);
+      if (!match) throw new Error('pg_dump version output is not recognized');
+      clientMajor = Number(match[1]);
+      const rows = await this.dataSource.query('SHOW server_version');
+      const serverMatch = /^(\d+)(?:\.\d+)?/.exec(String(rows?.[0]?.server_version ?? ''));
+      const serverMajor = Number(serverMatch?.[1]);
+      if (!Number.isSafeInteger(clientMajor) || !Number.isSafeInteger(serverMajor) || clientMajor < serverMajor) {
+        throw new BadRequestException({ message: 'pg_dump client major is older than the PostgreSQL server', code: 'PG_DUMP_VERSION_INCOMPATIBLE' });
+      }
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      const candidate = error as { code?: unknown } | null;
+      throw new BadRequestException({
+        message: candidate?.code === 'ENOENT' ? 'pg_dump is unavailable' : 'pg_dump version compatibility check failed',
+        code: candidate?.code === 'ENOENT' ? 'PG_DUMP_NOT_FOUND' : 'PG_DUMP_VERSION_CHECK_FAILED',
+      });
+    }
   }
 
   private getDbConfig(): { host: string; port: string; user: string; password: string; database: string } {
     const password = process.env.DB_PASSWORD || '';
-    if (!password) throw new Error('DB_PASSWORD não configurado');
+    if (!password) {
+      throw new BadRequestException({
+        message: 'Backup database configuration is incomplete',
+        code: 'DATABASE_CONFIGURATION_FAILED',
+      });
+    }
     return {
       host: process.env.DB_HOST || 'localhost',
       port: process.env.DB_PORT || '5432',
@@ -637,12 +701,28 @@ export class BackupCoverageCoordinatorService {
     };
   }
 
-  private classifyError(error: unknown): BackupCoverageSafeErrorCode {
+  private classifyError(error: unknown, stage: BackupCoverageFailureStage): BackupCoverageSafeErrorCode {
     if (error instanceof BadRequestException) {
-      const response = error.getResponse() as { code?: BackupCoverageSafeErrorCode };
-      return response.code ?? 'DUMP_FAILED';
+      const response = error.getResponse() as { code?: unknown };
+      if (typeof response.code === 'string'
+        && (BACKUP_COVERAGE_SAFE_ERROR_CODES as readonly string[]).includes(response.code)) {
+        return response.code as BackupCoverageSafeErrorCode;
+      }
     }
-    return 'DUMP_FAILED';
+    const stageCode: Record<BackupCoverageFailureStage, BackupCoverageSafeErrorCode> = {
+      SNAPSHOT_EXPORT: 'SNAPSHOT_EXPORT_FAILED',
+      TENANT_MEMBERSHIP_CAPTURE: 'TENANT_MEMBERSHIP_CAPTURE_FAILED',
+      PG_DUMP_EXECUTION: 'PG_DUMP_EXECUTION_FAILED',
+      ARTIFACT_VALIDATION: 'ARTIFACT_VALIDATION_FAILED',
+      ARTIFACT_CHECKSUM: 'ARTIFACT_CHECKSUM_FAILED',
+      ARTIFACT_PUBLICATION: 'ARTIFACT_PUBLICATION_FAILED',
+      BACKUP_RECORD_PERSISTENCE: 'BACKUP_RECORD_PERSISTENCE_FAILED',
+      MEMBERSHIP_PERSISTENCE: 'MEMBERSHIP_PERSISTENCE_FAILED',
+      GCS_PUBLICATION: 'GCS_PUBLICATION_FAILED',
+      GCS_READBACK: 'GCS_READBACK_FAILED',
+      FINAL_VERIFICATION: 'FINAL_VERIFICATION_FAILED',
+    };
+    return stageCode[stage] ?? 'FINAL_VERIFICATION_FAILED';
   }
 
   private async releaseExporter(runner: { isTransactionActive?: boolean; rollbackTransaction(): Promise<void>; release(): Promise<void> }): Promise<void> {
@@ -650,21 +730,21 @@ export class BackupCoverageCoordinatorService {
       if (runner.isTransactionActive) {
         await runner.rollbackTransaction();
       }
-    } catch (error) {
-      this.logger.warn(`Falha ao encerrar snapshot exporter: ${error instanceof Error ? error.message : String(error)}`);
+    } catch {
+      this.logger.warn('Snapshot exporter rollback failed during cleanup');
     }
     try {
       await runner.release();
-    } catch (error) {
-      this.logger.warn(`Falha ao liberar QueryRunner de backup: ${error instanceof Error ? error.message : String(error)}`);
+    } catch {
+      this.logger.warn('Snapshot exporter release failed during cleanup');
     }
   }
 
   private safeUnlink(filePath: string): void {
     try {
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    } catch (error) {
-      this.logger.warn(`Falha ao remover artefato parcial de backup C3: ${error instanceof Error ? error.message : String(error)}`);
+    } catch {
+      this.logger.warn('Partial C3 artifact cleanup failed');
     }
   }
 
@@ -680,8 +760,8 @@ export class BackupCoverageCoordinatorService {
         integrityStatus: 'unknown',
         statusReason: 'Backup C3 failed before final coverage verification',
       });
-    } catch (error) {
-      this.logger.warn(`Falha ao marcar BackupRecord C3 não verificado como indisponível: ${error instanceof Error ? error.message : String(error)}`);
+    } catch {
+      this.logger.warn('Unverified C3 BackupRecord cleanup failed');
     }
   }
 

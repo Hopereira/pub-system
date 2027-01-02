@@ -378,8 +378,9 @@ export class GlobalBackupArchiveStore {
       });
       return { status: 'PUBLISHED', objectPrefix: prefix, manifestSha256, mediaObjectCount: mediaObjects.length };
     } catch (error) {
-      const cleanup = await Promise.allSettled([...uploadedKeys].map((key) => this.storage.bucket(archiveBucket).file(key).delete({ ignoreNotFound: true })));
-      if (cleanup.some((result) => result.status === 'rejected')) throw new Error('Global backup archive failed and unpublished cleanup was incomplete');
+      await Promise.allSettled([...uploadedKeys].map((key) => this.storage.bucket(archiveBucket).file(key).delete({ ignoreNotFound: true })));
+      // Cleanup is secondary: preserve the publication failure so the coordinator
+      // can classify its actual stage instead of turning it into an unrelated error.
       throw error;
     }
   }
